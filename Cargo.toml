@@ -4,3 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+winit = "0.29"
+wgpu = "0.18"
+bytemuck = { version = "1.14", features = ["derive"] }

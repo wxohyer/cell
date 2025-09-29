@@ -3,5 +3,5 @@ members = [
     "app",      # 可执行程序
     "input",  # 第一个库
     "doc"     # 第二个库
-]
+, "math"]
 resolver = "3"

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bytemuck = "1.23.2"
+bytemuck = { version = "1.23.2", features = ["derive"] }
 glam = "0.30.8"
 pollster = "0.4.0"
 serde = { version = "1.0.228", features = ["derive"] }

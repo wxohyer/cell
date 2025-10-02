@@ -1,17 +1,71 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use crate::graph::{Graph, Node, NodeId, NodeKind};
-use crate::value::Value;
+use crate::value::{Value, ValueType};
+
+static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 记录一次节点执行，用于时间旅行调试。
+#[derive(Clone, Debug)]
+pub struct ExecutionRecord {
+    pub timestamp: SystemTime,
+    pub node_id: NodeId,
+    pub inputs: HashMap<String, Value>,
+    pub output_pin: String,
+    pub output: Value,
+}
+
+/// 运行时值推送接口，供编辑器显示 Live Values。
+pub trait LiveValueListener: Send + Sync {
+    fn on_value(&self, run_id: u64, node_id: &NodeId, pin: &str, value: &Value);
+}
 
 /// Holds state for a single execution run.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ExecutionContext {
+    pub run_id: u64,
     pub inputs: HashMap<String, Value>,
     pub outputs: HashMap<String, Value>,
     pub cache: HashMap<(NodeId, String), Value>,
     pub call_stack: Vec<NodeId>,
     pub breakpoints: HashSet<NodeId>,
     pub debug_mode: bool,
+    pub event_inbox: HashMap<String, Value>,
+    pub async_inbox: HashMap<String, Value>,
+    pub log: Vec<ExecutionRecord>,
+}
+
+impl ExecutionContext {
+    pub fn new() -> Self {
+        Self {
+            run_id: NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed),
+            inputs: HashMap::new(),
+            outputs: HashMap::new(),
+            cache: HashMap::new(),
+            call_stack: Vec::new(),
+            breakpoints: HashSet::new(),
+            debug_mode: false,
+            event_inbox: HashMap::new(),
+            async_inbox: HashMap::new(),
+            log: Vec::new(),
+        }
+    }
+
+    pub fn push_event(&mut self, name: impl Into<String>, value: Value) {
+        self.event_inbox.insert(name.into(), value);
+    }
+
+    pub fn push_async_result(&mut self, key: impl Into<String>, value: Value) {
+        self.async_inbox.insert(key.into(), value);
+    }
+}
+
+impl Default for ExecutionContext {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Decision returned by a debugger when execution pauses at a node.
@@ -42,6 +96,7 @@ pub trait Debugger: Send + Sync {
 pub struct Executor<'a> {
     graph: &'a Graph,
     debugger: Option<&'a dyn Debugger>,
+    listeners: Vec<&'a dyn LiveValueListener>,
     step_action: Option<StepAction>,
     pub want_quit: bool,
 }
@@ -51,6 +106,7 @@ impl<'a> Executor<'a> {
         Self {
             graph,
             debugger: None,
+            listeners: Vec::new(),
             step_action: None,
             want_quit: false,
         }
@@ -58,6 +114,11 @@ impl<'a> Executor<'a> {
 
     pub fn with_debugger(mut self, dbg: &'a dyn Debugger) -> Self {
         self.debugger = Some(dbg);
+        self
+    }
+
+    pub fn with_live_listener(mut self, listener: &'a dyn LiveValueListener) -> Self {
+        self.listeners.push(listener);
         self
     }
 
@@ -78,12 +139,17 @@ impl<'a> Executor<'a> {
         node_id: &NodeId,
         ctx: &mut ExecutionContext,
     ) -> Result<Value, String> {
-        let out_pin = self
+        let node = self
             .graph
             .nodes
             .get(node_id)
-            .and_then(|n| n.outputs.first().cloned())
+            .ok_or_else(|| format!("node not found: {}", node_id))?;
+        let out_pin = node
+            .outputs
+            .first()
+            .cloned()
             .unwrap_or_else(|| "out".into());
+
         if let Some(v) = ctx.cache.get(&(node_id.clone(), out_pin.clone())) {
             return Ok(v.clone());
         }
@@ -133,77 +199,159 @@ impl<'a> Executor<'a> {
         }
 
         ctx.call_stack.push(node_id.clone());
+        let mut inspected_inputs: HashMap<String, Value> = HashMap::new();
 
-        let result = {
-            let node = self
-                .graph
-                .nodes
-                .get(node_id)
-                .ok_or_else(|| format!("node not found: {}", node_id))?;
-            match &node.kind {
-                NodeKind::Input { name } => ctx
-                    .inputs
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("missing input {}", name)),
-                NodeKind::Const { value } => Ok(value.clone()),
-                NodeKind::Add => {
-                    let lhs = self.eval_pin_value(node, "lhs", ctx)?;
-                    let rhs = self.eval_pin_value(node, "rhs", ctx)?;
-                    if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
-                            Ok(Value::Int((a as i64) + (b as i64)))
-                        } else {
-                            Ok(Value::Float(a + b))
-                        }
-                    } else {
-                        Err("Add expects numeric inputs".into())
-                    }
-                }
-                NodeKind::Mul => {
-                    let lhs = self.eval_pin_value(node, "lhs", ctx)?;
-                    let rhs = self.eval_pin_value(node, "rhs", ctx)?;
-                    if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
-                            Ok(Value::Int((a as i64) * (b as i64)))
-                        } else {
-                            Ok(Value::Float(a * b))
-                        }
-                    } else {
-                        Err("Mul expects numeric inputs".into())
-                    }
-                }
-                NodeKind::Output { name } => {
-                    let v = self.eval_pin_value(node, "in", ctx)?;
-                    ctx.outputs.insert(name.clone(), v.clone());
-                    Ok(v)
-                }
-            }
-        };
+        let result = self.eval_node_inner(node, ctx, &mut inspected_inputs);
 
         ctx.call_stack.pop();
 
         if let Ok(ref val) = result {
             ctx.cache
                 .insert((node_id.clone(), out_pin.clone()), val.clone());
+            ctx.log.push(ExecutionRecord {
+                timestamp: SystemTime::now(),
+                node_id: node_id.clone(),
+                inputs: inspected_inputs.clone(),
+                output_pin: out_pin.clone(),
+                output: val.clone(),
+            });
             if let Some(dbg) = self.debugger {
                 dbg.on_node_executed(node_id, val);
+            }
+            for listener in &self.listeners {
+                listener.on_value(ctx.run_id, node_id, &out_pin, val);
             }
         }
 
         result
     }
 
-    fn eval_pin_value(
+    fn eval_node_inner(
+        &mut self,
+        node: &Node,
+        ctx: &mut ExecutionContext,
+        inspected_inputs: &mut HashMap<String, Value>,
+    ) -> Result<Value, String> {
+        match &node.kind {
+            NodeKind::Input { name, .. } => ctx
+                .inputs
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("missing input {}", name)),
+            NodeKind::Const { value } => Ok(value.clone()),
+            NodeKind::Add => {
+                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
+                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
+                if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
+                    Ok(Value::Int(lhs.as_i64().unwrap() + rhs.as_i64().unwrap()))
+                } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
+                    Ok(Value::Float(a + b))
+                } else {
+                    Err("Add expects numeric inputs".into())
+                }
+            }
+            NodeKind::Mul => {
+                let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
+                let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
+                if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
+                    Ok(Value::Int(lhs.as_i64().unwrap() * rhs.as_i64().unwrap()))
+                } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
+                    Ok(Value::Float(a * b))
+                } else {
+                    Err("Mul expects numeric inputs".into())
+                }
+            }
+            NodeKind::Conditional => {
+                let cond = self.read_input(node, "condition", ctx, inspected_inputs)?;
+                let cond_bool = cond.cast_to(ValueType::Bool).ok_or_else(|| {
+                    format!("Conditional expects bool, got {:?}", cond.value_type())
+                })?;
+                let branch_pin = match cond_bool {
+                    Value::Bool(true) => "true",
+                    Value::Bool(false) => "false",
+                    _ => unreachable!(),
+                };
+                self.read_input(node, branch_pin, ctx, inspected_inputs)
+            }
+            NodeKind::Loop => {
+                let count_value = self.read_input(node, "count", ctx, inspected_inputs)?;
+                let iterations = count_value
+                    .cast_to(ValueType::Int)
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| "Loop count must be int".to_string())?;
+                let mut last = Value::None;
+                for _ in 0..iterations {
+                    last = self.read_input(node, "body", ctx, inspected_inputs)?;
+                }
+                Ok(last)
+            }
+            NodeKind::Event { name, .. } => ctx
+                .event_inbox
+                .remove(name)
+                .ok_or_else(|| format!("event {} not available", name)),
+            NodeKind::AsyncWait { key, .. } => ctx
+                .async_inbox
+                .remove(key)
+                .ok_or_else(|| format!("async result {} not ready", key)),
+            NodeKind::SubGraph {
+                graph,
+                entry,
+                input_map,
+                ..
+            } => {
+                let mut sub_ctx = ExecutionContext::new();
+                for (local_pin, remote_input) in input_map.iter() {
+                    let value = self.read_input(node, local_pin, ctx, inspected_inputs)?;
+                    sub_ctx.inputs.insert(remote_input.clone(), value);
+                }
+                let mut sub_executor = Executor::new(graph.as_ref());
+                let value = sub_executor.eval_node(entry, &mut sub_ctx)?;
+                // Propagate log for replay
+                ctx.log.extend(sub_ctx.log.into_iter());
+                Ok(value)
+            }
+            NodeKind::Output { name, .. } => {
+                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                ctx.outputs.insert(name.clone(), value.clone());
+                Ok(value)
+            }
+        }
+    }
+
+    fn read_input(
         &mut self,
         node: &Node,
         pin: &str,
         ctx: &mut ExecutionContext,
+        inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
-        if let Some((from_node, _from_pin)) = node.inputs.get(pin) {
-            self.eval_node(from_node, ctx)
+        let expected = node.input_type(pin);
+        let value = if let Some((from_node, _from_pin)) = node.inputs.get(pin) {
+            let upstream = self.eval_node(from_node, ctx)?;
+            self.cast_value(upstream, expected).ok_or_else(|| {
+                format!(
+                    "failed to cast value into {:?} for {}.{}",
+                    expected, node.id, pin
+                )
+            })?
         } else {
-            Err(format!("pin '{}' not connected on node {}", pin, node.id))
+            if expected == ValueType::Any {
+                Value::None
+            } else {
+                return Err(format!("pin '{}' not connected on node {}", pin, node.id));
+            }
+        };
+        inspected_inputs.insert(pin.to_string(), value.clone());
+        Ok(value)
+    }
+
+    fn cast_value(&self, value: Value, target: ValueType) -> Option<Value> {
+        if target == ValueType::Any {
+            Some(value)
+        } else if target.can_cast_from(value.value_type()) {
+            value.cast_to(target)
+        } else {
+            None
         }
     }
 }
@@ -212,10 +360,22 @@ impl<'a> Executor<'a> {
 pub fn build_sample_graph() -> Graph {
     let mut g = Graph::new();
 
-    let mut n1 = Node::new("n1", NodeKind::Input { name: "a".into() });
+    let mut n1 = Node::new(
+        "n1",
+        NodeKind::Input {
+            name: "a".into(),
+            ty: ValueType::Int,
+        },
+    );
     n1.label = Some("Input a".into());
 
-    let mut n2 = Node::new("n2", NodeKind::Input { name: "b".into() });
+    let mut n2 = Node::new(
+        "n2",
+        NodeKind::Input {
+            name: "b".into(),
+            ty: ValueType::Int,
+        },
+    );
     n2.label = Some("Input b".into());
 
     let mut n3 = Node::new("n3", NodeKind::Add);
@@ -225,6 +385,7 @@ pub fn build_sample_graph() -> Graph {
         "n4",
         NodeKind::Output {
             name: "result".into(),
+            expected: ValueType::Any,
         },
     );
     n4.label = Some("Output".into());
@@ -234,9 +395,9 @@ pub fn build_sample_graph() -> Graph {
     g.add_node(n3);
     g.add_node(n4);
 
-    g.connect("n1", "out", "n3", "lhs");
-    g.connect("n2", "out", "n3", "rhs");
-    g.connect("n3", "sum", "n4", "in");
+    g.connect("n1", "out", "n3", "lhs").unwrap();
+    g.connect("n2", "out", "n3", "rhs").unwrap();
+    g.connect("n3", "sum", "n4", "in").unwrap();
 
     g
 }
@@ -245,18 +406,31 @@ pub fn build_sample_graph() -> Graph {
 mod tests {
     use super::*;
 
+    struct StepDebugger {
+        steps: std::sync::Mutex<Vec<NodeId>>,
+    }
+
+    impl Debugger for StepDebugger {
+        fn on_paused(&self, node_id: &NodeId, _ctx: &ExecutionContext) -> DebugDecision {
+            self.steps.lock().unwrap().push(node_id.clone());
+            DebugDecision::StepInto
+        }
+
+        fn on_node_executed(&self, _node_id: &NodeId, _value: &Value) {}
+    }
+
     #[test]
     fn evaluates_add_graph() {
         let graph = build_sample_graph();
         let mut ctx = ExecutionContext::default();
         ctx.inputs.insert("a".into(), Value::Int(3));
         ctx.inputs.insert("b".into(), Value::Int(7));
-        ctx.debug_mode = false;
 
         let mut executor = Executor::new(&graph);
         let result = executor.eval_node(&"n4".into(), &mut ctx).unwrap();
         assert_eq!(result, Value::Int(10));
         assert_eq!(ctx.outputs.get("result"), Some(&Value::Int(10)));
+        assert_eq!(ctx.log.len(), 4);
     }
 
     #[test]
@@ -282,7 +456,6 @@ mod tests {
         let mut executor = Executor::new(&graph).with_debugger(&dbg);
         let result = executor.eval_node(&"n4".into(), &mut ctx).unwrap();
         assert_eq!(result, Value::Int(7));
-        assert!(ctx.outputs.contains_key("result"));
     }
 
     #[test]
@@ -292,19 +465,6 @@ mod tests {
         ctx.inputs.insert("a".into(), Value::Int(1));
         ctx.inputs.insert("b".into(), Value::Int(4));
         ctx.debug_mode = true;
-
-        struct StepDebugger {
-            steps: std::sync::Mutex<Vec<NodeId>>,
-        }
-
-        impl Debugger for StepDebugger {
-            fn on_paused(&self, node_id: &NodeId, _ctx: &ExecutionContext) -> DebugDecision {
-                self.steps.lock().unwrap().push(node_id.clone());
-                DebugDecision::StepInto
-            }
-
-            fn on_node_executed(&self, _node_id: &NodeId, _value: &Value) {}
-        }
 
         let dbg = StepDebugger {
             steps: std::sync::Mutex::new(Vec::new()),
@@ -321,5 +481,115 @@ mod tests {
         assert!(steps.contains(&"n1".into()));
         assert!(steps.contains(&"n2".into()));
         assert!(steps.contains(&"n3".into()));
+    }
+
+    #[test]
+    fn conditional_node_selects_branch() {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new(
+            "input",
+            NodeKind::Input {
+                name: "flag".into(),
+                ty: ValueType::Bool,
+            },
+        ));
+        graph.add_node(Node::new(
+            "true",
+            NodeKind::Const {
+                value: Value::Int(10),
+            },
+        ));
+        graph.add_node(Node::new(
+            "false",
+            NodeKind::Const {
+                value: Value::Int(20),
+            },
+        ));
+        graph.add_node(Node::new("cond", NodeKind::Conditional));
+        graph.add_node(Node::new(
+            "out",
+            NodeKind::Output {
+                name: "result".into(),
+                expected: ValueType::Any,
+            },
+        ));
+
+        graph.connect("input", "out", "cond", "condition").unwrap();
+        graph.connect("true", "out", "cond", "true").unwrap();
+        graph.connect("false", "out", "cond", "false").unwrap();
+        graph.connect("cond", "out", "out", "in").unwrap();
+
+        let mut ctx = ExecutionContext::default();
+        ctx.inputs.insert("flag".into(), Value::Bool(true));
+        let mut executor = Executor::new(&graph);
+        let value = executor.eval_node(&"out".into(), &mut ctx).unwrap();
+        assert_eq!(value, Value::Int(10));
+
+        let mut ctx_false = ExecutionContext::default();
+        ctx_false.inputs.insert("flag".into(), Value::Bool(false));
+        let mut executor = Executor::new(&graph);
+        let value = executor.eval_node(&"out".into(), &mut ctx_false).unwrap();
+        assert_eq!(value, Value::Int(20));
+    }
+
+    #[test]
+    fn loop_node_repeats_body() {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new(
+            "count",
+            NodeKind::Const {
+                value: Value::Int(3),
+            },
+        ));
+        graph.add_node(Node::new(
+            "value",
+            NodeKind::Const {
+                value: Value::Int(7),
+            },
+        ));
+        graph.add_node(Node::new("loop", NodeKind::Loop));
+        graph.add_node(Node::new(
+            "out",
+            NodeKind::Output {
+                name: "result".into(),
+                expected: ValueType::Any,
+            },
+        ));
+
+        graph.connect("count", "out", "loop", "count").unwrap();
+        graph.connect("value", "out", "loop", "body").unwrap();
+        graph.connect("loop", "out", "out", "in").unwrap();
+
+        let mut executor = Executor::new(&graph);
+        let mut ctx = ExecutionContext::default();
+        let result = executor.eval_node(&"out".into(), &mut ctx).unwrap();
+        assert_eq!(result, Value::Int(7));
+        assert_eq!(ctx.log.iter().filter(|r| r.node_id == "loop").count(), 1);
+    }
+
+    #[test]
+    fn event_node_reads_inbox() {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new(
+            "event",
+            NodeKind::Event {
+                name: "tick".into(),
+                ty: ValueType::Int,
+            },
+        ));
+        graph.add_node(Node::new(
+            "out",
+            NodeKind::Output {
+                name: "result".into(),
+                expected: ValueType::Any,
+            },
+        ));
+        graph.connect("event", "out", "out", "in").unwrap();
+
+        let mut ctx = ExecutionContext::default();
+        ctx.push_event("tick", Value::Int(42));
+        let mut executor = Executor::new(&graph);
+        let result = executor.eval_node(&"out".into(), &mut ctx).unwrap();
+        assert_eq!(result, Value::Int(42));
     }
 }

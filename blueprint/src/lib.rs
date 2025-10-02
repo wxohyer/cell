@@ -2,6 +2,9 @@ pub mod execution;
 pub mod graph;
 pub mod value;
 
-pub use execution::{DebugDecision, Debugger, ExecutionContext, Executor, build_sample_graph};
+pub use execution::{
+    DebugDecision, Debugger, ExecutionContext, ExecutionRecord, Executor, LiveValueListener,
+    build_sample_graph,
+};
 pub use graph::{Graph, Node, NodeId, NodeKind};
-pub use value::Value;
+pub use value::{Value, ValueType};

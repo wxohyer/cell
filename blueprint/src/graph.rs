@@ -1,17 +1,43 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::value::Value;
+use crate::value::{Value, ValueType};
 
 pub type NodeId = String;
 
-/// Simplified node types used in the MVP blueprint interpreter.
+/// 节点类型定义。
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind {
-    Input { name: String },
-    Const { value: Value },
+    Input {
+        name: String,
+        ty: ValueType,
+    },
+    Const {
+        value: Value,
+    },
     Add,
     Mul,
-    Output { name: String },
+    Conditional,
+    Loop,
+    Event {
+        name: String,
+        ty: ValueType,
+    },
+    AsyncWait {
+        key: String,
+        ty: ValueType,
+    },
+    SubGraph {
+        graph: Arc<Graph>,
+        entry: NodeId,
+        output_pin: String,
+        output_ty: ValueType,
+        input_map: HashMap<String, String>,
+    },
+    Output {
+        name: String,
+        expected: ValueType,
+    },
 }
 
 /// Node definition stored in a graph.
@@ -20,26 +46,94 @@ pub struct Node {
     pub id: NodeId,
     pub label: Option<String>,
     pub kind: NodeKind,
+    /// 输入 pin -> (来源节点, 来源 pin)
     pub inputs: HashMap<String, (NodeId, String)>,
+    pub input_types: HashMap<String, ValueType>,
+    pub output_types: HashMap<String, ValueType>,
     pub outputs: Vec<String>,
 }
 
 impl Node {
     pub fn new(id: impl Into<String>, kind: NodeKind) -> Self {
-        let outputs = match &kind {
-            NodeKind::Output { .. } => vec![],
-            NodeKind::Input { .. } => vec!["out".into()],
-            NodeKind::Const { .. } => vec!["out".into()],
-            NodeKind::Add => vec!["sum".into()],
-            NodeKind::Mul => vec!["prod".into()],
+        let mut input_types = HashMap::new();
+        let mut output_types = HashMap::new();
+        let outputs: Vec<String> = match &kind {
+            NodeKind::Input { ty, .. } => {
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::Const { value } => {
+                output_types.insert("out".into(), value.value_type());
+                vec!["out".into()]
+            }
+            NodeKind::Add => {
+                input_types.insert("lhs".into(), ValueType::Any);
+                input_types.insert("rhs".into(), ValueType::Any);
+                output_types.insert("sum".into(), ValueType::Any);
+                vec!["sum".into()]
+            }
+            NodeKind::Mul => {
+                input_types.insert("lhs".into(), ValueType::Any);
+                input_types.insert("rhs".into(), ValueType::Any);
+                output_types.insert("prod".into(), ValueType::Any);
+                vec!["prod".into()]
+            }
+            NodeKind::Conditional => {
+                input_types.insert("condition".into(), ValueType::Bool);
+                input_types.insert("true".into(), ValueType::Any);
+                input_types.insert("false".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Any);
+                vec!["out".into()]
+            }
+            NodeKind::Loop => {
+                input_types.insert("count".into(), ValueType::Int);
+                input_types.insert("body".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Any);
+                vec!["out".into()]
+            }
+            NodeKind::Event { ty, .. } => {
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::AsyncWait { ty, .. } => {
+                output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::SubGraph {
+                output_pin,
+                output_ty,
+                input_map,
+                ..
+            } => {
+                for (local_pin, _) in input_map.iter() {
+                    input_types.insert(local_pin.clone(), ValueType::Any);
+                }
+                output_types.insert(output_pin.clone(), *output_ty);
+                vec![output_pin.clone()]
+            }
+            NodeKind::Output { expected, .. } => {
+                input_types.insert("in".into(), *expected);
+                vec![]
+            }
         };
+
         Self {
             id: id.into(),
             label: None,
             kind,
             inputs: HashMap::new(),
+            input_types,
+            output_types,
             outputs,
         }
+    }
+
+    pub fn input_type(&self, pin: &str) -> ValueType {
+        *self.input_types.get(pin).unwrap_or(&ValueType::Any)
+    }
+
+    pub fn output_type(&self, pin: &str) -> ValueType {
+        *self.output_types.get(pin).unwrap_or(&ValueType::Any)
     }
 }
 
@@ -57,10 +151,34 @@ impl Graph {
         self.nodes.insert(node.id.clone(), node);
     }
 
-    pub fn connect(&mut self, from_node: &str, from_pin: &str, to_node: &str, to_pin: &str) {
+    pub fn connect(
+        &mut self,
+        from_node: &str,
+        from_pin: &str,
+        to_node: &str,
+        to_pin: &str,
+    ) -> Result<(), String> {
+        let from = self
+            .nodes
+            .get(from_node)
+            .ok_or_else(|| format!("from node {} not found", from_node))?;
+        let to = self
+            .nodes
+            .get(to_node)
+            .ok_or_else(|| format!("to node {} not found", to_node))?;
+        let from_ty = from.output_type(from_pin);
+        let to_ty = to.input_type(to_pin);
+        if !to_ty.can_cast_from(from_ty) {
+            return Err(format!(
+                "type mismatch: {}.{} ({:?}) -> {}.{} ({:?})",
+                from_node, from_pin, from_ty, to_node, to_pin, to_ty
+            ));
+        }
+
         if let Some(n) = self.nodes.get_mut(to_node) {
             n.inputs
                 .insert(to_pin.into(), (from_node.into(), from_pin.into()));
         }
+        Ok(())
     }
 }

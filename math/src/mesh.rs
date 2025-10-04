@@ -553,7 +553,7 @@ mod tests {
         let mut builder = MeshBuilder::new();
         builder.add_path(&path, Some(Color32::white()), None);
         let mesh = builder.finish();
-        assert!(mesh.vertices.len() > 3);
+        assert!(mesh.vertices.len() >= 3);
     }
 
     #[test]
@@ -745,5 +745,105 @@ mod tests {
             .write_obj(StdPath::new("assets/tests/ellipse_stroke.obj"))
             .expect("ellipse stroke obj");
         assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    /// Create polylines with different line caps and export to OBJ files.
+    /// Verify that the meshes are generated and contain indices.
+    fn polyline_line_caps_to_obj() {
+        let points = [Vec2::new(-50.0, 0.0), Vec2::new(50.0, 0.0)];
+        let stroke_width = 6.0;
+
+        let mut flat_builder = MeshBuilder::new();
+        flat_builder.add_polyline(
+            &points,
+            Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Flat),
+            false,
+        );
+        let flat_mesh = flat_builder.finish();
+        flat_mesh
+            .write_obj(StdPath::new("assets/tests/polyline_flat.obj"))
+            .expect("flat line obj");
+        assert!(!flat_mesh.indices.is_empty());
+
+        let mut square_builder = MeshBuilder::new();
+        square_builder.add_polyline(
+            &points,
+            Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Square),
+            false,
+        );
+        let square_mesh = square_builder.finish();
+        square_mesh
+            .write_obj(StdPath::new("assets/tests/polyline_square.obj"))
+            .expect("square line obj");
+        assert!(!square_mesh.indices.is_empty());
+
+        let mut round_builder = MeshBuilder::new();
+        round_builder.add_polyline(
+            &points,
+            Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Round),
+            false,
+        );
+        let round_mesh = round_builder.finish();
+        round_mesh
+            .write_obj(StdPath::new("assets/tests/polyline_round.obj"))
+            .expect("round line obj");
+        assert!(!round_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn composite_path_stroke_to_obj() {
+        fn arc_points(
+            center: Vec2,
+            radius: f32,
+            start_angle: f32,
+            end_angle: f32,
+            segments: usize,
+        ) -> Vec<Vec2> {
+            let mut pts = Vec::new();
+            for i in 0..=segments {
+                let t = i as f32 / segments as f32;
+                let angle = start_angle + (end_angle - start_angle) * t;
+                pts.push(Vec2::new(
+                    center.x + radius * angle.cos(),
+                    center.y + radius * angle.sin(),
+                ));
+            }
+            pts
+        }
+
+        let mut builder = crate::path::PathBuilder::new();
+        builder = builder.move_to(Vec2::new(-150.0, -80.0));
+        builder = builder.line_to(Vec2::new(-30.0, -40.0));
+
+        let arc = arc_points(
+            Vec2::new(0.0, -10.0),
+            50.0,
+            -std::f32::consts::PI,
+            -std::f32::consts::FRAC_PI_2,
+            10,
+        );
+        for point in arc.into_iter().skip(1) {
+            builder = builder.line_to(point);
+        }
+
+        builder = builder.quadratic_to(Vec2::new(40.0, 70.0), Vec2::new(90.0, 20.0));
+        builder = builder.cubic_to(
+            Vec2::new(130.0, -30.0),
+            Vec2::new(180.0, 120.0),
+            Vec2::new(210.0, -10.0),
+        );
+
+        let path = builder.build();
+        let mut mesh_builder = MeshBuilder::new();
+        mesh_builder.add_path(
+            &path,
+            None,
+            Some(Stroke::new(6.0, Color32::white()).with_line_cap(LineCap::Round)),
+        );
+        let mesh = mesh_builder.finish();
+        mesh.write_obj(StdPath::new("assets/tests/composite_path_stroke.obj"))
+            .expect("composite path stroke obj");
+        assert!(!mesh.indices.is_empty());
     }
 }

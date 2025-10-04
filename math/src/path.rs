@@ -137,24 +137,66 @@ pub struct PathContour {
 }
 
 fn flatten_quadratic(start: Vec2, ctrl: Vec2, end: Vec2, tolerance: f32) -> Vec<Vec2> {
-    let length = start.distance(ctrl) + ctrl.distance(end);
-    let steps = ((length / (tolerance * 0.5)).ceil() as usize).max(2);
-    let mut points = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        points.push(quadratic_bezier(start, ctrl, end, t));
+    let tolerance = tolerance.max(1.0e-5);
+    let mut stack = Vec::new();
+    stack.push((start, ctrl, end));
+    let mut points = Vec::new();
+
+    while let Some((s, c, e)) = stack.pop() {
+        let mid1 = (s + c) * 0.5;
+        let mid2 = (c + e) * 0.5;
+        let mid = (mid1 + mid2) * 0.5;
+        let chord_mid = (s + e) * 0.5;
+        if (mid - chord_mid).length() <= tolerance {
+            if points.is_empty() {
+                points.push(s);
+            }
+            points.push(e);
+        } else {
+            stack.push((mid, mid2, e));
+            stack.push((s, mid1, mid));
+        }
     }
+
+    if points.len() == 2 {
+        points.insert(1, quadratic_bezier(start, ctrl, end, 0.5));
+    }
+
     points
 }
 
 fn flatten_cubic(start: Vec2, ctrl0: Vec2, ctrl1: Vec2, end: Vec2, tolerance: f32) -> Vec<Vec2> {
-    let length = start.distance(ctrl0) + ctrl0.distance(ctrl1) + ctrl1.distance(end);
-    let steps = ((length / (tolerance * 0.5)).ceil() as usize).max(3);
-    let mut points = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        points.push(cubic_bezier(start, ctrl0, ctrl1, end, t));
+    let tolerance = tolerance.max(1.0e-5);
+    let mut stack = Vec::new();
+    stack.push((start, ctrl0, ctrl1, end));
+    let mut points = Vec::new();
+
+    while let Some((s, c0, c1, e)) = stack.pop() {
+        let d1 = distance_point_to_line(c0, s, e);
+        let d2 = distance_point_to_line(c1, s, e);
+        if d1 <= tolerance && d2 <= tolerance {
+            if points.is_empty() {
+                points.push(s);
+            }
+            points.push(e);
+            continue;
+        }
+
+        let m01 = (s + c0) * 0.5;
+        let m12 = (c0 + c1) * 0.5;
+        let m23 = (c1 + e) * 0.5;
+        let m012 = (m01 + m12) * 0.5;
+        let m123 = (m12 + m23) * 0.5;
+        let mid = (m012 + m123) * 0.5;
+
+        stack.push((mid, m123, m23, e));
+        stack.push((s, m01, m012, mid));
     }
+
+    if points.len() == 2 {
+        points.insert(1, cubic_bezier(start, ctrl0, ctrl1, end, 0.5));
+    }
+
     points
 }
 
@@ -171,6 +213,16 @@ fn cubic_bezier(start: Vec2, ctrl0: Vec2, ctrl1: Vec2, end: Vec2, t: f32) -> Vec
         + ctrl0 * (3.0 * one_minus_t2 * t)
         + ctrl1 * (3.0 * one_minus_t * t2)
         + end * (t2 * t)
+}
+
+fn distance_point_to_line(point: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let ab_len_sq = ab.length_squared();
+    if ab_len_sq <= 1.0e-12 {
+        return point.distance(a);
+    }
+    let ap = point - a;
+    (ab.x * ap.y - ab.y * ap.x).abs() / ab_len_sq.sqrt()
 }
 
 #[cfg(test)]

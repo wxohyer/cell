@@ -141,7 +141,7 @@ impl ContextMenu {
             self.bounds.min.x + self.style.outer_padding.x,
             self.bounds.min.y + self.style.outer_padding.y,
         );
-        for item in &self.items {
+        for _item in &self.items {
             let item_rect = Rect::from_min_max(
                 cursor,
                 Vec2::new(

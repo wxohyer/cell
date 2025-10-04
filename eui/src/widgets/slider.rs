@@ -133,7 +133,7 @@ impl Slider {
         if let Some(pointer_state) = interaction.pointer {
             let handle = self.handle_rect();
             let track = self.track_rect();
-            let inside_handle = rect_contains(handle, pointer_state.position);
+            let inside_handle = handle_contains(handle, pointer_state.position);
             let inside_track = rect_contains(track, pointer_state.position);
 
             self.hovered = inside_handle || inside_track;

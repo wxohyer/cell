@@ -27,6 +27,9 @@ pub enum NodeKind {
         key: String,
         ty: ValueType,
     },
+    ConsoleLog {
+        prefix: Option<String>,
+    },
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -97,6 +100,11 @@ impl Node {
             }
             NodeKind::AsyncWait { ty, .. } => {
                 output_types.insert("out".into(), *ty);
+                vec!["out".into()]
+            }
+            NodeKind::ConsoleLog { .. } => {
+                input_types.insert("in".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Any);
                 vec!["out".into()]
             }
             NodeKind::SubGraph {

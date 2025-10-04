@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -35,6 +36,7 @@ pub struct ExecutionContext {
     pub event_inbox: HashMap<String, Value>,
     pub async_inbox: HashMap<String, Value>,
     pub log: Vec<ExecutionRecord>,
+    pub console_messages: Vec<String>,
 }
 
 impl ExecutionContext {
@@ -50,6 +52,7 @@ impl ExecutionContext {
             event_inbox: HashMap::new(),
             async_inbox: HashMap::new(),
             log: Vec::new(),
+            console_messages: Vec::new(),
         }
     }
 
@@ -308,11 +311,25 @@ impl<'a> Executor<'a> {
                 let value = sub_executor.eval_node(entry, &mut sub_ctx)?;
                 // Propagate log for replay
                 ctx.log.extend(sub_ctx.log.into_iter());
+                ctx.console_messages
+                    .extend(sub_ctx.console_messages.into_iter());
                 Ok(value)
             }
             NodeKind::Output { name, .. } => {
                 let value = self.read_input(node, "in", ctx, inspected_inputs)?;
                 ctx.outputs.insert(name.clone(), value.clone());
+                Ok(value)
+            }
+            NodeKind::ConsoleLog { prefix } => {
+                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                let msg = match prefix {
+                    Some(prefix) => format!("{}{}", prefix, value.to_string_lossy()),
+                    None => value.to_string_lossy(),
+                };
+                let mut stdout = io::stdout();
+                writeln!(stdout, "{}", msg).ok();
+                stdout.flush().ok();
+                ctx.console_messages.push(msg);
                 Ok(value)
             }
         }
@@ -591,5 +608,40 @@ mod tests {
         let mut executor = Executor::new(&graph);
         let result = executor.eval_node(&"out".into(), &mut ctx).unwrap();
         assert_eq!(result, Value::Int(42));
+    }
+
+    #[test]
+    fn console_log_node_records_message() {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new(
+            "value",
+            NodeKind::Const {
+                value: Value::Int(11),
+            },
+        ));
+        graph.add_node(Node::new(
+            "log",
+            NodeKind::ConsoleLog {
+                prefix: Some("Value: ".into()),
+            },
+        ));
+        graph.add_node(Node::new(
+            "out",
+            NodeKind::Output {
+                name: "result".into(),
+                expected: ValueType::Any,
+            },
+        ));
+
+        graph.connect("value", "out", "log", "in").unwrap();
+        graph.connect("log", "out", "out", "in").unwrap();
+
+        let mut ctx = ExecutionContext::default();
+        let mut executor = Executor::new(&graph);
+        let value = executor.eval_node(&"out".into(), &mut ctx).unwrap();
+
+        assert_eq!(value, Value::Int(11));
+        assert_eq!(ctx.outputs.get("result"), Some(&Value::Int(11)));
+        assert_eq!(ctx.console_messages, vec!["Value: 11".to_string()]);
     }
 }

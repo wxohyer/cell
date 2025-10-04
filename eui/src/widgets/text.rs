@@ -1,9 +1,10 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::{Widget, WidgetId, estimate_text_size};
+use super::widget::{estimate_text_size, Widget, WidgetId};
 use crate::renderer::Renderer;
 
+/// 最基础的文本控件，仅负责展示一段静态文本
 #[derive(Clone, Debug)]
 pub struct Text {
     id: WidgetId,
@@ -20,10 +21,6 @@ impl Text {
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
         }
-    }
-
-    pub fn with_content(content: impl Into<String>) -> Self {
-        Self::new(content, TextStyle::default())
     }
 
     pub fn content(&self) -> &str {
@@ -54,9 +51,7 @@ impl Widget for Text {
 
     fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
         let size = self.preferred_size();
-        let min = origin;
-        let max = Vec2::new(origin.x + size.x, origin.y + size.y);
-        self.bounds = Rect::from_min_max(min, max);
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
     }
 
     fn bounds(&self) -> Rect {
@@ -81,6 +76,7 @@ impl Widget for Text {
     }
 }
 
+/// 文本样式：目前仅包含颜色与字号
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
     pub color: Color32,

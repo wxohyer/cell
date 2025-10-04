@@ -7,8 +7,10 @@ use fontdue::{Font, FontSettings};
 
 use math::{Rect, Vec2};
 
+/// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;
 
+/// 单个字形的布局结果，包含其在画布坐标系的矩形与采样 UV
 #[derive(Clone, Debug)]
 pub struct TextGlyph {
     pub rect: Rect,
@@ -16,18 +18,21 @@ pub struct TextGlyph {
     pub uv_max: Vec2,
 }
 
+/// 一整段文本的布局结果，用于一次性提交到 MeshBuilder
 #[derive(Clone, Debug)]
 pub struct TextLayout {
     pub bounds: Rect,
     pub glyphs: Vec<TextGlyph>,
 }
 
+/// 通过字形索引 + 像素大小作为缓存 key
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 struct GlyphKey {
     glyph_index: usize,
     px_key: u16,
 }
 
+/// 图集中缓存的字形信息，记录 UV、尺寸以及基线偏移量
 #[derive(Clone, Debug)]
 struct GlyphInfo {
     uv_min: Vec2,
@@ -36,8 +41,10 @@ struct GlyphInfo {
     bearing: Vec2,
 }
 
+/// UI 框架全局共享的字体图集类型
 pub type SharedFontAtlas = Rc<RefCell<FontAtlas>>;
 
+/// 字体图集：负责字形栅格化、贴图管理以及文本布局
 pub struct FontAtlas {
     font: Font,
     atlas: Vec<u8>,
@@ -51,6 +58,7 @@ pub struct FontAtlas {
 }
 
 impl FontAtlas {
+    /// 通过字节数组构建字体，初始化一个默认大小的贴图
     pub fn from_bytes(bytes: &[u8]) -> Self {
         let font = Font::from_bytes(bytes, FontSettings::default())
             .expect("failed to load font from bytes");
@@ -69,10 +77,12 @@ impl FontAtlas {
         }
     }
 
+    /// 生成一个共享引用，便于 UI 中多处同时使用
     pub fn default_shared() -> SharedFontAtlas {
         Rc::new(RefCell::new(Self::default()))
     }
 
+    /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
     pub fn layout_text(&mut self, text: &str, font_size: f32, origin: Vec2) -> TextLayout {
         let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
         layout.reset(&LayoutSettings {
@@ -102,8 +112,7 @@ impl FontAtlas {
             let info = self.get_or_insert(glyph);
             let x = origin.x + glyph.x + info.bearing.x;
             let y = origin.y + glyph.y + info.bearing.y;
-            let rect =
-                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + info.size.x, y + info.size.y));
+            let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + info.size.x, y + info.size.y));
 
             min.x = min.x.min(rect.min.x);
             min.y = min.y.min(rect.min.y);
@@ -130,20 +139,24 @@ impl FontAtlas {
         }
     }
 
+    /// 返回贴图尺寸，供渲染管线创建/resize 纹理使用
     pub fn texture_dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
+    /// 返回贴图原始灰度数据
     pub fn texture_data(&self) -> &[u8] {
         &self.atlas
     }
 
+    /// 判断贴图是否有新增内容（需要重新上传到 GPU），并重置脏标记
     pub fn take_dirty(&mut self) -> bool {
         let dirty = self.dirty;
         self.dirty = false;
         dirty
     }
 
+    /// 获取或栅格化字形，保持缓存一致性
     fn get_or_insert(&mut self, glyph: &GlyphPosition<usize>) -> &GlyphInfo {
         let key = GlyphKey {
             glyph_index: glyph.key.glyph_index as usize,
@@ -160,6 +173,7 @@ impl FontAtlas {
         self.glyphs.get(&key).unwrap()
     }
 
+    /// 将字形写入贴图，若超出空间则自动扩展贴图高度
     fn insert_glyph(&mut self, key: GlyphKey, metrics: &fontdue::Metrics, bitmap: &[u8]) {
         let width = metrics.width as u32;
         let height = metrics.height as u32;
@@ -216,6 +230,7 @@ impl FontAtlas {
         self.dirty = true;
     }
 
+    /// 扩展贴图高度（宽度保持不变），并拷贝已有数据
     fn grow_atlas(&mut self) {
         let new_height = self.height * 2;
         let mut new_atlas = vec![0; (self.width * new_height) as usize];

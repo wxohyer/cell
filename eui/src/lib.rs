@@ -5,8 +5,11 @@ pub mod widgets;
 pub use font::{FontAtlas, SharedFontAtlas};
 pub use renderer::{Renderer, StrokeStyle};
 pub use widgets::{
-    Button, ButtonEvent, ButtonStyle, Panel, PanelStyle, PointerState, Text, TextStyle, UiScene,
-    Widget, WidgetId, WidgetInteraction,
+    Button, ButtonEvent, ButtonStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, Label,
+    LabelStyle, MenuItem, MenuItemId, Panel, PanelStyle, PointerState, ProgressBar,
+    ProgressBarStyle, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput,
+    TextInputEvent, TextInputStyle, TextStyle, UiScene, Widget, WidgetId, WidgetInteraction,
+    WidgetRef,
 };
 
 #[cfg(test)]

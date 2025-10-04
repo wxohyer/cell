@@ -1,9 +1,11 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::{Button, Widget, WidgetId, WidgetRef};
+use super::button::Button;
+use super::widget::{Widget, WidgetId, WidgetRef};
 use crate::renderer::{Renderer, StrokeStyle};
 
+/// 面板容器：按垂直方向排布子控件，可设置 padding / spacing
 pub struct Panel {
     id: WidgetId,
     children: Vec<WidgetRef>,
@@ -21,7 +23,7 @@ impl Panel {
             style,
             padding: 12.0,
             spacing: 8.0,
-            bounds: Rect::from_min_max(Vec2::new(100.0, 200.0), Vec2::new(0.0, 0.0)),
+            bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
         }
     }
 
@@ -154,6 +156,7 @@ impl Widget for Panel {
     }
 }
 
+/// 面板外观相关参数
 #[derive(Clone, Copy, Debug)]
 pub struct PanelStyle {
     pub background: Option<Color32>,
@@ -165,7 +168,7 @@ impl Default for PanelStyle {
     fn default() -> Self {
         Self {
             background: Some(Color32::from_rgb(32, 32, 36)),
-            border_color: Some(Color32::from_rgb(255, 0, 0)),
+            border_color: Some(Color32::from_rgb(64, 64, 72)),
             border_width: 1.0,
         }
     }

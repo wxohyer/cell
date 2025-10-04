@@ -1,9 +1,10 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
 use crate::renderer::{Renderer, StrokeStyle};
 
+/// 按钮事件，用于反馈不同的交互阶段
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonEvent {
     None,
@@ -18,6 +19,7 @@ impl Default for ButtonEvent {
     }
 }
 
+/// 保留式的按钮控件，会累计 hover / focus / press 状态
 #[derive(Clone, Debug)]
 pub struct Button {
     id: WidgetId,
@@ -108,6 +110,7 @@ impl Button {
         }
     }
 
+    /// 根据输入状态更新按钮，并返回一次性事件
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
         if !self.enabled {
             self.hovered = false;
@@ -228,6 +231,7 @@ impl Widget for Button {
     }
 }
 
+/// 按钮在不同状态下的视觉配置
 #[derive(Clone, Copy, Debug)]
 pub struct ButtonVisual {
     pub background: Color32,
@@ -245,6 +249,7 @@ impl ButtonVisual {
     }
 }
 
+/// 按钮整体样式，包括不同状态的视觉参数
 #[derive(Clone, Copy, Debug)]
 pub struct ButtonStyle {
     pub normal: ButtonVisual,

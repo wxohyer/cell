@@ -1,0 +1,152 @@
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+use super::widget::{estimate_text_size, Widget, WidgetId};
+use crate::renderer::{Renderer, StrokeStyle};
+
+/// 简单进度条控件，仅负责展示当前进度
+#[derive(Clone, Debug)]
+pub struct ProgressBar {
+    id: WidgetId,
+    value: f32,
+    min: f32,
+    max: f32,
+    style: ProgressBarStyle,
+    bounds: Rect,
+}
+
+impl ProgressBar {
+    pub fn new(min: f32, max: f32) -> Self {
+        Self::with_style(min, max, ProgressBarStyle::default())
+    }
+
+    pub fn with_style(min: f32, max: f32, style: ProgressBarStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            value: min,
+            min,
+            max,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        }
+    }
+
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
+    pub fn set_value(&mut self, value: f32) {
+        self.value = value.clamp(self.min, self.max);
+    }
+
+    pub fn range(&self) -> (f32, f32) {
+        (self.min, self.max)
+    }
+
+    pub fn set_range(&mut self, min: f32, max: f32) {
+        self.min = min;
+        self.max = max.max(min + f32::EPSILON);
+        self.value = self.value.clamp(self.min, self.max);
+    }
+
+    pub fn style(&self) -> &ProgressBarStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut ProgressBarStyle {
+        &mut self.style
+    }
+
+    fn progress(&self) -> f32 {
+        if self.max <= self.min {
+            0.0
+        } else {
+            ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+        }
+    }
+}
+
+impl Widget for ProgressBar {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.style.preferred_size
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = Vec2::new(
+            self.preferred_size().x.min(max_size.x),
+            self.preferred_size().y.min(max_size.y),
+        );
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        let style = self.style;
+        let stroke = style
+            .border_color
+            .map(|color| StrokeStyle::new(color, style.border_width));
+        renderer.draw_rect(self.bounds, Some(style.background), stroke);
+
+        let progress = self.progress();
+        if progress > 0.0 {
+            let fill_width = self.bounds.width() * progress;
+            let fill_rect = Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(self.bounds.min.x + fill_width, self.bounds.max.y),
+            );
+            renderer.draw_rect(fill_rect, Some(style.fill_color), None);
+        }
+
+        if style.show_value {
+            let percentage = format!("{:.0}%", progress * 100.0);
+            let text_size = estimate_text_size(&percentage, style.font_size);
+            let text_origin = Vec2::new(
+                self.bounds.min.x + (self.bounds.width() - text_size.x) * 0.5,
+                self.bounds.min.y + (self.bounds.height() - text_size.y) * 0.5,
+            );
+            renderer.draw_text(text_origin, &percentage, style.text_color, style.font_size);
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProgressBarStyle {
+    pub background: Color32,
+    pub fill_color: Color32,
+    pub border_color: Option<Color32>,
+    pub border_width: f32,
+    pub text_color: Color32,
+    pub font_size: f32,
+    pub preferred_size: Vec2,
+    pub show_value: bool,
+}
+
+impl Default for ProgressBarStyle {
+    fn default() -> Self {
+        Self {
+            background: Color32::from_rgb(64, 64, 72),
+            fill_color: Color32::from_rgb(80, 160, 250),
+            border_color: Some(Color32::from_rgb(100, 100, 110)),
+            border_width: 1.0,
+            text_color: Color32::white(),
+            font_size: 16.0,
+            preferred_size: Vec2::new(200.0, 20.0),
+            show_value: true,
+        }
+    }
+}

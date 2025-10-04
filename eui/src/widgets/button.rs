@@ -1,0 +1,322 @@
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+use super::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::renderer::{Renderer, StrokeStyle};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonEvent {
+    None,
+    Pressed,
+    Released,
+    Clicked,
+}
+
+impl Default for ButtonEvent {
+    fn default() -> Self {
+        ButtonEvent::None
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Button {
+    id: WidgetId,
+    label: String,
+    style: ButtonStyle,
+    bounds: Rect,
+    text_origin: Vec2,
+    hovered: bool,
+    focused: bool,
+    pressed: bool,
+    enabled: bool,
+}
+
+impl Button {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            label: label.into(),
+            style: ButtonStyle::default(),
+            bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            text_origin: Vec2::new(0.0, 0.0),
+            hovered: false,
+            focused: false,
+            pressed: false,
+            enabled: true,
+        }
+    }
+
+    pub fn with_style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = label.into();
+    }
+
+    pub fn style(&self) -> &ButtonStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut ButtonStyle {
+        &mut self.style
+    }
+
+    pub fn is_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    pub fn set_hovered(&mut self, hovered: bool) {
+        if !self.enabled {
+            self.hovered = false;
+        } else {
+            self.hovered = hovered;
+        }
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn set_focused(&mut self, focused: bool) {
+        if !self.enabled {
+            self.focused = false;
+        } else {
+            self.focused = focused;
+        }
+    }
+
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.hovered = false;
+            self.focused = false;
+            self.pressed = false;
+        }
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
+        if !self.enabled {
+            self.hovered = false;
+            self.focused = false;
+            self.pressed = false;
+            return ButtonEvent::None;
+        }
+
+        self.focused = interaction.focus;
+        let mut event = ButtonEvent::None;
+
+        if let Some(pointer) = interaction.pointer {
+            let inside = rect_contains(self.bounds, pointer.position);
+            self.hovered = inside;
+
+            if inside && pointer.pressed {
+                if !self.pressed {
+                    self.pressed = true;
+                    event = ButtonEvent::Pressed;
+                }
+            }
+
+            if pointer.released {
+                if self.pressed {
+                    self.pressed = false;
+                    if inside {
+                        event = ButtonEvent::Clicked;
+                    } else {
+                        event = ButtonEvent::Released;
+                    }
+                }
+            }
+
+            if !inside && !pointer.pressed {
+                self.hovered = false;
+            }
+        } else {
+            self.hovered = false;
+        }
+
+        if interaction.activate && self.focused {
+            event = ButtonEvent::Clicked;
+        }
+
+        event
+    }
+
+    fn measure_label(&self) -> Vec2 {
+        estimate_text_size(&self.label, self.style.font_size)
+    }
+}
+
+impl Widget for Button {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let text_size = self.measure_label();
+        Vec2::new(
+            (text_size.x + self.style.padding.x * 2.0).max(self.style.min_size.x),
+            (text_size.y + self.style.padding.y * 2.0).max(self.style.min_size.y),
+        )
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let preferred = self.preferred_size();
+        let width = preferred.x.min(max_size.x.max(preferred.x));
+        let height = preferred.y;
+        let min = origin;
+        let max = Vec2::new(origin.x + width, origin.y + height);
+        self.bounds = Rect::from_min_max(min, max);
+
+        let text_size = self.measure_label();
+        let vertical_space = height - text_size.y;
+        let baseline = self.bounds.min.y + vertical_space * 0.5 + self.style.font_size;
+        let text_x = self.bounds.min.x + (width - text_size.x) * 0.5;
+        self.text_origin = Vec2::new(text_x, baseline);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        let visual = if !self.enabled {
+            self.style.disabled
+        } else if self.pressed {
+            self.style.pressed
+        } else if self.focused {
+            self.style.focus
+        } else if self.hovered {
+            self.style.hover
+        } else {
+            self.style.normal
+        };
+
+        renderer.draw_rect(
+            self.bounds,
+            Some(visual.background),
+            visual
+                .border_color
+                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+        );
+        renderer.draw_text(
+            self.text_origin,
+            &self.label,
+            visual.text_color,
+            self.style.font_size,
+        );
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ButtonVisual {
+    pub background: Color32,
+    pub text_color: Color32,
+    pub border_color: Option<Color32>,
+}
+
+impl ButtonVisual {
+    pub fn new(background: Color32, text_color: Color32, border_color: Option<Color32>) -> Self {
+        Self {
+            background,
+            text_color,
+            border_color,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ButtonStyle {
+    pub normal: ButtonVisual,
+    pub hover: ButtonVisual,
+    pub focus: ButtonVisual,
+    pub pressed: ButtonVisual,
+    pub disabled: ButtonVisual,
+    pub border_width: f32,
+    pub padding: Vec2,
+    pub font_size: f32,
+    pub min_size: Vec2,
+}
+
+impl ButtonStyle {
+    pub fn with_padding(mut self, padding: Vec2) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    pub fn with_font_size(mut self, size: f32) -> Self {
+        self.font_size = size;
+        self
+    }
+
+    pub fn with_min_size(mut self, min_size: Vec2) -> Self {
+        self.min_size = min_size;
+        self
+    }
+}
+
+impl Default for ButtonStyle {
+    fn default() -> Self {
+        let normal = ButtonVisual::new(
+            Color32::from_rgb(65, 105, 225),
+            Color32::white(),
+            Some(Color32::from_rgb(40, 60, 160)),
+        );
+        let hover = ButtonVisual::new(
+            Color32::from_rgb(80, 125, 245),
+            Color32::white(),
+            Some(Color32::from_rgb(60, 90, 190)),
+        );
+        let focus = ButtonVisual::new(
+            Color32::from_rgb(55, 95, 205),
+            Color32::white(),
+            Some(Color32::from_rgb(90, 140, 255)),
+        );
+        let pressed = ButtonVisual::new(
+            Color32::from_rgb(35, 75, 185),
+            Color32::white(),
+            Some(Color32::from_rgb(20, 45, 135)),
+        );
+        let disabled = ButtonVisual::new(
+            Color32::from_rgb(70, 70, 80),
+            Color32::from_rgb(160, 160, 170),
+            Some(Color32::from_rgb(90, 90, 100)),
+        );
+        Self {
+            normal,
+            hover,
+            focus,
+            pressed,
+            disabled,
+            border_width: 1.0,
+            padding: Vec2::new(16.0, 8.0),
+            font_size: 18.0,
+            min_size: Vec2::new(100.0, 32.0),
+        }
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

@@ -3,10 +3,13 @@ mod panel;
 mod text;
 
 use std::any::Any;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use math::{Mesh, Rect, Vec2};
 use uuid::Uuid;
 
+use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::renderer::Renderer;
 
 pub use button::{Button, ButtonEvent, ButtonStyle};
@@ -29,11 +32,20 @@ pub type WidgetRef = Box<dyn Widget>;
 
 pub struct UiScene {
     root: Panel,
+    font: SharedFontAtlas,
 }
 
 impl UiScene {
     pub fn new(root: Panel) -> Self {
-        Self { root }
+        Self::with_shared_font(root, FontAtlas::default_shared())
+    }
+
+    pub fn with_font(root: Panel, font: FontAtlas) -> Self {
+        Self::with_shared_font(root, Rc::new(RefCell::new(font)))
+    }
+
+    pub fn with_shared_font(root: Panel, font: SharedFontAtlas) -> Self {
+        Self { root, font }
     }
 
     pub fn root(&self) -> &Panel {
@@ -44,9 +56,14 @@ impl UiScene {
         &mut self.root
     }
 
+    pub fn font_atlas(&self) -> SharedFontAtlas {
+        self.font.clone()
+    }
+
     pub fn render(&mut self, size: Vec2) -> Mesh {
         self.root.layout(Vec2::new(0.0, 0.0), size);
-        let mut renderer = Renderer::new();
+        let mut font = self.font.borrow_mut();
+        let mut renderer = Renderer::new(&mut font);
         self.root.render(&mut renderer);
         renderer.into_mesh()
     }

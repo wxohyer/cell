@@ -182,10 +182,9 @@ impl Widget for Button {
         self.bounds = Rect::from_min_max(min, max);
 
         let text_size = self.measure_label();
-        let vertical_space = height - text_size.y;
-        let baseline = self.bounds.min.y + vertical_space * 0.5 + self.style.font_size;
         let text_x = self.bounds.min.x + (width - text_size.x) * 0.5;
-        self.text_origin = Vec2::new(text_x, baseline);
+        let text_y = self.bounds.min.y + (height - text_size.y) * 0.5;
+        self.text_origin = Vec2::new(text_x, text_y);
     }
 
     fn bounds(&self) -> Rect {

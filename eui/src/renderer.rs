@@ -1,4 +1,6 @@
-use math::{Color32, GlyphQuad, Mesh, MeshBuilder, Rect, Stroke, Vec2};
+use math::{Color32, Mesh, MeshBuilder, Rect, Stroke, Vec2};
+
+use crate::font::{FontAtlas, TextLayout};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
@@ -12,14 +14,16 @@ impl StrokeStyle {
     }
 }
 
-pub struct Renderer {
+pub struct Renderer<'a> {
     builder: MeshBuilder,
+    font: &'a mut FontAtlas,
 }
 
-impl Renderer {
-    pub fn new() -> Self {
+impl<'a> Renderer<'a> {
+    pub fn new(font: &'a mut FontAtlas) -> Self {
         Self {
             builder: MeshBuilder::new(),
+            font,
         }
     }
 
@@ -39,38 +43,17 @@ impl Renderer {
             return Rect::from_min_max(origin, origin);
         }
 
-        let advance = font_size * 0.6;
-        let line_height = font_size * 1.2;
-        let mut cursor = origin;
-
-        let min_x = origin.x;
-        let mut max_x = origin.x;
-        let mut min_y = origin.y - font_size;
-        let mut max_y = origin.y;
-
-        for ch in text.chars() {
-            if ch == '\n' {
-                cursor.x = origin.x;
-                cursor.y -= line_height;
-                min_y = min_y.min(cursor.y - font_size);
-                continue;
-            }
-
-            let min = Vec2::new(cursor.x, cursor.y - font_size);
-            let max = Vec2::new(cursor.x + advance, cursor.y);
-            self.builder.add_text_quad(GlyphQuad {
-                min,
-                max,
-                uv_min: Vec2::new(0.0, 0.0),
-                uv_max: Vec2::new(1.0, 1.0),
+        let TextLayout { bounds, glyphs } = self.font.layout_text(text, font_size, origin);
+        for glyph in glyphs {
+            self.builder.add_glyph(math::GlyphQuad {
+                min: glyph.rect.min,
+                max: glyph.rect.max,
+                uv_min: glyph.uv_min,
+                uv_max: glyph.uv_max,
                 color,
             });
-            cursor.x += advance;
-            max_x = max_x.max(max.x);
-            max_y = max_y.max(max.y);
         }
-
-        Rect::from_min_max(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y))
+        bounds
     }
 
     pub fn into_mesh(self) -> Mesh {

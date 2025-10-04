@@ -1,6 +1,8 @@
+pub mod font;
 pub mod renderer;
 pub mod widgets;
 
+pub use font::{FontAtlas, SharedFontAtlas};
 pub use renderer::{Renderer, StrokeStyle};
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Panel, PanelStyle, PointerState, Text, TextStyle, UiScene,

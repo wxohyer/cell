@@ -77,6 +77,13 @@ struct State {
     num_indices: u32,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
+    font_bind_group_layout: wgpu::BindGroupLayout,
+    font_bind_group: wgpu::BindGroup,
+    glyph_texture: wgpu::Texture,
+    glyph_texture_view: wgpu::TextureView,
+    glyph_sampler: wgpu::Sampler,
+    glyph_texture_size: (u32, u32),
+    font_atlas: eui::SharedFontAtlas,
     scene: UiScene,
     button_id: eui::WidgetId,
     pointer_position: Option<Vec2>,
@@ -159,9 +166,31 @@ impl State {
             label: Some("uniform layout"),
         });
 
+        let font_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+            label: Some("font layout"),
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pipeline layout"),
-            bind_group_layouts: &[&uniform_layout],
+            bind_group_layouts: &[&uniform_layout, &font_layout],
             push_constant_ranges: &[],
         });
 
@@ -224,11 +253,62 @@ impl State {
             mapped_at_creation: false,
         });
 
+        let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("glyph sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
         let mut panel = Panel::new(PanelStyle::default());
         panel.set_padding(24.0);
         panel.set_spacing(16.0);
         panel.push(Text::new("EUI Button Test", TextStyle::default()));
         let button_id = panel.push(Button::new("Launch Sequence"));
+        let mut scene = UiScene::with_font(panel, font);
+        let font_atlas = scene.font_atlas();
+        let (atlas_width, atlas_height) = {
+            let atlas = font_atlas.borrow();
+            atlas.texture_dimensions()
+        };
+        let atlas_width = atlas_width.max(1);
+        let atlas_height = atlas_height.max(1);
+
+        let glyph_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("glyph atlas"),
+            size: wgpu::Extent3d {
+                width: atlas_width,
+                height: atlas_height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let glyph_texture_view = glyph_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let font_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            layout: &font_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&glyph_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&glyph_sampler),
+                },
+            ],
+            label: Some("font bind group"),
+        });
 
         let mut state = Self {
             _window: window.clone(),
@@ -243,7 +323,14 @@ impl State {
             num_indices: 0,
             uniform_buffer,
             uniform_bind_group,
-            scene: UiScene::new(panel),
+            font_bind_group_layout: font_layout,
+            font_bind_group,
+            glyph_texture,
+            glyph_texture_view,
+            glyph_sampler,
+            glyph_texture_size: (atlas_width, atlas_height),
+            font_atlas,
+            scene,
             button_id,
             pointer_position: None,
             pointer_down: false,
@@ -254,6 +341,7 @@ impl State {
         };
 
         state.update_uniforms();
+        state.ensure_font_texture();
         state.update_ui();
         state
     }
@@ -311,6 +399,75 @@ impl State {
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
+    fn ensure_font_texture(&mut self) {
+        let mut atlas = self.font_atlas.borrow_mut();
+        let (width, height) = atlas.texture_dimensions();
+        if width == 0 || height == 0 {
+            return;
+        }
+
+        let needs_resize = self.glyph_texture_size != (width, height);
+        if needs_resize {
+            self.glyph_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("glyph atlas"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.glyph_texture_view = self
+                .glyph_texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            self.font_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                layout: &self.font_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&self.glyph_texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
+                    },
+                ],
+                label: Some("font bind group"),
+            });
+            self.glyph_texture_size = (width, height);
+        }
+
+        if needs_resize || atlas.take_dirty() {
+            let data = atlas.texture_data();
+            if !data.is_empty() {
+                self.queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: &self.glyph_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
     fn update_ui(&mut self) {
         let pointer_state = self.pointer_position.map(|position| PointerState {
             position,
@@ -345,6 +502,7 @@ impl State {
         let mesh = self
             .scene
             .render(Vec2::new(self.size.width as f32, self.size.height as f32));
+        self.ensure_font_texture();
         self.upload_mesh(mesh);
 
         self.pointer_pressed = false;
@@ -355,7 +513,7 @@ impl State {
     fn upload_mesh(&mut self, mesh: Mesh) {
         let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
         for vertex in mesh.vertices {
-            vertices.push(GpuVertex::from_vertex(vertex));
+            vertices.push(GpuVertex::colored(vertex.pos, vertex.color));
         }
 
         let mut indices = mesh.indices;
@@ -365,10 +523,18 @@ impl State {
             let max = glyph.max;
             let color = glyph.color;
             let quad_vertices = [
-                GpuVertex::from_pos_color(min, color),
-                GpuVertex::from_pos_color(Vec2::new(max.x, min.y), color),
-                GpuVertex::from_pos_color(max, color),
-                GpuVertex::from_pos_color(Vec2::new(min.x, max.y), color),
+                GpuVertex::textured(min, color, glyph.uv_min),
+                GpuVertex::textured(
+                    Vec2::new(max.x, min.y),
+                    color,
+                    Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+                ),
+                GpuVertex::textured(max, color, glyph.uv_max),
+                GpuVertex::textured(
+                    Vec2::new(min.x, max.y),
+                    color,
+                    Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+                ),
             ];
             vertices.extend_from_slice(&quad_vertices);
             indices.extend_from_slice(&[
@@ -434,6 +600,7 @@ impl State {
             });
             render_pass.set_pipeline(&self.pipeline);
             render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            render_pass.set_bind_group(1, &self.font_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             if self.num_indices > 0 {
@@ -456,6 +623,8 @@ fn point_in_rect(rect: math::Rect, point: Vec2) -> bool {
 struct GpuVertex {
     position: [f32; 2],
     color: [f32; 4],
+    uv: [f32; 2],
+    mode: f32,
 }
 
 impl GpuVertex {
@@ -474,15 +643,21 @@ impl GpuVertex {
                     shader_location: 1,
                     format: wgpu::VertexFormat::Float32x4,
                 },
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32,
+                },
             ],
         }
     }
 
-    fn from_vertex(vertex: math::Vertex) -> Self {
-        Self::from_pos_color(vertex.pos, vertex.color)
-    }
-
-    fn from_pos_color(pos: Vec2, color: Color32) -> Self {
+    fn colored(pos: Vec2, color: Color32) -> Self {
         let [r, g, b, a] = color.to_rgba();
         Self {
             position: [pos.x, pos.y],
@@ -492,6 +667,23 @@ impl GpuVertex {
                 b as f32 / 255.0,
                 a as f32 / 255.0,
             ],
+            uv: [0.0, 0.0],
+            mode: 0.0,
+        }
+    }
+
+    fn textured(pos: Vec2, color: Color32, uv: Vec2) -> Self {
+        let [r, g, b, a] = color.to_rgba();
+        Self {
+            position: [pos.x, pos.y],
+            color: [
+                r as f32 / 255.0,
+                g as f32 / 255.0,
+                b as f32 / 255.0,
+                a as f32 / 255.0,
+            ],
+            uv: [uv.x, uv.y],
+            mode: 1.0,
         }
     }
 }

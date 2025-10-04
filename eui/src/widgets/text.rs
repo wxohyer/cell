@@ -10,7 +10,6 @@ pub struct Text {
     content: String,
     style: TextStyle,
     bounds: Rect,
-    baseline: f32,
 }
 
 impl Text {
@@ -20,7 +19,6 @@ impl Text {
             content: content.into(),
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
-            baseline: 0.0,
         }
     }
 
@@ -59,7 +57,6 @@ impl Widget for Text {
         let min = origin;
         let max = Vec2::new(origin.x + size.x, origin.y + size.y);
         self.bounds = Rect::from_min_max(min, max);
-        self.baseline = self.bounds.min.y + self.style.font_size;
     }
 
     fn bounds(&self) -> Rect {
@@ -68,7 +65,7 @@ impl Widget for Text {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_text(
-            Vec2::new(self.bounds.min.x, self.baseline),
+            self.bounds.min,
             &self.content,
             self.style.color,
             self.style.font_size,

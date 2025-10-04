@@ -21,7 +21,7 @@ impl Panel {
             style,
             padding: 12.0,
             spacing: 8.0,
-            bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            bounds: Rect::from_min_max(Vec2::new(100.0, 200.0), Vec2::new(0.0, 0.0)),
         }
     }
 
@@ -105,10 +105,9 @@ impl Widget for Panel {
 
         for (index, child) in self.children.iter_mut().enumerate() {
             let preferred = child.preferred_size();
-            let child_width = available_width.max(preferred.x);
             child.layout(
                 Vec2::new(origin.x + self.padding, cursor_y),
-                Vec2::new(child_width, preferred.y),
+                Vec2::new(preferred.x.max(available_width), preferred.y),
             );
             let bounds = child.bounds();
             let width = bounds.max.x - bounds.min.x;
@@ -119,16 +118,8 @@ impl Widget for Panel {
             }
         }
 
-        let total_width = if self.children.is_empty() {
-            self.padding * 2.0
-        } else {
-            max_child_width + self.padding * 2.0
-        };
-        let total_height = if self.children.is_empty() {
-            self.padding * 2.0
-        } else {
-            cursor_y - origin.y + self.padding
-        };
+        let total_width = max_size.x;
+        let total_height = max_size.y;
 
         self.bounds = Rect::from_min_max(
             origin,
@@ -174,7 +165,7 @@ impl Default for PanelStyle {
     fn default() -> Self {
         Self {
             background: Some(Color32::from_rgb(32, 32, 36)),
-            border_color: Some(Color32::from_rgb(64, 64, 72)),
+            border_color: Some(Color32::from_rgb(255, 0, 0)),
             border_width: 1.0,
         }
     }

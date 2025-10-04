@@ -242,6 +242,11 @@ impl MeshBuilder {
         self
     }
 
+    pub fn add_glyph(&mut self, quad: GlyphQuad) -> &mut Self {
+        self.mesh.glyphs.push(quad);
+        self
+    }
+
     pub fn finish(self) -> Mesh {
         self.mesh
     }

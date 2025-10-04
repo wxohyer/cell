@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 math = { path = "../math" }
 uuid = { version = "1.8", features = ["v4"] }
+fontdue = "0.8"

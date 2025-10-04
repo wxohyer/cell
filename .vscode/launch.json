@@ -23,6 +23,25 @@
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal"
         },
+          {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug executable 'eui_test'",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=eui_test",
+                    "--package=eui_test"
+                ],
+                "filter": {
+                    "name": "eui_test",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
         {
             "type": "lldb",
             "request": "launch",

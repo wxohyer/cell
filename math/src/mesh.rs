@@ -1,5 +1,8 @@
 use std::f32::consts::PI;
 use std::fmt::Write as FmtWrite;
+use std::fs;
+use std::io;
+use std::path::Path as StdPath;
 
 use crate::color::Color32;
 use crate::geometry::{Circle, Ellipse, Rect, Vec2};
@@ -62,6 +65,20 @@ impl Mesh {
         }
 
         output
+    }
+
+    /// Write mesh geometry to a Wavefront OBJ file, creating parent directories if needed.
+    pub fn write_obj<P: AsRef<StdPath>>(&self, path: P) -> io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, self.to_obj_string())
+    }
+
+    /// Backward compatible wrapper around [`Mesh::write_obj`].
+    pub fn save(&self, path: &StdPath) -> io::Result<()> {
+        self.write_obj(path)
     }
 }
 
@@ -246,13 +263,28 @@ impl MeshBuilder {
     }
 
     fn stroke_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) {
-        let unique_points = normalize_polyline(points, closed);
-        if unique_points.len() < 2 {
+        let mut normalized = normalize_polyline(points, closed);
+        if normalized.len() < 2 {
             return;
         }
-        let mut points = unique_points;
+
+        if closed {
+            if normalized.len() < 3 {
+                return;
+            }
+            if normalized.first() != normalized.last() {
+                if let Some(first) = normalized.first().copied() {
+                    normalized.push(first);
+                }
+            }
+            normalized.pop();
+            self.stroke_closed_ring(&normalized, stroke);
+            return;
+        }
+
+        let mut points = normalized;
         let half_width = stroke.width * 0.5;
-        if !closed && stroke.line_cap == LineCap::Square && points.len() >= 2 {
+        if stroke.line_cap == LineCap::Square && points.len() >= 2 {
             let start_dir = (points[1] - points[0]).normalize_or_zero();
             if start_dir.length_squared() > 0.0 {
                 points[0] -= start_dir * half_width;
@@ -265,12 +297,7 @@ impl MeshBuilder {
         }
 
         let mut dirs = Vec::new();
-        let mut segment_points = points.clone();
-        if closed {
-            segment_points.push(points[0]);
-        }
-
-        for pair in segment_points.windows(2) {
+        for pair in points.windows(2) {
             let from = pair[0];
             let to = pair[1];
             let dir = (to - from).normalize_or_zero();
@@ -306,7 +333,7 @@ impl MeshBuilder {
             ]);
         }
 
-        if !closed && stroke.line_cap == LineCap::Round && !dirs.is_empty() {
+        if stroke.line_cap == LineCap::Round && !dirs.is_empty() {
             let start_dir = -dirs[0];
             add_round_cap(
                 &mut self.mesh,
@@ -326,6 +353,73 @@ impl MeshBuilder {
                 stroke.color,
                 false,
             );
+        }
+    }
+
+    fn stroke_closed_ring(&mut self, ring: &[Vec2], stroke: Stroke) {
+        if ring.len() < 3 || !stroke.is_visible() {
+            return;
+        }
+        let half_width = stroke.width * 0.5;
+        if half_width <= 0.0 {
+            return;
+        }
+
+        let orientation = if polygon_signed_area(ring) >= 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let count = ring.len();
+        let mut outer = Vec::with_capacity(count);
+        let mut inner = Vec::with_capacity(count);
+
+        for i in 0..count {
+            let current = ring[i];
+            let prev = ring[(i + count - 1) % count];
+            let next = ring[(i + 1) % count];
+
+            let dir_prev = (current - prev).normalize_or_zero();
+            let dir_next = (next - current).normalize_or_zero();
+
+            let normal_prev = dir_prev.perp() * orientation;
+            let normal_next = dir_next.perp() * orientation;
+
+            let mut miter = (normal_prev + normal_next).normalize_or_zero();
+            if miter.length_squared() == 0.0 {
+                miter = normal_prev;
+            }
+            let denom = miter.dot(normal_prev).abs().max(1.0e-3);
+            let miter_length = (half_width / denom).min(half_width * 8.0);
+
+            outer.push(current + miter * miter_length);
+            inner.push(current - miter * miter_length);
+        }
+
+        let base = self.mesh.vertices.len() as u32;
+        for &pos in &outer {
+            self.mesh.vertices.push(Vertex {
+                pos,
+                color: stroke.color,
+            });
+        }
+        for &pos in &inner {
+            self.mesh.vertices.push(Vertex {
+                pos,
+                color: stroke.color,
+            });
+        }
+
+        let inner_base = base + count as u32;
+        for i in 0..count {
+            let next = (i + 1) % count;
+            let outer_i = base + i as u32;
+            let outer_next = base + next as u32;
+            let inner_i = inner_base + i as u32;
+            let inner_next = inner_base + next as u32;
+            self.mesh.indices.extend_from_slice(&[
+                outer_i, outer_next, inner_i, inner_i, outer_next, inner_next,
+            ]);
         }
     }
 }
@@ -358,6 +452,19 @@ fn normalize_polyline(points: &[Vec2], closed: bool) -> Vec<Vec2> {
         }
     }
     result
+}
+
+fn polygon_signed_area(points: &[Vec2]) -> f32 {
+    if points.len() < 3 {
+        return 0.0;
+    }
+    let mut area = 0.0;
+    for i in 0..points.len() {
+        let p0 = points[i];
+        let p1 = points[(i + 1) % points.len()];
+        area += p0.x * p1.y - p1.x * p0.y;
+    }
+    area * 0.5
 }
 
 fn add_round_cap(
@@ -403,6 +510,8 @@ mod tests {
             None,
         );
         let mesh = builder.finish();
+        let path = StdPath::new("assets/tests/rect_fill.obj");
+        mesh.write_obj(path).expect("write rect obj");
         assert_eq!(mesh.vertices.len(), 4);
         assert_eq!(mesh.indices.len(), 6);
     }
@@ -456,8 +565,185 @@ mod tests {
             None,
         );
         let mesh = builder.finish();
-        let obj = mesh.to_obj_string();
+        let path = StdPath::new("assets/tests/obj_export_rect.obj");
+        mesh.write_obj(path).expect("write obj export");
+        let obj = fs::read_to_string(path).expect("read obj export");
         assert!(obj.lines().any(|line| line.starts_with("v 0")));
         assert!(obj.lines().any(|line| line.starts_with("f ")));
+    }
+
+    #[test]
+    fn rounded_rect_fill_and_stroke() {
+        fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
+            let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+            let segments = segments_per_corner.max(1);
+            let centers = [
+                Vec2::new(rect.max.x - radius, rect.max.y - radius),
+                Vec2::new(rect.max.x - radius, rect.min.y + radius),
+                Vec2::new(rect.min.x + radius, rect.min.y + radius),
+                Vec2::new(rect.min.x + radius, rect.max.y - radius),
+            ];
+            let angles = [
+                (PI / 2.0, 0.0),
+                (0.0, -PI / 2.0),
+                (-PI / 2.0, -PI),
+                (PI, PI / 2.0),
+            ];
+
+            let mut points = Vec::with_capacity(4 * segments);
+            for (corner_index, ((start, end), center)) in
+                angles.iter().zip(centers.iter()).enumerate()
+            {
+                for step in 0..=segments {
+                    if corner_index != 0 && step == 0 {
+                        continue;
+                    }
+                    let t = step as f32 / segments as f32;
+                    let angle = start + (end - start) * t;
+                    let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
+                    points.push(*center + offset);
+                }
+            }
+
+            points
+        }
+
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0));
+        let points = rounded_rect_points(rect, 20.0, 6);
+
+        let mut fill_builder = MeshBuilder::new();
+        fill_builder.add_polygon(&points, Some(Color32::white()), None);
+        let fill_mesh = fill_builder.finish();
+        fill_mesh
+            .write_obj(StdPath::new("assets/tests/rounded_rect_fill.obj"))
+            .expect("rounded rect fill obj");
+        assert!(fill_mesh.indices.len() >= 6);
+
+        let mut stroke_builder = MeshBuilder::new();
+        let stroke = Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round);
+        stroke_builder.add_polyline(&points, stroke, true);
+        let stroke_mesh = stroke_builder.finish();
+        stroke_mesh
+            .write_obj(StdPath::new("assets/tests/rounded_rect_stroke.obj"))
+            .expect("rounded rect stroke obj");
+        assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn polygon_fill_and_stroke_to_obj() {
+        let points = vec![
+            Vec2::new(-60.0, -20.0),
+            Vec2::new(0.0, -80.0),
+            Vec2::new(60.0, -20.0),
+            Vec2::new(80.0, 40.0),
+            Vec2::new(0.0, 90.0),
+            Vec2::new(-80.0, 40.0),
+        ];
+
+        let mut fill_builder = MeshBuilder::new();
+        fill_builder.add_polygon(&points, Some(Color32::white()), None);
+        let fill_mesh = fill_builder.finish();
+        fill_mesh
+            .write_obj(StdPath::new("assets/tests/polygon_fill.obj"))
+            .expect("polygon fill obj");
+        assert!(fill_mesh.indices.len() >= 6);
+
+        let mut stroke_builder = MeshBuilder::new();
+        stroke_builder.add_polygon(
+            &points,
+            None,
+            Some(Stroke::new(6.0, Color32::white()).with_line_cap(LineCap::Round)),
+        );
+        let stroke_mesh = stroke_builder.finish();
+        stroke_mesh
+            .write_obj(StdPath::new("assets/tests/polygon_stroke.obj"))
+            .expect("polygon stroke obj");
+        assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn bezier_path_fill_and_stroke_to_obj() {
+        let path = crate::path::PathBuilder::new()
+            .move_to(Vec2::new(-120.0, 0.0))
+            .cubic_to(
+                Vec2::new(-60.0, 140.0),
+                Vec2::new(60.0, -140.0),
+                Vec2::new(120.0, 0.0),
+            )
+            .quadratic_to(Vec2::new(0.0, 60.0), Vec2::new(-120.0, 0.0))
+            .close()
+            .build();
+
+        let mut fill_builder = MeshBuilder::new();
+        fill_builder.add_path(&path, Some(Color32::white()), None);
+        let fill_mesh = fill_builder.finish();
+        fill_mesh
+            .write_obj(StdPath::new("assets/tests/bezier_path_fill.obj"))
+            .expect("bezier fill obj");
+        assert!(fill_mesh.indices.len() >= 6);
+
+        let mut stroke_builder = MeshBuilder::new();
+        stroke_builder.add_path(
+            &path,
+            None,
+            Some(Stroke::new(4.0, Color32::white()).with_line_cap(LineCap::Round)),
+        );
+        let stroke_mesh = stroke_builder.finish();
+        stroke_mesh
+            .write_obj(StdPath::new("assets/tests/bezier_path_stroke.obj"))
+            .expect("bezier stroke obj");
+        assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn circle_fill_and_stroke_to_obj() {
+        let circle = Circle::new(Vec2::ZERO, 75.0);
+
+        let mut fill_builder = MeshBuilder::new();
+        fill_builder.add_circle(circle, 48, Some(Color32::white()), None);
+        let fill_mesh = fill_builder.finish();
+        fill_mesh
+            .write_obj(StdPath::new("assets/tests/circle_fill.obj"))
+            .expect("circle fill obj");
+        assert!(fill_mesh.indices.len() >= 96);
+
+        let mut stroke_builder = MeshBuilder::new();
+        stroke_builder.add_circle(
+            circle,
+            48,
+            None,
+            Some(Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round)),
+        );
+        let stroke_mesh = stroke_builder.finish();
+        stroke_mesh
+            .write_obj(StdPath::new("assets/tests/circle_stroke.obj"))
+            .expect("circle stroke obj");
+        assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn ellipse_fill_and_stroke_to_obj() {
+        let ellipse = Ellipse::new(Vec2::new(20.0, -10.0), Vec2::new(120.0, 60.0));
+
+        let mut fill_builder = MeshBuilder::new();
+        fill_builder.add_ellipse(ellipse, 64, Some(Color32::white()), None);
+        let fill_mesh = fill_builder.finish();
+        fill_mesh
+            .write_obj(StdPath::new("assets/tests/ellipse_fill.obj"))
+            .expect("ellipse fill obj");
+        assert!(fill_mesh.indices.len() >= 120);
+
+        let mut stroke_builder = MeshBuilder::new();
+        stroke_builder.add_ellipse(
+            ellipse,
+            64,
+            None,
+            Some(Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round)),
+        );
+        let stroke_mesh = stroke_builder.finish();
+        stroke_mesh
+            .write_obj(StdPath::new("assets/tests/ellipse_stroke.obj"))
+            .expect("ellipse stroke obj");
+        assert!(!stroke_mesh.indices.is_empty());
     }
 }

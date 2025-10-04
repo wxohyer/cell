@@ -1,11 +1,57 @@
-# 构造渲染网格体
-构造网格体，给后面的渲染引擎使用，设计好结构，分层功能，后期还要加一些阴影效果，但是这个功能可能写在渲染引擎内部，线型支持粗细，线帽等功能，后面我用这个类库，可以绘制蓝图节点，连接线，UI 元素
-# 任务规划
-- [ ] 支持矩形
-- [ ] 支持圆，椭圆
-- [ ] 支持椭圆
-- [ ] 支持多边形
-- [ ] 支持贝塞尔曲线
-- [ ] 支持多种曲线的组合的 Path
-- [ ] 支持文字
-- [ ] 支持样式，设置线型的样式，或者封闭图形的填充样式样式
+# math：Mesh 构建与几何基元
+
+`math` crate 为 Cell 渲染管线提供轻量的几何与网格构建工具，接口设计参考了 [`epaint`](https://github.com/emilk/egui/tree/master/crates/epaint)。该模块聚焦二维场景：将基础图元、路径、文字占位等数据转为可供 GPU 使用的顶点与索引缓冲。
+
+## 提供的模块
+- `geometry`：向量 `Vec2`、矩形 `Rect`、圆与椭圆等基础几何原语及运算。
+- `color`：`Color32` 表示未预乘的 RGBA 颜色，包含常用构造函数。
+- `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
+- `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
+- `mesh`：`MeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。
+
+## 快速上手
+```rust
+use math::{Color32, MeshBuilder, Rect, Stroke, Vec2};
+
+let mut builder = MeshBuilder::new();
+let fill_color = Color32::from_rgb(64, 128, 192);
+let stroke = Stroke::new(2.0, Color32::white()).with_line_cap(math::LineCap::Round);
+
+builder.add_rect(
+    Rect::from_center_size(Vec2::new(0.0, 0.0), Vec2::new(200.0, 80.0)),
+    Some(fill_color),
+    Some(stroke),
+);
+
+let path = math::PathBuilder::new()
+    .move_to(Vec2::new(-50.0, -40.0))
+    .quadratic_to(Vec2::new(0.0, 80.0), Vec2::new(50.0, -40.0))
+    .close()
+    .build();
+
+builder.add_path(&path, Some(Color32::from_rgb(250, 220, 60)), None);
+
+let mesh = builder.finish();
+// mesh.vertices / mesh.indices / mesh.glyphs 即可提交给渲染层。
+```
+
+## 已支持的几何能力
+- 矩形、圆与椭圆：可同时生成填充与描边网格；椭圆细分段数可自定义。
+- 多边形：针对凸多边形采用三角扇细分；输入顶点允许首尾重复。
+- 贝塞尔曲线：通过 `add_quadratic_bezier` / `add_cubic_bezier` 或 `PathBuilder` 中的对应命令生成折线并描边。
+- Path：支持线段、二次/三次贝塞尔、`Close` 指令组合；对闭合路径可填充，对任意路径可描边。
+- 文字占位：`add_text_quad` 将字形信息存入 `Mesh::glyphs`，方便后续纹理采样渲染。
+- 样式：描边支持线宽和线帽，`Round` 线帽会自动添加半圆帽；`Square` 线帽会延长端点。
+- OBJ 导出：`Mesh::to_obj_string()` 或 `Mesh::write_obj(path)` 可将网格导出为 Wavefront OBJ，便于快速导入 DCC 或查看器验证结果。
+
+## 实现细节
+- 所有浮点运算采用 `f32`，与渲染端的 MVP 变换保持一致。
+- 填充针对凸图形执行扇形三角化，后续可替换为更通用的 Earcut/Monotone 分割算法。
+- 贝塞尔细分采用基于曲线长度的自适应步数；`MeshBuilder::with_tolerance` 可调节离散化误差。
+- Round 线帽与椭圆细分使用 12 段采样，如需更平滑可考虑在外部调节。
+
+## 后续扩展建议
+- 引入多边形细分算法以支持凹多边形与自相交路径。
+- 在 `GlyphQuad` 中加入字体标识、字形索引等元数据，与文字渲染流水线对接。
+- 增加粗略包围盒、面积计算等工具函数，辅助编辑器拾取与布局。
+- 与渲染模块约定统一的顶点格式（位置/颜色/UV）并提供二进制缓冲打包函数。

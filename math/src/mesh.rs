@@ -7,7 +7,7 @@ use std::path::Path as StdPath;
 use crate::color::color32::Color32;
 use crate::geometry::{Circle, Ellipse, Rect, Vec2};
 use crate::path::Path;
-use crate::stroke::{LineCap, Stroke};
+use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
@@ -123,7 +123,7 @@ impl MeshBuilder {
 
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
             let corners = rect.corners();
-            self.stroke_polyline(&corners, stroke, true);
+            self.stroke_polyline(&corners, stroke, true, stroke.kind);
         }
         self
     }
@@ -170,16 +170,98 @@ impl MeshBuilder {
             self.tessellate_convex_polygon(points, color);
         }
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-            self.stroke_polyline(points, stroke, true);
+            self.stroke_polyline(points, stroke, true, stroke.kind);
         }
         self
     }
 
     pub fn add_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) -> &mut Self {
         if stroke.is_visible() {
-            self.stroke_polyline(points, stroke, closed);
+            self.stroke_polyline(points, stroke, closed, stroke.kind);
         }
         self
+    }
+
+    pub fn add_polygon_shadow(
+        &mut self,
+        points: &[Vec2],
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+    ) -> &mut Self {
+        self.tessellate_convex_polygon_shadow(points, offset, spread, blur, fill_color);
+        self
+    }
+
+    pub fn tessellate_convex_polygon_shadow(
+        &mut self,
+        points: &[Vec2],
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+    ) -> bool {
+        let mut base = normalize_polygon(points);
+        if base.len() < 3 {
+            return false;
+        }
+        for point in &mut base {
+            *point += offset;
+        }
+
+        let spread_offset = if spread.abs() > f32::EPSILON {
+            offset_polygon(&base, spread)
+        } else {
+            base.clone()
+        };
+
+        if spread_offset.len() < 3 {
+            return false;
+        }
+
+        self.tessellate_convex_polygon(&spread_offset, fill_color);
+
+        let blur = blur.max(0.0);
+        if blur <= f32::EPSILON {
+            return true;
+        }
+
+        let outer = offset_polygon(&base, spread + blur);
+        if outer.len() != spread_offset.len() {
+            return false;
+        }
+
+        let base_index = self.mesh.vertices.len() as u32;
+        for &pos in &spread_offset {
+            self.mesh.vertices.push(Vertex {
+                pos,
+                color: fill_color,
+            });
+        }
+
+        let transparent = fill_color.with_alpha(0);
+        for &pos in &outer {
+            self.mesh.vertices.push(Vertex {
+                pos,
+                color: transparent,
+            });
+        }
+
+        let inner_base = base_index;
+        let outer_base = base_index + spread_offset.len() as u32;
+        for i in 0..spread_offset.len() {
+            let next = (i + 1) % spread_offset.len();
+            let inner_i = inner_base + i as u32;
+            let inner_next = inner_base + next as u32;
+            let outer_i = outer_base + i as u32;
+            let outer_next = outer_base + next as u32;
+            self.mesh.indices.extend_from_slice(&[
+                inner_i, inner_next, outer_i, inner_next, outer_next, outer_i,
+            ]);
+        }
+
+        true
     }
 
     pub fn add_path(
@@ -196,7 +278,7 @@ impl MeshBuilder {
                 }
             }
             if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-                self.stroke_polyline(&contour.points, stroke, contour.closed);
+                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind);
             }
         }
         self
@@ -267,7 +349,13 @@ impl MeshBuilder {
         }
     }
 
-    fn stroke_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) {
+    fn stroke_polyline(
+        &mut self,
+        points: &[Vec2],
+        stroke: Stroke,
+        closed: bool,
+        stroke_kind: StrokeKind,
+    ) {
         let mut normalized = normalize_polyline(points, closed);
         if normalized.len() < 2 {
             return;
@@ -283,12 +371,17 @@ impl MeshBuilder {
                 }
             }
             normalized.pop();
-            self.stroke_closed_ring(&normalized, stroke);
+            self.stroke_closed_ring(&normalized, stroke, stroke_kind);
             return;
         }
 
         let mut points = normalized;
         let half_width = stroke.width * 0.5;
+        let stroke_kind = if closed {
+            stroke_kind
+        } else {
+            StrokeKind::Middle
+        };
         if stroke.line_cap == LineCap::Square && points.len() >= 2 {
             let start_dir = (points[1] - points[0]).normalize_or_zero();
             if start_dir.length_squared() > 0.0 {
@@ -310,22 +403,29 @@ impl MeshBuilder {
                 continue;
             }
             dirs.push(dir);
-            let normal = dir.perp() * half_width;
+            let normal = dir.perp();
+            let (left_offset, right_offset) = match stroke_kind {
+                StrokeKind::Middle => (half_width, half_width),
+                StrokeKind::Inside => (0.0, stroke.width),
+                StrokeKind::Outside => (stroke.width, 0.0),
+            };
+            let left = normal * left_offset;
+            let right = -normal * right_offset;
             let base = self.mesh.vertices.len() as u32;
             self.mesh.vertices.push(Vertex {
-                pos: from + normal,
+                pos: from + left,
                 color: stroke.color,
             });
             self.mesh.vertices.push(Vertex {
-                pos: from - normal,
+                pos: from + right,
                 color: stroke.color,
             });
             self.mesh.vertices.push(Vertex {
-                pos: to + normal,
+                pos: to + left,
                 color: stroke.color,
             });
             self.mesh.vertices.push(Vertex {
-                pos: to - normal,
+                pos: to + right,
                 color: stroke.color,
             });
             self.mesh.indices.extend_from_slice(&[
@@ -361,7 +461,7 @@ impl MeshBuilder {
         }
     }
 
-    fn stroke_closed_ring(&mut self, ring: &[Vec2], stroke: Stroke) {
+    fn stroke_closed_ring(&mut self, ring: &[Vec2], stroke: Stroke, kind: StrokeKind) {
         if ring.len() < 3 || !stroke.is_visible() {
             return;
         }
@@ -370,35 +470,17 @@ impl MeshBuilder {
             return;
         }
 
-        let orientation = if polygon_signed_area(ring) >= 0.0 {
-            -1.0
-        } else {
-            1.0
+        let (outer_offset, inner_offset) = match kind {
+            StrokeKind::Middle => (half_width, -half_width),
+            StrokeKind::Inside => (0.0, -stroke.width),
+            StrokeKind::Outside => (stroke.width, 0.0),
         };
-        let count = ring.len();
-        let mut outer = Vec::with_capacity(count);
-        let mut inner = Vec::with_capacity(count);
 
-        for i in 0..count {
-            let current = ring[i];
-            let prev = ring[(i + count - 1) % count];
-            let next = ring[(i + 1) % count];
-
-            let dir_prev = (current - prev).normalize_or_zero();
-            let dir_next = (next - current).normalize_or_zero();
-
-            let normal_prev = dir_prev.perp() * orientation;
-            let normal_next = dir_next.perp() * orientation;
-
-            let mut miter = (normal_prev + normal_next).normalize_or_zero();
-            if miter.length_squared() == 0.0 {
-                miter = normal_prev;
-            }
-            let denom = miter.dot(normal_prev).abs().max(1.0e-3);
-            let miter_length = (half_width / denom).min(half_width * 8.0);
-
-            outer.push(current + miter * miter_length);
-            inner.push(current - miter * miter_length);
+        let outer = offset_polygon(ring, outer_offset);
+        let inner = offset_polygon(ring, inner_offset);
+        let count = outer.len();
+        if count < 3 || inner.len() != count {
+            return;
         }
 
         let base = self.mesh.vertices.len() as u32;
@@ -427,6 +509,43 @@ impl MeshBuilder {
             ]);
         }
     }
+}
+
+fn offset_polygon(points: &[Vec2], offset: f32) -> Vec<Vec2> {
+    if points.len() < 3 || offset.abs() <= f32::EPSILON {
+        return points.to_vec();
+    }
+
+    let orientation = if polygon_signed_area(points) >= 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+
+    let mut result = Vec::with_capacity(points.len());
+    for i in 0..points.len() {
+        let current = points[i];
+        let prev = points[(i + points.len() - 1) % points.len()];
+        let next = points[(i + 1) % points.len()];
+
+        let dir_prev = (current - prev).normalize_or_zero();
+        let dir_next = (next - current).normalize_or_zero();
+
+        let normal_prev = dir_prev.perp() * orientation;
+        let normal_next = dir_next.perp() * orientation;
+
+        let mut miter = (normal_prev + normal_next).normalize_or_zero();
+        if miter.length_squared() == 0.0 {
+            miter = normal_prev;
+        }
+
+        let denom = miter.dot(normal_prev).abs().max(1.0e-3);
+        let limit = offset.abs() * 8.0;
+        let miter_length = (offset / denom).clamp(-limit, limit);
+        result.push(current + miter * miter_length);
+    }
+
+    result
 }
 
 fn normalize_polygon(points: &[Vec2]) -> Vec<Vec2> {
@@ -506,6 +625,39 @@ fn add_round_cap(
 mod tests {
     use super::*;
 
+    fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
+        let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+        let segments = segments_per_corner.max(1);
+        let centers = [
+            Vec2::new(rect.max.x - radius, rect.max.y - radius),
+            Vec2::new(rect.max.x - radius, rect.min.y + radius),
+            Vec2::new(rect.min.x + radius, rect.min.y + radius),
+            Vec2::new(rect.min.x + radius, rect.max.y - radius),
+        ];
+        let angles = [
+            (PI / 2.0, 0.0),
+            (0.0, -PI / 2.0),
+            (-PI / 2.0, -PI),
+            (PI, PI / 2.0),
+        ];
+
+        let mut points = Vec::with_capacity(4 * segments);
+        for (corner_index, ((start, end), center)) in angles.iter().zip(centers.iter()).enumerate()
+        {
+            for step in 0..=segments {
+                if corner_index != 0 && step == 0 {
+                    continue;
+                }
+                let t = step as f32 / segments as f32;
+                let angle = start + (end - start) * t;
+                let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
+                points.push(*center + offset);
+            }
+        }
+
+        points
+    }
+
     #[test]
     fn rectangle_fill_creates_two_triangles() {
         let mut builder = MeshBuilder::new();
@@ -549,6 +701,93 @@ mod tests {
     }
 
     #[test]
+    fn stroke_kind_inside_and_outside_affect_bounds() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(0.0, 1.0),
+        ];
+
+        let inside_stroke = Stroke::new(0.2, Color32::white()).with_kind(StrokeKind::Inside);
+        let mut inside_builder = MeshBuilder::new();
+        inside_builder.add_polygon(&square, None, Some(inside_stroke));
+        let inside_mesh = inside_builder.finish();
+        let mut min_inside = Vec2::new(f32::INFINITY, f32::INFINITY);
+        let mut max_inside = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for vertex in &inside_mesh.vertices {
+            min_inside.x = min_inside.x.min(vertex.pos.x);
+            min_inside.y = min_inside.y.min(vertex.pos.y);
+            max_inside.x = max_inside.x.max(vertex.pos.x);
+            max_inside.y = max_inside.y.max(vertex.pos.y);
+        }
+        assert!(min_inside.x >= -1.0e-3);
+        assert!(min_inside.y >= -1.0e-3);
+        assert!(max_inside.x <= 1.0 + 1.0e-3);
+        assert!(max_inside.y <= 1.0 + 1.0e-3);
+
+        let outside_stroke = Stroke::new(0.2, Color32::white()).with_kind(StrokeKind::Outside);
+        let mut outside_builder = MeshBuilder::new();
+        outside_builder.add_polygon(&square, None, Some(outside_stroke));
+        let outside_mesh = outside_builder.finish();
+        let mut max_extent = f32::NEG_INFINITY;
+        for vertex in &outside_mesh.vertices {
+            max_extent = max_extent.max(vertex.pos.x.max(vertex.pos.y));
+        }
+        assert!(max_extent > 1.1);
+    }
+
+    #[test]
+    fn polygon_shadow_adds_gradient_ring() {
+        let triangle = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        let color = Color32::from_rgba_unmultiplied(10, 20, 30, 200);
+
+        let mut builder = MeshBuilder::new();
+        builder.add_polygon_shadow(&triangle, Vec2::new(1.0, 2.0), 0.2, 0.3, color);
+        let mesh = builder.finish();
+        assert!(mesh.vertices.len() >= triangle.len() * 2);
+        assert!(mesh.vertices.iter().any(|v| v.color.a() == color.a()));
+        assert!(mesh.vertices.iter().any(|v| v.color.a() == 0));
+        let (sum_x, sum_y) = mesh
+            .vertices
+            .iter()
+            .fold((0.0, 0.0), |(sx, sy), v| (sx + v.pos.x, sy + v.pos.y));
+        let count = mesh.vertices.len() as f32;
+        assert!(sum_x / count > 1.0);
+        assert!(sum_y / count > 2.0);
+    }
+
+    #[test]
+    fn tessellate_convex_polygon_shadow_reports_status() {
+        let triangle = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        let mut builder = MeshBuilder::new();
+        assert!(builder.tessellate_convex_polygon_shadow(
+            &triangle,
+            Vec2::new(0.0, 0.0),
+            0.2,
+            0.3,
+            Color32::from_rgba_unmultiplied(1, 2, 3, 100),
+        ));
+
+        let mut degenerate = MeshBuilder::new();
+        assert!(!degenerate.tessellate_convex_polygon_shadow(
+            &triangle[..2],
+            Vec2::ZERO,
+            0.1,
+            0.2,
+            Color32::from_rgba_unmultiplied(4, 5, 6, 50),
+        ));
+    }
+
+    #[test]
     fn path_with_bezier_generates_geometry() {
         let path = crate::path::PathBuilder::new()
             .move_to(Vec2::new(0.0, 0.0))
@@ -579,40 +818,6 @@ mod tests {
 
     #[test]
     fn rounded_rect_fill_and_stroke() {
-        fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
-            let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-            let segments = segments_per_corner.max(1);
-            let centers = [
-                Vec2::new(rect.max.x - radius, rect.max.y - radius),
-                Vec2::new(rect.max.x - radius, rect.min.y + radius),
-                Vec2::new(rect.min.x + radius, rect.min.y + radius),
-                Vec2::new(rect.min.x + radius, rect.max.y - radius),
-            ];
-            let angles = [
-                (PI / 2.0, 0.0),
-                (0.0, -PI / 2.0),
-                (-PI / 2.0, -PI),
-                (PI, PI / 2.0),
-            ];
-
-            let mut points = Vec::with_capacity(4 * segments);
-            for (corner_index, ((start, end), center)) in
-                angles.iter().zip(centers.iter()).enumerate()
-            {
-                for step in 0..=segments {
-                    if corner_index != 0 && step == 0 {
-                        continue;
-                    }
-                    let t = step as f32 / segments as f32;
-                    let angle = start + (end - start) * t;
-                    let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
-                    points.push(*center + offset);
-                }
-            }
-
-            points
-        }
-
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0));
         let points = rounded_rect_points(rect, 20.0, 6);
 
@@ -632,6 +837,41 @@ mod tests {
             .write_obj(StdPath::new("assets/tests/rounded_rect_stroke.obj"))
             .expect("rounded rect stroke obj");
         assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn rounded_rect_fill_with_shadow_to_obj() {
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(160.0, 120.0));
+        let points = rounded_rect_points(rect, 18.0, 8);
+
+        let mut builder = MeshBuilder::new();
+        builder.add_polygon(&points, Some(Color32::from_rgb(210, 220, 235)), None);
+
+        let offset = Vec2::new(6.0, -6.0);
+        let spread = 12.0;
+        let blur = 18.0;
+        let shadow_color = Color32::from_rgba_unmultiplied(0, 0, 0, 140);
+        assert!(builder.tessellate_convex_polygon_shadow(
+            &points,
+            offset,
+            spread,
+            blur,
+            shadow_color,
+        ));
+
+        let mesh = builder.finish();
+        let path = StdPath::new("assets/tests/rounded_rect_fill_shadow.obj");
+        mesh.write_obj(path)
+            .expect("rounded rect fill shadow obj export");
+
+        assert!(mesh.vertices.len() > points.len());
+        assert!(mesh.indices.len() >= 6);
+        let transparent_vertices = mesh
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.color.a() == 0)
+            .count();
+        assert!(transparent_vertices > 0, "shadow skirt should fade to transparent");
     }
 
     #[test]

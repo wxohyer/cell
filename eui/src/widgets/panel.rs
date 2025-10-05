@@ -54,6 +54,10 @@ impl Panel {
         self.child_mut(id)?.as_any_mut().downcast_mut::<Button>()
     }
 
+    pub fn children(&self) -> &[WidgetRef] {
+        &self.children
+    }
+
     pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
         &mut self.children
     }

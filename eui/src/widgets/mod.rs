@@ -15,7 +15,7 @@ pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem
 pub use label::{Label, LabelStyle};
 pub use panel::{Panel, PanelStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
-pub use scene::UiScene;
+pub use scene::{UiFrame, UiInput, UiScene};
 pub use slider::{Slider, SliderResponse, SliderStyle};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};

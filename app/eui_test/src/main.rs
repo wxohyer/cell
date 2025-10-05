@@ -4,7 +4,7 @@ use eui::{
     WidgetInteraction,
 };
 use log::info;
-use math::{Color32, Mesh, Vec2};
+use math::{Color32, UiMesh, Vec2};
 use std::{num::NonZeroU64, sync::Arc};
 use wgpu::{SurfaceTargetUnsafe, util::DeviceExt};
 use winit::{
@@ -270,7 +270,7 @@ impl State {
         panel.set_spacing(16.0);
         panel.push(Text::new("EUI Button Test", TextStyle::default()));
         let button_id = panel.push(Button::new("Launch Sequence"));
-        let mut scene = UiScene::with_font(panel, font);
+        let scene = UiScene::with_font(panel, font);
         let font_atlas = scene.font_atlas();
         let (atlas_width, atlas_height) = {
             let atlas = font_atlas.borrow();
@@ -511,7 +511,7 @@ impl State {
         self.activate_requested = false;
     }
 
-    fn upload_mesh(&mut self, mesh: Mesh) {
+    fn upload_mesh(&mut self, mesh: UiMesh) {
         let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
         for vertex in mesh.vertices {
             vertices.push(GpuVertex::colored(vertex.pos, vertex.color));

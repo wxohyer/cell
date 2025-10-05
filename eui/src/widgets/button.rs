@@ -1,7 +1,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 按钮事件，用于反馈不同的交互阶段
@@ -323,4 +323,61 @@ impl Default for ButtonStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use math::Vec2;
+
+    #[test]
+    fn button_preferred_and_layout_and_interaction() {
+        let mut btn = Button::new("OK");
+        // preferred size must be at least the min_size
+        let pref = btn.preferred_size();
+        assert!(pref.x >= btn.style.min_size.x && pref.y >= btn.style.min_size.y);
+
+        // layout should set bounds and text_origin inside bounds
+        btn.layout(Vec2::new(10.0, 20.0), Vec2::new(200.0, 40.0));
+        let b = btn.bounds();
+        assert!(b.min.x >= 10.0 && b.min.y >= 20.0);
+
+        // simulate pointer press inside -> Pressed then Clicked on release
+        let inside_pos = Vec2::new(b.min.x + 1.0, b.min.y + 1.0);
+        let interact_press = WidgetInteraction {
+            focus: true,
+            pointer: Some(crate::widgets::widget::PointerState {
+                position: inside_pos,
+                pressed: true,
+                released: false,
+            }),
+            activate: false,
+            text_edit: None,
+        };
+        let ev = btn.update_interaction(interact_press);
+        assert_eq!(ev, ButtonEvent::Pressed);
+
+        let interact_release = WidgetInteraction {
+            focus: true,
+            pointer: Some(crate::widgets::widget::PointerState {
+                position: inside_pos,
+                pressed: false,
+                released: true,
+            }),
+            activate: false,
+            text_edit: None,
+        };
+        let ev2 = btn.update_interaction(interact_release);
+        assert_eq!(ev2, ButtonEvent::Clicked);
+
+        // when disabled no events should be produced
+        btn.set_enabled(false);
+        let interact = WidgetInteraction {
+            focus: false,
+            pointer: None,
+            activate: false,
+            text_edit: None,
+        };
+        assert_eq!(btn.update_interaction(interact), ButtonEvent::None);
+    }
 }

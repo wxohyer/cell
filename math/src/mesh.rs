@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path as StdPath;
 
-use crate::color::Color32;
+use crate::color::color32::Color32;
 use crate::geometry::{Circle, Ellipse, Rect, Vec2};
 use crate::path::Path;
 use crate::stroke::{LineCap, Stroke};
@@ -25,13 +25,13 @@ pub struct GlyphQuad {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Mesh {
+pub struct UiMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub glyphs: Vec<GlyphQuad>,
 }
 
-impl Mesh {
+impl UiMesh {
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
         let index = self.vertices.len() as u32;
         self.vertices.push(vertex);
@@ -83,14 +83,14 @@ impl Mesh {
 }
 
 pub struct MeshBuilder {
-    mesh: Mesh,
+    mesh: UiMesh,
     tessellation_tolerance: f32,
 }
 
 impl MeshBuilder {
     pub fn new() -> Self {
         Self {
-            mesh: Mesh::default(),
+            mesh: UiMesh::default(),
             tessellation_tolerance: 0.25,
         }
     }
@@ -247,7 +247,7 @@ impl MeshBuilder {
         self
     }
 
-    pub fn finish(self) -> Mesh {
+    pub fn finish(self) -> UiMesh {
         self.mesh
     }
 
@@ -473,7 +473,7 @@ fn polygon_signed_area(points: &[Vec2]) -> f32 {
 }
 
 fn add_round_cap(
-    mesh: &mut Mesh,
+    mesh: &mut UiMesh,
     center: Vec2,
     dir: Vec2,
     radius: f32,

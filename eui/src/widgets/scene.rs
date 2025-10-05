@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use math::{Mesh, Vec2};
+use math::{UiMesh, Vec2};
 
 use super::widget::Widget;
 use crate::font::{FontAtlas, SharedFontAtlas};
@@ -44,7 +44,7 @@ impl UiScene {
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
-    pub fn render(&mut self, size: Vec2) -> Mesh {
+    pub fn render(&mut self, size: Vec2) -> UiMesh {
         self.root.layout(Vec2::new(0.0, 0.0), size);
         let mut font = self.font.borrow_mut();
         let mut renderer = Renderer::new(&mut font);

@@ -8,8 +8,8 @@ pub use widgets::{
     Button, ButtonEvent, ButtonStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, Label,
     LabelStyle, MenuItem, MenuItemId, Panel, PanelStyle, PointerState, ProgressBar,
     ProgressBarStyle, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput,
-    TextInputEvent, TextInputStyle, TextStyle, UiScene, Widget, WidgetId, WidgetInteraction,
-    WidgetRef,
+    TextInputEvent, TextInputStyle, TextStyle, UiFrame, UiInput, UiScene, Widget, WidgetId,
+    WidgetInteraction, WidgetRef,
 };
 
 #[cfg(test)]

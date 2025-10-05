@@ -1,15 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{
-    Button, ButtonEvent, Panel, PanelStyle, PointerState, Text, TextStyle, UiScene, Widget,
-    WidgetInteraction,
+    Button, ButtonEvent, ContextMenu, Label, MenuItem, MenuItemId, Panel, PanelStyle, PointerState,
+    ProgressBar, Slider, Text, TextEditState, TextInput, TextStyle, UiInput, UiScene,
 };
 use log::info;
 use math::{Color32, UiMesh, Vec2};
-use std::{num::NonZeroU64, sync::Arc};
+use std::{collections::HashMap, num::NonZeroU64, sync::Arc};
 use wgpu::{SurfaceTargetUnsafe, util::DeviceExt};
 use winit::{
     dpi::PhysicalSize,
-    event::{ElementState, Event, MouseButton, WindowEvent},
+    event::{ElementState, Event, Ime, MouseButton, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
     window::WindowBuilder,
@@ -20,10 +20,11 @@ fn main() {
 
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let window = WindowBuilder::new()
-        .with_title("EUI Button Test")
+        .with_title("EUI Controls Test")
         .with_inner_size(PhysicalSize::new(800, 480))
         .build(&event_loop)
         .expect("failed to build window");
+    window.set_ime_allowed(true);
     let window = Arc::new(window);
 
     let mut state = pollster::block_on(State::new(window.clone()));
@@ -85,13 +86,25 @@ struct State {
     glyph_texture_size: (u32, u32),
     font_atlas: eui::SharedFontAtlas,
     scene: UiScene,
-    button_id: eui::WidgetId,
+    ui_ids: UiIds,
+    menu_labels: HashMap<MenuItemId, String>,
+    menu_visible: bool,
+    pending_text_edit: Option<TextEditState>,
     pointer_position: Option<Vec2>,
     pointer_down: bool,
     pointer_pressed: bool,
     pointer_released: bool,
-    button_focused: bool,
     activate_requested: bool,
+}
+
+struct UiIds {
+    launch_button: eui::WidgetId,
+    menu_button: eui::WidgetId,
+    slider: eui::WidgetId,
+    progress_bar: eui::WidgetId,
+    text_input: eui::WidgetId,
+    status_label: eui::WidgetId,
+    context_menu: eui::WidgetId,
 }
 
 impl State {
@@ -265,11 +278,11 @@ impl State {
         });
 
         let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
-        let mut panel = Panel::new(PanelStyle::default());
-        panel.set_padding(24.0);
-        panel.set_spacing(16.0);
-        panel.push(Text::new("EUI Button Test", TextStyle::default()));
-        let button_id = panel.push(Button::new("Launch Sequence"));
+        let UiBuildResult {
+            panel,
+            ids,
+            menu_labels,
+        } = build_test_panel();
         let scene = UiScene::with_font(panel, font);
         let font_atlas = scene.font_atlas();
         let (atlas_width, atlas_height) = {
@@ -331,12 +344,14 @@ impl State {
             glyph_texture_size: (atlas_width, atlas_height),
             font_atlas,
             scene,
-            button_id,
+            ui_ids: ids,
+            menu_labels,
+            menu_visible: false,
+            pending_text_edit: None,
             pointer_position: None,
             pointer_down: false,
             pointer_pressed: false,
             pointer_released: false,
-            button_focused: false,
             activate_requested: false,
         };
 
@@ -367,12 +382,85 @@ impl State {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
-                    if let Key::Named(named) = &event.logical_key {
-                        if *named == NamedKey::Space || *named == NamedKey::Enter {
-                            self.activate_requested = true;
-                            return true;
-                        }
+                    match &event.logical_key {
+                        Key::Named(named) => match named {
+                            NamedKey::Space => {
+                                if let Some(text) = event.text.as_deref() {
+                                    self.push_text_edit(text);
+                                } else {
+                                    self.push_text_edit(" ");
+                                }
+                                self.activate_requested = true;
+                                return true;
+                            }
+                            NamedKey::Enter => {
+                                self.activate_requested = true;
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.submit = true;
+                                return true;
+                            }
+                            NamedKey::Backspace => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.backspace += 1;
+                                return true;
+                            }
+                            NamedKey::Delete => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.delete += 1;
+                                return true;
+                            }
+                            NamedKey::ArrowLeft => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.move_left += 1;
+                                return true;
+                            }
+                            NamedKey::ArrowRight => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.move_right += 1;
+                                return true;
+                            }
+                            NamedKey::Home => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.move_to_start = true;
+                                return true;
+                            }
+                            NamedKey::End => {
+                                let edit = self
+                                    .pending_text_edit
+                                    .get_or_insert_with(TextEditState::default);
+                                edit.move_to_end = true;
+                                return true;
+                            }
+                            _ => {}
+                        },
+                        _ => {}
                     }
+
+                    if let Some(text) = event.text.as_deref() {
+                        self.push_text_edit(text);
+                        return true;
+                    }
+                }
+                false
+            }
+            WindowEvent::Ime(ime_event) => {
+                if let Ime::Commit(text) = ime_event {
+                    if !text.is_empty() {
+                        self.push_text_edit(&text);
+                    }
+                    return true;
                 }
                 false
             }
@@ -475,40 +563,143 @@ impl State {
             released: self.pointer_released,
         });
 
-        if let Some(button) = self.scene.root_mut().child_button_mut(self.button_id) {
-            if self.pointer_pressed {
-                if let Some(pointer) = pointer_state {
-                    let inside = point_in_rect(button.bounds(), pointer.position);
-                    self.button_focused = inside;
+        let input = UiInput {
+            pointer: pointer_state,
+            pointer_pressed: self.pointer_pressed,
+            activate: self.activate_requested,
+            text_edit: self.pending_text_edit.take(),
+        };
+
+        let frame = self.scene.update(
+            Vec2::new(self.size.width as f32, self.size.height as f32),
+            input,
+        );
+
+        for (id, event) in &frame.button_events {
+            if *id == self.ui_ids.launch_button {
+                match event {
+                    ButtonEvent::Pressed => self.set_status("Launch button pressed"),
+                    ButtonEvent::Clicked => self.set_status("Launch button clicked"),
+                    ButtonEvent::Released => self.set_status("Launch button released"),
+                    ButtonEvent::None => {}
                 }
-            }
-
-            let interaction = WidgetInteraction {
-                pointer: pointer_state,
-                focus: self.button_focused,
-                activate: self.activate_requested,
-                text_edit: None,
-            };
-
-            let event = button.update_interaction(interaction);
-            self.button_focused = button.is_focused();
-            match event {
-                ButtonEvent::Pressed => info!("Button pressed"),
-                ButtonEvent::Clicked => info!("Button clicked"),
-                ButtonEvent::Released => info!("Button released"),
-                ButtonEvent::None => {}
+            } else if *id == self.ui_ids.menu_button {
+                if let ButtonEvent::Clicked = event {
+                    let new_visible = !self.menu_visible;
+                    self.set_menu_visible(new_visible);
+                    if new_visible {
+                        self.set_status("Context menu opened");
+                    } else {
+                        self.set_status("Context menu hidden");
+                    }
+                }
             }
         }
 
-        let mesh = self
-            .scene
-            .render(Vec2::new(self.size.width as f32, self.size.height as f32));
+        for (id, response) in &frame.slider_events {
+            if *id == self.ui_ids.slider {
+                if response.changed {
+                    self.set_progress(response.value);
+                    self.set_status(&format!("Slider value: {:.0}", response.value));
+                } else if response.drag_started {
+                    self.set_status("Slider drag started");
+                } else if response.drag_ended {
+                    self.set_status("Slider drag ended");
+                }
+            }
+        }
+
+        for (id, event) in &frame.text_input_events {
+            if *id == self.ui_ids.text_input {
+                if event.changed {
+                    if let Some(text) = self
+                        .with_widget_mut(self.ui_ids.text_input, |input: &mut TextInput| {
+                            input.text().to_string()
+                        })
+                    {
+                        self.set_status(&format!("Text input changed: {}", text));
+                    }
+                }
+                if event.submitted {
+                    if let Some(text) = self
+                        .with_widget_mut(self.ui_ids.text_input, |input: &mut TextInput| {
+                            input.text().to_string()
+                        })
+                    {
+                        self.set_status(&format!("Text submitted: {}", text));
+                    } else {
+                        self.set_status("Text submitted");
+                    }
+                }
+                if event.focus_requested {
+                    self.set_status("Text input focused");
+                }
+            }
+        }
+
+        for (id, event) in &frame.context_menu_events {
+            if *id == self.ui_ids.context_menu {
+                if let Some(selected) = event.selected {
+                    if let Some(label) = self.menu_labels.get(&selected) {
+                        self.set_status(&format!("Menu selected: {}", label));
+                    } else {
+                        self.set_status("Menu item selected");
+                    }
+                    self.set_menu_visible(false);
+                } else if event.dismissed {
+                    self.set_status("Context menu dismissed");
+                    self.set_menu_visible(false);
+                }
+            }
+        }
+
+        let mesh = frame.mesh;
         self.ensure_font_texture();
         self.upload_mesh(mesh);
 
         self.pointer_pressed = false;
         self.pointer_released = false;
         self.activate_requested = false;
+    }
+
+    fn set_status(&mut self, message: &str) {
+        info!("{message}");
+        let _ = self.with_widget_mut(self.ui_ids.status_label, |label: &mut Label| {
+            label.set_text(format!("状态: {message}"));
+        });
+    }
+
+    fn set_progress(&mut self, value: f32) {
+        let _ = self.with_widget_mut(self.ui_ids.progress_bar, |bar: &mut ProgressBar| {
+            bar.set_value(value);
+        });
+    }
+
+    fn set_menu_visible(&mut self, visible: bool) {
+        self.menu_visible = visible;
+        let _ = self.with_widget_mut(self.ui_ids.context_menu, |menu: &mut ContextMenu| {
+            menu.set_visible(visible);
+        });
+    }
+
+    fn push_text_edit(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let edit = self
+            .pending_text_edit
+            .get_or_insert_with(TextEditState::default);
+        let insert = edit.insert.get_or_insert_with(String::new);
+        insert.push_str(text);
+    }
+
+    fn with_widget_mut<T: 'static, F, R>(&mut self, id: eui::WidgetId, f: F) -> Option<R>
+    where
+        F: FnOnce(&mut T) -> R,
+    {
+        let panel = self.scene.root_mut();
+        let widget = panel.child_mut(id)?;
+        widget.as_any_mut().downcast_mut::<T>().map(f)
     }
 
     fn upload_mesh(&mut self, mesh: UiMesh) {
@@ -615,8 +806,75 @@ impl State {
     }
 }
 
-fn point_in_rect(rect: math::Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+struct UiBuildResult {
+    panel: Panel,
+    ids: UiIds,
+    menu_labels: HashMap<MenuItemId, String>,
+}
+
+fn build_test_panel() -> UiBuildResult {
+    let mut panel = Panel::new(PanelStyle::default());
+    panel.set_padding(24.0);
+    panel.set_spacing(16.0);
+
+    panel.push(Text::new("EUI 控件测试", TextStyle::default()));
+
+    let mut showcase_label = Label::new("标签控件示例：可以设置背景与边框");
+    {
+        let style = showcase_label.style_mut();
+        style.background = Some(Color32::from_rgb(50, 50, 60));
+        style.border_color = Some(Color32::from_rgb(90, 90, 100));
+        style.border_width = 1.0;
+    }
+    panel.push(showcase_label);
+
+    let launch_button = panel.push(Button::new("Launch Sequence"));
+    let menu_button = panel.push(Button::new("Toggle Context Menu"));
+
+    let mut slider = Slider::new(0.0, 100.0);
+    slider.set_value(40.0);
+    let slider_id = panel.push(slider);
+
+    let mut progress = ProgressBar::new(0.0, 100.0);
+    progress.set_value(40.0);
+    let progress_bar = panel.push(progress);
+
+    let mut text_input = TextInput::new();
+    text_input.set_placeholder("在此输入文本，按 Enter 提交");
+    let text_input_id = panel.push(text_input);
+
+    let mut status_label = Label::new("状态: 等待交互");
+    {
+        let style = status_label.style_mut();
+        style.background = Some(Color32::from_rgb(45, 45, 52));
+        style.border_color = Some(Color32::from_rgb(80, 80, 90));
+        style.border_width = 1.0;
+    }
+    let status_label_id = panel.push(status_label);
+
+    let mut context_menu = ContextMenu::new(Default::default());
+    let mut menu_labels = HashMap::new();
+    for label in ["打开", "保存", "另存为", "关闭"] {
+        let item = MenuItem::new(label);
+        menu_labels.insert(item.id, label.to_string());
+        context_menu.add_item(item);
+    }
+    context_menu.set_visible(false);
+    let context_menu_id = panel.push(context_menu);
+
+    UiBuildResult {
+        panel,
+        ids: UiIds {
+            launch_button,
+            menu_button,
+            slider: slider_id,
+            progress_bar,
+            text_input: text_input_id,
+            status_label: status_label_id,
+            context_menu: context_menu_id,
+        },
+        menu_labels,
+    }
 }
 
 #[repr(C)]

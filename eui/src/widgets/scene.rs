@@ -1,18 +1,41 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use math::{UiMesh, Vec2};
+use math::{Rect, UiMesh, Vec2};
 
-use super::widget::Widget;
+use super::button::{Button, ButtonEvent};
+use super::context_menu::{ContextMenu, ContextMenuEvent};
+use super::panel::Panel;
+use super::slider::{Slider, SliderResponse};
+use super::text_input::{TextInput, TextInputEvent};
+use super::widget::{PointerState, TextEditState, Widget, WidgetId, WidgetInteraction};
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::renderer::Renderer;
-
-use super::panel::Panel;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
     root: Panel,
     font: SharedFontAtlas,
+    focused: Option<WidgetId>,
+}
+
+/// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
+#[derive(Clone, Debug, Default)]
+pub struct UiInput {
+    pub pointer: Option<PointerState>,
+    pub pointer_pressed: bool,
+    pub activate: bool,
+    pub text_edit: Option<TextEditState>,
+}
+
+/// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
+#[derive(Clone, Debug, Default)]
+pub struct UiFrame {
+    pub mesh: UiMesh,
+    pub button_events: Vec<(WidgetId, ButtonEvent)>,
+    pub slider_events: Vec<(WidgetId, SliderResponse)>,
+    pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
+    pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
 }
 
 impl UiScene {
@@ -28,7 +51,11 @@ impl UiScene {
 
     /// 传入共享字体（常用于多场景共用）
     pub fn with_shared_font(root: Panel, font: SharedFontAtlas) -> Self {
-        Self { root, font }
+        Self {
+            root,
+            font,
+            focused: None,
+        }
     }
 
     pub fn root(&self) -> &Panel {
@@ -46,9 +73,170 @@ impl UiScene {
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> UiMesh {
         self.root.layout(Vec2::new(0.0, 0.0), size);
+        self.render_after_layout()
+    }
+
+    /// 根据输入状态驱动控件交互并输出渲染结果
+    pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        self.root.layout(Vec2::new(0.0, 0.0), size);
+
+        if let Some(focused) = self.focused {
+            if !widget_exists(self.root(), focused) {
+                self.focused = None;
+            }
+        }
+
+        if input.pointer_pressed {
+            if let Some(pointer) = input.pointer {
+                self.focused = hit_test_widget(self.root(), pointer.position);
+            } else {
+                self.focused = None;
+            }
+        }
+
+        let mut frame = UiFrame::default();
+        let mut focus_request = None;
+        let focused_id = self.focused;
+
+        update_widget_interactions(
+            self.root_mut(),
+            input.pointer,
+            focused_id,
+            input.activate,
+            input.text_edit.as_ref(),
+            &mut frame,
+            &mut focus_request,
+        );
+
+        if let Some(requested) = focus_request {
+            self.focused = Some(requested);
+        }
+
+        frame.mesh = self.render_after_layout();
+        frame
+    }
+
+    fn render_after_layout(&mut self) -> UiMesh {
         let mut font = self.font.borrow_mut();
         let mut renderer = Renderer::new(&mut font);
         self.root.render(&mut renderer);
         renderer.into_mesh()
     }
+}
+
+fn update_widget_interactions(
+    widget: &mut dyn Widget,
+    pointer: Option<PointerState>,
+    focused: Option<WidgetId>,
+    activate: bool,
+    text_edit: Option<&TextEditState>,
+    frame: &mut UiFrame,
+    focus_request: &mut Option<WidgetId>,
+) {
+    let widget_id = widget.id();
+    let is_focused = focused == Some(widget_id);
+
+    if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+        let event = button.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != ButtonEvent::None {
+            frame.button_events.push((widget_id, event));
+        }
+    } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
+        let response = slider.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if response.changed || response.drag_started || response.drag_ended {
+            frame.slider_events.push((widget_id, response));
+        }
+    } else if let Some(text_input) = widget.as_any_mut().downcast_mut::<TextInput>() {
+        let event = text_input.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: if is_focused { text_edit.cloned() } else { None },
+        });
+        if event.changed || event.submitted || event.focus_requested {
+            frame.text_input_events.push((widget_id, event));
+        }
+        if event.focus_requested {
+            *focus_request = Some(widget_id);
+        }
+    } else if let Some(context_menu) = widget.as_any_mut().downcast_mut::<ContextMenu>() {
+        if context_menu.is_visible() {
+            let event = context_menu.update_interaction(WidgetInteraction {
+                pointer,
+                focus: is_focused,
+                activate: activate && is_focused,
+                text_edit: None,
+            });
+            if event.highlighted.is_some() || event.selected.is_some() || event.dismissed {
+                frame.context_menu_events.push((widget_id, event));
+            }
+        }
+    }
+
+    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+        for child in panel.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    }
+}
+
+fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
+    if widget.id() == id {
+        return true;
+    }
+
+    if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
+        for child in panel.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    let bounds = widget.bounds();
+    if !rect_contains(bounds, position) {
+        return None;
+    }
+
+    if let Some(context_menu) = widget.as_any().downcast_ref::<ContextMenu>() {
+        if !context_menu.is_visible() {
+            return None;
+        }
+    }
+
+    if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
+        for child in panel.children().iter().rev() {
+            if let Some(id) = hit_test_widget(child.as_ref(), position) {
+                return Some(id);
+            }
+        }
+    }
+
+    Some(widget.id())
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }

@@ -1,7 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{
-    Button, ButtonEvent, Panel, PanelStyle, PointerState, Text, TextStyle, UiScene, Widget,
-    WidgetInteraction,
+    Button, ButtonEvent, Panel, PanelStyle, PointerState, Text, TextStyle, UiInput, UiScene,
 };
 use log::info;
 use math::{Color32, UiMesh, Vec2};
@@ -90,7 +89,6 @@ struct State {
     pointer_down: bool,
     pointer_pressed: bool,
     pointer_released: bool,
-    button_focused: bool,
     activate_requested: bool,
 }
 
@@ -336,7 +334,6 @@ impl State {
             pointer_down: false,
             pointer_pressed: false,
             pointer_released: false,
-            button_focused: false,
             activate_requested: false,
         };
 
@@ -475,34 +472,30 @@ impl State {
             released: self.pointer_released,
         });
 
-        if let Some(button) = self.scene.root_mut().child_button_mut(self.button_id) {
-            if self.pointer_pressed {
-                if let Some(pointer) = pointer_state {
-                    let inside = point_in_rect(button.bounds(), pointer.position);
-                    self.button_focused = inside;
+        let input = UiInput {
+            pointer: pointer_state,
+            pointer_pressed: self.pointer_pressed,
+            activate: self.activate_requested,
+            text_edit: None,
+        };
+
+        let frame = self.scene.update(
+            Vec2::new(self.size.width as f32, self.size.height as f32),
+            input,
+        );
+
+        for (id, event) in &frame.button_events {
+            if *id == self.button_id {
+                match event {
+                    ButtonEvent::Pressed => info!("Button pressed"),
+                    ButtonEvent::Clicked => info!("Button clicked"),
+                    ButtonEvent::Released => info!("Button released"),
+                    ButtonEvent::None => {}
                 }
-            }
-
-            let interaction = WidgetInteraction {
-                pointer: pointer_state,
-                focus: self.button_focused,
-                activate: self.activate_requested,
-                text_edit: None,
-            };
-
-            let event = button.update_interaction(interaction);
-            self.button_focused = button.is_focused();
-            match event {
-                ButtonEvent::Pressed => info!("Button pressed"),
-                ButtonEvent::Clicked => info!("Button clicked"),
-                ButtonEvent::Released => info!("Button released"),
-                ButtonEvent::None => {}
             }
         }
 
-        let mesh = self
-            .scene
-            .render(Vec2::new(self.size.width as f32, self.size.height as f32));
+        let mesh = frame.mesh;
         self.ensure_font_texture();
         self.upload_mesh(mesh);
 
@@ -613,10 +606,6 @@ impl State {
         output.present();
         Ok(())
     }
-}
-
-fn point_in_rect(rect: math::Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[repr(C)]

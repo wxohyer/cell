@@ -871,7 +871,10 @@ mod tests {
             .iter()
             .filter(|vertex| vertex.color.a() == 0)
             .count();
-        assert!(transparent_vertices > 0, "shadow skirt should fade to transparent");
+        assert!(
+            transparent_vertices > 0,
+            "shadow skirt should fade to transparent"
+        );
     }
 
     #[test]

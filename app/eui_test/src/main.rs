@@ -1,18 +1,14 @@
+mod ui;
+
 use bytemuck::{Pod, Zeroable};
-use eui::{
-    Button, ButtonEvent, ContextMenu, ContextMenuStyle, Label, MenuItem, MenuItemId, Panel,
-    PanelStyle, PointerState, ProgressBar, Slider, Text, TextEditState, TextInput, TextStyle,
-    UiInput, UiScene, WidgetId,
-};
-use log::info;
 use math::{Color32, UiMesh, Vec2};
 use std::{num::NonZeroU64, sync::Arc};
+use ui::TestUi;
 use wgpu::{SurfaceTargetUnsafe, util::DeviceExt};
 use winit::{
     dpi::PhysicalSize,
-    event::{ElementState, Event, MouseButton, WindowEvent},
+    event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
-    keyboard::{Key, NamedKey},
     window::WindowBuilder,
 };
 
@@ -84,28 +80,7 @@ struct State {
     glyph_texture_view: wgpu::TextureView,
     glyph_sampler: wgpu::Sampler,
     glyph_texture_size: (u32, u32),
-    font_atlas: eui::SharedFontAtlas,
-    scene: UiScene,
-    button_id: WidgetId,
-    button_status_label_id: WidgetId,
-    slider_id: WidgetId,
-    slider_status_label_id: WidgetId,
-    slider_value: f32,
-    progress_bar_id: WidgetId,
-    progress_status_label_id: WidgetId,
-    text_input_id: WidgetId,
-    text_input_status_label_id: WidgetId,
-    context_menu_id: WidgetId,
-    context_menu_status_label_id: WidgetId,
-    context_menu_items: Vec<(MenuItemId, String)>,
-    context_menu_visible: bool,
-    pointer_position: Option<Vec2>,
-    pointer_down: bool,
-    pointer_pressed: bool,
-    pointer_released: bool,
-    activate_requested: bool,
-    text_edit_state: TextEditState,
-    text_edit_pending: bool,
+    ui: TestUi,
 }
 
 impl State {
@@ -278,64 +253,8 @@ impl State {
             ..Default::default()
         });
 
-        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
-        let mut panel = Panel::new(PanelStyle::default());
-        panel.set_padding(24.0);
-        panel.set_spacing(18.0);
-
-        let mut title_style = TextStyle::default();
-        title_style.font_size = 26.0;
-        panel.push(Text::new("EUI 控件测试", title_style));
-
-        let mut info_style = TextStyle::default();
-        info_style.font_size = 16.0;
-        info_style.color = Color32::from_rgb(200, 200, 210);
-        panel.push(Text::new(
-            "使用鼠标和键盘尝试下面的控件交互。按钮可切换菜单显示，文本框支持键盘输入。",
-            info_style,
-        ));
-
-        let button_status_label_id = panel.push(Label::new("按钮事件：尚未触发"));
-        let button_id = panel.push(Button::new("点击切换上下文菜单"));
-
-        let slider_value = 50.0;
-        let slider_status_label_id = panel.push(Label::new(format!("滑杆数值：{slider_value:.0}")));
-        let mut slider = Slider::new(0.0, 100.0);
-        slider.set_value(slider_value);
-        slider.set_step(Some(5.0));
-        let slider_id = panel.push(slider);
-
-        let progress_status_label_id =
-            panel.push(Label::new(format!("进度条：{slider_value:.0}%")));
-        let mut progress_bar = ProgressBar::new(0.0, 1.0);
-        progress_bar.set_value(slider_value / 100.0);
-        let progress_bar_id = panel.push(progress_bar);
-
-        let text_input_status_label_id = panel.push(Label::new("输入内容：<空>（回车提交）"));
-        let mut text_input = TextInput::new();
-        text_input.set_placeholder("点击这里输入文本");
-        let text_input_id = panel.push(text_input);
-
-        let context_menu_status_label_id =
-            panel.push(Label::new("上下文菜单：已打开（点击条目或点击面板外关闭）"));
-        let mut context_menu = ContextMenu::new(ContextMenuStyle::default());
-        let mut context_menu_items = Vec::new();
-        for (label, enabled) in [
-            ("新建项目", true),
-            ("保存更改", true),
-            ("删除项目（禁用）", false),
-        ] {
-            let mut item = MenuItem::new(label);
-            item.enabled = enabled;
-            let item_id = item.id;
-            context_menu_items.push((item_id, label.to_string()));
-            context_menu.add_item(item);
-        }
-        context_menu.set_visible(true);
-        let context_menu_id = panel.push(context_menu);
-
-        let scene = UiScene::with_font(panel, font);
-        let font_atlas = scene.font_atlas();
+        let ui = TestUi::new();
+        let font_atlas = ui.font_atlas();
         let (atlas_width, atlas_height) = {
             let atlas = font_atlas.borrow();
             atlas.texture_dimensions()
@@ -393,163 +312,20 @@ impl State {
             glyph_texture_view,
             glyph_sampler,
             glyph_texture_size: (atlas_width, atlas_height),
-            font_atlas,
-            scene,
-            button_id,
-            button_status_label_id,
-            slider_id,
-            slider_status_label_id,
-            slider_value,
-            progress_bar_id,
-            progress_status_label_id,
-            text_input_id,
-            text_input_status_label_id,
-            context_menu_id,
-            context_menu_status_label_id,
-            context_menu_items,
-            context_menu_visible: true,
-            pointer_position: None,
-            pointer_down: false,
-            pointer_pressed: false,
-            pointer_released: false,
-            activate_requested: false,
-            text_edit_state: TextEditState::default(),
-            text_edit_pending: false,
+            ui,
         };
 
         state.update_uniforms();
+        let screen = Vec2::new(size.width as f32, size.height as f32);
+        let frame = state.ui.update(screen);
+        let mesh = state.ui.process_frame(frame, screen);
         state.ensure_font_texture();
-        state.update_ui();
+        state.upload_mesh(mesh);
         state
     }
 
-    fn widget_mut<T: 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
-        self.scene
-            .root_mut()
-            .child_mut(id)?
-            .as_any_mut()
-            .downcast_mut::<T>()
-    }
-
-    fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
-        let new_text = text.into();
-        if let Some(label) = self.widget_mut::<Label>(id) {
-            if label.text() != new_text {
-                label.set_text(new_text);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn apply_context_menu_visibility(&mut self) -> bool {
-        let desired = self.context_menu_visible;
-        if let Some(menu) = self.widget_mut::<ContextMenu>(self.context_menu_id) {
-            if menu.is_visible() != desired {
-                menu.set_visible(desired);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn context_menu_label(&self, id: MenuItemId) -> Option<&str> {
-        self.context_menu_items
-            .iter()
-            .find(|(item_id, _)| *item_id == id)
-            .map(|(_, label)| label.as_str())
-    }
-
-    fn text_input_content(&mut self) -> Option<String> {
-        self.widget_mut::<TextInput>(self.text_input_id)
-            .map(|input| input.text().to_owned())
-    }
-
     fn input(&mut self, event: &WindowEvent) -> bool {
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.pointer_position = Some(Vec2::new(position.x as f32, position.y as f32));
-                true
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.pointer_position = None;
-                true
-            }
-            WindowEvent::MouseInput { state, button, .. } if *button == MouseButton::Left => {
-                match state {
-                    ElementState::Pressed => {
-                        self.pointer_down = true;
-                        self.pointer_pressed = true;
-                    }
-                    ElementState::Released => {
-                        self.pointer_down = false;
-                        self.pointer_released = true;
-                    }
-                }
-                true
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    if let Some(text) = &event.text {
-                        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                        if !filtered.is_empty() {
-                            let insert =
-                                self.text_edit_state.insert.get_or_insert_with(String::new);
-                            insert.push_str(&filtered);
-                            self.text_edit_pending = true;
-                        }
-                    }
-
-                    if let Key::Named(named) = &event.logical_key {
-                        match named {
-                            NamedKey::Space => {
-                                self.activate_requested = true;
-                                return true;
-                            }
-                            NamedKey::Enter => {
-                                self.activate_requested = true;
-                                self.text_edit_state.submit = true;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::Backspace => {
-                                self.text_edit_state.backspace += 1;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::Delete => {
-                                self.text_edit_state.delete += 1;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::ArrowLeft => {
-                                self.text_edit_state.move_left += 1;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::ArrowRight => {
-                                self.text_edit_state.move_right += 1;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::Home => {
-                                self.text_edit_state.move_to_start = true;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            NamedKey::End => {
-                                self.text_edit_state.move_to_end = true;
-                                self.text_edit_pending = true;
-                                return true;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                false
-            }
-            _ => false,
-        }
+        self.ui.handle_event(event)
     }
 
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
@@ -572,7 +348,8 @@ impl State {
     }
 
     fn ensure_font_texture(&mut self) {
-        let mut atlas = self.font_atlas.borrow_mut();
+        let font_atlas = self.ui.font_atlas();
+        let mut atlas = font_atlas.borrow_mut();
         let (width, height) = atlas.texture_dimensions();
         if width == 0 || height == 0 {
             return;
@@ -641,194 +418,11 @@ impl State {
     }
 
     fn update_ui(&mut self) {
-        let pointer_state = self.pointer_position.map(|position| PointerState {
-            position,
-            pressed: self.pointer_down,
-            released: self.pointer_released,
-        });
-
-        let text_edit = if self.text_edit_pending {
-            Some(self.text_edit_state.clone())
-        } else {
-            None
-        };
-
-        let frame = self.scene.update(
-            Vec2::new(self.size.width as f32, self.size.height as f32),
-            UiInput {
-                pointer: pointer_state,
-                pointer_pressed: self.pointer_pressed,
-                activate: self.activate_requested,
-                text_edit,
-            },
-        );
-
-        let mut ui_changed = false;
-
-        for (id, event) in &frame.button_events {
-            if *id == self.button_id {
-                match event {
-                    ButtonEvent::Pressed => {
-                        ui_changed |=
-                            self.set_label_text(self.button_status_label_id, "按钮事件：按下");
-                        info!("Button pressed");
-                    }
-                    ButtonEvent::Released => {
-                        ui_changed |=
-                            self.set_label_text(self.button_status_label_id, "按钮事件：释放");
-                        info!("Button released");
-                    }
-                    ButtonEvent::Clicked => {
-                        ui_changed |=
-                            self.set_label_text(self.button_status_label_id, "按钮事件：点击");
-                        self.context_menu_visible = !self.context_menu_visible;
-                        let status = if self.context_menu_visible {
-                            "上下文菜单：已打开（点击条目或点击外部关闭）"
-                        } else {
-                            "上下文菜单：已关闭（点击按钮重新打开）"
-                        };
-                        ui_changed |=
-                            self.set_label_text(self.context_menu_status_label_id, status);
-                        info!(
-                            "Button clicked, context menu visible: {}",
-                            self.context_menu_visible
-                        );
-                    }
-                    ButtonEvent::None => {}
-                }
-            }
-        }
-
-        for (id, response) in &frame.slider_events {
-            if *id == self.slider_id {
-                if response.drag_started {
-                    ui_changed |= self.set_label_text(
-                        self.slider_status_label_id,
-                        format!("滑杆事件：开始拖动（当前 {:.0}）", self.slider_value),
-                    );
-                    info!("Slider drag started");
-                }
-
-                if response.changed {
-                    self.slider_value = response.value;
-                    ui_changed |= self.set_label_text(
-                        self.slider_status_label_id,
-                        format!("滑杆数值：{:.0}", self.slider_value),
-                    );
-
-                    let progress = (self.slider_value / 100.0).clamp(0.0, 1.0);
-                    if let Some(bar) = self.widget_mut::<ProgressBar>(self.progress_bar_id) {
-                        let current = bar.value();
-                        if (current - progress).abs() > f32::EPSILON {
-                            bar.set_value(progress);
-                            ui_changed = true;
-                        }
-                    }
-
-                    ui_changed |= self.set_label_text(
-                        self.progress_status_label_id,
-                        format!("进度条：{:.0}%", self.slider_value),
-                    );
-
-                    info!("Slider changed to {:.1}", self.slider_value);
-                }
-
-                if response.drag_ended {
-                    ui_changed |= self.set_label_text(
-                        self.slider_status_label_id,
-                        format!("滑杆事件：拖动结束（当前 {:.0}）", self.slider_value),
-                    );
-                    info!("Slider drag ended at {:.1}", self.slider_value);
-                }
-            }
-        }
-
-        for (id, event) in &frame.text_input_events {
-            if *id == self.text_input_id {
-                if event.changed {
-                    let text = self.text_input_content().unwrap_or_default();
-                    let message = if text.is_empty() {
-                        "输入内容：<空>".to_string()
-                    } else {
-                        format!("输入内容：{text}")
-                    };
-                    ui_changed |= self.set_label_text(self.text_input_status_label_id, message);
-                    info!("Text input changed to: {}", text);
-                }
-
-                if event.submitted {
-                    let text = self.text_input_content().unwrap_or_default();
-                    let message = if text.is_empty() {
-                        "输入内容：<空>（已提交）".to_string()
-                    } else {
-                        format!("输入内容：{text}（已提交）")
-                    };
-                    ui_changed |= self.set_label_text(self.text_input_status_label_id, message);
-                    info!("Text input submitted: {}", text);
-                }
-
-                if event.focus_requested {
-                    info!("Text input requested focus");
-                }
-            }
-        }
-
-        for (id, event) in &frame.context_menu_events {
-            if *id == self.context_menu_id {
-                if let Some(highlighted) = event.highlighted {
-                    if let Some(label) = self
-                        .context_menu_label(highlighted)
-                        .map(|label| label.to_string())
-                    {
-                        ui_changed |= self.set_label_text(
-                            self.context_menu_status_label_id,
-                            format!("上下文菜单：悬停 {label}"),
-                        );
-                        info!("Context menu highlight: {}", label);
-                    }
-                }
-
-                if let Some(selected) = event.selected {
-                    if let Some(label) = self
-                        .context_menu_label(selected)
-                        .map(|label| label.to_string())
-                    {
-                        ui_changed |= self.set_label_text(
-                            self.context_menu_status_label_id,
-                            format!("上下文菜单：选择了 {label}"),
-                        );
-                        info!("Context menu selected: {}", label);
-                    }
-                }
-
-                if event.dismissed {
-                    self.context_menu_visible = false;
-                    ui_changed |= self.set_label_text(
-                        self.context_menu_status_label_id,
-                        "上下文菜单：已关闭（点击按钮重新打开）",
-                    );
-                    info!("Context menu dismissed");
-                }
-            }
-        }
-
-        ui_changed |= self.apply_context_menu_visibility();
-
-        let mesh = if ui_changed {
-            self.scene
-                .render(Vec2::new(self.size.width as f32, self.size.height as f32))
-        } else {
-            frame.mesh
-        };
-
+        let screen = Vec2::new(self.size.width as f32, self.size.height as f32);
+        let frame = self.ui.update(screen);
+        let mesh = self.ui.process_frame(frame, screen);
         self.ensure_font_texture();
         self.upload_mesh(mesh);
-
-        self.pointer_pressed = false;
-        self.pointer_released = false;
-        self.activate_requested = false;
-        self.text_edit_state = TextEditState::default();
-        self.text_edit_pending = false;
     }
 
     fn upload_mesh(&mut self, mesh: UiMesh) {

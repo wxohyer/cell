@@ -1,7 +1,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId};
+use super::widget::{Widget, WidgetId, estimate_text_size};
 use crate::renderer::Renderer;
 
 /// 最基础的文本控件，仅负责展示一段静态文本

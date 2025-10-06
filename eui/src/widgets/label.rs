@@ -1,7 +1,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId};
+use super::widget::{Widget, WidgetId, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 简易文本标签控件，支持背景、边框与内边距

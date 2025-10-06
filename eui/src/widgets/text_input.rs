@@ -1,7 +1,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 单行文本输入控件，支持基础的插入 / 删除 / 光标移动

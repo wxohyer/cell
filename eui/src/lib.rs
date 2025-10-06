@@ -1,11 +1,15 @@
 pub mod font;
+pub mod frame;
 pub mod renderer;
 pub mod runtime;
+pub mod style;
 pub mod widgets;
 
 pub use font::{FontAtlas, SharedFontAtlas};
+pub use frame::{Frame, Margin, Shadow};
 pub use renderer::{Renderer, StrokeStyle};
 pub use runtime::UiRuntime;
+pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
     ContextMenu, ContextMenuEvent, ContextMenuStyle, Label, LabelStyle, MenuItem, MenuItemId,

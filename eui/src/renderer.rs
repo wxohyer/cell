@@ -1,4 +1,4 @@
-use math::{Color32, GlyphQuad, MeshBuilder, Rect, Stroke, UiMesh, Vec2};
+use math::{Circle, Color32, GlyphQuad, MeshBuilder, Rect, Stroke, UiMesh, Vec2};
 
 use crate::font::{FontAtlas, TextLayout};
 
@@ -41,14 +41,42 @@ impl<'a> Renderer<'a> {
         self.builder.add_rect(rect, fill, stroke);
     }
 
-    /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
-    pub fn draw_text(&mut self, origin: Vec2, text: &str, color: Color32, font_size: f32) -> Rect {
-        if text.is_empty() {
-            return Rect::from_min_max(origin, origin);
+    /// 绘制圆形，指定中心、半径与可选的填充/描边
+    pub fn draw_circle(
+        &mut self,
+        center: Vec2,
+        radius: f32,
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        if radius <= 0.0 {
+            return;
         }
 
-        let TextLayout { bounds, glyphs } = self.font.layout_text(text, font_size, origin);
-        for glyph in glyphs {
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        self.builder
+            .add_circle(Circle::new(center, radius), 32, fill, stroke);
+    }
+
+    pub fn layout_text(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        self.font.layout_text(text, font_size, origin, max_width)
+    }
+
+    /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
+    pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
+        for glyph in &layout.glyphs {
             self.builder.add_glyph(GlyphQuad {
                 min: glyph.rect.min,
                 max: glyph.rect.max,
@@ -57,7 +85,26 @@ impl<'a> Renderer<'a> {
                 color,
             });
         }
-        bounds
+    }
+
+    pub fn draw_text(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+    ) -> TextLayout {
+        if text.is_empty() {
+            return TextLayout {
+                bounds: Rect::from_min_max(origin, origin),
+                glyphs: Vec::new(),
+            };
+        }
+
+        let layout = self.layout_text(text, font_size, origin, max_width);
+        self.draw_text_layout(&layout, color);
+        layout
     }
 
     pub fn into_mesh(self) -> UiMesh {
@@ -76,9 +123,9 @@ mod tests {
         let mut font = FontAtlas::default();
         let mut r = Renderer::new(&mut font);
         let origin = Vec2::new(10.0, 10.0);
-        let rect = r.draw_text(origin, "", math::Color32::white(), 12.0);
-        assert_eq!(rect.min, origin);
-        assert_eq!(rect.max, origin);
+        let layout = r.draw_text(origin, "", math::Color32::white(), 12.0, None);
+        assert_eq!(layout.bounds.min, origin);
+        assert_eq!(layout.bounds.max, origin);
     }
 
     #[test]
@@ -90,7 +137,13 @@ mod tests {
             Some(math::Color32::white()),
             None,
         );
-        r.draw_text(Vec2::new(2.0, 2.0), "Hi", math::Color32::white(), 12.0);
+        r.draw_text(
+            Vec2::new(2.0, 2.0),
+            "Hi",
+            math::Color32::white(),
+            12.0,
+            None,
+        );
         let mesh = r.into_mesh();
         assert!(!mesh.vertices.is_empty() || !mesh.indices.is_empty());
     }

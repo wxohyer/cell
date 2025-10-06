@@ -1,0 +1,801 @@
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+use super::panel::{Panel, PanelStyle};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::renderer::{Renderer, StrokeStyle};
+
+/// 窗口交互事件：描述一次更新中状态是否发生变化。
+#[derive(Clone, Debug, Default)]
+pub struct WindowEvent {
+    pub moved: bool,
+    pub resized: bool,
+    pub collapsed: Option<bool>,
+    pub closed: bool,
+}
+
+impl WindowEvent {
+    pub fn is_empty(&self) -> bool {
+        !self.moved && !self.resized && self.collapsed.is_none() && !self.closed
+    }
+}
+
+/// 可拖拽、可折叠的浮动窗口控件，内置标题栏与内容容器。
+pub struct Window {
+    id: WidgetId,
+    title: String,
+    style: WindowStyle,
+    content: Panel,
+    position: Vec2,
+    world_position: Vec2,
+    size: Vec2,
+    min_size: Vec2,
+    open: bool,
+    collapsed: bool,
+    title_bar: bool,
+    closable: bool,
+    collapsible: bool,
+    resizable: bool,
+    constrain_to_parent: bool,
+    allow_hscroll: bool,
+    allow_vscroll: bool,
+    bounds: Rect,
+    title_bar_bounds: Rect,
+    collapse_button_bounds: Rect,
+    close_button_bounds: Rect,
+    resize_handle_bounds: Rect,
+    content_bounds: Rect,
+    title_text_origin: Vec2,
+    parent_origin: Vec2,
+    parent_bounds: Rect,
+    collapse_hovered: bool,
+    collapse_pressed: bool,
+    close_hovered: bool,
+    close_pressed: bool,
+    resize_hovered: bool,
+    dragging: bool,
+    drag_offset: Vec2,
+    resizing: bool,
+    resize_start_pointer: Vec2,
+    resize_start_size: Vec2,
+    pointer_down: bool,
+    dirty: bool,
+}
+
+impl Window {
+    pub fn new(title: impl Into<String>) -> Self {
+        let style = WindowStyle::default();
+        let mut content = Panel::new(PanelStyle::default());
+        content.set_padding(12.0);
+        content.set_spacing(8.0);
+
+        let mut window = Self {
+            id: Uuid::new_v4(),
+            title: title.into(),
+            style,
+            content,
+            position: Vec2::ZERO,
+            world_position: Vec2::ZERO,
+            size: Vec2::new(320.0, 260.0),
+            min_size: Vec2::new(220.0, 140.0),
+            open: true,
+            collapsed: false,
+            title_bar: true,
+            closable: true,
+            collapsible: true,
+            resizable: true,
+            constrain_to_parent: false,
+            allow_hscroll: false,
+            allow_vscroll: true,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            title_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            collapse_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            close_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            resize_handle_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            title_text_origin: Vec2::ZERO,
+            parent_origin: Vec2::ZERO,
+            parent_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            collapse_hovered: false,
+            collapse_pressed: false,
+            close_hovered: false,
+            close_pressed: false,
+            resize_hovered: false,
+            dragging: false,
+            drag_offset: Vec2::ZERO,
+            resizing: false,
+            resize_start_pointer: Vec2::ZERO,
+            resize_start_size: Vec2::ZERO,
+            pointer_down: false,
+            dirty: true,
+        };
+        window.recalculate_bounds();
+        window
+    }
+
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        let new_title = title.into();
+        if self.title != new_title {
+            self.title = new_title;
+            self.dirty = true;
+        }
+    }
+
+    pub fn style(&self) -> &WindowStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut WindowStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn set_position(&mut self, position: Vec2) {
+        if (self.position - position).length_squared() > f32::EPSILON {
+            self.position = position;
+            self.world_position = self.parent_origin + self.position;
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn position(&self) -> Vec2 {
+        self.world_position
+    }
+
+    pub fn set_size(&mut self, size: Vec2) {
+        let mut new_size = Vec2::new(size.x.max(self.min_size.x), size.y.max(self.min_size.y));
+        if (self.size - new_size).length_squared() > f32::EPSILON {
+            if self.constrain_to_parent {
+                let available = self.parent_bounds.max - self.world_position;
+                new_size.x = new_size.x.min(available.x.max(self.min_size.x));
+                new_size.y = new_size.y.min(available.y.max(self.min_size.y));
+            }
+            self.size = new_size;
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn size(&self) -> Vec2 {
+        self.size
+    }
+
+    pub fn set_min_size(&mut self, min_size: Vec2) {
+        self.min_size = min_size;
+        self.set_size(self.size);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn set_open(&mut self, open: bool) {
+        if self.open != open {
+            self.open = open;
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    pub fn set_collapsed(&mut self, collapsed: bool) {
+        if self.collapsed != collapsed {
+            self.collapsed = collapsed;
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_title_bar(&mut self, enabled: bool) {
+        if self.title_bar != enabled {
+            self.title_bar = enabled;
+            if !enabled {
+                self.dragging = false;
+            }
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_closable(&mut self, closable: bool) {
+        if self.closable != closable {
+            self.closable = closable;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_collapsible(&mut self, collapsible: bool) {
+        if self.collapsible != collapsible {
+            self.collapsible = collapsible;
+            if !collapsible {
+                self.collapsed = false;
+            }
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_resizable(&mut self, resizable: bool) {
+        if self.resizable != resizable {
+            self.resizable = resizable;
+            if !resizable {
+                self.resizing = false;
+            }
+            self.recalculate_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_constrain_to_parent(&mut self, constrain: bool) {
+        if self.constrain_to_parent != constrain {
+            self.constrain_to_parent = constrain;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_horizontal_scroll(&mut self, enabled: bool) {
+        if self.allow_hscroll != enabled {
+            self.allow_hscroll = enabled;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_vertical_scroll(&mut self, enabled: bool) {
+        if self.allow_vscroll != enabled {
+            self.allow_vscroll = enabled;
+            self.dirty = true;
+        }
+    }
+
+    pub fn content(&self) -> &Panel {
+        &self.content
+    }
+
+    pub fn content_mut(&mut self) -> &mut Panel {
+        &mut self.content
+    }
+
+    pub fn title_bar_bounds(&self) -> Rect {
+        self.title_bar_bounds
+    }
+
+    pub fn collapse_button_bounds(&self) -> Rect {
+        self.collapse_button_bounds
+    }
+
+    pub fn close_button_bounds(&self) -> Rect {
+        self.close_button_bounds
+    }
+
+    pub fn content_bounds(&self) -> Rect {
+        self.content_bounds
+    }
+
+    pub fn resize_handle_bounds(&self) -> Rect {
+        self.resize_handle_bounds
+    }
+
+    fn recalculate_bounds(&mut self) {
+        let actual_height = if self.collapsed {
+            self.style.title_bar_height
+        } else {
+            self.size.y
+        };
+        self.world_position = self.parent_origin + self.position;
+        self.bounds = Rect::from_min_max(
+            self.world_position,
+            Vec2::new(
+                self.world_position.x + self.size.x,
+                self.world_position.y + actual_height,
+            ),
+        );
+
+        if self.title_bar {
+            self.title_bar_bounds = Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(
+                    self.bounds.max.x,
+                    self.bounds.min.y + self.style.title_bar_height,
+                ),
+            );
+        } else {
+            self.title_bar_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+        }
+
+        if self.title_bar && self.collapsible {
+            let size = self.style.button_size;
+            let top_left = Vec2::new(
+                self.title_bar_bounds.min.x + self.style.padding.x,
+                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
+            );
+            self.collapse_button_bounds = Rect::from_min_max(top_left, top_left + size);
+        } else {
+            self.collapse_button_bounds =
+                Rect::from_min_max(self.title_bar_bounds.min, self.title_bar_bounds.min);
+        }
+
+        if self.title_bar && self.closable {
+            let size = self.style.button_size;
+            let top_left = Vec2::new(
+                self.title_bar_bounds.max.x - self.style.padding.x - size.x,
+                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
+            );
+            self.close_button_bounds = Rect::from_min_max(top_left, top_left + size);
+        } else {
+            self.close_button_bounds =
+                Rect::from_min_max(self.title_bar_bounds.max, self.title_bar_bounds.max);
+        }
+
+        if self.resizable && !self.collapsed {
+            let size = Vec2::splat(self.style.resize_handle_size);
+            self.resize_handle_bounds = Rect::from_min_max(self.bounds.max - size, self.bounds.max);
+        } else {
+            self.resize_handle_bounds = Rect::from_min_max(self.bounds.max, self.bounds.max);
+        }
+
+        let text_left = if self.title_bar && self.collapsible {
+            self.collapse_button_bounds.max.x + self.style.button_spacing
+        } else {
+            self.title_bar_bounds.min.x + self.style.padding.x
+        };
+        let text_right = if self.title_bar && self.closable {
+            self.close_button_bounds.min.x - self.style.button_spacing
+        } else {
+            self.title_bar_bounds.max.x - self.style.padding.x
+        };
+        let text_width = (text_right - text_left).max(0.0);
+        let text_height = estimate_text_size(&self.title, self.style.title_font_size).y;
+        self.title_text_origin = Vec2::new(
+            text_left,
+            self.title_bar_bounds.min.y
+                + (self.style.title_bar_height - text_height).max(0.0) * 0.5,
+        );
+        if text_width <= 0.0 {
+            self.title_text_origin.x = self.title_bar_bounds.min.x + self.style.padding.x;
+        }
+
+        if self.open && !self.collapsed {
+            let padding = self.style.padding;
+            let top = if self.title_bar {
+                self.title_bar_bounds.max.y
+            } else {
+                self.bounds.min.y
+            };
+            let min = Vec2::new(self.bounds.min.x + padding.x, top + padding.y);
+            let max = Vec2::new(self.bounds.max.x - padding.x, self.bounds.max.y - padding.y);
+            self.content_bounds = Rect::from_min_max(min, max);
+        } else {
+            self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+        }
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> WindowEvent {
+        let mut event = WindowEvent::default();
+        if !self.open {
+            self.dragging = false;
+            self.resizing = false;
+            self.pointer_down = false;
+            self.collapse_pressed = false;
+            self.close_pressed = false;
+            self.collapse_hovered = false;
+            self.close_hovered = false;
+            self.resize_hovered = false;
+            return event;
+        }
+
+        let mut pointer_position = None;
+        let mut pointer_pressed = false;
+        let mut pointer_released = false;
+
+        if let Some(pointer) = interaction.pointer {
+            pointer_position = Some(pointer.position);
+            pointer_pressed = pointer.pressed;
+            pointer_released = pointer.released;
+        }
+
+        let just_pressed = pointer_pressed && !self.pointer_down;
+        let just_released = pointer_released || (!pointer_pressed && self.pointer_down);
+        self.pointer_down = pointer_pressed;
+
+        self.collapse_hovered = false;
+        self.close_hovered = false;
+        self.resize_hovered = false;
+
+        if let Some(position) = pointer_position {
+            let in_bounds = rect_contains(self.bounds, position);
+            if !in_bounds {
+                if !pointer_pressed {
+                    self.dragging = false;
+                    self.resizing = false;
+                }
+            }
+
+            let in_title_bar = self.title_bar && rect_contains(self.title_bar_bounds, position);
+            let in_collapse = self.title_bar
+                && self.collapsible
+                && rect_contains(self.collapse_button_bounds, position);
+            let in_close = self.title_bar
+                && self.closable
+                && rect_contains(self.close_button_bounds, position);
+            let in_resize = self.resizable
+                && !self.collapsed
+                && rect_contains(self.resize_handle_bounds, position);
+
+            self.collapse_hovered = in_collapse;
+            self.close_hovered = in_close;
+            self.resize_hovered = in_resize;
+
+            if self.collapsible {
+                if just_pressed && in_collapse {
+                    self.collapse_pressed = true;
+                    self.dirty = true;
+                }
+                if self.collapse_pressed && just_released {
+                    if in_collapse {
+                        self.collapsed = !self.collapsed;
+                        self.recalculate_bounds();
+                        self.dirty = true;
+                        event.collapsed = Some(self.collapsed);
+                    }
+                    self.collapse_pressed = false;
+                }
+            }
+
+            if self.closable {
+                if just_pressed && in_close {
+                    self.close_pressed = true;
+                    self.dirty = true;
+                }
+                if self.close_pressed && just_released {
+                    if in_close {
+                        self.open = false;
+                        self.dragging = false;
+                        self.resizing = false;
+                        self.dirty = true;
+                        event.closed = true;
+                    }
+                    self.close_pressed = false;
+                }
+            }
+
+            if self.title_bar && just_pressed && in_title_bar && !in_collapse && !in_close {
+                self.dragging = true;
+                self.drag_offset = position - self.world_position;
+            }
+
+            if self.dragging && pointer_pressed {
+                let mut new_position = position - self.drag_offset;
+                if self.constrain_to_parent {
+                    let parent_min = self.parent_bounds.min;
+                    let parent_max = self.parent_bounds.max;
+                    let actual_height = if self.collapsed {
+                        self.style.title_bar_height
+                    } else {
+                        self.size.y
+                    };
+                    let max_x = (parent_max.x - self.size.x).max(parent_min.x);
+                    let max_y = (parent_max.y - actual_height).max(parent_min.y);
+                    new_position.x = new_position.x.clamp(parent_min.x, max_x);
+                    new_position.y = new_position.y.clamp(parent_min.y, max_y);
+                }
+                if (new_position - self.world_position).length_squared() > 1e-4 {
+                    self.world_position = new_position;
+                    self.position = self.world_position - self.parent_origin;
+                    self.recalculate_bounds();
+                    self.dirty = true;
+                    event.moved = true;
+                }
+            }
+
+            if self.resizable {
+                if just_pressed && in_resize {
+                    self.resizing = true;
+                    self.resize_start_pointer = position;
+                    self.resize_start_size = self.size;
+                }
+                if self.resizing && pointer_pressed {
+                    let delta = position - self.resize_start_pointer;
+                    let mut new_size = Vec2::new(
+                        (self.resize_start_size.x + delta.x).max(self.min_size.x),
+                        (self.resize_start_size.y + delta.y).max(self.min_size.y),
+                    );
+                    if self.constrain_to_parent {
+                        let parent_max = self.parent_bounds.max;
+                        new_size.x = new_size
+                            .x
+                            .min((parent_max.x - self.world_position.x).max(self.min_size.x));
+                        new_size.y = new_size
+                            .y
+                            .min((parent_max.y - self.world_position.y).max(self.min_size.y));
+                    }
+                    if (new_size - self.size).length_squared() > 1e-4 {
+                        self.size = new_size;
+                        self.recalculate_bounds();
+                        self.dirty = true;
+                        event.resized = true;
+                    }
+                }
+            }
+        }
+
+        if just_released {
+            self.dragging = false;
+            self.resizing = false;
+            if self.collapse_pressed {
+                self.collapse_pressed = false;
+                self.dirty = true;
+            }
+            if self.close_pressed {
+                self.close_pressed = false;
+                self.dirty = true;
+            }
+        }
+
+        if !self.open {
+            event.closed = true;
+        }
+
+        if event.closed {
+            self.dragging = false;
+            self.resizing = false;
+        }
+
+        if event.closed {
+            self.collapse_hovered = false;
+            self.close_hovered = false;
+            self.resize_hovered = false;
+        }
+
+        if !self.collapsed && !self.open {
+            self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+        }
+
+        event
+    }
+
+    fn render_title_bar(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(
+            self.title_bar_bounds,
+            Some(self.style.title_bar_color),
+            None,
+        );
+
+        if self.collapsible {
+            let fill = if self.collapse_pressed {
+                self.style.button_pressed_color
+            } else if self.collapse_hovered {
+                self.style.button_hover_color
+            } else {
+                self.style.button_idle_color
+            };
+            renderer.draw_rect(
+                self.collapse_button_bounds,
+                Some(fill),
+                Some(StrokeStyle::new(
+                    self.style.border_color,
+                    self.style.border_width.min(1.0),
+                )),
+            );
+            let icon = if self.collapsed { "▶" } else { "▼" };
+            let layout =
+                renderer.layout_text(icon, self.style.button_icon_font_size, Vec2::ZERO, None);
+            let size = layout.bounds.size();
+            let origin = Vec2::new(
+                self.collapse_button_bounds.min.x
+                    + (self.collapse_button_bounds.width() - size.x).max(0.0) * 0.5,
+                self.collapse_button_bounds.min.y
+                    + (self.collapse_button_bounds.height() - size.y).max(0.0) * 0.5,
+            );
+            renderer.draw_text(
+                origin,
+                icon,
+                self.style.button_icon_color,
+                self.style.button_icon_font_size,
+                None,
+            );
+        }
+
+        if self.closable {
+            let fill = if self.close_pressed {
+                self.style.button_pressed_color
+            } else if self.close_hovered {
+                self.style.button_hover_color
+            } else {
+                self.style.button_idle_color
+            };
+            renderer.draw_rect(
+                self.close_button_bounds,
+                Some(fill),
+                Some(StrokeStyle::new(
+                    self.style.border_color,
+                    self.style.border_width.min(1.0),
+                )),
+            );
+            let icon = "✕";
+            let layout =
+                renderer.layout_text(icon, self.style.button_icon_font_size, Vec2::ZERO, None);
+            let size = layout.bounds.size();
+            let origin = Vec2::new(
+                self.close_button_bounds.min.x
+                    + (self.close_button_bounds.width() - size.x).max(0.0) * 0.5,
+                self.close_button_bounds.min.y
+                    + (self.close_button_bounds.height() - size.y).max(0.0) * 0.5,
+            );
+            renderer.draw_text(
+                origin,
+                icon,
+                self.style.button_icon_color,
+                self.style.button_icon_font_size,
+                None,
+            );
+        }
+
+        renderer.draw_text(
+            self.title_text_origin,
+            &self.title,
+            self.style.title_text_color,
+            self.style.title_font_size,
+            Some(self.title_bar_bounds.width()),
+        );
+    }
+}
+
+impl Widget for Window {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        if self.collapsed {
+            Vec2::new(self.size.x, self.style.title_bar_height)
+        } else {
+            self.size
+        }
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.parent_origin = origin;
+        self.parent_bounds = Rect::from_min_max(
+            origin,
+            Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
+        );
+
+        if self.constrain_to_parent {
+            let parent_min = self.parent_bounds.min;
+            let parent_max = self.parent_bounds.max;
+            let actual_height = if self.collapsed {
+                self.style.title_bar_height
+            } else {
+                self.size.y
+            };
+            let mut world = self.parent_origin + self.position;
+            let max_x = (parent_max.x - self.size.x).max(parent_min.x);
+            let max_y = (parent_max.y - actual_height).max(parent_min.y);
+            world.x = world.x.clamp(parent_min.x, max_x);
+            world.y = world.y.clamp(parent_min.y, max_y);
+            self.world_position = world;
+            self.position = self.world_position - self.parent_origin;
+        } else {
+            self.world_position = self.parent_origin + self.position;
+        }
+
+        self.recalculate_bounds();
+
+        if self.open && !self.collapsed {
+            let content_size = Vec2::new(
+                (self.content_bounds.width()).max(0.0),
+                (self.content_bounds.height()).max(0.0),
+            );
+            let origin = self.content_bounds.min;
+            self.content.layout(origin, content_size);
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if !self.open {
+            return;
+        }
+
+        renderer.draw_rect(
+            self.bounds,
+            Some(self.style.background),
+            Some(StrokeStyle::new(
+                self.style.border_color,
+                self.style.border_width,
+            )),
+        );
+
+        if self.title_bar {
+            self.render_title_bar(renderer);
+        }
+
+        if !self.collapsed {
+            self.content.render(renderer);
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        self.open && !self.collapsed && self.content.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        if self.open && !self.collapsed {
+            self.content.mark_clean();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// 窗口外观与交互相关样式参数。
+#[derive(Clone, Copy, Debug)]
+pub struct WindowStyle {
+    pub background: Color32,
+    pub border_color: Color32,
+    pub border_width: f32,
+    pub title_bar_color: Color32,
+    pub title_text_color: Color32,
+    pub title_font_size: f32,
+    pub title_bar_height: f32,
+    pub padding: Vec2,
+    pub button_size: Vec2,
+    pub button_spacing: f32,
+    pub button_idle_color: Color32,
+    pub button_hover_color: Color32,
+    pub button_pressed_color: Color32,
+    pub button_icon_color: Color32,
+    pub button_icon_font_size: f32,
+    pub resize_handle_size: f32,
+}
+
+impl Default for WindowStyle {
+    fn default() -> Self {
+        Self {
+            background: Color32::from_rgba_unmultiplied(32, 34, 42, 240),
+            border_color: Color32::from_rgb(90, 92, 100),
+            border_width: 1.0,
+            title_bar_color: Color32::from_rgb(56, 59, 68),
+            title_text_color: Color32::from_rgb(220, 220, 230),
+            title_font_size: 18.0,
+            title_bar_height: 32.0,
+            padding: Vec2::new(12.0, 10.0),
+            button_size: Vec2::new(24.0, 24.0),
+            button_spacing: 6.0,
+            button_idle_color: Color32::from_rgba_unmultiplied(80, 82, 92, 200),
+            button_hover_color: Color32::from_rgba_unmultiplied(110, 112, 124, 220),
+            button_pressed_color: Color32::from_rgba_unmultiplied(60, 62, 72, 220),
+            button_icon_color: Color32::from_rgb(230, 232, 240),
+            button_icon_font_size: 16.0,
+            resize_handle_size: 14.0,
+        }
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

@@ -16,6 +16,7 @@ pub struct Slider {
     bounds: Rect,
     dragging: bool,
     hovered: bool,
+    dirty: bool,
 }
 
 impl Slider {
@@ -34,6 +35,7 @@ impl Slider {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dragging: false,
             hovered: false,
+            dirty: true,
         }
     }
 
@@ -42,12 +44,24 @@ impl Slider {
     }
 
     pub fn set_value(&mut self, value: f32) {
-        self.value = self.quantize(value);
+        let quantized = self.quantize(value);
+        if (self.value - quantized).abs() > f32::EPSILON {
+            self.value = quantized;
+            self.dirty = true;
+        }
     }
 
     pub fn set_step(&mut self, step: Option<f32>) {
-        self.step = step.filter(|s| *s > 0.0);
-        self.value = self.quantize(self.value);
+        let filtered = step.filter(|s| *s > 0.0);
+        if self.step != filtered {
+            self.step = filtered;
+            self.dirty = true;
+        }
+        let quantized = self.quantize(self.value);
+        if (self.value - quantized).abs() > f32::EPSILON {
+            self.value = quantized;
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &SliderStyle {
@@ -118,6 +132,7 @@ impl Slider {
         let new_value = self.value_from_normalized(t);
         if (new_value - self.value).abs() > f32::EPSILON {
             self.value = new_value;
+            self.dirty = true;
             true
         } else {
             false
@@ -136,10 +151,15 @@ impl Slider {
             let inside_handle = handle_contains(handle, pointer_state.position);
             let inside_track = rect_contains(track, pointer_state.position);
 
-            self.hovered = inside_handle || inside_track;
+            let new_hovered = inside_handle || inside_track;
+            if self.hovered != new_hovered {
+                self.hovered = new_hovered;
+                self.dirty = true;
+            }
 
             if pointer_state.pressed && (inside_handle || inside_track) {
                 self.dragging = true;
+                self.dirty = true;
                 response.drag_started = true;
             }
 
@@ -150,14 +170,21 @@ impl Slider {
                 }
 
                 if pointer_state.released {
-                    self.dragging = false;
+                    if self.dragging {
+                        self.dragging = false;
+                        self.dirty = true;
+                    }
                     response.drag_ended = true;
                 }
             }
         } else {
-            self.hovered = false;
+            if self.hovered {
+                self.hovered = false;
+                self.dirty = true;
+            }
             if self.dragging {
                 self.dragging = false;
+                self.dirty = true;
                 response.drag_ended = true;
             }
         }
@@ -180,7 +207,12 @@ impl Widget for Slider {
             self.style.preferred_size.x.min(max_size.x),
             self.style.preferred_size.y.min(max_size.y),
         );
-        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -220,6 +252,14 @@ impl Widget for Slider {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 }
 

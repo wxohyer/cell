@@ -31,6 +31,7 @@ pub struct Button {
     focused: bool,
     pressed: bool,
     enabled: bool,
+    dirty: bool,
 }
 
 impl Button {
@@ -45,6 +46,7 @@ impl Button {
             focused: false,
             pressed: false,
             enabled: true,
+            dirty: true,
         }
     }
 
@@ -58,7 +60,11 @@ impl Button {
     }
 
     pub fn set_label(&mut self, label: impl Into<String>) {
-        self.label = label.into();
+        let new_label = label.into();
+        if self.label != new_label {
+            self.label = new_label;
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &ButtonStyle {
@@ -77,7 +83,10 @@ impl Button {
         if !self.enabled {
             self.hovered = false;
         } else {
-            self.hovered = hovered;
+            if self.hovered != hovered {
+                self.hovered = hovered;
+                self.dirty = true;
+            }
         }
     }
 
@@ -89,7 +98,10 @@ impl Button {
         if !self.enabled {
             self.focused = false;
         } else {
-            self.focused = focused;
+            if self.focused != focused {
+                self.focused = focused;
+                self.dirty = true;
+            }
         }
     }
 
@@ -102,33 +114,55 @@ impl Button {
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.dirty = true;
+        }
         if !enabled {
-            self.hovered = false;
-            self.focused = false;
-            self.pressed = false;
+            if self.hovered {
+                self.hovered = false;
+                self.dirty = true;
+            }
+            if self.focused {
+                self.focused = false;
+                self.dirty = true;
+            }
+            if self.pressed {
+                self.pressed = false;
+                self.dirty = true;
+            }
         }
     }
 
     /// 根据输入状态更新按钮，并返回一次性事件
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
         if !self.enabled {
-            self.hovered = false;
-            self.focused = false;
-            self.pressed = false;
+            if self.hovered || self.focused || self.pressed {
+                self.hovered = false;
+                self.focused = false;
+                self.pressed = false;
+                self.dirty = true;
+            }
             return ButtonEvent::None;
         }
 
-        self.focused = interaction.focus;
+        if self.focused != interaction.focus {
+            self.focused = interaction.focus;
+            self.dirty = true;
+        }
         let mut event = ButtonEvent::None;
 
         if let Some(pointer) = interaction.pointer {
             let inside = rect_contains(self.bounds, pointer.position);
-            self.hovered = inside;
+            if self.hovered != inside {
+                self.hovered = inside;
+                self.dirty = true;
+            }
 
             if inside && pointer.pressed {
                 if !self.pressed {
                     self.pressed = true;
+                    self.dirty = true;
                     event = ButtonEvent::Pressed;
                 }
             }
@@ -136,6 +170,7 @@ impl Button {
             if pointer.released {
                 if self.pressed {
                     self.pressed = false;
+                    self.dirty = true;
                     if inside {
                         event = ButtonEvent::Clicked;
                     } else {
@@ -145,10 +180,16 @@ impl Button {
             }
 
             if !inside && !pointer.pressed {
-                self.hovered = false;
+                if self.hovered {
+                    self.hovered = false;
+                    self.dirty = true;
+                }
             }
         } else {
-            self.hovered = false;
+            if self.hovered {
+                self.hovered = false;
+                self.dirty = true;
+            }
         }
 
         if interaction.activate && self.focused {
@@ -182,12 +223,20 @@ impl Widget for Button {
         let height = preferred.y;
         let min = origin;
         let max = Vec2::new(origin.x + width, origin.y + height);
-        self.bounds = Rect::from_min_max(min, max);
+        let new_bounds = Rect::from_min_max(min, max);
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
 
         let text_size = self.measure_label();
         let text_x = self.bounds.min.x + (width - text_size.x) * 0.5;
         let text_y = self.bounds.min.y + (height - text_size.y) * 0.5;
-        self.text_origin = Vec2::new(text_x, text_y);
+        let new_origin = Vec2::new(text_x, text_y);
+        if self.text_origin != new_origin {
+            self.text_origin = new_origin;
+            self.dirty = true;
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -219,7 +268,16 @@ impl Widget for Button {
             &self.label,
             visual.text_color,
             self.style.font_size,
+            None,
         );
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

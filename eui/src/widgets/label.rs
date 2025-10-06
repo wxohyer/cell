@@ -12,6 +12,7 @@ pub struct Label {
     style: LabelStyle,
     bounds: Rect,
     text_origin: Vec2,
+    dirty: bool,
 }
 
 impl Label {
@@ -26,6 +27,7 @@ impl Label {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
+            dirty: true,
         };
         label.update_text_origin();
         label
@@ -36,8 +38,12 @@ impl Label {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = text.into();
-        self.update_text_origin();
+        let new_text = text.into();
+        if self.text != new_text {
+            self.text = new_text;
+            self.update_text_origin();
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &LabelStyle {
@@ -50,7 +56,11 @@ impl Label {
 
     fn update_text_origin(&mut self) {
         let padding = self.style.padding;
-        self.text_origin = Vec2::new(self.bounds.min.x + padding.x, self.bounds.min.y + padding.y);
+        let new_origin = Vec2::new(self.bounds.min.x + padding.x, self.bounds.min.y + padding.y);
+        if self.text_origin != new_origin {
+            self.text_origin = new_origin;
+            self.dirty = true;
+        }
     }
 }
 
@@ -77,7 +87,12 @@ impl Widget for Label {
             self.preferred_size().x.min(max_size.x),
             self.preferred_size().y.min(max_size.y),
         );
-        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
         self.update_text_origin();
     }
 
@@ -105,6 +120,7 @@ impl Widget for Label {
             &self.text,
             self.style.text_color,
             self.style.font_size,
+            None,
         );
     }
 
@@ -114,6 +130,14 @@ impl Widget for Label {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 }
 

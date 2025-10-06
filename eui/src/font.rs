@@ -83,10 +83,16 @@ impl FontAtlas {
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
-    pub fn layout_text(&mut self, text: &str, font_size: f32, origin: Vec2) -> TextLayout {
+    pub fn layout_text(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+    ) -> TextLayout {
         let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
         layout.reset(&LayoutSettings {
-            max_width: None,
+            max_width,
             max_height: None,
             ..Default::default()
         });

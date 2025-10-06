@@ -823,5 +823,3 @@ impl Widget for FramePreview {
         self
     }
 }
-
-

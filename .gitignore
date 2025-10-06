@@ -1,1 +1,11 @@
 /target
+/app/web_eui_test/dist
+/node_modules
+/.vscode
+/.idea
+.DS_Store
+*.log
+*.tmp
+*.swp
+*.bak
+/Cargo.lock

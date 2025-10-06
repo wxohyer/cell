@@ -7,3 +7,7 @@ edition = "2024"
 wasm-bindgen = "0.2.104"
 yew = "0.21.0"
 yew-router = "0.18.0"
+
+[dev-dependencies]
+eui = { path = "../../eui" }
+math = { path = "../../math" }

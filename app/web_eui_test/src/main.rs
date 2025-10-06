@@ -37,7 +37,7 @@ fn about() -> Html {
 fn app() -> Html {
     html! {
         <BrowserRouter>
-            <Switch<Route> render={Switch::render(switch)} />
+            <Switch<Route> render={Callback::from(switch)} />
         </BrowserRouter>
     }
 }
@@ -49,6 +49,10 @@ fn switch(routes: Route) -> Html {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn main() {
     yew::Renderer::<App>::new().render();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {}

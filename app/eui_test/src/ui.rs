@@ -35,7 +35,7 @@ impl TestUi {
         panel.set_spacing(18.0);
 
         let mut title_style = TextStyle::default();
-        title_style.font_size = 26.0;
+        title_style.font_size = 32.0;
         panel.push(Text::new("EUI 控件测试", title_style));
 
         let mut info_style = TextStyle::default();

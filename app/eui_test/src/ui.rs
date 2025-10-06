@@ -1,10 +1,10 @@
 use eui::{
-    Button, ButtonEvent, Checkbox, CheckboxEvent, ContextMenu, Label, MenuItem, MenuItemId, Panel,
-    PanelStyle, ProgressBar, RadioButton, RadioButtonEvent, Slider, Text, TextInput, TextStyle,
-    UiFrame, UiRuntime, WidgetId, Window,
+    Button, ButtonEvent, Checkbox, CheckboxEvent, ContextMenu, Frame, Label, MenuItem, MenuItemId,
+    Panel, PanelStyle, ProgressBar, RadioButton, RadioButtonEvent, Renderer, Slider, StrokeStyle,
+    Style, Text, TextInput, TextStyle, UiFrame, UiRuntime, Widget, WidgetId, Window,
 };
 use log::info;
-use math::{Color32, Vec2};
+use math::{Color32, Rect, Vec2};
 use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -97,6 +97,16 @@ impl TestUi {
         }
         context_menu.set_visible(true);
         let context_menu_id = panel.push(context_menu);
+
+        // Frame 测试：展示 Frame::window 默认样式和阴影效果。
+        panel.push(Label::new("Frame 容器：展示带阴影的窗口样式"));
+        let style = Style::default();
+        let frame_preview = FramePreview::new(
+            "Frame::window 默认样式",
+            "使用 Style::default() 的窗口 Frame，演示圆角、描边与柔和阴影。",
+            Frame::window(&style),
+        );
+        panel.add_child(Box::new(frame_preview));
 
         panel.push(Label::new("复选框：切换下面的选项查看状态更新"));
         let checkbox_music_id = panel.push(Checkbox::new("启用音乐提示音"));
@@ -626,6 +636,191 @@ impl TestUi {
     fn text_input_content(&mut self) -> Option<String> {
         self.widget_mut::<TextInput>(self.text_input_id)
             .map(|input| input.text().to_owned())
+    }
+}
+
+struct FramePreview {
+    id: WidgetId,
+    frame: Frame,
+    outer_size: Vec2,
+    bounds: Rect,
+    title: String,
+    description: String,
+    dirty: bool,
+}
+
+impl FramePreview {
+    fn new(title: impl Into<String>, description: impl Into<String>, frame: Frame) -> Self {
+        Self {
+            id: WidgetId::new_v4(),
+            frame,
+            outer_size: Vec2::new(460.0, 240.0),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            title: title.into(),
+            description: description.into(),
+            dirty: true,
+        }
+    }
+}
+
+impl Widget for FramePreview {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.outer_size
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let width = max_size.x;
+        let height = self.outer_size.y;
+        let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
+        if new_bounds.min != self.bounds.min || new_bounds.max != self.bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        let content_rect = self.frame.content_rect_from_outer(self.bounds);
+        let fill_rect = self.frame.fill_rect(content_rect);
+        let widget_rect = self.frame.widget_rect(content_rect);
+        let rounding = self.frame.rounding();
+        let stroke_width = self
+            .frame
+            .stroke()
+            .map(|stroke| stroke.width)
+            .unwrap_or(0.0);
+        let stroke_style = self.frame.stroke().and_then(|stroke| {
+            if stroke.width > 0.0 {
+                Some(StrokeStyle::new(stroke.color, stroke.width))
+            } else {
+                None
+            }
+        });
+
+        renderer.draw_rounded_rect_with_shadow(
+            fill_rect,
+            rounding,
+            self.frame.fill(),
+            stroke_style,
+            Some(self.frame.shadow()),
+        );
+
+        renderer.draw_rect(
+            self.bounds,
+            None,
+            Some(StrokeStyle::new(
+                Color32::from_rgba_unmultiplied(120, 180, 255, 70),
+                1.0,
+            )),
+        );
+
+        renderer.draw_rounded_rect(
+            widget_rect,
+            (rounding + stroke_width).max(rounding),
+            None,
+            Some(StrokeStyle::new(
+                Color32::from_rgba_unmultiplied(200, 220, 255, 90),
+                1.0,
+            )),
+        );
+
+        renderer.draw_rect(
+            content_rect,
+            None,
+            Some(StrokeStyle::new(
+                Color32::from_rgba_unmultiplied(255, 210, 120, 120),
+                1.0,
+            )),
+        );
+
+        let mut cursor = Vec2::new(content_rect.min.x + 16.0, content_rect.min.y + 16.0);
+        let wrap_width = (content_rect.width() - 32.0).max(0.0);
+
+        let title_layout = renderer.draw_text(
+            cursor,
+            &self.title,
+            Color32::from_rgb(236, 240, 252),
+            22.0,
+            Some(wrap_width),
+        );
+        cursor.y = title_layout.bounds.max.y + 8.0;
+
+        let description_layout = renderer.draw_text(
+            cursor,
+            &self.description,
+            Color32::from_rgb(196, 204, 224),
+            15.0,
+            Some(wrap_width),
+        );
+        cursor.y = description_layout.bounds.max.y + 10.0;
+
+        let metrics = format!(
+            "内容区：{:.0}×{:.0}  Widget：{:.0}×{:.0}  外部：{:.0}×{:.0}",
+            content_rect.width(),
+            content_rect.height(),
+            widget_rect.width(),
+            widget_rect.height(),
+            self.bounds.width(),
+            self.bounds.height(),
+        );
+        let metrics_layout = renderer.draw_text(
+            cursor,
+            &metrics,
+            Color32::from_rgb(184, 198, 220),
+            14.0,
+            Some(wrap_width),
+        );
+        cursor.y = metrics_layout.bounds.max.y + 6.0;
+
+        let inner = self.frame.inner_margin();
+        let outer = self.frame.outer_margin();
+        let shadow = self.frame.shadow();
+        let detail = format!(
+            "内边距：L{:.0}/R{:.0}/T{:.0}/B{:.0}  外边距：L{:.0}/R{:.0}/T{:.0}/B{:.0}  阴影：偏移 ({:.0}, {:.0})  spread {:.0}  blur {:.0}  alpha {}",
+            inner.left,
+            inner.right,
+            inner.top,
+            inner.bottom,
+            outer.left,
+            outer.right,
+            outer.top,
+            outer.bottom,
+            shadow.offset.x,
+            shadow.offset.y,
+            shadow.spread,
+            shadow.blur,
+            shadow.color.a(),
+        );
+        renderer.draw_text(
+            cursor,
+            &detail,
+            Color32::from_rgb(164, 184, 210),
+            13.0,
+            Some(wrap_width),
+        );
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 

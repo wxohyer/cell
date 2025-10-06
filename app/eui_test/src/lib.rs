@@ -44,24 +44,37 @@ fn handle_event(
 ) {
     match event {
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
-            if !state.input(&event) {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                if let Err(err) = state.render() {
+                    match err {
+                        wgpu::SurfaceError::Lost => state.resize(state.size),
+                        wgpu::SurfaceError::OutOfMemory => target.exit(),
+                        other => log::error!("render error: {other:?}"),
+                    }
+                }
+                return;
+            }
+
+            let mut needs_redraw = state.input(&event);
+
+            if !needs_redraw {
                 match event {
                     WindowEvent::CloseRequested => target.exit(),
-                    WindowEvent::Resized(size) => state.resize(size),
+                    WindowEvent::Resized(size) => {
+                        state.resize(size);
+                        needs_redraw = true;
+                    }
                     WindowEvent::ScaleFactorChanged { .. } => {
                         state.resize(window.inner_size());
-                    }
-                    WindowEvent::RedrawRequested => {
-                        if let Err(err) = state.render() {
-                            match err {
-                                wgpu::SurfaceError::Lost => state.resize(state.size),
-                                wgpu::SurfaceError::OutOfMemory => target.exit(),
-                                other => log::error!("render error: {other:?}"),
-                            }
-                        }
+                        needs_redraw = true;
                     }
                     _ => {}
                 }
+            }
+
+            if needs_redraw {
+                state.update_ui();
+                window.request_redraw();
             }
         }
         Event::AboutToWait => {
@@ -105,20 +118,37 @@ impl State {
         let surface = instance
             .create_surface(window.clone())
             .expect("failed to create surface");
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-            .expect("Failed to request adapter");
+        let high_perf_options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        };
+
+        let adapter = match instance.request_adapter(&high_perf_options).await {
+            Some(adapter) => adapter,
+            None => {
+                let fallback_options = wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    ..high_perf_options
+                };
+                instance
+                    .request_adapter(&fallback_options)
+                    .await
+                    .expect("Failed to request adapter")
+            }
+        };
+        let required_limits = if cfg!(target_arch = "wasm32") {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default()
+        };
+
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: Some("Device"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+                    required_limits,
                 },
                 None,
             )

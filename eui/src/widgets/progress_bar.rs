@@ -13,6 +13,7 @@ pub struct ProgressBar {
     max: f32,
     style: ProgressBarStyle,
     bounds: Rect,
+    dirty: bool,
 }
 
 impl ProgressBar {
@@ -28,6 +29,7 @@ impl ProgressBar {
             max,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: true,
         }
     }
 
@@ -36,7 +38,11 @@ impl ProgressBar {
     }
 
     pub fn set_value(&mut self, value: f32) {
-        self.value = value.clamp(self.min, self.max);
+        let clamped = value.clamp(self.min, self.max);
+        if (self.value - clamped).abs() > f32::EPSILON {
+            self.value = clamped;
+            self.dirty = true;
+        }
     }
 
     pub fn range(&self) -> (f32, f32) {
@@ -44,9 +50,17 @@ impl ProgressBar {
     }
 
     pub fn set_range(&mut self, min: f32, max: f32) {
-        self.min = min;
-        self.max = max.max(min + f32::EPSILON);
-        self.value = self.value.clamp(self.min, self.max);
+        let new_min = min;
+        let new_max = max.max(min + f32::EPSILON);
+        if (self.min - new_min).abs() > f32::EPSILON || (self.max - new_max).abs() > f32::EPSILON {
+            self.min = new_min;
+            self.max = new_max;
+            let clamped = self.value.clamp(self.min, self.max);
+            if (self.value - clamped).abs() > f32::EPSILON {
+                self.value = clamped;
+            }
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &ProgressBarStyle {
@@ -80,7 +94,12 @@ impl Widget for ProgressBar {
             self.preferred_size().x.min(max_size.x),
             self.preferred_size().y.min(max_size.y),
         );
-        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -111,7 +130,13 @@ impl Widget for ProgressBar {
                 self.bounds.min.x + (self.bounds.width() - text_size.x) * 0.5,
                 self.bounds.min.y + (self.bounds.height() - text_size.y) * 0.5,
             );
-            renderer.draw_text(text_origin, &percentage, style.text_color, style.font_size);
+            renderer.draw_text(
+                text_origin,
+                &percentage,
+                style.text_color,
+                style.font_size,
+                None,
+            );
         }
     }
 
@@ -121,6 +146,14 @@ impl Widget for ProgressBar {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 }
 

@@ -13,6 +13,7 @@ pub struct Panel {
     padding: f32,
     spacing: f32,
     bounds: Rect,
+    dirty: bool,
 }
 
 impl Panel {
@@ -24,6 +25,7 @@ impl Panel {
             padding: 12.0,
             spacing: 8.0,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            dirty: true,
         }
     }
 
@@ -34,12 +36,14 @@ impl Panel {
     pub fn push<W: Widget + 'static>(&mut self, widget: W) -> WidgetId {
         let id = widget.id();
         self.children.push(Box::new(widget));
+        self.dirty = true;
         id
     }
 
     pub fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         let id = widget.id();
         self.children.push(widget);
+        self.dirty = true;
         id
     }
 
@@ -71,11 +75,17 @@ impl Panel {
     }
 
     pub fn set_padding(&mut self, padding: f32) {
-        self.padding = padding;
+        if (self.padding - padding).abs() > f32::EPSILON {
+            self.padding = padding;
+            self.dirty = true;
+        }
     }
 
     pub fn set_spacing(&mut self, spacing: f32) {
-        self.spacing = spacing;
+        if (self.spacing - spacing).abs() > f32::EPSILON {
+            self.spacing = spacing;
+            self.dirty = true;
+        }
     }
 }
 
@@ -127,10 +137,14 @@ impl Widget for Panel {
         let total_width = max_size.x;
         let total_height = max_size.y;
 
-        self.bounds = Rect::from_min_max(
+        let new_bounds = Rect::from_min_max(
             origin,
             Vec2::new(origin.x + total_width, origin.y + total_height),
         );
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -148,6 +162,20 @@ impl Widget for Panel {
 
         for child in &self.children {
             child.render(renderer);
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        self.children.iter().any(|child| child.is_dirty())
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for child in &mut self.children {
+            child.mark_clean();
         }
     }
 

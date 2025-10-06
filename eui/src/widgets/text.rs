@@ -11,6 +11,7 @@ pub struct Text {
     content: String,
     style: TextStyle,
     bounds: Rect,
+    dirty: bool,
 }
 
 impl Text {
@@ -20,6 +21,7 @@ impl Text {
             content: content.into(),
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            dirty: true,
         }
     }
 
@@ -28,7 +30,11 @@ impl Text {
     }
 
     pub fn set_content(&mut self, content: impl Into<String>) {
-        self.content = content.into();
+        let new_content = content.into();
+        if self.content != new_content {
+            self.content = new_content;
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &TextStyle {
@@ -51,7 +57,12 @@ impl Widget for Text {
 
     fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
         let size = self.preferred_size();
-        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -64,6 +75,7 @@ impl Widget for Text {
             &self.content,
             self.style.color,
             self.style.font_size,
+            None,
         );
     }
 
@@ -73,6 +85,14 @@ impl Widget for Text {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 }
 

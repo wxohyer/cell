@@ -9,6 +9,7 @@ use super::panel::Panel;
 use super::slider::{Slider, SliderResponse};
 use super::text_input::{TextInput, TextInputEvent};
 use super::widget::{PointerState, TextEditState, Widget, WidgetId, WidgetInteraction};
+use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::renderer::Renderer;
 
@@ -17,6 +18,9 @@ pub struct UiScene {
     root: Panel,
     font: SharedFontAtlas,
     focused: Option<WidgetId>,
+    cached_mesh: UiMesh,
+    dirty: bool,
+    last_size: Option<Vec2>,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -36,6 +40,7 @@ pub struct UiFrame {
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
+    pub window_events: Vec<(WidgetId, WindowEvent)>,
 }
 
 impl UiScene {
@@ -55,6 +60,9 @@ impl UiScene {
             root,
             font,
             focused: None,
+            cached_mesh: UiMesh::default(),
+            dirty: true,
+            last_size: None,
         }
     }
 
@@ -72,17 +80,40 @@ impl UiScene {
 
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> UiMesh {
+        if self
+            .last_size
+            .map(|previous| previous.x != size.x || previous.y != size.y)
+            .unwrap_or(true)
+        {
+            self.dirty = true;
+            self.last_size = Some(size);
+        }
         self.root.layout(Vec2::new(0.0, 0.0), size);
+        if self.root.is_dirty() {
+            self.dirty = true;
+        }
         self.render_after_layout()
     }
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        if self
+            .last_size
+            .map(|previous| previous.x != size.x || previous.y != size.y)
+            .unwrap_or(true)
+        {
+            self.dirty = true;
+            self.last_size = Some(size);
+        }
         self.root.layout(Vec2::new(0.0, 0.0), size);
+        if self.root.is_dirty() {
+            self.dirty = true;
+        }
 
         if let Some(focused) = self.focused {
             if !widget_exists(self.root(), focused) {
                 self.focused = None;
+                self.dirty = true;
             }
         }
 
@@ -92,6 +123,7 @@ impl UiScene {
             } else {
                 self.focused = None;
             }
+            self.dirty = true;
         }
 
         let mut frame = UiFrame::default();
@@ -110,6 +142,7 @@ impl UiScene {
 
         if let Some(requested) = focus_request {
             self.focused = Some(requested);
+            self.dirty = true;
         }
 
         frame.mesh = self.render_after_layout();
@@ -118,9 +151,20 @@ impl UiScene {
 
     fn render_after_layout(&mut self) -> UiMesh {
         let mut font = self.font.borrow_mut();
+        if self.root.is_dirty() {
+            self.dirty = true;
+        }
+        if !self.dirty {
+            return self.cached_mesh.clone();
+        }
+
         let mut renderer = Renderer::new(&mut font);
         self.root.render(&mut renderer);
-        renderer.into_mesh()
+        let mesh = renderer.into_mesh();
+        self.root.mark_clean();
+        self.cached_mesh = mesh.clone();
+        self.dirty = false;
+        mesh
     }
 }
 
@@ -155,6 +199,29 @@ fn update_widget_interactions(
         });
         if response.changed || response.drag_started || response.drag_ended {
             frame.slider_events.push((widget_id, response));
+        }
+    } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
+        let event = window.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !event.is_empty() {
+            frame.window_events.push((widget_id, event));
+        }
+        if window.is_open() && !window.is_collapsed() {
+            for child in window.content_mut().children_mut() {
+                update_widget_interactions(
+                    child.as_mut(),
+                    pointer,
+                    focused,
+                    activate,
+                    text_edit,
+                    frame,
+                    focus_request,
+                );
+            }
         }
     } else if let Some(text_input) = widget.as_any_mut().downcast_mut::<TextInput>() {
         let event = text_input.update_interaction(WidgetInteraction {
@@ -199,6 +266,23 @@ fn update_widget_interactions(
 }
 
 fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
+    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
+        if !window.is_open() {
+            return false;
+        }
+        if window.id() == id {
+            return true;
+        }
+        if !window.is_collapsed() {
+            for child in window.content().children() {
+                if widget_exists(child.as_ref(), id) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     if widget.id() == id {
         return true;
     }
@@ -215,6 +299,23 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
 }
 
 fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
+        if !window.is_open() {
+            return None;
+        }
+        if !window.is_collapsed() && rect_contains(window.content_bounds(), position) {
+            for child in window.content().children().iter().rev() {
+                if let Some(id) = hit_test_widget(child.as_ref(), position) {
+                    return Some(id);
+                }
+            }
+        }
+        if rect_contains(window.bounds(), position) {
+            return Some(window.id());
+        }
+        return None;
+    }
+
     let bounds = widget.bounds();
     if !rect_contains(bounds, position) {
         return None;

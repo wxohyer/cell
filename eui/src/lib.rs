@@ -11,7 +11,7 @@ pub use widgets::{
     LabelStyle, MenuItem, MenuItemId, Panel, PanelStyle, PointerState, ProgressBar,
     ProgressBarStyle, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput,
     TextInputEvent, TextInputStyle, TextStyle, UiFrame, UiInput, UiScene, Widget, WidgetId,
-    WidgetInteraction, WidgetRef,
+    WidgetInteraction, WidgetRef, Window, WindowEvent, WindowStyle,
 };
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ pub struct ContextMenu {
     item_bounds: Vec<Rect>,
     visible: bool,
     highlighted: Option<usize>,
+    dirty: bool,
 }
 
 impl ContextMenu {
@@ -45,6 +46,7 @@ impl ContextMenu {
             item_bounds: Vec::new(),
             visible: false,
             highlighted: None,
+            dirty: true,
         }
     }
 
@@ -53,12 +55,14 @@ impl ContextMenu {
         self.items.push(item);
         self.item_bounds
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        self.dirty = true;
         id
     }
 
     pub fn clear_items(&mut self) {
         self.items.clear();
         self.item_bounds.clear();
+        self.dirty = true;
     }
 
     pub fn items(&self) -> &[MenuItem] {
@@ -81,7 +85,10 @@ impl ContextMenu {
         if !visible {
             self.highlighted = None;
         }
-        self.visible = visible;
+        if self.visible != visible {
+            self.visible = visible;
+            self.dirty = true;
+        }
     }
 
     pub fn is_visible(&self) -> bool {
@@ -95,16 +102,23 @@ impl ContextMenu {
         let mut event = ContextMenuEvent::default();
 
         if !self.visible {
-            self.highlighted = None;
+            if self.highlighted.is_some() {
+                self.highlighted = None;
+                self.dirty = true;
+            }
             return event;
         }
 
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
-                self.highlighted = self
+                let new_highlight = self
                     .item_bounds
                     .iter()
                     .position(|rect| rect_contains(*rect, pointer.position));
+                if self.highlighted != new_highlight {
+                    self.highlighted = new_highlight;
+                    self.dirty = true;
+                }
 
                 if pointer.released {
                     if let Some(index) = self.highlighted {
@@ -116,11 +130,17 @@ impl ContextMenu {
                     }
                 }
             } else {
-                self.highlighted = None;
+                if self.highlighted.is_some() {
+                    self.highlighted = None;
+                    self.dirty = true;
+                }
                 if pointer.pressed {
                     event.dismissed = true;
                 }
             }
+        } else if self.highlighted.is_some() {
+            self.highlighted = None;
+            self.dirty = true;
         }
 
         if let Some(index) = self.highlighted {
@@ -152,6 +172,7 @@ impl ContextMenu {
             self.item_bounds.push(item_rect);
             cursor.y = item_rect.max.y + self.style.item_spacing;
         }
+        self.dirty = true;
     }
 
     fn preferred_width(&self) -> f32 {
@@ -185,7 +206,12 @@ impl Widget for ContextMenu {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_size();
         let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
-        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
         self.recompute_item_bounds();
     }
 
@@ -224,7 +250,13 @@ impl Widget for ContextMenu {
                 rect.min.x + self.style.item_padding.x,
                 rect.min.y + (self.style.item_height - text_size.y).max(0.0) * 0.5,
             );
-            renderer.draw_text(text_origin, &item.label, text_color, self.style.font_size);
+            renderer.draw_text(
+                text_origin,
+                &item.label,
+                text_color,
+                self.style.font_size,
+                None,
+            );
         }
     }
 
@@ -234,6 +266,14 @@ impl Widget for ContextMenu {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
     }
 }
 

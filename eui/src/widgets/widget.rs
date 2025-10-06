@@ -18,6 +18,10 @@ pub trait Widget: Any {
     fn bounds(&self) -> Rect;
     /// 将绘制命令写入渲染器
     fn render(&self, renderer: &mut crate::renderer::Renderer);
+    /// 控件当前是否需要重新生成几何
+    fn is_dirty(&self) -> bool;
+    /// 渲染完成后清除脏标记
+    fn mark_clean(&mut self);
     /// 允许向下转型
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;

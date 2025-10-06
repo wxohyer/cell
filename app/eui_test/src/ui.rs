@@ -389,3 +389,150 @@ impl TestUi {
             .map(|input| input.text().to_owned())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use eui::{Panel, PanelStyle, UiRuntime, UiScene, WidgetId, Window};
+    use math::Vec2;
+
+    fn find_window<'a>(panel: &'a Panel, id: WidgetId) -> &'a Window {
+        panel
+            .children()
+            .iter()
+            .find(|child| child.id() == id)
+            .and_then(|child| child.as_ref().as_any().downcast_ref::<Window>())
+            .expect("window not found")
+    }
+
+    fn window_center(rect: math::Rect) -> Vec2 {
+        Vec2::new(
+            (rect.min.x + rect.max.x) * 0.5,
+            (rect.min.y + rect.max.y) * 0.5,
+        )
+    }
+
+    #[test]
+    fn window_drag_produces_move_event() {
+        let mut root = Panel::new(PanelStyle::default());
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        let mut window = Window::new("Drag Window");
+        window.set_position(Vec2::new(40.0, 40.0));
+        window.set_size(Vec2::new(200.0, 160.0));
+        let window_id = root.push(window);
+
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        let _ = runtime.update(Vec2::new(800.0, 600.0));
+
+        let initial_position = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).position()
+        };
+        let title_bar = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).title_bar_bounds()
+        };
+        let start = window_center(title_bar);
+
+        runtime.pointer_moved(start);
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(800.0, 600.0));
+
+        runtime.pointer_moved(start + Vec2::new(120.0, 80.0));
+        let frame = runtime.update(Vec2::new(800.0, 600.0));
+        assert!(
+            frame
+                .window_events
+                .iter()
+                .any(|(id, event)| *id == window_id && event.moved)
+        );
+
+        runtime.pointer_released();
+        let _ = runtime.update(Vec2::new(800.0, 600.0));
+
+        let final_position = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).position()
+        };
+        assert!(final_position.x > initial_position.x + 100.0);
+        assert!(final_position.y > initial_position.y + 60.0);
+    }
+
+    #[test]
+    fn window_collapse_emits_event() {
+        let mut root = Panel::new(PanelStyle::default());
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        let window_id = root.push(Window::new("Collapsible"));
+
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        let _ = runtime.update(Vec2::new(800.0, 600.0));
+
+        let collapse_rect = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).collapse_button_bounds()
+        };
+        assert!(collapse_rect.width() > 0.0);
+        let press_point = window_center(collapse_rect);
+
+        runtime.pointer_moved(press_point);
+        runtime.pointer_pressed();
+        let frame_press = runtime.update(Vec2::new(800.0, 600.0));
+        runtime.pointer_released();
+        let frame_release = runtime.update(Vec2::new(800.0, 600.0));
+
+        let mut events = frame_press.window_events;
+        events.extend(frame_release.window_events);
+
+        let collapsed_state = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).is_collapsed()
+        };
+
+        assert!(
+            events
+                .iter()
+                .any(|(id, event)| *id == window_id && event.collapsed == Some(true))
+        );
+        assert!(collapsed_state);
+    }
+
+    #[test]
+    fn window_close_hides_window() {
+        let mut root = Panel::new(PanelStyle::default());
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        let window_id = root.push(Window::new("Closable"));
+
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        let _ = runtime.update(Vec2::new(800.0, 600.0));
+
+        let close_rect = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).close_button_bounds()
+        };
+        assert!(close_rect.width() > 0.0);
+        let click_point = window_center(close_rect);
+
+        runtime.pointer_moved(click_point);
+        runtime.pointer_pressed();
+        let frame_press = runtime.update(Vec2::new(800.0, 600.0));
+        runtime.pointer_released();
+        let frame_release = runtime.update(Vec2::new(800.0, 600.0));
+
+        let mut events = frame_press.window_events;
+        events.extend(frame_release.window_events);
+
+        let open_state = {
+            let scene = runtime.scene();
+            find_window(scene.root(), window_id).is_open()
+        };
+
+        assert!(
+            events
+                .iter()
+                .any(|(id, event)| *id == window_id && event.closed)
+        );
+        assert!(!open_state);
+    }
+}

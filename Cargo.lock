@@ -4534,6 +4534,8 @@ dependencies = [
 name = "web_eui_test"
 version = "0.1.0"
 dependencies = [
+ "eui",
+ "math",
  "wasm-bindgen",
  "yew",
  "yew-router",

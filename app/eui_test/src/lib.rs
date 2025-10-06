@@ -118,14 +118,25 @@ impl State {
         let surface = instance
             .create_surface(window.clone())
             .expect("failed to create surface");
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-            .expect("Failed to request adapter");
+        let high_perf_options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        };
+
+        let adapter = match instance.request_adapter(&high_perf_options).await {
+            Some(adapter) => adapter,
+            None => {
+                let fallback_options = wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    ..high_perf_options
+                };
+                instance
+                    .request_adapter(&fallback_options)
+                    .await
+                    .expect("Failed to request adapter")
+            }
+        };
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {

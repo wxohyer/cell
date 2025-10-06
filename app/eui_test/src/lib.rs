@@ -44,24 +44,37 @@ fn handle_event(
 ) {
     match event {
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
-            if !state.input(&event) {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                if let Err(err) = state.render() {
+                    match err {
+                        wgpu::SurfaceError::Lost => state.resize(state.size),
+                        wgpu::SurfaceError::OutOfMemory => target.exit(),
+                        other => log::error!("render error: {other:?}"),
+                    }
+                }
+                return;
+            }
+
+            let mut needs_redraw = state.input(&event);
+
+            if !needs_redraw {
                 match event {
                     WindowEvent::CloseRequested => target.exit(),
-                    WindowEvent::Resized(size) => state.resize(size),
+                    WindowEvent::Resized(size) => {
+                        state.resize(size);
+                        needs_redraw = true;
+                    }
                     WindowEvent::ScaleFactorChanged { .. } => {
                         state.resize(window.inner_size());
-                    }
-                    WindowEvent::RedrawRequested => {
-                        if let Err(err) = state.render() {
-                            match err {
-                                wgpu::SurfaceError::Lost => state.resize(state.size),
-                                wgpu::SurfaceError::OutOfMemory => target.exit(),
-                                other => log::error!("render error: {other:?}"),
-                            }
-                        }
+                        needs_redraw = true;
                     }
                     _ => {}
                 }
+            }
+
+            if needs_redraw {
+                state.update_ui();
+                window.request_redraw();
             }
         }
         Event::AboutToWait => {

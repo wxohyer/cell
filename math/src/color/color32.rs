@@ -30,6 +30,15 @@ impl Color32 {
             ((self.0 >> 24) & 0xff) as u8,
         ]
     }
+
+    pub fn a(self) -> u8 {
+        ((self.0 >> 24) & 0xff) as u8
+    }
+
+    pub fn with_alpha(self, alpha: u8) -> Self {
+        let rgb = self.0 & 0x00ff_ffff;
+        Self(((alpha as u32) << 24) | rgb)
+    }
 }
 
 #[cfg(test)]
@@ -40,5 +49,13 @@ mod tests {
     fn rgba_roundtrip() {
         let color = Color32::from_rgba_unmultiplied(10, 20, 30, 40);
         assert_eq!(color.to_rgba(), [10, 20, 30, 40]);
+    }
+
+    #[test]
+    fn with_alpha_updates_alpha_channel() {
+        let color = Color32::from_rgba_unmultiplied(10, 20, 30, 200);
+        let updated = color.with_alpha(40);
+        assert_eq!(updated.to_rgba(), [10, 20, 30, 40]);
+        assert_eq!(updated.a(), 40);
     }
 }

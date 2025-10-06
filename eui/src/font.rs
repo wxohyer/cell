@@ -112,7 +112,8 @@ impl FontAtlas {
             let info = self.get_or_insert(glyph);
             let x = origin.x + glyph.x + info.bearing.x;
             let y = origin.y + glyph.y + info.bearing.y;
-            let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + info.size.x, y + info.size.y));
+            let rect =
+                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + info.size.x, y + info.size.y));
 
             min.x = min.x.min(rect.min.x);
             min.y = min.y.min(rect.min.y);

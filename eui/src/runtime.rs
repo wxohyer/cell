@@ -1,0 +1,227 @@
+use math::{UiMesh, Vec2};
+
+use crate::widgets::{PointerState, TextEditState, UiFrame, UiInput, UiScene};
+
+/// 控制 UI 场景运行时状态的封装，负责聚合输入并驱动保留模式控件树。
+///
+/// 调用者可以逐步喂入指针与键盘事件，最后在每帧调用 [`UiRuntime::update`] 来
+/// 生成 [`UiFrame`]。如果在处理输出事件时修改了控件树，可再调用 [`UiRuntime::render`]
+/// 以重新生成网格数据。
+pub struct UiRuntime {
+    scene: UiScene,
+    pointer_position: Option<Vec2>,
+    pointer_down: bool,
+    pointer_pressed_event: bool,
+    pointer_released_event: bool,
+    activate_requested: bool,
+    text_edit_state: TextEditState,
+    text_edit_pending: bool,
+}
+
+impl UiRuntime {
+    /// 以给定场景创建运行时。
+    pub fn new(scene: UiScene) -> Self {
+        Self {
+            scene,
+            pointer_position: None,
+            pointer_down: false,
+            pointer_pressed_event: false,
+            pointer_released_event: false,
+            activate_requested: false,
+            text_edit_state: TextEditState::default(),
+            text_edit_pending: false,
+        }
+    }
+
+    /// 访问场景以读取布局或层级信息。
+    pub fn scene(&self) -> &UiScene {
+        &self.scene
+    }
+
+    /// 可变访问场景，用于在处理事件时更新控件状态。
+    pub fn scene_mut(&mut self) -> &mut UiScene {
+        &mut self.scene
+    }
+
+    /// 返回共享字体图集，便于渲染后端同步纹理数据。
+    pub fn font_atlas(&self) -> crate::SharedFontAtlas {
+        self.scene.font_atlas()
+    }
+
+    /// 更新指针位置。
+    pub fn pointer_moved(&mut self, position: Vec2) {
+        self.pointer_position = Some(position);
+    }
+
+    /// 指针离开画布时调用，清除当前位置。
+    pub fn pointer_left(&mut self) {
+        self.pointer_position = None;
+    }
+
+    /// 指针按下，记录当前帧的按下事件。
+    pub fn pointer_pressed(&mut self) {
+        self.pointer_down = true;
+        self.pointer_pressed_event = true;
+    }
+
+    /// 指针抬起，记录当前帧的抬起事件。
+    pub fn pointer_released(&mut self) {
+        self.pointer_down = false;
+        self.pointer_released_event = true;
+    }
+
+    /// 请求触发激活事件（通常对应 Space/Enter）。
+    pub fn activate(&mut self) {
+        self.activate_requested = true;
+    }
+
+    /// 提交当前文本输入内容。
+    pub fn submit_text(&mut self) {
+        self.text_edit_state.submit = true;
+        self.text_edit_pending = true;
+    }
+
+    /// 向文本输入缓冲追加内容。
+    pub fn insert_text(&mut self, text: &str) {
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if filtered.is_empty() {
+            return;
+        }
+        let insert = self.text_edit_state.insert.get_or_insert_with(String::new);
+        insert.push_str(&filtered);
+        self.text_edit_pending = true;
+    }
+
+    /// 执行退格操作。
+    pub fn backspace(&mut self) {
+        self.text_edit_state.backspace += 1;
+        self.text_edit_pending = true;
+    }
+
+    /// 执行删除操作。
+    pub fn delete(&mut self) {
+        self.text_edit_state.delete += 1;
+        self.text_edit_pending = true;
+    }
+
+    /// 将光标向左移动一步。
+    pub fn move_left(&mut self) {
+        self.text_edit_state.move_left += 1;
+        self.text_edit_pending = true;
+    }
+
+    /// 将光标向右移动一步。
+    pub fn move_right(&mut self) {
+        self.text_edit_state.move_right += 1;
+        self.text_edit_pending = true;
+    }
+
+    /// 将光标移动到文本起始位置。
+    pub fn move_to_start(&mut self) {
+        self.text_edit_state.move_to_start = true;
+        self.text_edit_pending = true;
+    }
+
+    /// 将光标移动到文本末尾。
+    pub fn move_to_end(&mut self) {
+        self.text_edit_state.move_to_end = true;
+        self.text_edit_pending = true;
+    }
+
+    /// 推进一帧，根据累积的输入驱动场景并返回渲染结果与控件事件。
+    pub fn update(&mut self, size: Vec2) -> UiFrame {
+        let pointer = self.pointer_position.map(|position| PointerState {
+            position,
+            pressed: self.pointer_down,
+            released: self.pointer_released_event,
+        });
+
+        let text_edit = if self.text_edit_pending {
+            Some(self.text_edit_state.clone())
+        } else {
+            None
+        };
+
+        let frame = self.scene.update(
+            size,
+            UiInput {
+                pointer,
+                pointer_pressed: self.pointer_pressed_event,
+                activate: self.activate_requested,
+                text_edit,
+            },
+        );
+
+        self.pointer_pressed_event = false;
+        self.pointer_released_event = false;
+        self.activate_requested = false;
+        self.text_edit_state = TextEditState::default();
+        self.text_edit_pending = false;
+
+        frame
+    }
+
+    /// 仅执行布局与绘制，用于在外部修改控件后刷新网格数据。
+    pub fn render(&mut self, size: Vec2) -> UiMesh {
+        self.scene.render(size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Panel, PanelStyle, Text, TextStyle};
+
+    #[test]
+    fn update_resets_transient_flags() {
+        let mut panel = Panel::new(PanelStyle::default());
+        panel.push(Text::new("hello", TextStyle::default()));
+        let mut runtime = UiRuntime::new(UiScene::new(panel));
+
+        runtime.pointer_moved(Vec2::new(10.0, 20.0));
+        runtime.pointer_pressed();
+        runtime.pointer_released();
+        runtime.activate();
+        runtime.insert_text("abc");
+        runtime.backspace();
+        runtime.delete();
+        runtime.move_left();
+        runtime.move_right();
+        runtime.move_to_start();
+        runtime.move_to_end();
+
+        let frame = runtime.update(Vec2::new(200.0, 100.0));
+        assert!(!frame.mesh.vertices.is_empty() || !frame.mesh.glyphs.is_empty());
+
+        assert!(!runtime.pointer_pressed_event);
+        assert!(!runtime.pointer_released_event);
+        assert!(!runtime.activate_requested);
+        assert!(runtime.text_edit_state.insert.is_none());
+        assert_eq!(runtime.text_edit_state.backspace, 0);
+        assert_eq!(runtime.text_edit_state.delete, 0);
+        assert_eq!(runtime.text_edit_state.move_left, 0);
+        assert_eq!(runtime.text_edit_state.move_right, 0);
+        assert!(!runtime.text_edit_state.move_to_start);
+        assert!(!runtime.text_edit_state.move_to_end);
+        assert!(!runtime.text_edit_state.submit);
+        assert!(!runtime.text_edit_pending);
+        assert_eq!(runtime.pointer_position, Some(Vec2::new(10.0, 20.0)));
+        assert!(!runtime.pointer_down);
+    }
+
+    #[test]
+    fn render_reuses_scene_layout() {
+        let mut panel = Panel::new(PanelStyle::default());
+        panel.push(Text::new("mesh", TextStyle::default()));
+        let mut runtime = UiRuntime::new(UiScene::new(panel));
+
+        let first = runtime.render(Vec2::new(64.0, 64.0));
+        assert!(!first.vertices.is_empty() || !first.glyphs.is_empty());
+
+        runtime.pointer_moved(Vec2::new(1.0, 1.0));
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(64.0, 64.0));
+        let second = runtime.render(Vec2::new(64.0, 64.0));
+        assert!(!second.vertices.is_empty() || !second.glyphs.is_empty());
+    }
+}

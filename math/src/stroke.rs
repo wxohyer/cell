@@ -13,11 +13,25 @@ impl Default for LineCap {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StrokeKind {
+    Inside,
+    Middle,
+    Outside,
+}
+
+impl Default for StrokeKind {
+    fn default() -> Self {
+        StrokeKind::Middle
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
     pub width: f32,
     pub color: Color32,
     pub line_cap: LineCap,
+    pub kind: StrokeKind,
 }
 
 impl Stroke {
@@ -26,11 +40,17 @@ impl Stroke {
             width,
             color,
             line_cap: LineCap::default(),
+            kind: StrokeKind::default(),
         }
     }
 
     pub fn with_line_cap(mut self, line_cap: LineCap) -> Self {
         self.line_cap = line_cap;
+        self
+    }
+
+    pub fn with_kind(mut self, kind: StrokeKind) -> Self {
+        self.kind = kind;
         self
     }
 

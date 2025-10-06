@@ -1,3 +1,14 @@
 [workspace]
-members = ["app","app/eui_test","input","doc","math", "render", "blueprint", "editor", "eui"]
+members = [
+    "app",
+    "app/eui_test",
+    "app/web_eui_test",
+    "input",
+    "doc",
+    "math",
+    "render",
+    "blueprint",
+    "editor",
+    "eui",
+]
 resolver = "3"

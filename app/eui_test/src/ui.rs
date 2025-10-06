@@ -1,6 +1,7 @@
 use eui::{
-    Button, ButtonEvent, ContextMenu, Label, MenuItem, MenuItemId, Panel, PanelStyle, ProgressBar,
-    Slider, Text, TextInput, TextStyle, UiFrame, UiRuntime, WidgetId,
+    Button, ButtonEvent, Checkbox, CheckboxEvent, ContextMenu, Label, MenuItem, MenuItemId, Panel,
+    PanelStyle, ProgressBar, RadioButton, RadioButtonEvent, Slider, Text, TextInput, TextStyle,
+    UiFrame, UiRuntime, WidgetId, Window,
 };
 use log::info;
 use math::{Color32, Vec2};
@@ -25,6 +26,18 @@ pub struct TestUi {
     context_menu_status_label_id: WidgetId,
     context_menu_items: Vec<(MenuItemId, String)>,
     context_menu_visible: bool,
+    checkbox_music_id: WidgetId,
+    checkbox_news_id: WidgetId,
+    checkbox_status_label_id: WidgetId,
+    checkbox_music_checked: bool,
+    checkbox_news_checked: bool,
+    radio_keyboard_id: WidgetId,
+    radio_gamepad_id: WidgetId,
+    radio_status_label_id: WidgetId,
+    radio_selected: Option<WidgetId>,
+    window_status_label_id: WidgetId,
+    window_reopen_button_id: WidgetId,
+    window_id: WidgetId,
 }
 
 impl TestUi {
@@ -46,7 +59,7 @@ impl TestUi {
             info_style,
         ));
 
-        let button_status_label_id = panel.push(Label::new("按钮事件：尚未发"));
+        let button_status_label_id = panel.push(Label::new("按钮事件：尚未发生"));
         let button_id = panel.push(Button::new("点击切换上下文菜单"));
 
         let slider_value = 50.0;
@@ -85,10 +98,38 @@ impl TestUi {
         context_menu.set_visible(true);
         let context_menu_id = panel.push(context_menu);
 
+        panel.push(Label::new("复选框：切换下面的选项查看状态更新"));
+        let checkbox_music_id = panel.push(Checkbox::new("启用音乐提示音"));
+        let checkbox_news_id = panel.push(Checkbox::new("接收更新通知"));
+        let checkbox_status_label_id = panel.push(Label::new("复选框：音乐 关闭；通知 关闭"));
+
+        panel.push(Label::new("单选按钮：选择一种控制方式"));
+        let radio_keyboard_id = panel.push(RadioButton::new("键盘控制"));
+        let radio_gamepad_id = panel.push(RadioButton::new("手柄控制"));
+        let radio_status_label_id = panel.push(Label::new("单选按钮：当前未选择"));
+
+        let window_status_label_id = panel.push(Label::new(
+            "窗口事件：无；当前状态：展开，位置 (520, 180)，大小 360×260",
+        ));
+        let window_reopen_button_id = panel.push(Button::new("重新打开测试窗口"));
+
+        let mut window = Window::new("窗口交互演示");
+        window.set_position(Vec2::new(520.0, 180.0));
+        window.set_size(Vec2::new(360.0, 260.0));
+        {
+            let content = window.content_mut();
+            content.push(Label::new("拖动标题栏可以移动窗口。"));
+            content.push(Label::new("点击折叠按钮可展开/折叠内容。"));
+            content.push(Label::new(
+                "拖拽右下角改变大小，关闭后可用上方按钮重新打开。",
+            ));
+        }
+        let window_id = panel.push(window);
+
         let scene = eui::UiScene::with_font(panel, font);
         let runtime = UiRuntime::new(scene);
 
-        Self {
+        let mut ui = Self {
             runtime,
             button_id,
             button_status_label_id,
@@ -103,7 +144,29 @@ impl TestUi {
             context_menu_status_label_id,
             context_menu_items,
             context_menu_visible: true,
+            checkbox_music_id,
+            checkbox_news_id,
+            checkbox_status_label_id,
+            checkbox_music_checked: false,
+            checkbox_news_checked: false,
+            radio_keyboard_id,
+            radio_gamepad_id,
+            radio_status_label_id,
+            radio_selected: None,
+            window_status_label_id,
+            window_reopen_button_id,
+            window_id,
+        };
+
+        if let Some(radio) = ui.widget_mut::<RadioButton>(ui.radio_keyboard_id) {
+            radio.set_selected(true);
         }
+        ui.radio_selected = Some(ui.radio_keyboard_id);
+        ui.update_radio_status_label();
+        ui.update_checkbox_status_label();
+        ui.update_window_label(None);
+
+        ui
     }
 
     pub fn font_atlas(&self) -> eui::SharedFontAtlas {
@@ -221,6 +284,27 @@ impl TestUi {
                     }
                     ButtonEvent::None => {}
                 }
+            } else if *id == self.window_reopen_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    let mut summary = "窗口事件：保持当前状态".to_string();
+                    if let Some(window) = self.widget_mut::<Window>(self.window_id) {
+                        let was_open = window.is_open();
+                        let was_collapsed = window.is_collapsed();
+                        if !was_open {
+                            window.set_open(true);
+                            window.set_collapsed(false);
+                            summary = "窗口事件：重新打开窗口".to_string();
+                            info!("Window reopened via button");
+                        } else if was_collapsed {
+                            window.set_collapsed(false);
+                            summary = "窗口事件：展开窗口".to_string();
+                            info!("Window expanded via button");
+                        } else {
+                            info!("Window reopen button clicked but window already visible");
+                        }
+                    }
+                    ui_changed |= self.update_window_label(Some(summary));
+                }
             }
         }
 
@@ -337,6 +421,103 @@ impl TestUi {
             }
         }
 
+        for (id, event) in &frame.checkbox_events {
+            if *id == self.checkbox_music_id {
+                if let CheckboxEvent::Changed(value) = event {
+                    if self.checkbox_music_checked != *value {
+                        self.checkbox_music_checked = *value;
+                        ui_changed |= self.update_checkbox_status_label();
+                        info!("Music checkbox changed: {}", value);
+                    }
+                }
+            } else if *id == self.checkbox_news_id {
+                if let CheckboxEvent::Changed(value) = event {
+                    if self.checkbox_news_checked != *value {
+                        self.checkbox_news_checked = *value;
+                        ui_changed |= self.update_checkbox_status_label();
+                        info!("News checkbox changed: {}", value);
+                    }
+                }
+            }
+        }
+
+        for (id, event) in &frame.radio_button_events {
+            if (*id == self.radio_keyboard_id || *id == self.radio_gamepad_id)
+                && *event == RadioButtonEvent::Selected
+            {
+                if self.radio_selected != Some(*id) {
+                    if let Some(previous) = self.radio_selected {
+                        if previous != *id {
+                            if let Some(radio) = self.widget_mut::<RadioButton>(previous) {
+                                if radio.is_selected() {
+                                    radio.set_selected(false);
+                                    ui_changed = true;
+                                }
+                            }
+                        }
+                    }
+                    self.radio_selected = Some(*id);
+                    ui_changed |= self.update_radio_status_label();
+                    let label = if *id == self.radio_keyboard_id {
+                        "键盘控制"
+                    } else {
+                        "手柄控制"
+                    };
+                    info!("Radio button selected: {label}");
+                }
+            }
+        }
+
+        for (id, event) in &frame.window_events {
+            if *id == self.window_id {
+                let mut details = Vec::new();
+                if event.moved {
+                    details.push("移动窗口".to_string());
+                }
+                if event.resized {
+                    details.push("调整大小".to_string());
+                }
+                if let Some(collapsed) = event.collapsed {
+                    if collapsed {
+                        details.push("折叠内容".to_string());
+                    } else {
+                        details.push("展开内容".to_string());
+                    }
+                }
+                if event.closed {
+                    details.push("关闭窗口（使用按钮重新打开）".to_string());
+                }
+
+                let event_text = if details.is_empty() {
+                    "窗口事件：无".to_string()
+                } else {
+                    format!("窗口事件：{}", details.join("，"))
+                };
+                ui_changed |= self.update_window_label(Some(event_text));
+
+                if event.moved {
+                    if let Some((_, _, position, _)) = self.window_snapshot() {
+                        info!("Window moved to ({:.1}, {:.1})", position.x, position.y);
+                    }
+                }
+                if event.resized {
+                    if let Some((_, _, _, size)) = self.window_snapshot() {
+                        info!("Window resized to {:.1}x{:.1}", size.x, size.y);
+                    }
+                }
+                if let Some(collapsed) = event.collapsed {
+                    if collapsed {
+                        info!("Window collapsed");
+                    } else {
+                        info!("Window expanded");
+                    }
+                }
+                if event.closed {
+                    info!("Window closed");
+                }
+            }
+        }
+
         ui_changed |= self.apply_context_menu_visibility();
 
         if ui_changed {
@@ -366,6 +547,64 @@ impl TestUi {
         false
     }
 
+    fn update_checkbox_status_label(&mut self) -> bool {
+        let music = if self.checkbox_music_checked {
+            "开启"
+        } else {
+            "关闭"
+        };
+        let news = if self.checkbox_news_checked {
+            "开启"
+        } else {
+            "关闭"
+        };
+        self.set_label_text(
+            self.checkbox_status_label_id,
+            format!("复选框：音乐 {music}；通知 {news}"),
+        )
+    }
+
+    fn update_radio_status_label(&mut self) -> bool {
+        let message = match self.radio_selected {
+            Some(id) if id == self.radio_keyboard_id => "单选按钮：当前选择 键盘控制".to_string(),
+            Some(id) if id == self.radio_gamepad_id => "单选按钮：当前选择 手柄控制".to_string(),
+            _ => "单选按钮：当前未选择".to_string(),
+        };
+        self.set_label_text(self.radio_status_label_id, message)
+    }
+
+    fn update_window_label(&mut self, event_summary: Option<String>) -> bool {
+        if let Some((open, collapsed, position, size)) = self.window_snapshot() {
+            let status = if !open {
+                "当前状态：已关闭（点击“重新打开测试窗口”按钮恢复）".to_string()
+            } else {
+                let state = if collapsed { "折叠" } else { "展开" };
+                format!(
+                    "当前状态：{state}，位置 ({:.0}, {:.0})，大小 {:.0}×{:.0}",
+                    position.x, position.y, size.x, size.y
+                )
+            };
+            let prefix = event_summary.unwrap_or_else(|| "窗口事件：无".to_string());
+            return self.set_label_text(self.window_status_label_id, format!("{prefix}；{status}"));
+        }
+        self.set_label_text(
+            self.window_status_label_id,
+            "窗口事件：无；当前状态：窗口不存在".to_string(),
+        )
+    }
+
+    fn window_snapshot(&mut self) -> Option<(bool, bool, Vec2, Vec2)> {
+        let (open, collapsed, position, size);
+        {
+            let window = self.widget_mut::<Window>(self.window_id)?;
+            open = window.is_open();
+            collapsed = window.is_collapsed();
+            position = window.position();
+            size = window.size();
+        }
+        Some((open, collapsed, position, size))
+    }
+
     fn apply_context_menu_visibility(&mut self) -> bool {
         let desired = self.context_menu_visible;
         if let Some(menu) = self.widget_mut::<ContextMenu>(self.context_menu_id) {
@@ -392,8 +631,18 @@ impl TestUi {
 
 #[cfg(test)]
 mod tests {
-    use eui::{Panel, PanelStyle, UiRuntime, UiScene, WidgetId, Window};
+    use eui::{
+        Checkbox, CheckboxEvent, Panel, PanelStyle, RadioButton, RadioButtonEvent, UiRuntime,
+        UiScene, Widget, WidgetId, Window,
+    };
     use math::Vec2;
+
+    fn rect_center(rect: math::Rect) -> Vec2 {
+        Vec2::new(
+            (rect.min.x + rect.max.x) * 0.5,
+            (rect.min.y + rect.max.y) * 0.5,
+        )
+    }
 
     fn find_window<'a>(panel: &'a Panel, id: WidgetId) -> &'a Window {
         panel
@@ -404,11 +653,22 @@ mod tests {
             .expect("window not found")
     }
 
-    fn window_center(rect: math::Rect) -> Vec2 {
-        Vec2::new(
-            (rect.min.x + rect.max.x) * 0.5,
-            (rect.min.y + rect.max.y) * 0.5,
-        )
+    fn find_checkbox<'a>(panel: &'a Panel, id: WidgetId) -> &'a Checkbox {
+        panel
+            .children()
+            .iter()
+            .find(|child| child.id() == id)
+            .and_then(|child| child.as_ref().as_any().downcast_ref::<Checkbox>())
+            .expect("checkbox not found")
+    }
+
+    fn find_radio_button<'a>(panel: &'a Panel, id: WidgetId) -> &'a RadioButton {
+        panel
+            .children()
+            .iter()
+            .find(|child| child.id() == id)
+            .and_then(|child| child.as_ref().as_any().downcast_ref::<RadioButton>())
+            .expect("radio button not found")
     }
 
     #[test]
@@ -432,7 +692,7 @@ mod tests {
             let scene = runtime.scene();
             find_window(scene.root(), window_id).title_bar_bounds()
         };
-        let start = window_center(title_bar);
+        let start = rect_center(title_bar);
 
         runtime.pointer_moved(start);
         runtime.pointer_pressed();
@@ -473,7 +733,7 @@ mod tests {
             find_window(scene.root(), window_id).collapse_button_bounds()
         };
         assert!(collapse_rect.width() > 0.0);
-        let press_point = window_center(collapse_rect);
+        let press_point = rect_center(collapse_rect);
 
         runtime.pointer_moved(press_point);
         runtime.pointer_pressed();
@@ -512,7 +772,7 @@ mod tests {
             find_window(scene.root(), window_id).close_button_bounds()
         };
         assert!(close_rect.width() > 0.0);
-        let click_point = window_center(close_rect);
+        let click_point = rect_center(close_rect);
 
         runtime.pointer_moved(click_point);
         runtime.pointer_pressed();
@@ -534,5 +794,107 @@ mod tests {
                 .any(|(id, event)| *id == window_id && event.closed)
         );
         assert!(!open_state);
+    }
+
+    #[test]
+    fn checkbox_click_emits_changed_event() {
+        let mut root = Panel::new(PanelStyle::default());
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        let checkbox_id = root.push(Checkbox::new("Accept"));
+
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+
+        let click_point = {
+            let scene = runtime.scene();
+            rect_center(find_checkbox(scene.root(), checkbox_id).bounds())
+        };
+
+        runtime.pointer_moved(click_point);
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+        runtime.pointer_released();
+        let frame_release = runtime.update(Vec2::new(400.0, 200.0));
+
+        assert!(
+            frame_release
+                .checkbox_events
+                .iter()
+                .any(|(id, event)| *id == checkbox_id && *event == CheckboxEvent::Changed(true))
+        );
+
+        let checked_state = {
+            let scene = runtime.scene();
+            find_checkbox(scene.root(), checkbox_id).is_checked()
+        };
+        assert!(checked_state);
+
+        runtime.pointer_moved(click_point);
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+        runtime.pointer_released();
+        let frame_second_release = runtime.update(Vec2::new(400.0, 200.0));
+
+        assert!(
+            frame_second_release
+                .checkbox_events
+                .iter()
+                .any(|(id, event)| *id == checkbox_id && *event == CheckboxEvent::Changed(false))
+        );
+
+        let unchecked_state = {
+            let scene = runtime.scene();
+            find_checkbox(scene.root(), checkbox_id).is_checked()
+        };
+        assert!(!unchecked_state);
+    }
+
+    #[test]
+    fn radio_button_selection_emits_event_once() {
+        let mut root = Panel::new(PanelStyle::default());
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        let radio_id = root.push(RadioButton::new("Option"));
+
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+
+        let click_point = {
+            let scene = runtime.scene();
+            rect_center(find_radio_button(scene.root(), radio_id).bounds())
+        };
+
+        runtime.pointer_moved(click_point);
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+        runtime.pointer_released();
+        let frame_release = runtime.update(Vec2::new(400.0, 200.0));
+
+        assert!(
+            frame_release
+                .radio_button_events
+                .iter()
+                .any(|(id, event)| *id == radio_id && *event == RadioButtonEvent::Selected)
+        );
+
+        let selected_state = {
+            let scene = runtime.scene();
+            find_radio_button(scene.root(), radio_id).is_selected()
+        };
+        assert!(selected_state);
+
+        runtime.pointer_moved(click_point);
+        runtime.pointer_pressed();
+        let _ = runtime.update(Vec2::new(400.0, 200.0));
+        runtime.pointer_released();
+        let frame_second_release = runtime.update(Vec2::new(400.0, 200.0));
+
+        assert!(
+            !frame_second_release
+                .radio_button_events
+                .iter()
+                .any(|(id, event)| *id == radio_id && *event == RadioButtonEvent::Selected)
+        );
     }
 }

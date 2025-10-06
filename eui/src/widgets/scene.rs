@@ -4,8 +4,10 @@ use std::rc::Rc;
 use math::{Rect, UiMesh, Vec2};
 
 use super::button::{Button, ButtonEvent};
+use super::checkbox::{Checkbox, CheckboxEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::panel::Panel;
+use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::slider::{Slider, SliderResponse};
 use super::text_input::{TextInput, TextInputEvent};
 use super::widget::{PointerState, TextEditState, Widget, WidgetId, WidgetInteraction};
@@ -38,6 +40,8 @@ pub struct UiFrame {
     pub mesh: UiMesh,
     pub button_events: Vec<(WidgetId, ButtonEvent)>,
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
+    pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
+    pub radio_button_events: Vec<(WidgetId, RadioButtonEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
@@ -190,6 +194,16 @@ fn update_widget_interactions(
         if event != ButtonEvent::None {
             frame.button_events.push((widget_id, event));
         }
+    } else if let Some(checkbox) = widget.as_any_mut().downcast_mut::<Checkbox>() {
+        let event = checkbox.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != CheckboxEvent::None {
+            frame.checkbox_events.push((widget_id, event));
+        }
     } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
         let response = slider.update_interaction(WidgetInteraction {
             pointer,
@@ -199,6 +213,16 @@ fn update_widget_interactions(
         });
         if response.changed || response.drag_started || response.drag_ended {
             frame.slider_events.push((widget_id, response));
+        }
+    } else if let Some(radio) = widget.as_any_mut().downcast_mut::<RadioButton>() {
+        let event = radio.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != RadioButtonEvent::None {
+            frame.radio_button_events.push((widget_id, event));
         }
     } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
         let event = window.update_interaction(WidgetInteraction {

@@ -7,11 +7,12 @@ pub use font::{FontAtlas, SharedFontAtlas};
 pub use renderer::{Renderer, StrokeStyle};
 pub use runtime::UiRuntime;
 pub use widgets::{
-    Button, ButtonEvent, ButtonStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, Label,
-    LabelStyle, MenuItem, MenuItemId, Panel, PanelStyle, PointerState, ProgressBar,
-    ProgressBarStyle, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput,
-    TextInputEvent, TextInputStyle, TextStyle, UiFrame, UiInput, UiScene, Widget, WidgetId,
-    WidgetInteraction, WidgetRef, Window, WindowEvent, WindowStyle,
+    Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
+    ContextMenu, ContextMenuEvent, ContextMenuStyle, Label, LabelStyle, MenuItem, MenuItemId,
+    Panel, PanelStyle, PointerState, ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent,
+    RadioButtonStyle, RadioVisual, Slider, SliderResponse, SliderStyle, Text, TextEditState,
+    TextInput, TextInputEvent, TextInputStyle, TextStyle, UiFrame, UiInput, UiScene, Widget,
+    WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent, WindowStyle,
 };
 
 #[cfg(test)]

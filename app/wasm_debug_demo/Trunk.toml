@@ -1,0 +1,18 @@
+[build]
+# 指定构建目标
+target = "index.html"
+
+# 启用调试信息
+[build.rust]
+debug = true
+
+[watch]
+# 忽略某些文件的变化
+ignore = ["./target"]
+
+[serve]
+# 配置开发服务器
+address = "127.0.0.1"
+port = 8080
+# 打开浏览器
+open = true

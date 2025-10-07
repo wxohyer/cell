@@ -1,17 +1,41 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8" />
-    <title>Yew 0.22 App</title>
-</head>
+    <title>WGPU Cube</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #11151c;
+            color: #ffffff;
+            font-family: sans-serif;
+        }
 
+        .hint {
+            position: absolute;
+            top: 1rem;
+            left: 1rem;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 0.5rem 0.75rem;
+            border-radius: 0.5rem;
+            font-size: 0.95rem;
+        }
+    </style>
+</head>
 <body>
-    <div id="root"></div>
+    <div class="hint">按住鼠标左键拖动以旋转立方体</div>
     <script type="module">
         import init from "./web_eui_test.js";
-        init();
-    </script>
-</body>
 
+        init().catch((err) => {
+            console.error("Failed to initialize WGPU demo", err);
+        });
+    </script>
+    <noscript>需要启用 JavaScript 才能运行此演示。</noscript>
+</body>
 </html>

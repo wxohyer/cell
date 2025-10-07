@@ -1,5 +1,5 @@
 /target
-/app/web_eui_test/dist
+**/dist/
 /node_modules
 /.vscode
 /.idea

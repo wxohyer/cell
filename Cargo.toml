@@ -1,8 +1,5 @@
 [workspace]
 members = [
-    "app",
-    "app/eui_test",
-    "app/web_eui_test",
     "input",
     "doc",
     "math",
@@ -10,5 +7,16 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "app/eui_test",
+    "app/web_eui_test",
+    "app/wasm_debug_demo",
 ]
 resolver = "3"
+
+[workspace.dependencies]
+wgpu = "27.0.1"
+winit = "0.30.12"
+pollster = "0.4.0"
+bytemuck = { version = "1.24.0", features = ["derive"] }
+log = "0.4.28"
+env_logger = "0.11.8"

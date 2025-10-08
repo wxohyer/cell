@@ -7,15 +7,15 @@
         {
             "type": "lldb",
             "request": "launch",
-            "name": "Debug executable 'app'",
+            "name": "Debug executable 'cell_app'",
             "cargo": {
                 "args": [
                     "build",
-                    "--bin=app",
-                    "--package=app"
+                    "--bin=cell_app",
+                    "--package=cell_app"
                 ],
                 "filter": {
-                    "name": "app",
+                    "name": "cell_app",
                     "kind": "bin"
                 }
             },
@@ -23,7 +23,7 @@
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal"
         },
-          {
+        {
             "type": "lldb",
             "request": "launch",
             "name": "Debug executable 'eui_test'",

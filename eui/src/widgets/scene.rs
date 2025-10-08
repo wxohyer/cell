@@ -7,13 +7,15 @@ use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
+use super::layout::{GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
 use super::list::{ListView, ListViewEvent};
+use super::modal::{Modal, ModalEvent};
 use super::panel::Panel;
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
-use super::tree::{TreeView, TreeViewEvent};
 use super::text_input::{TextInput, TextInputEvent};
+use super::tree::{TreeView, TreeViewEvent};
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
     UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction,
@@ -55,6 +57,7 @@ pub struct UiFrame {
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
+    pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub ui_events: Vec<UiEventRecord>,
@@ -365,10 +368,104 @@ fn update_widget_interactions(
         if event.selection_changed || event.hover_changed || event.toggled.is_some() {
             frame.tree_events.push((widget_id, event));
         }
+    } else if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
+        let event = modal.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != ModalEvent::None {
+            frame.modal_events.push((widget_id, event));
+        }
+        if modal.is_visible() {
+            let child = modal.content_mut();
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
     }
 
     if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
         for child in panel.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
+        for child in vbox.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
+        for child in hbox.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
+        for child in wrap.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
+        for child in grid.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
+        for child in uniform.children_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+            );
+        }
+    } else if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(child) = size_box.child_mut() {
             update_widget_interactions(
                 child.as_mut(),
                 pointer,
@@ -404,8 +501,66 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
         return true;
     }
 
+    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
+        if !modal.is_visible() {
+            return false;
+        }
+        if widget.id() == id {
+            return true;
+        }
+        return widget_exists(modal.content().as_ref(), id);
+    }
+
     if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
         for child in panel.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
+        for child in vbox.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
+        for child in hbox.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
+        for child in wrap.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
+        for child in grid.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
+        for child in uniform.children() {
+            if widget_exists(child.as_ref(), id) {
+                return true;
+            }
+        }
+    }
+
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
+        if let Some(child) = size_box.child() {
             if widget_exists(child.as_ref(), id) {
                 return true;
             }
@@ -581,6 +736,66 @@ where
         return None;
     }
 
+    if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
+        for child in vbox.children_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
+    if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
+        for child in hbox.children_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
+    if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
+        for child in wrap.children_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
+    if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
+        if let Some(child) = grid.child_mut(child_id) {
+            return Some(f(child));
+        }
+        return None;
+    }
+
+    if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
+        if let Some(child) = uniform.child_mut(child_id) {
+            return Some(f(child));
+        }
+        return None;
+    }
+
+    if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(child) = size_box.child_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
+    if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
+        if !modal.is_visible() {
+            return None;
+        }
+        if modal.content().id() == child_id {
+            return Some(f(modal.content_mut().as_mut()));
+        }
+        return None;
+    }
+
     if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
         if !window.is_open() || window.is_collapsed() {
             return None;
@@ -614,6 +829,22 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         return None;
     }
 
+    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
+        if !modal.is_visible() {
+            return None;
+        }
+        if rect_contains(modal.content_bounds(), position) {
+            if let Some(mut path) = hit_test_path(modal.content().as_ref(), position) {
+                path.insert(0, modal.id());
+                return Some(path);
+            }
+        }
+        if rect_contains(modal.bounds(), position) {
+            return Some(vec![modal.id()]);
+        }
+        return None;
+    }
+
     let bounds = widget.bounds();
     if !rect_contains(bounds, position) {
         return None;
@@ -632,6 +863,60 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
                     path.insert(0, panel.id());
                     return Some(path);
                 }
+            }
+        }
+    }
+
+    if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
+        for child in vbox.children().iter().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, vbox.id());
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
+        for child in hbox.children().iter().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, hbox.id());
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
+        for child in wrap.children().iter().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, wrap.id());
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
+        for child in grid.children().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, grid.id());
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
+        for child in uniform.children().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, uniform.id());
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
+        if let Some(child) = size_box.child() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, size_box.id());
+                return Some(path);
             }
         }
     }

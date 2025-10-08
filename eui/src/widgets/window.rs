@@ -2,7 +2,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::panel::{Panel, PanelStyle};
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
 use crate::frame::Shadow;
 use crate::renderer::{Renderer, StrokeStyle};
 
@@ -18,6 +18,20 @@ pub struct WindowEvent {
 impl WindowEvent {
     pub fn is_empty(&self) -> bool {
         !self.moved && !self.resized && self.collapsed.is_none() && !self.closed
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ResizeEdges {
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+
+impl ResizeEdges {
+    fn any(&self) -> bool {
+        self.left || self.right || self.top || self.bottom
     }
 }
 
@@ -57,7 +71,9 @@ pub struct Window {
     dragging: bool,
     drag_offset: Vec2,
     resizing: bool,
+    resize_edges: ResizeEdges,
     resize_start_pointer: Vec2,
+    resize_start_position: Vec2,
     resize_start_size: Vec2,
     pointer_down: bool,
     dirty: bool,
@@ -105,7 +121,9 @@ impl Window {
             dragging: false,
             drag_offset: Vec2::ZERO,
             resizing: false,
+            resize_edges: ResizeEdges::default(),
             resize_start_pointer: Vec2::ZERO,
+            resize_start_position: Vec2::ZERO,
             resize_start_size: Vec2::ZERO,
             pointer_down: false,
             dirty: true,
@@ -232,6 +250,7 @@ impl Window {
             self.resizable = resizable;
             if !resizable {
                 self.resizing = false;
+                self.resize_edges = ResizeEdges::default();
             }
             self.recalculate_bounds();
             self.dirty = true;
@@ -285,6 +304,161 @@ impl Window {
 
     pub fn resize_handle_bounds(&self) -> Rect {
         self.resize_handle_bounds
+    }
+
+    fn hit_test_resize(&self, position: Vec2) -> ResizeEdges {
+        if !self.resizable || self.collapsed {
+            return ResizeEdges::default();
+        }
+        if !rect_contains(self.bounds, position) {
+            return ResizeEdges::default();
+        }
+
+        // 优先使用右下角的尺寸拖拽手柄。
+        if rect_contains(self.resize_handle_bounds, position) {
+            return ResizeEdges {
+                right: true,
+                bottom: true,
+                ..Default::default()
+            };
+        }
+
+        let margin = self.style.resize_edge_size.max(0.0);
+        if margin <= 0.0 {
+            return ResizeEdges::default();
+        }
+
+        let mut edges = ResizeEdges::default();
+
+        let near_left = position.x <= self.bounds.min.x + margin;
+        let near_right = position.x >= self.bounds.max.x - margin;
+        if near_left && near_right {
+            if (position.x - self.bounds.min.x) <= (self.bounds.max.x - position.x) {
+                edges.left = true;
+            } else {
+                edges.right = true;
+            }
+        } else if near_left {
+            edges.left = true;
+        } else if near_right {
+            edges.right = true;
+        }
+
+        let near_top = position.y <= self.bounds.min.y + margin;
+        let near_bottom = position.y >= self.bounds.max.y - margin;
+        if near_top && near_bottom {
+            if (position.y - self.bounds.min.y) <= (self.bounds.max.y - position.y) {
+                edges.top = true;
+            } else {
+                edges.bottom = true;
+            }
+        } else if near_top {
+            edges.top = true;
+        } else if near_bottom {
+            edges.bottom = true;
+        }
+
+        edges
+    }
+
+    fn perform_resize(&mut self, pointer: Vec2) -> (bool, bool) {
+        if !self.resizing || !self.resize_edges.any() {
+            return (false, false);
+        }
+
+        let mut left = self.resize_start_position.x;
+        let mut right = self.resize_start_position.x + self.resize_start_size.x;
+        let mut top = self.resize_start_position.y;
+        let mut bottom = self.resize_start_position.y + self.resize_start_size.y;
+
+        let delta = pointer - self.resize_start_pointer;
+
+        if self.resize_edges.left {
+            left += delta.x;
+        }
+        if self.resize_edges.right {
+            right += delta.x;
+        }
+        if self.resize_edges.top {
+            top += delta.y;
+        }
+        if self.resize_edges.bottom {
+            bottom += delta.y;
+        }
+
+        if self.constrain_to_parent {
+            let parent_min = self.parent_bounds.min;
+            let parent_max = self.parent_bounds.max;
+            if self.resize_edges.left {
+                left = left.max(parent_min.x);
+            }
+            if self.resize_edges.right {
+                right = right.min(parent_max.x);
+            }
+            if self.resize_edges.top {
+                top = top.max(parent_min.y);
+            }
+            if self.resize_edges.bottom {
+                bottom = bottom.min(parent_max.y);
+            }
+        }
+
+        let mut width = right - left;
+        if width < self.min_size.x {
+            if self.resize_edges.left && !self.resize_edges.right {
+                left = right - self.min_size.x;
+                if self.constrain_to_parent {
+                    left = left.max(self.parent_bounds.min.x);
+                    right = left + self.min_size.x;
+                    right = right.min(self.parent_bounds.max.x);
+                    left = right - self.min_size.x;
+                }
+            } else {
+                right = left + self.min_size.x;
+                if self.constrain_to_parent && self.resize_edges.right && !self.resize_edges.left {
+                    right = right.min(self.parent_bounds.max.x);
+                    left = right - self.min_size.x;
+                }
+            }
+            width = self.min_size.x;
+        }
+
+        let mut height = bottom - top;
+        if height < self.min_size.y {
+            if self.resize_edges.top && !self.resize_edges.bottom {
+                top = bottom - self.min_size.y;
+                if self.constrain_to_parent {
+                    top = top.max(self.parent_bounds.min.y);
+                    bottom = top + self.min_size.y;
+                    bottom = bottom.min(self.parent_bounds.max.y);
+                    top = bottom - self.min_size.y;
+                }
+            } else {
+                bottom = top + self.min_size.y;
+                if self.constrain_to_parent && self.resize_edges.bottom && !self.resize_edges.top {
+                    bottom = bottom.min(self.parent_bounds.max.y);
+                    top = bottom - self.min_size.y;
+                }
+            }
+            height = self.min_size.y;
+        }
+
+        let new_position = Vec2::new(left, top);
+        let new_size = Vec2::new(width, height);
+
+        let moved = (new_position - self.world_position).length_squared() > 1e-4;
+        let resized = (new_size - self.size).length_squared() > 1e-4;
+
+        if !moved && !resized {
+            return (false, false);
+        }
+
+        self.world_position = new_position;
+        self.position = self.world_position - self.parent_origin;
+        self.size = new_size;
+        self.recalculate_bounds();
+        self.dirty = true;
+        (resized, moved)
     }
 
     fn recalculate_bounds(&mut self) {
@@ -419,6 +593,7 @@ impl Window {
                 if !pointer_pressed {
                     self.dragging = false;
                     self.resizing = false;
+                    self.resize_edges = ResizeEdges::default();
                 }
             }
 
@@ -429,9 +604,14 @@ impl Window {
             let in_close = self.title_bar
                 && self.closable
                 && rect_contains(self.close_button_bounds, position);
-            let in_resize = self.resizable
-                && !self.collapsed
-                && rect_contains(self.resize_handle_bounds, position);
+            let mut resize_edges = ResizeEdges::default();
+            if self.resizable && !self.collapsed {
+                resize_edges = self.hit_test_resize(position);
+                if in_collapse || in_close {
+                    resize_edges = ResizeEdges::default();
+                }
+            }
+            let in_resize = resize_edges.any();
 
             self.collapse_hovered = in_collapse;
             self.close_hovered = in_close;
@@ -470,7 +650,13 @@ impl Window {
                 }
             }
 
-            if self.title_bar && just_pressed && in_title_bar && !in_collapse && !in_close {
+            if self.title_bar
+                && just_pressed
+                && in_title_bar
+                && !in_collapse
+                && !in_close
+                && !in_resize
+            {
                 self.dragging = true;
                 self.drag_offset = position - self.world_position;
             }
@@ -502,29 +688,18 @@ impl Window {
             if self.resizable {
                 if just_pressed && in_resize {
                     self.resizing = true;
+                    self.resize_edges = resize_edges;
                     self.resize_start_pointer = position;
+                    self.resize_start_position = self.world_position;
                     self.resize_start_size = self.size;
                 }
                 if self.resizing && pointer_pressed {
-                    let delta = position - self.resize_start_pointer;
-                    let mut new_size = Vec2::new(
-                        (self.resize_start_size.x + delta.x).max(self.min_size.x),
-                        (self.resize_start_size.y + delta.y).max(self.min_size.y),
-                    );
-                    if self.constrain_to_parent {
-                        let parent_max = self.parent_bounds.max;
-                        new_size.x = new_size
-                            .x
-                            .min((parent_max.x - self.world_position.x).max(self.min_size.x));
-                        new_size.y = new_size
-                            .y
-                            .min((parent_max.y - self.world_position.y).max(self.min_size.y));
-                    }
-                    if (new_size - self.size).length_squared() > 1e-4 {
-                        self.size = new_size;
-                        self.recalculate_bounds();
-                        self.dirty = true;
+                    let (resized, moved) = self.perform_resize(position);
+                    if resized {
                         event.resized = true;
+                    }
+                    if moved {
+                        event.moved = true;
                     }
                 }
             }
@@ -533,6 +708,7 @@ impl Window {
         if just_released {
             self.dragging = false;
             self.resizing = false;
+            self.resize_edges = ResizeEdges::default();
             if self.collapse_pressed {
                 self.collapse_pressed = false;
                 self.dirty = true;
@@ -550,6 +726,7 @@ impl Window {
         if event.closed {
             self.dragging = false;
             self.resizing = false;
+            self.resize_edges = ResizeEdges::default();
         }
 
         if event.closed {
@@ -641,23 +818,29 @@ impl Window {
                 Some(fill),
                 border,
             );
-            let icon = "✕";
-            let layout =
-                renderer.layout_text(icon, self.style.button_icon_font_size, Vec2::ZERO, None);
-            let size = layout.bounds.size();
-            let origin = Vec2::new(
-                self.close_button_bounds.min.x
-                    + (self.close_button_bounds.width() - size.x).max(0.0) * 0.5,
-                self.close_button_bounds.min.y
-                    + (self.close_button_bounds.height() - size.y).max(0.0) * 0.5,
-            );
-            renderer.draw_text(
-                origin,
-                icon,
+            let inset = {
+                let min_side = self
+                    .close_button_bounds
+                    .width()
+                    .min(self.close_button_bounds.height());
+                (min_side * 0.35).max(self.style.button_icon_line_width * 0.5)
+            };
+            let stroke = StrokeStyle::new(
                 self.style.button_icon_color,
-                self.style.button_icon_font_size,
-                None,
+                self.style.button_icon_line_width,
             );
+            let top_left = Vec2::new(
+                self.close_button_bounds.min.x + inset,
+                self.close_button_bounds.min.y + inset,
+            );
+            let bottom_right = Vec2::new(
+                self.close_button_bounds.max.x - inset,
+                self.close_button_bounds.max.y - inset,
+            );
+            let top_right = Vec2::new(bottom_right.x, top_left.y);
+            let bottom_left = Vec2::new(top_left.x, bottom_right.y);
+            renderer.draw_polyline(&[top_left, bottom_right], stroke, false);
+            renderer.draw_polyline(&[top_right, bottom_left], stroke, false);
         }
 
         renderer.draw_text(
@@ -808,8 +991,10 @@ pub struct WindowStyle {
     pub button_pressed_color: Color32,
     pub button_icon_color: Color32,
     pub button_icon_font_size: f32,
+    pub button_icon_line_width: f32,
     pub button_corner_radii: CornerRadii,
     pub resize_handle_size: f32,
+    pub resize_edge_size: f32,
 }
 
 impl Default for WindowStyle {
@@ -838,8 +1023,10 @@ impl Default for WindowStyle {
             button_pressed_color: Color32::from_rgba_unmultiplied(60, 62, 72, 220),
             button_icon_color: Color32::from_rgb(230, 232, 240),
             button_icon_font_size: 16.0,
+            button_icon_line_width: 2.0,
             button_corner_radii: CornerRadii::same(6.0),
             resize_handle_size: 14.0,
+            resize_edge_size: 6.0,
         }
     }
 }

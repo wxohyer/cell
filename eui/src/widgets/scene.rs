@@ -5,12 +5,17 @@ use math::{Rect, UiMesh, Vec2};
 
 use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
+use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::panel::Panel;
 use super::radio_button::{RadioButton, RadioButtonEvent};
+use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
 use super::text_input::{TextInput, TextInputEvent};
-use super::widget::{PointerState, TextEditState, Widget, WidgetId, WidgetInteraction};
+use super::widget::{
+    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction,
+};
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::renderer::Renderer;
@@ -23,6 +28,7 @@ pub struct UiScene {
     cached_mesh: UiMesh,
     dirty: bool,
     last_size: Option<Vec2>,
+    last_pointer_position: Option<Vec2>,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -42,9 +48,21 @@ pub struct UiFrame {
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
     pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
     pub radio_button_events: Vec<(WidgetId, RadioButtonEvent)>,
+    pub segmented_events: Vec<(WidgetId, SegmentedEvent)>,
+    pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
+    pub ui_events: Vec<UiEventRecord>,
+}
+
+/// 记录一次事件在某个控件上的分发情况。
+#[derive(Clone, Debug)]
+pub struct UiEventRecord {
+    pub widget: WidgetId,
+    pub phase: UiEventPhase,
+    pub event: UiEvent,
+    pub propagation_stopped: bool,
 }
 
 impl UiScene {
@@ -67,6 +85,7 @@ impl UiScene {
             cached_mesh: UiMesh::default(),
             dirty: true,
             last_size: None,
+            last_pointer_position: None,
         }
     }
 
@@ -133,6 +152,36 @@ impl UiScene {
         let mut frame = UiFrame::default();
         let mut focus_request = None;
         let focused_id = self.focused;
+
+        if let Some(pointer) = input.pointer {
+            if input.pointer_pressed {
+                dispatch_pointer_event(
+                    self.root_mut(),
+                    pointer,
+                    PointerEventKind::Down,
+                    &mut frame,
+                );
+            }
+            if pointer.released {
+                dispatch_pointer_event(self.root_mut(), pointer, PointerEventKind::Up, &mut frame);
+            }
+
+            let moved = self
+                .last_pointer_position
+                .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
+                .unwrap_or(true);
+            if moved {
+                dispatch_pointer_event(
+                    self.root_mut(),
+                    pointer,
+                    PointerEventKind::Move,
+                    &mut frame,
+                );
+            }
+            self.last_pointer_position = Some(pointer.position);
+        } else {
+            self.last_pointer_position = None;
+        }
 
         update_widget_interactions(
             self.root_mut(),
@@ -224,6 +273,16 @@ fn update_widget_interactions(
         if event != RadioButtonEvent::None {
             frame.radio_button_events.push((widget_id, event));
         }
+    } else if let Some(segmented) = widget.as_any_mut().downcast_mut::<SegmentedControl>() {
+        let event = segmented.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, SegmentedEvent::None) {
+            frame.segmented_events.push((widget_id, event));
+        }
     } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
         let event = window.update_interaction(WidgetInteraction {
             pointer,
@@ -271,6 +330,16 @@ fn update_widget_interactions(
             if event.highlighted.is_some() || event.selected.is_some() || event.dismissed {
                 frame.context_menu_events.push((widget_id, event));
             }
+        }
+    } else if let Some(color_picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
+        let event = color_picker.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event.changed {
+            frame.color_picker_events.push((widget_id, event));
         }
     }
 
@@ -323,19 +392,200 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
 }
 
 fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    hit_test_path(widget, position).and_then(|path| path.last().copied())
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn dispatch_pointer_event(
+    root: &mut dyn Widget,
+    pointer: PointerState,
+    kind: PointerEventKind,
+    frame: &mut UiFrame,
+) {
+    let mut path = hit_test_path(root, pointer.position).unwrap_or_else(|| vec![root.id()]);
+    if path.is_empty() {
+        path.push(root.id());
+    }
+
+    let event = UiEvent {
+        kind: UiEventKind::Pointer(PointerEvent {
+            kind,
+            position: pointer.position,
+            pressed: pointer.pressed,
+        }),
+        target: *path.last().unwrap(),
+    };
+
+    dispatch_event_along_path(root, &path, &event, frame);
+}
+
+fn dispatch_event_along_path(
+    root: &mut dyn Widget,
+    path: &[WidgetId],
+    event: &UiEvent,
+    frame: &mut UiFrame,
+) {
+    if path.is_empty() {
+        return;
+    }
+
+    if dispatch_capture_phase(root, path, 0, event, frame) {
+        return;
+    }
+    if dispatch_target_phase(root, path, 0, event, frame) {
+        return;
+    }
+    dispatch_bubble_phase(root, path, 0, event, frame);
+}
+
+fn dispatch_capture_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+) -> bool {
+    if depth + 1 >= path.len() {
+        return false;
+    }
+
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    let mut ctx = EventContext::new(UiEventPhase::Capture, event.target, widget.id(), path);
+    widget.handle_event(&mut ctx, event);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Capture,
+        event: *event,
+        propagation_stopped: ctx.is_propagation_stopped(),
+    });
+    if ctx.is_propagation_stopped() {
+        return true;
+    }
+
+    if let Some(stopped) = with_child_mut(widget, path[depth + 1], |child| {
+        dispatch_capture_phase(child, path, depth + 1, event, frame)
+    }) {
+        return stopped;
+    }
+
+    false
+}
+
+fn dispatch_target_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+) -> bool {
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    if depth + 1 < path.len() {
+        if let Some(halted) = with_child_mut(widget, path[depth + 1], |child| {
+            dispatch_target_phase(child, path, depth + 1, event, frame)
+        }) {
+            if halted {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    let mut ctx = EventContext::new(UiEventPhase::Target, event.target, widget.id(), path);
+    widget.handle_event(&mut ctx, event);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Target,
+        event: *event,
+        propagation_stopped: ctx.is_propagation_stopped(),
+    });
+    ctx.is_propagation_stopped()
+}
+
+fn dispatch_bubble_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+) -> bool {
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    let mut halted = false;
+    if depth + 1 < path.len() {
+        halted = with_child_mut(widget, path[depth + 1], |child| {
+            dispatch_bubble_phase(child, path, depth + 1, event, frame)
+        })
+        .unwrap_or(false);
+    }
+
+    if halted || depth + 1 == path.len() {
+        return halted;
+    }
+
+    let mut ctx = EventContext::new(UiEventPhase::Bubble, event.target, widget.id(), path);
+    widget.handle_event(&mut ctx, event);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Bubble,
+        event: *event,
+        propagation_stopped: ctx.is_propagation_stopped(),
+    });
+    ctx.is_propagation_stopped()
+}
+
+fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>
+where
+    F: FnOnce(&mut dyn Widget) -> R,
+{
+    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+        for child in panel.children_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
+    if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
+        if !window.is_open() || window.is_collapsed() {
+            return None;
+        }
+        for child in window.content_mut().children_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+    }
+
+    None
+}
+
+fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
     if let Some(window) = widget.as_any().downcast_ref::<Window>() {
         if !window.is_open() {
             return None;
         }
         if !window.is_collapsed() && rect_contains(window.content_bounds(), position) {
             for child in window.content().children().iter().rev() {
-                if let Some(id) = hit_test_widget(child.as_ref(), position) {
-                    return Some(id);
+                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                    path.insert(0, window.id());
+                    return Some(path);
                 }
             }
         }
         if rect_contains(window.bounds(), position) {
-            return Some(window.id());
+            return Some(vec![window.id()]);
         }
         return None;
     }
@@ -353,15 +603,276 @@ fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
 
     if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
         for child in panel.children().iter().rev() {
-            if let Some(id) = hit_test_widget(child.as_ref(), position) {
-                return Some(id);
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, panel.id());
+                return Some(path);
             }
         }
     }
 
-    Some(widget.id())
+    Some(vec![widget.id()])
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::Renderer;
+    use crate::widgets::panel::PanelStyle;
+    use crate::widgets::widget::WidgetRef;
+    use math::{Rect, Vec2};
+    use uuid::Uuid;
+
+    #[test]
+    fn pointer_down_event_captures_target_and_bubbles() {
+        let mut root = Panel::new(PanelStyle::default());
+        let leaf = TestLeaf::default();
+        let leaf_id = leaf.id();
+        root.add_child(Box::new(leaf));
+        let root_id = root.id();
+
+        let mut scene = UiScene::new(root);
+        let frame = scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                activate: false,
+                text_edit: None,
+            },
+        );
+
+        let phases = frame
+            .ui_events
+            .iter()
+            .filter(|record| match record.event.kind {
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                }) => true,
+                _ => false,
+            })
+            .map(|record| (record.phase, record.widget))
+            .collect::<Vec<_>>();
+
+        assert_eq!(phases.len(), 3);
+        assert_eq!(phases[0], (UiEventPhase::Capture, root_id));
+        assert_eq!(phases[1], (UiEventPhase::Target, leaf_id));
+        assert_eq!(phases[2], (UiEventPhase::Bubble, root_id));
+    }
+
+    #[test]
+    fn capture_stop_prevents_target_and_bubble() {
+        let mut root = Panel::new(PanelStyle::default());
+        let root_id = root.id();
+        let mut interceptor = Interceptor::new(Some(UiEventPhase::Capture));
+        let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
+        let interceptor_id = interceptor.id();
+        root.add_child(Box::new(interceptor));
+
+        let mut scene = UiScene::new(root);
+        let frame = scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                activate: false,
+                text_edit: None,
+            },
+        );
+
+        let down_events: Vec<_> = frame
+            .ui_events
+            .iter()
+            .filter(|record| match record.event.kind {
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                }) => true,
+                _ => false,
+            })
+            .collect();
+        assert_eq!(down_events.len(), 2);
+        assert_eq!(down_events[0].phase, UiEventPhase::Capture);
+        assert_eq!(down_events[0].widget, root_id);
+        assert_eq!(down_events[1].phase, UiEventPhase::Capture);
+        assert_eq!(down_events[1].widget, interceptor_id);
+        assert!(down_events[1].propagation_stopped);
+        assert_eq!(down_events[1].event.target, leaf_id);
+    }
+
+    #[test]
+    fn bubble_stop_prevents_ancestors_from_receiving_event() {
+        let mut root = Panel::new(PanelStyle::default());
+        let root_id = root.id();
+        let mut interceptor = Interceptor::new(Some(UiEventPhase::Bubble));
+        let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
+        let interceptor_id = interceptor.id();
+        root.add_child(Box::new(interceptor));
+
+        let mut scene = UiScene::new(root);
+        let frame = scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                activate: false,
+                text_edit: None,
+            },
+        );
+
+        let down_events = frame
+            .ui_events
+            .iter()
+            .filter(|record| match record.event.kind {
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                }) => true,
+                _ => false,
+            })
+            .collect::<Vec<_>>();
+        // Expect capture at root, target at leaf, bubble at interceptor only
+        assert_eq!(down_events.len(), 4);
+        assert_eq!(down_events[0].phase, UiEventPhase::Capture);
+        assert_eq!(down_events[0].widget, root_id);
+        assert_eq!(down_events[1].phase, UiEventPhase::Capture);
+        assert_eq!(down_events[1].widget, interceptor_id);
+        assert_eq!(down_events[2].phase, UiEventPhase::Target);
+        assert_eq!(down_events[2].widget, leaf_id);
+        assert_eq!(down_events[3].phase, UiEventPhase::Bubble);
+        assert_eq!(down_events[3].widget, interceptor_id);
+        assert!(down_events[3].propagation_stopped);
+    }
+
+    struct TestLeaf {
+        id: WidgetId,
+        bounds: Rect,
+    }
+
+    impl TestLeaf {
+        fn new() -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            }
+        }
+    }
+
+    impl Widget for TestLeaf {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(40.0, 40.0)
+        }
+
+        fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + 40.0, origin.y + 40.0));
+        }
+
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+
+        fn render(&self, _renderer: &mut Renderer) {}
+
+        fn is_dirty(&self) -> bool {
+            false
+        }
+
+        fn mark_clean(&mut self) {}
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Default for TestLeaf {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    struct Interceptor {
+        panel: Panel,
+        stop_phase: Option<UiEventPhase>,
+    }
+
+    impl Interceptor {
+        fn new(stop_phase: Option<UiEventPhase>) -> Self {
+            let mut panel = Panel::new(PanelStyle::default());
+            panel.set_padding(0.0);
+            panel.set_spacing(0.0);
+            Self { panel, stop_phase }
+        }
+
+        fn id(&self) -> WidgetId {
+            self.panel.id()
+        }
+
+        fn push_child(&mut self, child: WidgetRef) -> WidgetId {
+            self.panel.add_child(child)
+        }
+    }
+
+    impl Widget for Interceptor {
+        fn id(&self) -> WidgetId {
+            self.panel.id()
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.panel.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.panel.layout(origin, max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.panel.bounds()
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.panel.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.panel.is_dirty()
+        }
+
+        fn mark_clean(&mut self) {
+            self.panel.mark_clean();
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self.panel.as_any()
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self.panel.as_any_mut()
+        }
+
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, _event: &UiEvent) {
+            if Some(ctx.phase()) == self.stop_phase {
+                ctx.stop_propagation();
+            }
+        }
+    }
 }

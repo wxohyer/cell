@@ -1,7 +1,8 @@
 use eui::{
-    Button, ButtonEvent, Checkbox, CheckboxEvent, ContextMenu, Frame, Label, MenuItem, MenuItemId,
-    Panel, PanelStyle, ProgressBar, RadioButton, RadioButtonEvent, Renderer, Slider, StrokeStyle,
-    Style, Text, TextInput, TextStyle, UiFrame, UiRuntime, Widget, WidgetId, Window,
+    Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
+    Label, MenuItem, MenuItemId, Panel, PanelStyle, ProgressBar, RadioButton, RadioButtonEvent,
+    Renderer, SegmentedControl, SegmentedEvent, Slider, StrokeStyle, Style, Text, TextInput,
+    TextStyle, UiFrame, UiRuntime, Widget, WidgetId, Window,
 };
 use log::info;
 use math::{Color32, Rect, Vec2};
@@ -35,6 +36,14 @@ pub struct TestUi {
     radio_gamepad_id: WidgetId,
     radio_status_label_id: WidgetId,
     radio_selected: Option<WidgetId>,
+    segmented_id: WidgetId,
+    segmented_status_label_id: WidgetId,
+    segmented_labels: Vec<String>,
+    segmented_selected: Option<usize>,
+    color_picker_id: WidgetId,
+    color_picker_status_label_id: WidgetId,
+    color_picker_color: Color32,
+    color_picker_last_part: Option<ColorPickerPart>,
     window_status_label_id: WidgetId,
     window_reopen_button_id: WidgetId,
     window_id: WidgetId,
@@ -118,6 +127,23 @@ impl TestUi {
         let radio_gamepad_id = panel.push(RadioButton::new("手柄控制"));
         let radio_status_label_id = panel.push(Label::new("单选按钮：当前未选择"));
 
+        panel.push(Label::new("分段控件：切换界面主题预设"));
+        let segmented_options = ["浅色主题", "深色主题", "自动跟随系统"];
+        let segmented_labels = segmented_options
+            .iter()
+            .map(|label| label.to_string())
+            .collect::<Vec<_>>();
+        let segmented_id = panel.push(SegmentedControl::new(segmented_options));
+        let segmented_status_label_id = panel.push(Label::new("分段控件：当前选择 <未初始化>"));
+
+        panel.push(Label::new("颜色选择器：调整自定义主题颜色"));
+        let mut color_picker = ColorPicker::new();
+        let color_picker_color = Color32::from_rgba_unmultiplied(120, 180, 255, 255);
+        color_picker.set_color(color_picker_color);
+        let color_picker_id = panel.push(color_picker);
+        let color_picker_status_label_id =
+            panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
+
         let window_status_label_id = panel.push(Label::new(
             "窗口事件：无；当前状态：展开，位置 (520, 180)，大小 360×260",
         ));
@@ -163,6 +189,14 @@ impl TestUi {
             radio_gamepad_id,
             radio_status_label_id,
             radio_selected: None,
+            segmented_id,
+            segmented_status_label_id,
+            segmented_labels,
+            segmented_selected: None,
+            color_picker_id,
+            color_picker_status_label_id,
+            color_picker_color,
+            color_picker_last_part: None,
             window_status_label_id,
             window_reopen_button_id,
             window_id,
@@ -174,6 +208,9 @@ impl TestUi {
         ui.radio_selected = Some(ui.radio_keyboard_id);
         ui.update_radio_status_label();
         ui.update_checkbox_status_label();
+        ui.segmented_selected = Some(0);
+        ui.update_segmented_status_label();
+        ui.update_color_picker_status_label();
         ui.update_window_label(None);
 
         ui
@@ -478,6 +515,36 @@ impl TestUi {
             }
         }
 
+        for (id, event) in &frame.segmented_events {
+            if *id == self.segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    if self.segmented_selected != Some(*index) {
+                        self.segmented_selected = Some(*index);
+                        ui_changed |= self.update_segmented_status_label();
+                        if let Some(label) = self.segmented_labels.get(*index) {
+                            info!("Segmented control selected: {label}");
+                        }
+                    }
+                }
+            }
+        }
+
+        for (id, event) in &frame.color_picker_events {
+            if *id == self.color_picker_id && event.changed {
+                self.color_picker_color = event.color;
+                self.color_picker_last_part = event.part;
+                ui_changed |= self.update_color_picker_status_label();
+                let hex = Self::color_to_hex(event.color);
+                let part = match event.part {
+                    Some(ColorPickerPart::Palette) => "色盘",
+                    Some(ColorPickerPart::Hue) => "色相",
+                    Some(ColorPickerPart::Alpha) => "透明度",
+                    None => "外部设置",
+                };
+                info!("Color picker changed: {hex}（来源：{part}）");
+            }
+        }
+
         for (id, event) in &frame.window_events {
             if *id == self.window_id {
                 let mut details = Vec::new();
@@ -581,6 +648,38 @@ impl TestUi {
             _ => "单选按钮：当前未选择".to_string(),
         };
         self.set_label_text(self.radio_status_label_id, message)
+    }
+
+    fn update_segmented_status_label(&mut self) -> bool {
+        let message = if let Some(index) = self.segmented_selected {
+            if let Some(label) = self.segmented_labels.get(index) {
+                format!("分段控件：当前选择 {label}")
+            } else {
+                "分段控件：当前选择 <未知选项>".to_string()
+            }
+        } else {
+            "分段控件：当前未选择".to_string()
+        };
+        self.set_label_text(self.segmented_status_label_id, message)
+    }
+
+    fn update_color_picker_status_label(&mut self) -> bool {
+        let hex = Self::color_to_hex(self.color_picker_color);
+        let part = match self.color_picker_last_part {
+            Some(ColorPickerPart::Palette) => "（来源：色盘）",
+            Some(ColorPickerPart::Hue) => "（来源：色相）",
+            Some(ColorPickerPart::Alpha) => "（来源：透明度）",
+            None => "（来源：初始值）",
+        };
+        self.set_label_text(
+            self.color_picker_status_label_id,
+            format!("颜色选择器：当前颜色 {hex}{part}"),
+        )
+    }
+
+    fn color_to_hex(color: Color32) -> String {
+        let [r, g, b, a] = color.to_rgba();
+        format!("#{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
     }
 
     fn update_window_label(&mut self, event_summary: Option<String>) -> bool {
@@ -723,7 +822,11 @@ impl Widget for FramePreview {
 
         renderer.draw_rounded_rect(
             widget_rect,
-            (rounding + stroke_width).max(rounding),
+            if stroke_width > 0.0 {
+                rounding.map(|radius| (radius + stroke_width).max(radius))
+            } else {
+                rounding
+            },
             None,
             Some(StrokeStyle::new(
                 Color32::from_rgba_unmultiplied(200, 220, 255, 90),

@@ -1,8 +1,11 @@
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use crate::{
+    frame::Shadow,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 按钮事件，用于反馈不同的交互阶段
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,12 +259,14 @@ impl Widget for Button {
             self.style.normal
         };
 
-        renderer.draw_rect(
+        renderer.draw_rounded_rect_with_shadow(
             self.bounds,
+            self.style.corner_radii,
             Some(visual.background),
             visual
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width)),
+            self.style.shadow,
         );
         renderer.draw_text(
             self.text_origin,
@@ -319,6 +324,8 @@ pub struct ButtonStyle {
     pub padding: Vec2,
     pub font_size: f32,
     pub min_size: Vec2,
+    pub corner_radii: CornerRadii,
+    pub shadow: Option<Shadow>,
 }
 
 impl ButtonStyle {
@@ -334,6 +341,26 @@ impl ButtonStyle {
 
     pub fn with_min_size(mut self, min_size: Vec2) -> Self {
         self.min_size = min_size;
+        self
+    }
+
+    pub fn with_corner_radius(mut self, radius: f32) -> Self {
+        self.corner_radii = CornerRadii::same(radius.max(0.0));
+        self
+    }
+
+    pub fn with_corner_radii(mut self, radii: impl Into<CornerRadii>) -> Self {
+        self.corner_radii = radii.into();
+        self
+    }
+
+    pub fn with_shadow(mut self, shadow: Option<Shadow>) -> Self {
+        self.shadow = shadow;
+        self
+    }
+
+    pub fn with_border_width(mut self, width: f32) -> Self {
+        self.border_width = width.max(0.0);
         self
     }
 }
@@ -375,6 +402,13 @@ impl Default for ButtonStyle {
             padding: Vec2::new(16.0, 8.0),
             font_size: 18.0,
             min_size: Vec2::new(100.0, 32.0),
+            corner_radii: CornerRadii::same(8.0),
+            shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 2.0),
+                spread: 0.0,
+                blur: 8.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
+            }),
         }
     }
 }

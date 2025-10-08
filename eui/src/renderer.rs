@@ -1,6 +1,6 @@
-use std::f32::consts::PI;
-
-use math::{Circle, Color32, GlyphQuad, MeshBuilder, Rect, Stroke, UiMesh, Vec2};
+use math::{
+    Circle, Color32, CornerRadii, GlyphQuad, MeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
+};
 
 use crate::frame::Shadow;
 
@@ -49,11 +49,11 @@ impl<'a> Renderer<'a> {
     pub fn draw_rounded_rect(
         &mut self,
         rect: Rect,
-        rounding: f32,
+        rounding: impl Into<CornerRadii>,
         fill: Option<Color32>,
         stroke: Option<StrokeStyle>,
     ) {
-        let points = rounded_rect_points(rect, rounding, 8);
+        let rounded = RoundedRect::new(rect, rounding.into());
         let stroke = stroke.and_then(|style| {
             if style.width > 0.0 {
                 Some(Stroke::new(style.width, style.color))
@@ -61,27 +61,38 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_polygon(&points, fill, stroke);
+        self.builder.add_rounded_rect(rounded, 8, fill, stroke);
+    }
+
+    /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
+    pub fn draw_polyline(&mut self, points: &[Vec2], stroke: StrokeStyle, closed: bool) {
+        if points.len() < 2 || stroke.width <= f32::EPSILON {
+            return;
+        }
+
+        let stroke = Stroke::new(stroke.width, stroke.color);
+        self.builder.add_polyline(points, stroke, closed);
     }
 
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
     pub fn draw_rounded_rect_with_shadow(
         &mut self,
         rect: Rect,
-        rounding: f32,
+        rounding: impl Into<CornerRadii>,
         fill: Option<Color32>,
         stroke: Option<StrokeStyle>,
         shadow: Option<Shadow>,
     ) {
-        let points = rounded_rect_points(rect, rounding, 8);
+        let rounded = RoundedRect::new(rect, rounding.into());
         if let Some(shadow) = shadow.filter(|shadow| {
             shadow.color.a() > 0
                 && (shadow.blur > 0.0
                     || shadow.spread.abs() > f32::EPSILON
                     || shadow.offset.length_squared() > f32::EPSILON)
         }) {
-            self.builder.add_polygon_shadow(
-                &points,
+            self.builder.add_rounded_rect_shadow(
+                rounded,
+                8,
                 shadow.offset,
                 shadow.spread,
                 shadow.blur,
@@ -95,7 +106,7 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_polygon(&points, fill, stroke);
+        self.builder.add_rounded_rect(rounded, 8, fill, stroke);
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边
@@ -167,50 +178,6 @@ impl<'a> Renderer<'a> {
     pub fn into_mesh(self) -> UiMesh {
         self.builder.finish()
     }
-}
-
-fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
-    let radius = radius
-        .max(0.0)
-        .min(rect.width() * 0.5)
-        .min(rect.height() * 0.5);
-    if radius <= f32::EPSILON {
-        return vec![
-            Vec2::new(rect.min.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.max.y),
-            Vec2::new(rect.min.x, rect.max.y),
-        ];
-    }
-
-    let segments = segments_per_corner.max(1);
-    let centers = [
-        Vec2::new(rect.max.x - radius, rect.max.y - radius),
-        Vec2::new(rect.max.x - radius, rect.min.y + radius),
-        Vec2::new(rect.min.x + radius, rect.min.y + radius),
-        Vec2::new(rect.min.x + radius, rect.max.y - radius),
-    ];
-    let angles = [
-        (PI / 2.0, 0.0),
-        (0.0, -PI / 2.0),
-        (-PI / 2.0, -PI),
-        (PI, PI / 2.0),
-    ];
-
-    let mut points = Vec::with_capacity(segments * 4);
-    for (corner_index, ((start, end), center)) in angles.iter().zip(centers.iter()).enumerate() {
-        for step in 0..=segments {
-            if corner_index != 0 && step == 0 {
-                continue;
-            }
-            let t = step as f32 / segments as f32;
-            let angle = start + (end - start) * t;
-            let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
-            points.push(*center + offset);
-        }
-    }
-
-    points
 }
 
 #[cfg(test)]

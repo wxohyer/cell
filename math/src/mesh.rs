@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path as StdPath;
 
 use crate::color::color32::Color32;
-use crate::geometry::{Circle, Ellipse, Rect, Vec2};
+use crate::geometry::{Circle, Ellipse, Rect, RoundedRect, Vec2};
 use crate::path::Path;
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
@@ -128,6 +128,17 @@ impl MeshBuilder {
         self
     }
 
+    pub fn add_rounded_rect(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+    ) -> &mut Self {
+        let points = rounded.to_path(segments_per_corner);
+        self.add_polygon(&points, fill, stroke)
+    }
+
     pub fn add_circle(
         &mut self,
         circle: Circle,
@@ -192,6 +203,19 @@ impl MeshBuilder {
     ) -> &mut Self {
         self.tessellate_convex_polygon_shadow(points, offset, spread, blur, fill_color);
         self
+    }
+
+    pub fn add_rounded_rect_shadow(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+    ) -> &mut Self {
+        let points = rounded.to_path(segments_per_corner);
+        self.add_polygon_shadow(&points, offset, spread, blur, fill_color)
     }
 
     pub fn tessellate_convex_polygon_shadow(
@@ -625,39 +649,6 @@ fn add_round_cap(
 mod tests {
     use super::*;
 
-    fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
-        let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-        let segments = segments_per_corner.max(1);
-        let centers = [
-            Vec2::new(rect.max.x - radius, rect.max.y - radius),
-            Vec2::new(rect.max.x - radius, rect.min.y + radius),
-            Vec2::new(rect.min.x + radius, rect.min.y + radius),
-            Vec2::new(rect.min.x + radius, rect.max.y - radius),
-        ];
-        let angles = [
-            (PI / 2.0, 0.0),
-            (0.0, -PI / 2.0),
-            (-PI / 2.0, -PI),
-            (PI, PI / 2.0),
-        ];
-
-        let mut points = Vec::with_capacity(4 * segments);
-        for (corner_index, ((start, end), center)) in angles.iter().zip(centers.iter()).enumerate()
-        {
-            for step in 0..=segments {
-                if corner_index != 0 && step == 0 {
-                    continue;
-                }
-                let t = step as f32 / segments as f32;
-                let angle = start + (end - start) * t;
-                let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
-                points.push(*center + offset);
-            }
-        }
-
-        points
-    }
-
     #[test]
     fn rectangle_fill_creates_two_triangles() {
         let mut builder = MeshBuilder::new();
@@ -819,10 +810,10 @@ mod tests {
     #[test]
     fn rounded_rect_fill_and_stroke() {
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0));
-        let points = rounded_rect_points(rect, 20.0, 6);
+        let rounded = RoundedRect::new(rect, 20.0);
 
         let mut fill_builder = MeshBuilder::new();
-        fill_builder.add_polygon(&points, Some(Color32::white()), None);
+        fill_builder.add_rounded_rect(rounded, 6, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
             .write_obj(StdPath::new("assets/tests/rounded_rect_fill.obj"))
@@ -831,7 +822,7 @@ mod tests {
 
         let mut stroke_builder = MeshBuilder::new();
         let stroke = Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round);
-        stroke_builder.add_polyline(&points, stroke, true);
+        stroke_builder.add_rounded_rect(rounded, 6, None, Some(stroke));
         let stroke_mesh = stroke_builder.finish();
         stroke_mesh
             .write_obj(StdPath::new("assets/tests/rounded_rect_stroke.obj"))
@@ -842,10 +833,11 @@ mod tests {
     #[test]
     fn rounded_rect_fill_with_shadow_to_obj() {
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(160.0, 120.0));
-        let points = rounded_rect_points(rect, 18.0, 8);
+        let rounded = RoundedRect::new(rect, 18.0);
+        let points = rounded.to_path(8);
 
         let mut builder = MeshBuilder::new();
-        builder.add_polygon(&points, Some(Color32::from_rgb(210, 220, 235)), None);
+        builder.add_rounded_rect(rounded, 8, Some(Color32::from_rgb(210, 220, 235)), None);
 
         let offset = Vec2::new(6.0, -6.0);
         let spread = 12.0;
@@ -859,6 +851,7 @@ mod tests {
             shadow_color,
         ));
 
+        builder.add_rounded_rect_shadow(rounded, 8, offset, spread, blur, shadow_color);
         let mesh = builder.finish();
         let path = StdPath::new("assets/tests/rounded_rect_fill_shadow.obj");
         mesh.write_obj(path)

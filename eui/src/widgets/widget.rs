@@ -6,6 +6,102 @@ use uuid::Uuid;
 /// UI 组件统一使用的 ID 类型
 pub type WidgetId = Uuid;
 
+/// UI 事件在节点树上的传播阶段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiEventPhase {
+    /// 捕获阶段：自根节点向目标控件传递事件。
+    Capture,
+    /// 目标阶段：在实际命中的控件上触发事件。
+    Target,
+    /// 冒泡阶段：自目标控件的父节点向上冒泡至根节点。
+    Bubble,
+}
+
+/// 指针事件的具体类型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerEventKind {
+    Down,
+    Up,
+    Move,
+}
+
+/// 指针事件负载。
+#[derive(Clone, Copy, Debug)]
+pub struct PointerEvent {
+    pub kind: PointerEventKind,
+    pub position: Vec2,
+    pub pressed: bool,
+}
+
+/// UI 事件类型的统一枚举。
+#[derive(Clone, Copy, Debug)]
+pub enum UiEventKind {
+    Pointer(PointerEvent),
+}
+
+/// UI 事件对象，记录事件类型与目标控件。
+#[derive(Clone, Copy, Debug)]
+pub struct UiEvent {
+    pub kind: UiEventKind,
+    pub target: WidgetId,
+}
+
+/// 事件上下文，用于在事件回调中获取状态并控制传播。
+pub struct EventContext<'a> {
+    phase: UiEventPhase,
+    target: WidgetId,
+    current: WidgetId,
+    path: &'a [WidgetId],
+    propagation_stopped: bool,
+}
+
+impl<'a> EventContext<'a> {
+    pub fn new(
+        phase: UiEventPhase,
+        target: WidgetId,
+        current: WidgetId,
+        path: &'a [WidgetId],
+    ) -> Self {
+        Self {
+            phase,
+            target,
+            current,
+            path,
+            propagation_stopped: false,
+        }
+    }
+
+    /// 当前事件所处的传播阶段。
+    pub fn phase(&self) -> UiEventPhase {
+        self.phase
+    }
+
+    /// 当前处理事件的控件 ID。
+    pub fn current_target(&self) -> WidgetId {
+        self.current
+    }
+
+    /// 事件的最终目标控件 ID。
+    pub fn target(&self) -> WidgetId {
+        self.target
+    }
+
+    /// 获取从根节点到目标控件的路径。
+    pub fn path(&self) -> &'a [WidgetId] {
+        self.path
+    }
+
+    /// 在当前阶段阻止事件继续传播。
+    pub fn stop_propagation(&mut self) {
+        self.propagation_stopped = true;
+    }
+
+    /// 是否已经请求停止传播。
+    pub fn is_propagation_stopped(&self) -> bool {
+        self.propagation_stopped
+    }
+}
+
 /// 所有 UI 控件必须实现的基础接口
 pub trait Widget: Any {
     /// 控件唯一标识
@@ -25,6 +121,8 @@ pub trait Widget: Any {
     /// 允许向下转型
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    /// 处理从 UI 场景分发的事件，默认实现为空。
+    fn handle_event(&mut self, _ctx: &mut EventContext<'_>, _event: &UiEvent) {}
 }
 
 pub type WidgetRef = Box<dyn Widget>;

@@ -1,8 +1,11 @@
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId};
-use crate::renderer::{Renderer, StrokeStyle};
+use crate::{
+    frame::Shadow,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 水平滑杆控件，可通过拖拽调整数值
 #[derive(Clone, Debug)]
@@ -110,15 +113,23 @@ impl Slider {
         )
     }
 
-    fn handle_rect(&self) -> Rect {
-        let track = self.track_rect();
+    fn handle_center(&self, track: Rect) -> Vec2 {
         let t = self.normalized();
         let track_width = track.max.x - track.min.x;
-        let center = Vec2::new(
+        Vec2::new(
             track.min.x + track_width * t,
             (track.min.y + track.max.y) * 0.5,
-        );
-        Rect::from_center_size(center, self.style.handle_size)
+        )
+    }
+
+    fn handle_rect(&self) -> Rect {
+        let track = self.track_rect();
+        let center = self.handle_center(track);
+        let half = self.style.handle_shape.half_extents();
+        Rect::from_min_max(
+            Vec2::new(center.x - half.x, center.y - half.y),
+            Vec2::new(center.x + half.x, center.y + half.y),
+        )
     }
 
     fn update_from_pointer(&mut self, pointer_pos: Vec2) -> bool {
@@ -148,7 +159,10 @@ impl Slider {
         if let Some(pointer_state) = interaction.pointer {
             let handle = self.handle_rect();
             let track = self.track_rect();
-            let inside_handle = handle_contains(handle, pointer_state.position);
+            let inside_handle = self
+                .style
+                .handle_shape
+                .contains(handle, pointer_state.position);
             let inside_track = rect_contains(track, pointer_state.position);
 
             let new_hovered = inside_handle || inside_track;
@@ -225,17 +239,29 @@ impl Widget for Slider {
         let fill_max_x = track.min.x + track_width * self.normalized();
         let fill_rect = Rect::from_min_max(track.min, Vec2::new(fill_max_x, track.max.y));
 
-        renderer.draw_rect(
+        let track_rounding = self
+            .style
+            .track_corner_radii
+            .map(|radius| radius.min(self.style.track_height * 0.5));
+        let track_stroke = self
+            .style
+            .track_border_color
+            .map(|color| StrokeStyle::new(color, self.style.track_border_width));
+        renderer.draw_rounded_rect_with_shadow(
             track,
+            track_rounding,
             Some(self.style.track_color),
-            self.style
-                .track_border_color
-                .map(|color| StrokeStyle::new(color, self.style.track_border_width)),
+            track_stroke,
+            self.style.track_shadow,
         );
 
-        renderer.draw_rect(fill_rect, Some(self.style.fill_color), None);
+        if fill_rect.max.x > fill_rect.min.x {
+            let fill_rounding = self.style.fill_corner_radii.min(track_rounding);
+            renderer.draw_rounded_rect(fill_rect, fill_rounding, Some(self.style.fill_color), None);
+        }
 
         let handle_rect = self.handle_rect();
+        let track_center = self.handle_center(track);
         let handle_color = if self.dragging {
             self.style.handle_drag_color
         } else if self.hovered {
@@ -243,7 +269,18 @@ impl Widget for Slider {
         } else {
             self.style.handle_color
         };
-        renderer.draw_rect(handle_rect, Some(handle_color), None);
+        let handle_border = self
+            .style
+            .handle_border_color
+            .map(|color| StrokeStyle::new(color, self.style.handle_border_width));
+        self.style.handle_shape.draw(
+            renderer,
+            track_center,
+            handle_rect,
+            handle_color,
+            handle_border,
+            self.style.handle_shadow,
+        );
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -269,13 +306,19 @@ pub struct SliderStyle {
     pub padding: Vec2,
     pub track_height: f32,
     pub track_color: Color32,
+    pub track_corner_radii: CornerRadii,
+    pub track_shadow: Option<Shadow>,
     pub track_border_color: Option<Color32>,
     pub track_border_width: f32,
     pub fill_color: Color32,
-    pub handle_size: Vec2,
+    pub fill_corner_radii: CornerRadii,
+    pub handle_shape: SliderHandleShape,
     pub handle_color: Color32,
     pub handle_hover_color: Color32,
     pub handle_drag_color: Color32,
+    pub handle_border_color: Option<Color32>,
+    pub handle_border_width: f32,
+    pub handle_shadow: Option<Shadow>,
 }
 
 impl Default for SliderStyle {
@@ -285,13 +328,29 @@ impl Default for SliderStyle {
             padding: Vec2::new(12.0, 8.0),
             track_height: 6.0,
             track_color: Color32::from_rgb(60, 60, 66),
+            track_corner_radii: CornerRadii::same(3.0),
+            track_shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 1.5),
+                spread: 0.0,
+                blur: 4.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+            }),
             track_border_color: Some(Color32::from_rgb(90, 90, 98)),
             track_border_width: 1.0,
             fill_color: Color32::from_rgb(90, 160, 255),
-            handle_size: Vec2::new(14.0, 28.0),
+            fill_corner_radii: CornerRadii::same(3.0),
+            handle_shape: SliderHandleShape::Circle { radius: 12.0 },
             handle_color: Color32::from_rgb(200, 200, 210),
             handle_hover_color: Color32::from_rgb(220, 220, 230),
             handle_drag_color: Color32::from_rgb(255, 220, 170),
+            handle_border_color: Some(Color32::from_rgb(120, 120, 128)),
+            handle_border_width: 1.0,
+            handle_shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 2.0),
+                spread: 0.0,
+                blur: 6.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
+            }),
         }
     }
 }
@@ -307,7 +366,67 @@ pub struct SliderResponse {
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
+#[derive(Clone, Copy, Debug)]
+pub enum SliderHandleShape {
+    Rect {
+        size: Vec2,
+        corner_radii: CornerRadii,
+    },
+    Circle {
+        radius: f32,
+    },
+}
 
-fn handle_contains(rect: Rect, point: Vec2) -> bool {
-    rect_contains(rect, point)
+impl SliderHandleShape {
+    fn half_extents(&self) -> Vec2 {
+        match *self {
+            SliderHandleShape::Rect { size, .. } => Vec2::new(size.x * 0.5, size.y * 0.5),
+            SliderHandleShape::Circle { radius } => Vec2::splat(radius),
+        }
+    }
+
+    fn contains(&self, rect: Rect, point: Vec2) -> bool {
+        match *self {
+            SliderHandleShape::Rect { .. } => rect_contains(rect, point),
+            SliderHandleShape::Circle { radius } => {
+                let center = Vec2::new(
+                    (rect.min.x + rect.max.x) * 0.5,
+                    (rect.min.y + rect.max.y) * 0.5,
+                );
+                (point - center).length_squared() <= radius * radius
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        center: Vec2,
+        rect: Rect,
+        color: Color32,
+        border: Option<StrokeStyle>,
+        shadow: Option<Shadow>,
+    ) {
+        match *self {
+            SliderHandleShape::Rect { corner_radii, .. } => {
+                renderer.draw_rounded_rect_with_shadow(
+                    rect,
+                    corner_radii,
+                    Some(color),
+                    border,
+                    shadow,
+                );
+            }
+            SliderHandleShape::Circle { radius } => {
+                let rounded_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+                renderer.draw_rounded_rect_with_shadow(
+                    rounded_rect,
+                    radius,
+                    Some(color),
+                    border,
+                    shadow,
+                );
+            }
+        }
+    }
 }

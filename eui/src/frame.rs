@@ -1,4 +1,4 @@
-use math::{Color32, Rect, Stroke, Vec2};
+use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
 use crate::style::{FrameVisuals, Style};
 
@@ -31,7 +31,7 @@ pub struct Frame {
     outer_margin: Margin,
     fill: Option<Color32>,
     stroke: Option<Stroke>,
-    rounding: f32,
+    rounding: CornerRadii,
     shadow: Shadow,
 }
 
@@ -43,7 +43,7 @@ impl Frame {
             outer_margin: Margin::ZERO,
             fill: None,
             stroke: None,
-            rounding: 0.0,
+            rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
         }
     }
@@ -110,9 +110,9 @@ impl Frame {
         self
     }
 
-    /// Set the rounding radius.
-    pub fn with_rounding(mut self, rounding: f32) -> Self {
-        self.rounding = rounding.max(0.0);
+    /// Set the corner radii used for rendering the frame background.
+    pub fn with_rounding(mut self, rounding: impl Into<CornerRadii>) -> Self {
+        self.rounding = rounding.into();
         self
     }
 
@@ -158,8 +158,8 @@ impl Frame {
         self.stroke
     }
 
-    /// The rounding radius applied to the frame.
-    pub const fn rounding(&self) -> f32 {
+    /// The corner radii applied to the frame.
+    pub const fn rounding(&self) -> CornerRadii {
         self.rounding
     }
 

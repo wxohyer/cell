@@ -1,8 +1,9 @@
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::panel::{Panel, PanelStyle};
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::frame::Shadow;
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
@@ -565,8 +566,14 @@ impl Window {
     }
 
     fn render_title_bar(&self, renderer: &mut Renderer) {
-        renderer.draw_rect(
+        let radii = if self.collapsed {
+            self.style.corner_radii
+        } else {
+            self.style.title_bar_corner_radii
+        };
+        renderer.draw_rounded_rect(
             self.title_bar_bounds,
+            radii,
             Some(self.style.title_bar_color),
             None,
         );
@@ -579,13 +586,19 @@ impl Window {
             } else {
                 self.style.button_idle_color
             };
-            renderer.draw_rect(
-                self.collapse_button_bounds,
-                Some(fill),
+            let border = if self.style.border_width > f32::EPSILON {
                 Some(StrokeStyle::new(
                     self.style.border_color,
                     self.style.border_width.min(1.0),
-                )),
+                ))
+            } else {
+                None
+            };
+            renderer.draw_rounded_rect(
+                self.collapse_button_bounds,
+                self.style.button_corner_radii,
+                Some(fill),
+                border,
             );
             let icon = if self.collapsed { "▶" } else { "▼" };
             let layout =
@@ -614,13 +627,19 @@ impl Window {
             } else {
                 self.style.button_idle_color
             };
-            renderer.draw_rect(
-                self.close_button_bounds,
-                Some(fill),
+            let border = if self.style.border_width > f32::EPSILON {
                 Some(StrokeStyle::new(
                     self.style.border_color,
                     self.style.border_width.min(1.0),
-                )),
+                ))
+            } else {
+                None
+            };
+            renderer.draw_rounded_rect(
+                self.close_button_bounds,
+                self.style.button_corner_radii,
+                Some(fill),
+                border,
             );
             let icon = "✕";
             let layout =
@@ -711,13 +730,20 @@ impl Widget for Window {
             return;
         }
 
-        renderer.draw_rect(
-            self.bounds,
-            Some(self.style.background),
+        let border = if self.style.border_width > f32::EPSILON {
             Some(StrokeStyle::new(
                 self.style.border_color,
                 self.style.border_width,
-            )),
+            ))
+        } else {
+            None
+        };
+        renderer.draw_rounded_rect_with_shadow(
+            self.bounds,
+            self.style.corner_radii,
+            Some(self.style.background),
+            border,
+            self.style.shadow,
         );
 
         if self.title_bar {
@@ -725,7 +751,16 @@ impl Widget for Window {
         }
 
         if !self.collapsed {
+            let clip_width = self.content_bounds.max.x - self.content_bounds.min.x;
+            let clip_height = self.content_bounds.max.y - self.content_bounds.min.y;
+            let use_clip = clip_width > 0.0 && clip_height > 0.0;
+            if use_clip {
+                renderer.push_clip(self.content_bounds);
+            }
             self.content.render(renderer);
+            if use_clip {
+                renderer.pop_clip();
+            }
         }
     }
 
@@ -758,10 +793,13 @@ pub struct WindowStyle {
     pub background: Color32,
     pub border_color: Color32,
     pub border_width: f32,
+    pub corner_radii: CornerRadii,
+    pub shadow: Option<Shadow>,
     pub title_bar_color: Color32,
     pub title_text_color: Color32,
     pub title_font_size: f32,
     pub title_bar_height: f32,
+    pub title_bar_corner_radii: CornerRadii,
     pub padding: Vec2,
     pub button_size: Vec2,
     pub button_spacing: f32,
@@ -770,6 +808,7 @@ pub struct WindowStyle {
     pub button_pressed_color: Color32,
     pub button_icon_color: Color32,
     pub button_icon_font_size: f32,
+    pub button_corner_radii: CornerRadii,
     pub resize_handle_size: f32,
 }
 
@@ -779,10 +818,18 @@ impl Default for WindowStyle {
             background: Color32::from_rgba_unmultiplied(32, 34, 42, 240),
             border_color: Color32::from_rgb(90, 92, 100),
             border_width: 1.0,
+            corner_radii: CornerRadii::same(14.0),
+            shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 12.0),
+                spread: 0.0,
+                blur: 28.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+            }),
             title_bar_color: Color32::from_rgb(56, 59, 68),
             title_text_color: Color32::from_rgb(220, 220, 230),
             title_font_size: 18.0,
             title_bar_height: 32.0,
+            title_bar_corner_radii: CornerRadii::new(14.0, 14.0, 0.0, 0.0),
             padding: Vec2::new(12.0, 10.0),
             button_size: Vec2::new(24.0, 24.0),
             button_spacing: 6.0,
@@ -791,6 +838,7 @@ impl Default for WindowStyle {
             button_pressed_color: Color32::from_rgba_unmultiplied(60, 62, 72, 220),
             button_icon_color: Color32::from_rgb(230, 232, 240),
             button_icon_font_size: 16.0,
+            button_corner_radii: CornerRadii::same(6.0),
             resize_handle_size: 14.0,
         }
     }

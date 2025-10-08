@@ -145,12 +145,12 @@ impl TestUi {
             panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
 
         let window_status_label_id = panel.push(Label::new(
-            "窗口事件：无；当前状态：展开，位置 (520, 180)，大小 360×260",
+            "窗口事件：无；当前状态：展开，位置 (220, 110)，大小 360×260",
         ));
         let window_reopen_button_id = panel.push(Button::new("重新打开测试窗口"));
 
         let mut window = Window::new("窗口交互演示");
-        window.set_position(Vec2::new(520.0, 180.0));
+        window.set_position(Vec2::new(220.0, 110.0));
         window.set_size(Vec2::new(360.0, 260.0));
         {
             let content = window.content_mut();

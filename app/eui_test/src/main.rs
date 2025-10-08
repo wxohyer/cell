@@ -1,7 +1,7 @@
 mod ui;
 
 use bytemuck::{Pod, Zeroable};
-use math::{Color32, UiMesh, Vec2};
+use math::{Color32, UiMesh, Vec2, Vertex};
 use std::{num::NonZeroU64, sync::Arc};
 use ui::TestUi;
 use wgpu::{SurfaceTargetUnsafe, util::DeviceExt};
@@ -428,7 +428,7 @@ impl State {
     fn upload_mesh(&mut self, mesh: UiMesh) {
         let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
         for vertex in mesh.vertices {
-            vertices.push(GpuVertex::colored(vertex.pos, vertex.color));
+            vertices.push(GpuVertex::from_geometry(vertex));
         }
 
         let mut indices = mesh.indices;
@@ -437,18 +437,24 @@ impl State {
             let min = glyph.min;
             let max = glyph.max;
             let color = glyph.color;
+            let clip_min = glyph.clip_min;
+            let clip_max = glyph.clip_max;
             let quad_vertices = [
-                GpuVertex::textured(min, color, glyph.uv_min),
+                GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
                 GpuVertex::textured(
                     Vec2::new(max.x, min.y),
                     color,
                     Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+                    clip_min,
+                    clip_max,
                 ),
-                GpuVertex::textured(max, color, glyph.uv_max),
+                GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
                 GpuVertex::textured(
                     Vec2::new(min.x, max.y),
                     color,
                     Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+                    clip_min,
+                    clip_max,
                 ),
             ];
             vertices.extend_from_slice(&quad_vertices);
@@ -536,6 +542,9 @@ struct GpuVertex {
     color: [f32; 4],
     uv: [f32; 2],
     mode: f32,
+    clip_min: [f32; 2],
+    clip_max: [f32; 2],
+    data: [f32; 4],
 }
 
 impl GpuVertex {
@@ -564,26 +573,44 @@ impl GpuVertex {
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32,
                 },
+                wgpu::VertexAttribute {
+                    offset: 36,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 44,
+                    shader_location: 5,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 52,
+                    shader_location: 6,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
             ],
         }
     }
 
-    fn colored(pos: Vec2, color: Color32) -> Self {
-        let [r, g, b, a] = color.to_rgba();
+    fn from_geometry(vertex: Vertex) -> Self {
+        let [r, g, b, a] = vertex.color.to_rgba();
         Self {
-            position: [pos.x, pos.y],
+            position: [vertex.pos.x, vertex.pos.y],
             color: [
                 r as f32 / 255.0,
                 g as f32 / 255.0,
                 b as f32 / 255.0,
                 a as f32 / 255.0,
             ],
-            uv: [0.0, 0.0],
-            mode: 0.0,
+            uv: [vertex.uv.x, vertex.uv.y],
+            mode: vertex.mode,
+            clip_min: [vertex.clip_min.x, vertex.clip_min.y],
+            clip_max: [vertex.clip_max.x, vertex.clip_max.y],
+            data: vertex.data,
         }
     }
 
-    fn textured(pos: Vec2, color: Color32, uv: Vec2) -> Self {
+    fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
         let [r, g, b, a] = color.to_rgba();
         Self {
             position: [pos.x, pos.y],
@@ -595,6 +622,9 @@ impl GpuVertex {
             ],
             uv: [uv.x, uv.y],
             mode: 1.0,
+            clip_min: [clip_min.x, clip_min.y],
+            clip_max: [clip_max.x, clip_max.y],
+            data: [0.0; 4],
         }
     }
 }

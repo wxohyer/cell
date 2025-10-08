@@ -23,6 +23,7 @@ impl StrokeStyle {
 pub struct Renderer<'a> {
     builder: MeshBuilder,
     font: &'a mut FontAtlas,
+    clip_stack: Vec<Rect>,
 }
 
 impl<'a> Renderer<'a> {
@@ -30,6 +31,7 @@ impl<'a> Renderer<'a> {
         Self {
             builder: MeshBuilder::new(),
             font,
+            clip_stack: Vec::new(),
         }
     }
 
@@ -42,7 +44,8 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_rect(rect, fill, stroke);
+        let clip = self.current_clip();
+        self.builder.add_rect_with_clip(rect, fill, stroke, clip);
     }
 
     /// 绘制圆角矩形，支持填充与描边。
@@ -61,7 +64,9 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_rounded_rect(rounded, 8, fill, stroke);
+        let clip = self.current_clip();
+        self.builder
+            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
     }
 
     /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
@@ -71,7 +76,9 @@ impl<'a> Renderer<'a> {
         }
 
         let stroke = Stroke::new(stroke.width, stroke.color);
-        self.builder.add_polyline(points, stroke, closed);
+        let clip = self.current_clip();
+        self.builder
+            .add_polyline_with_clip(points, stroke, closed, clip);
     }
 
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
@@ -106,7 +113,9 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_rounded_rect(rounded, 8, fill, stroke);
+        let clip = self.current_clip();
+        self.builder
+            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边
@@ -128,8 +137,9 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
+        let clip = self.current_clip();
         self.builder
-            .add_circle(Circle::new(center, radius), 32, fill, stroke);
+            .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
     pub fn layout_text(
@@ -144,6 +154,7 @@ impl<'a> Renderer<'a> {
 
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
     pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
         for glyph in &layout.glyphs {
             self.builder.add_glyph(GlyphQuad {
                 min: glyph.rect.min,
@@ -151,6 +162,8 @@ impl<'a> Renderer<'a> {
                 uv_min: glyph.uv_min,
                 uv_max: glyph.uv_max,
                 color,
+                clip_min,
+                clip_max,
             });
         }
     }
@@ -177,6 +190,101 @@ impl<'a> Renderer<'a> {
 
     pub fn into_mesh(self) -> UiMesh {
         self.builder.finish()
+    }
+
+    pub fn push_clip(&mut self, rect: Rect) {
+        let next = if let Some(current) = self.current_clip() {
+            intersect_rect(current, rect)
+        } else {
+            rect
+        };
+        self.clip_stack.push(next);
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clip_stack.pop();
+    }
+
+    fn current_clip(&self) -> Option<Rect> {
+        self.clip_stack.last().copied()
+    }
+
+    fn push_gradient_quad(
+        &mut self,
+        rect: Rect,
+        mode: f32,
+        data: [f32; 4],
+        uv_min: Vec2,
+        uv_max: Vec2,
+    ) {
+        let clip = self.current_clip();
+        self.builder.add_quad_with_attributes(
+            rect,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 255),
+            uv_min,
+            uv_max,
+            mode,
+            data,
+            clip,
+        );
+    }
+
+    pub fn draw_color_picker_palette(&mut self, rect: Rect, hue: f32, alpha: f32) {
+        self.push_gradient_quad(
+            rect,
+            2.0,
+            [hue, alpha, 0.0, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
+
+    pub fn draw_color_picker_hue_bar(&mut self, rect: Rect, alpha: f32) {
+        self.push_gradient_quad(
+            rect,
+            3.0,
+            [alpha, 0.0, 0.0, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
+
+    pub fn draw_color_picker_alpha_bar(
+        &mut self,
+        rect: Rect,
+        hue: f32,
+        saturation: f32,
+        value: f32,
+    ) {
+        self.push_gradient_quad(
+            rect,
+            4.0,
+            [hue, saturation, value, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
+}
+
+fn intersect_rect(a: Rect, b: Rect) -> Rect {
+    let mut min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
+    let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
+    if min.x > max.x {
+        min.x = max.x;
+    }
+    if min.y > max.y {
+        min.y = max.y;
+    }
+    Rect::from_min_max(min, max)
+}
+
+fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
+    match clip {
+        Some(rect) => (rect.min, rect.max),
+        None => (
+            Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+            Vec2::new(f32::INFINITY, f32::INFINITY),
+        ),
     }
 }
 

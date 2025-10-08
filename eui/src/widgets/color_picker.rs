@@ -352,13 +352,7 @@ impl Widget for ColorPicker {
             self.style.palette_shadow,
         );
         let palette_inner = self.palette_inner_rect();
-        draw_palette_cells(
-            renderer,
-            palette_inner,
-            self.style.palette_steps,
-            self.hue,
-            self.alpha,
-        );
+        renderer.draw_color_picker_palette(palette_inner, self.hue, self.alpha);
         let selector_center = Vec2::new(
             palette_inner.min.x + palette_inner.width() * self.saturation,
             palette_inner.max.y - palette_inner.height() * self.value,
@@ -380,7 +374,7 @@ impl Widget for ColorPicker {
             hue_border,
         );
         let hue_inner = self.hue_inner_rect();
-        draw_hue_segments(renderer, hue_inner, self.style.hue_segments, self.alpha);
+        renderer.draw_color_picker_hue_bar(hue_inner, self.alpha);
         let hue_indicator_x = hue_inner.min.x + hue_inner.width() * self.hue;
         draw_bar_indicator(
             renderer,
@@ -413,10 +407,8 @@ impl Widget for ColorPicker {
                 self.style.alpha_checker_light,
                 self.style.alpha_checker_dark,
             );
-            draw_alpha_segments(
-                renderer,
+            renderer.draw_color_picker_alpha_bar(
                 alpha_inner,
-                self.style.alpha_segments,
                 self.hue,
                 self.saturation,
                 self.value,
@@ -581,38 +573,6 @@ fn set_if_changed(value: &mut f32, new_value: f32) -> bool {
     }
 }
 
-fn draw_palette_cells(renderer: &mut Renderer, rect: Rect, steps: u32, hue: f32, alpha: f32) {
-    if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
-        return;
-    }
-    let steps = steps.max(2) as usize;
-    let cell_width = rect.width() / steps as f32;
-    let cell_height = rect.height() / steps as f32;
-    for y in 0..steps {
-        for x in 0..steps {
-            let saturation = (x as f32 / (steps as f32 - 1.0)).clamp(0.0, 1.0);
-            let value = (1.0 - y as f32 / (steps as f32 - 1.0)).clamp(0.0, 1.0);
-            let color = hsva_to_color32(hue, saturation, value, alpha);
-            let min = Vec2::new(
-                rect.min.x + cell_width * x as f32,
-                rect.min.y + cell_height * y as f32,
-            );
-            let max_x = if x == steps - 1 {
-                rect.max.x
-            } else {
-                min.x + cell_width
-            };
-            let max_y = if y == steps - 1 {
-                rect.max.y
-            } else {
-                min.y + cell_height
-            };
-            let cell = Rect::from_min_max(min, Vec2::new(max_x, max_y));
-            renderer.draw_rect(cell, Some(color), None);
-        }
-    }
-}
-
 fn draw_selector(renderer: &mut Renderer, center: Vec2, style: &ColorPickerStyle) {
     if let Some(fill) = style.selector_fill {
         renderer.draw_circle(center, style.selector_radius, Some(fill), None);
@@ -638,53 +598,6 @@ fn draw_selector(renderer: &mut Renderer, center: Vec2, style: &ColorPickerStyle
                 style.selector_inner_width,
             )),
         );
-    }
-}
-
-fn draw_hue_segments(renderer: &mut Renderer, rect: Rect, segments: u32, alpha: f32) {
-    if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
-        return;
-    }
-    let segments = segments.max(6) as usize;
-    let segment_width = rect.width() / segments as f32;
-    for i in 0..segments {
-        let hue = (i as f32 / segments as f32).clamp(0.0, 1.0);
-        let color = hsva_to_color32(hue, 1.0, 1.0, alpha);
-        let min = Vec2::new(rect.min.x + segment_width * i as f32, rect.min.y);
-        let max_x = if i == segments - 1 {
-            rect.max.x
-        } else {
-            min.x + segment_width
-        };
-        let segment_rect = Rect::from_min_max(min, Vec2::new(max_x, rect.max.y));
-        renderer.draw_rect(segment_rect, Some(color), None);
-    }
-}
-
-fn draw_alpha_segments(
-    renderer: &mut Renderer,
-    rect: Rect,
-    segments: u32,
-    hue: f32,
-    saturation: f32,
-    value: f32,
-) {
-    if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
-        return;
-    }
-    let segments = segments.max(6) as usize;
-    let segment_width = rect.width() / segments as f32;
-    for i in 0..segments {
-        let alpha = ((i as f32 + 0.5) / segments as f32).clamp(0.0, 1.0);
-        let color = hsva_to_color32(hue, saturation, value, alpha);
-        let min = Vec2::new(rect.min.x + segment_width * i as f32, rect.min.y);
-        let max_x = if i == segments - 1 {
-            rect.max.x
-        } else {
-            min.x + segment_width
-        };
-        let segment_rect = Rect::from_min_max(min, Vec2::new(max_x, rect.max.y));
-        renderer.draw_rect(segment_rect, Some(color), None);
     }
 }
 

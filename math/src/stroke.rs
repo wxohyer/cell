@@ -1,29 +1,19 @@
 use crate::color::Color32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LineCap {
+    #[default]
     Flat,
     Round,
     Square,
 }
 
-impl Default for LineCap {
-    fn default() -> Self {
-        LineCap::Flat
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StrokeKind {
     Inside,
+    #[default]
     Middle,
     Outside,
-}
-
-impl Default for StrokeKind {
-    fn default() -> Self {
-        StrokeKind::Middle
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -602,10 +602,12 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
     }
 
     if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
-        for child in panel.children().iter().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, panel.id());
-                return Some(path);
+        if rect_contains(panel.viewport_rect(), position) {
+            for child in panel.children().iter().rev() {
+                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                    path.insert(0, panel.id());
+                    return Some(path);
+                }
             }
         }
     }

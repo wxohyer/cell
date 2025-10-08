@@ -1,4 +1,4 @@
-use math::{Color32, Stroke, Vec2};
+use math::{Color32, CornerRadii, Stroke, Vec2};
 
 use crate::frame::{Margin, Shadow};
 
@@ -59,7 +59,7 @@ impl Default for Visuals {
                     1.0,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 25),
                 )),
-                rounding: 6.0,
+                rounding: CornerRadii::same(6.0),
                 shadow: Shadow::NONE,
             },
             window: FrameVisuals {
@@ -68,7 +68,7 @@ impl Default for Visuals {
                     1.0,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 45),
                 )),
-                rounding: 8.0,
+                rounding: CornerRadii::same(8.0),
                 shadow: Shadow {
                     offset: Vec2::new(6.0, 6.0),
                     spread: 6.0,
@@ -79,7 +79,7 @@ impl Default for Visuals {
             canvas: FrameVisuals {
                 fill: Some(Color32::from_rgb(20, 22, 26)),
                 stroke: None,
-                rounding: 4.0,
+                rounding: CornerRadii::same(4.0),
                 shadow: Shadow::NONE,
             },
         }
@@ -91,7 +91,7 @@ impl Default for Visuals {
 pub struct FrameVisuals {
     pub fill: Option<Color32>,
     pub stroke: Option<Stroke>,
-    pub rounding: f32,
+    pub rounding: CornerRadii,
     pub shadow: Shadow,
 }
 
@@ -100,7 +100,7 @@ impl FrameVisuals {
         Self {
             fill: None,
             stroke: None,
-            rounding: 0.0,
+            rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
         }
     }
@@ -115,6 +115,6 @@ mod tests {
         let style = Style::default();
         assert!(style.spacing.group_inner_margin.horizontal() > 0.0);
         assert!(style.visuals.window.shadow.blur > 0.0);
-        assert!(style.visuals.canvas.rounding >= 0.0);
+        assert!(style.visuals.canvas.rounding.top_left >= 0.0);
     }
 }

@@ -1,8 +1,11 @@
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use crate::{
+    frame::Shadow,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 复选框事件：仅在状态改变时产生
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,13 +275,13 @@ impl Widget for Checkbox {
             self.style.normal
         };
 
-        renderer.draw_rect(
+        let stroke = StrokeStyle::new(visual.border_color, self.style.border_width);
+        renderer.draw_rounded_rect_with_shadow(
             self.box_rect,
+            self.style.corner_radii,
             Some(visual.background),
-            Some(StrokeStyle::new(
-                visual.border_color,
-                self.style.border_width,
-            )),
+            Some(stroke),
+            self.style.shadow,
         );
 
         if self.checked {
@@ -287,11 +290,36 @@ impl Widget for Checkbox {
                 .check_inset
                 .min(self.style.box_size.x * 0.5)
                 .min(self.style.box_size.y * 0.5);
-            let inner = Rect::from_min_max(
-                Vec2::new(self.box_rect.min.x + inset, self.box_rect.min.y + inset),
-                Vec2::new(self.box_rect.max.x - inset, self.box_rect.max.y - inset),
-            );
-            renderer.draw_rect(inner, Some(visual.check_color), None);
+            if self.style.draw_check_fill {
+                let inner = Rect::from_min_max(
+                    Vec2::new(self.box_rect.min.x + inset, self.box_rect.min.y + inset),
+                    Vec2::new(self.box_rect.max.x - inset, self.box_rect.max.y - inset),
+                );
+                let inner_rounding = self.style.corner_radii.shrink(inset);
+                renderer.draw_rounded_rect(inner, inner_rounding, Some(visual.check_color), None);
+            }
+
+            if self.style.draw_checkmark {
+                let width = self.box_rect.width();
+                let height = self.box_rect.height();
+                let start = Vec2::new(
+                    self.box_rect.min.x + width * 0.22,
+                    self.box_rect.min.y + height * 0.55,
+                );
+                let mid = Vec2::new(
+                    self.box_rect.min.x + width * 0.43,
+                    self.box_rect.max.y - height * 0.24,
+                );
+                let end = Vec2::new(
+                    self.box_rect.max.x - width * 0.18,
+                    self.box_rect.min.y + height * 0.28,
+                );
+                renderer.draw_polyline(
+                    &[start, mid, end],
+                    StrokeStyle::new(visual.check_color, self.style.check_stroke_width),
+                    false,
+                );
+            }
         }
 
         if !self.label.is_empty() {
@@ -362,6 +390,11 @@ pub struct CheckboxStyle {
     pub box_size: Vec2,
     pub check_inset: f32,
     pub min_size: Vec2,
+    pub corner_radii: CornerRadii,
+    pub shadow: Option<Shadow>,
+    pub draw_check_fill: bool,
+    pub draw_checkmark: bool,
+    pub check_stroke_width: f32,
 }
 
 impl Default for CheckboxStyle {
@@ -410,6 +443,16 @@ impl Default for CheckboxStyle {
             box_size: Vec2::new(20.0, 20.0),
             check_inset: 4.0,
             min_size: Vec2::new(80.0, 28.0),
+            corner_radii: CornerRadii::same(5.0),
+            shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 1.0),
+                spread: 0.0,
+                blur: 6.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+            }),
+            draw_check_fill: true,
+            draw_checkmark: true,
+            check_stroke_width: 2.5,
         }
     }
 }

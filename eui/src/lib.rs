@@ -12,9 +12,11 @@ pub use runtime::UiRuntime;
 pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
-    ContextMenu, ContextMenuEvent, ContextMenuStyle, Label, LabelStyle, MenuItem, MenuItemId,
-    Panel, PanelStyle, PointerState, ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent,
-    RadioButtonStyle, RadioVisual, Slider, SliderResponse, SliderStyle, Text, TextEditState,
+    ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContextMenu,
+    ContextMenuEvent, ContextMenuStyle, Label, LabelStyle, MenuItem, MenuItemId, Panel, PanelStyle,
+    PointerState, ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle,
+    RadioVisual, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
+    SegmentedEvent, SegmentedStyle, Slider, SliderResponse, SliderStyle, Text, TextEditState,
     TextInput, TextInputEvent, TextInputStyle, TextStyle, UiFrame, UiInput, UiScene, Widget,
     WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent, WindowStyle,
 };

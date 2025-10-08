@@ -1,3 +1,4 @@
+use std::f32::consts::PI;
 use std::ops::{
     Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign,
 };
@@ -199,6 +200,225 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerRadii {
+    pub top_left: f32,
+    pub top_right: f32,
+    pub bottom_right: f32,
+    pub bottom_left: f32,
+}
+
+impl CornerRadii {
+    pub const ZERO: Self = Self::same(0.0);
+
+    pub const fn new(top_left: f32, top_right: f32, bottom_right: f32, bottom_left: f32) -> Self {
+        Self {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        }
+    }
+
+    pub const fn same(radius: f32) -> Self {
+        Self::new(radius, radius, radius, radius)
+    }
+
+    pub fn with_top_left(mut self, radius: f32) -> Self {
+        self.top_left = radius;
+        self
+    }
+
+    pub fn with_top_right(mut self, radius: f32) -> Self {
+        self.top_right = radius;
+        self
+    }
+
+    pub fn with_bottom_right(mut self, radius: f32) -> Self {
+        self.bottom_right = radius;
+        self
+    }
+
+    pub fn with_bottom_left(mut self, radius: f32) -> Self {
+        self.bottom_left = radius;
+        self
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.top_left <= f32::EPSILON
+            && self.top_right <= f32::EPSILON
+            && self.bottom_right <= f32::EPSILON
+            && self.bottom_left <= f32::EPSILON
+    }
+
+    pub fn map(self, mut f: impl FnMut(f32) -> f32) -> Self {
+        Self {
+            top_left: f(self.top_left),
+            top_right: f(self.top_right),
+            bottom_right: f(self.bottom_right),
+            bottom_left: f(self.bottom_left),
+        }
+    }
+
+    pub fn min(self, other: Self) -> Self {
+        Self {
+            top_left: self.top_left.min(other.top_left),
+            top_right: self.top_right.min(other.top_right),
+            bottom_right: self.bottom_right.min(other.bottom_right),
+            bottom_left: self.bottom_left.min(other.bottom_left),
+        }
+    }
+
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            top_left: self.top_left.max(other.top_left),
+            top_right: self.top_right.max(other.top_right),
+            bottom_right: self.bottom_right.max(other.bottom_right),
+            bottom_left: self.bottom_left.max(other.bottom_left),
+        }
+    }
+
+    pub fn shrink(self, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return self;
+        }
+        self.map(|radius| (radius - amount).max(0.0))
+    }
+
+    pub fn normalized(self, size: Vec2) -> Self {
+        let mut radii = self.map(|radius| radius.max(0.0));
+        let width = size.x.max(0.0);
+        let height = size.y.max(0.0);
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return Self::ZERO;
+        }
+
+        let mut scale: f32 = 1.0;
+        let limits = [
+            (radii.top_left + radii.top_right, width),
+            (radii.bottom_left + radii.bottom_right, width),
+            (radii.top_left + radii.bottom_left, height),
+            (radii.top_right + radii.bottom_right, height),
+        ];
+
+        for (sum, limit) in limits {
+            if sum > limit && sum > 0.0 {
+                scale = scale.min(limit / sum);
+            }
+        }
+
+        if scale < 1.0 {
+            radii = radii.map(|radius| radius * scale);
+        }
+
+        radii
+    }
+}
+
+impl Default for CornerRadii {
+    fn default() -> Self {
+        Self::ZERO
+    }
+}
+
+impl From<f32> for CornerRadii {
+    fn from(radius: f32) -> Self {
+        Self::same(radius)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundedRect {
+    pub rect: Rect,
+    pub radii: CornerRadii,
+}
+
+impl RoundedRect {
+    pub fn new(rect: Rect, radii: impl Into<CornerRadii>) -> Self {
+        Self {
+            rect,
+            radii: radii.into(),
+        }
+    }
+
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    pub fn radii(&self) -> CornerRadii {
+        self.radii
+    }
+
+    pub fn normalized_radii(&self) -> CornerRadii {
+        self.radii.normalized(self.rect.size())
+    }
+
+    pub fn to_path(&self, segments_per_corner: usize) -> Vec<Vec2> {
+        let radii = self.normalized_radii();
+        if radii.is_zero() {
+            return self.rect.corners().to_vec();
+        }
+
+        let rect = self.rect;
+        let segments = segments_per_corner.max(1);
+
+        let corners = [
+            (
+                radii.bottom_right,
+                Vec2::new(
+                    rect.max.x - radii.bottom_right,
+                    rect.max.y - radii.bottom_right,
+                ),
+                Vec2::new(rect.max.x, rect.max.y),
+                (PI / 2.0, 0.0),
+            ),
+            (
+                radii.top_right,
+                Vec2::new(rect.max.x - radii.top_right, rect.min.y + radii.top_right),
+                Vec2::new(rect.max.x, rect.min.y),
+                (0.0, -PI / 2.0),
+            ),
+            (
+                radii.top_left,
+                Vec2::new(rect.min.x + radii.top_left, rect.min.y + radii.top_left),
+                Vec2::new(rect.min.x, rect.min.y),
+                (-PI / 2.0, -PI),
+            ),
+            (
+                radii.bottom_left,
+                Vec2::new(
+                    rect.min.x + radii.bottom_left,
+                    rect.max.y - radii.bottom_left,
+                ),
+                Vec2::new(rect.min.x, rect.max.y),
+                (PI, PI / 2.0),
+            ),
+        ];
+
+        let mut points = Vec::with_capacity(corners.len() * (segments + 1));
+        for (index, (radius, center, corner_point, (start, end))) in corners.iter().enumerate() {
+            if *radius <= f32::EPSILON {
+                if index == 0 || points.last().copied() != Some(*corner_point) {
+                    points.push(*corner_point);
+                }
+                continue;
+            }
+
+            for step in 0..=segments {
+                if index != 0 && step == 0 {
+                    continue;
+                }
+                let t = step as f32 / segments as f32;
+                let angle = start + (end - start) * t;
+                let offset = Vec2::new(angle.cos(), angle.sin()) * *radius;
+                points.push(*center + offset);
+            }
+        }
+
+        points
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Circle {
     pub center: Vec2,
     pub radius: f32,
@@ -244,5 +464,38 @@ mod tests {
         let corners = rect.corners();
         assert_eq!(corners[0], Vec2::new(-2.0, -1.0));
         assert_eq!(corners[2], Vec2::new(2.0, 1.0));
+    }
+
+    #[test]
+    fn corner_radii_normalization_limits_pairs() {
+        let radii = CornerRadii::new(30.0, 30.0, 30.0, 30.0);
+        let normalized = radii.normalized(Vec2::new(40.0, 20.0));
+        assert!(normalized.top_left >= 0.0 && normalized.top_left <= radii.top_left);
+        assert!(normalized.top_right >= 0.0 && normalized.top_right <= radii.top_right);
+        assert!(normalized.bottom_left >= 0.0 && normalized.bottom_left <= radii.bottom_left);
+        assert!(normalized.bottom_right >= 0.0 && normalized.bottom_right <= radii.bottom_right);
+        assert!(normalized.top_left + normalized.top_right <= 40.0 + 1.0e-4);
+        assert!(normalized.bottom_left + normalized.bottom_right <= 40.0 + 1.0e-4);
+        assert!(normalized.top_left + normalized.bottom_left <= 20.0 + 1.0e-4);
+        assert!(normalized.top_right + normalized.bottom_right <= 20.0 + 1.0e-4);
+        assert!(normalized.top_left > 0.0);
+    }
+
+    #[test]
+    fn rounded_rect_path_handles_mixed_radii() {
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 80.0));
+        let rounded = RoundedRect::new(rect, CornerRadii::new(20.0, 10.0, 5.0, 0.0));
+        let points = rounded.to_path(4);
+        assert!(points.len() > 8);
+        let first = points.first().unwrap();
+        let last = points.last().unwrap();
+        assert!((first.y - rect.max.y).abs() < 1.0e-4);
+        assert!(first.x <= rect.max.x + 1.0e-4 && first.x >= rect.min.x - 1.0e-4);
+        assert!((last.y - rect.max.y).abs() < 1.0e-4);
+        assert!(last.x <= rect.max.x + 1.0e-4 && last.x >= rect.min.x - 1.0e-4);
+        for point in &points {
+            assert!(point.x >= rect.min.x - 1.0e-4 && point.x <= rect.max.x + 1.0e-4);
+            assert!(point.y >= rect.min.y - 1.0e-4 && point.y <= rect.max.y + 1.0e-4);
+        }
     }
 }

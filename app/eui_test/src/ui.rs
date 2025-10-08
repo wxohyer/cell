@@ -1,11 +1,13 @@
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
-    Label, MenuItem, MenuItemId, Panel, PanelStyle, ProgressBar, RadioButton, RadioButtonEvent,
-    Renderer, SegmentedControl, SegmentedEvent, Slider, StrokeStyle, Style, Text, TextInput,
-    TextStyle, UiFrame, UiRuntime, Widget, WidgetId, Window,
+    Label, ListItem, ListItemId, ListView, MenuItem, MenuItemId, Panel, PanelStyle, ProgressBar,
+    RadioButton, RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, Slider, StrokeStyle,
+    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView,
+    UiFrame, UiRuntime, Widget, WidgetId, Window,
 };
 use log::info;
 use math::{Color32, Rect, Vec2};
+use std::collections::HashMap;
 use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -47,6 +49,17 @@ pub struct TestUi {
     window_status_label_id: WidgetId,
     window_reopen_button_id: WidgetId,
     window_id: WidgetId,
+    list_view_id: WidgetId,
+    list_status_label_id: WidgetId,
+    list_items: Vec<(ListItemId, String)>,
+    list_selected: Option<ListItemId>,
+    list_hovered: Option<ListItemId>,
+    tree_view_id: WidgetId,
+    tree_status_label_id: WidgetId,
+    tree_toggle_status_label_id: WidgetId,
+    tree_labels: HashMap<TreeNodeId, String>,
+    tree_selected: Option<TreeNodeId>,
+    tree_last_toggled: Option<(TreeNodeId, bool)>,
 }
 
 impl TestUi {
@@ -144,6 +157,66 @@ impl TestUi {
         let color_picker_status_label_id =
             panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
 
+        panel.push(Label::new("列表控件：展示常用资产类型"));
+        let list_status_label_id =
+            panel.push(Label::new("列表控件：当前未选择；悬停 <无>"));
+        let mut list_view = ListView::new();
+        let mut list_items = Vec::new();
+        for label in [
+            "关卡蓝图",
+            "粒子系统",
+            "音频混合器",
+            "材质实例",
+            "虚幻日志",
+        ] {
+            let item = ListItem::new(label);
+            list_items.push((item.id, label.to_string()));
+            list_view.add_item(item);
+        }
+        let list_view_id = panel.push(list_view);
+
+        panel.push(Label::new("树控件：展开层级结构"));
+        let tree_status_label_id = panel.push(Label::new("树控件：当前未选择节点"));
+        let tree_toggle_status_label_id = panel.push(Label::new("树控件：最近展开/折叠：<无>"));
+        let mut tree_view = TreeView::new();
+        let mut tree_labels = HashMap::new();
+
+        let mut world_settings = TreeNode::new("世界设置");
+        world_settings.add_child(TreeNode::new("时间与天气"));
+        world_settings.add_child(TreeNode::new("世界音效"));
+
+        let mut rendering = TreeNode::new("渲染管线");
+        let post_process = TreeNode::new("后期处理");
+        let mut lighting = TreeNode::new("灯光");
+        lighting.add_child(TreeNode::new("主方向光"));
+        lighting.add_child(TreeNode::new("全局光照"));
+        let mut materials = TreeNode::new("材质");
+        materials.add_child(TreeNode::new("地表材质"));
+        materials.add_child(TreeNode::new("角色材质"));
+        rendering.add_child(post_process);
+        rendering.add_child(lighting);
+        rendering.add_child(materials);
+
+        let mut gameplay = TreeNode::new("游戏框架");
+        gameplay.add_child(TreeNode::new("输入映射"));
+        gameplay.add_child(TreeNode::new("角色组件"));
+
+        tree_view.add_root(world_settings);
+        tree_view.add_root(rendering);
+        tree_view.add_root(gameplay);
+
+        fn collect_tree_labels(node: &TreeNode, labels: &mut HashMap<TreeNodeId, String>) {
+            labels.insert(node.id, node.label.clone());
+            for child in &node.children {
+                collect_tree_labels(child, labels);
+            }
+        }
+
+        for node in tree_view.roots() {
+            collect_tree_labels(node, &mut tree_labels);
+        }
+        let tree_view_id = panel.push(tree_view);
+
         let window_status_label_id = panel.push(Label::new(
             "窗口事件：无；当前状态：展开，位置 (220, 110)，大小 360×260",
         ));
@@ -200,6 +273,17 @@ impl TestUi {
             window_status_label_id,
             window_reopen_button_id,
             window_id,
+            list_view_id,
+            list_status_label_id,
+            list_items,
+            list_selected: None,
+            list_hovered: None,
+            tree_view_id,
+            tree_status_label_id,
+            tree_toggle_status_label_id,
+            tree_labels,
+            tree_selected: None,
+            tree_last_toggled: None,
         };
 
         if let Some(radio) = ui.widget_mut::<RadioButton>(ui.radio_keyboard_id) {
@@ -212,6 +296,9 @@ impl TestUi {
         ui.update_segmented_status_label();
         ui.update_color_picker_status_label();
         ui.update_window_label(None);
+        ui.update_list_status_label();
+        ui.update_tree_status_label();
+        ui.update_tree_toggle_label();
 
         ui
     }
@@ -468,6 +555,63 @@ impl TestUi {
             }
         }
 
+        for (id, event) in &frame.list_events {
+            if *id == self.list_view_id {
+                let mut needs_update = false;
+                if event.selection_changed {
+                    self.list_selected = event.selected;
+                    needs_update = true;
+                    if let Some(selected) = event.selected {
+                        info!("List view selected: {}", self.list_label(selected));
+                    } else {
+                        info!("List view selection cleared");
+                    }
+                }
+                if event.hover_changed {
+                    self.list_hovered = event.hovered;
+                    needs_update = true;
+                    if let Some(hovered) = event.hovered {
+                        info!("List view hovered: {}", self.list_label(hovered));
+                    }
+                }
+                if needs_update {
+                    ui_changed |= self.update_list_status_label();
+                }
+            }
+        }
+
+        let mut tree_status_dirty = false;
+        for (id, event) in &frame.tree_events {
+            if *id == self.tree_view_id {
+                if event.selection_changed {
+                    self.tree_selected = event.selected;
+                    tree_status_dirty = true;
+                    if let Some(selected) = event.selected {
+                        info!("Tree view selected: {}", self.tree_label(selected));
+                    } else {
+                        info!("Tree view selection cleared");
+                    }
+                }
+                if let Some((node, expanded)) = event.toggled {
+                    self.tree_last_toggled = Some((node, expanded));
+                    ui_changed |= self.update_tree_toggle_label();
+                    tree_status_dirty = true;
+                    info!(
+                        "Tree view toggled: {} -> {}",
+                        self.tree_label(node),
+                        if expanded { "展开" } else { "折叠" }
+                    );
+                }
+            }
+        }
+
+        if tree_status_dirty {
+            if let Some(tree) = self.widget_mut::<TreeView>(self.tree_view_id) {
+                self.tree_selected = tree.selected();
+            }
+            ui_changed |= self.update_tree_status_label();
+        }
+
         for (id, event) in &frame.checkbox_events {
             if *id == self.checkbox_music_id {
                 if let CheckboxEvent::Changed(value) = event {
@@ -677,9 +821,58 @@ impl TestUi {
         )
     }
 
+    fn update_list_status_label(&mut self) -> bool {
+        let selected = self
+            .list_selected
+            .map(|id| self.list_label(id).to_string())
+            .unwrap_or_else(|| "<无>".to_string());
+        let hovered = self
+            .list_hovered
+            .map(|id| self.list_label(id).to_string())
+            .unwrap_or_else(|| "<无>".to_string());
+        self.set_label_text(
+            self.list_status_label_id,
+            format!("列表控件：当前选择 {selected}；悬停 {hovered}"),
+        )
+    }
+
+    fn update_tree_status_label(&mut self) -> bool {
+        let message = if let Some(id) = self.tree_selected {
+            format!("树控件：当前选择节点 {}", self.tree_label(id))
+        } else {
+            "树控件：当前未选择节点".to_string()
+        };
+        self.set_label_text(self.tree_status_label_id, message)
+    }
+
+    fn update_tree_toggle_label(&mut self) -> bool {
+        let message = if let Some((id, expanded)) = self.tree_last_toggled {
+            let state = if expanded { "展开" } else { "折叠" };
+            format!("树控件：最近{state}节点 {}", self.tree_label(id))
+        } else {
+            "树控件：最近展开/折叠：<无>".to_string()
+        };
+        self.set_label_text(self.tree_toggle_status_label_id, message)
+    }
+
     fn color_to_hex(color: Color32) -> String {
         let [r, g, b, a] = color.to_rgba();
         format!("#{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
+    }
+
+    fn list_label(&self, id: ListItemId) -> &str {
+        self.list_items
+            .iter()
+            .find(|(item_id, _)| *item_id == id)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or("<未知>")
+    }
+
+    fn tree_label(&self, id: TreeNodeId) -> &str {
+        self.tree_labels
+            .get(&id)
+            .map(|label| label.as_str())
+            .unwrap_or("<未知节点>")
     }
 
     fn update_window_label(&mut self, event_summary: Option<String>) -> bool {

@@ -7,10 +7,12 @@ use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
+use super::list::{ListView, ListViewEvent};
 use super::panel::Panel;
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
+use super::tree::{TreeView, TreeViewEvent};
 use super::text_input::{TextInput, TextInputEvent};
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
@@ -53,6 +55,8 @@ pub struct UiFrame {
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
+    pub list_events: Vec<(WidgetId, ListViewEvent)>,
+    pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub ui_events: Vec<UiEventRecord>,
 }
 
@@ -340,6 +344,26 @@ fn update_widget_interactions(
         });
         if event.changed {
             frame.color_picker_events.push((widget_id, event));
+        }
+    } else if let Some(list_view) = widget.as_any_mut().downcast_mut::<ListView>() {
+        let event = list_view.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event.selection_changed || event.hover_changed {
+            frame.list_events.push((widget_id, event));
+        }
+    } else if let Some(tree_view) = widget.as_any_mut().downcast_mut::<TreeView>() {
+        let event = tree_view.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event.selection_changed || event.hover_changed || event.toggled.is_some() {
+            frame.tree_events.push((widget_id, event));
         }
     }
 

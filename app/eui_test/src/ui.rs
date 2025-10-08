@@ -4,7 +4,7 @@ use eui::{
     MenuItem, MenuItemId, Modal, ModalEvent, Panel, PanelStyle, ProgressBar, RadioButton,
     RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
     Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, VBox,
-    Widget, WidgetId, Window, WrapBox,
+    UniformGridPanel, Widget, WidgetId, Window, WrapBox,
 };
 use log::info;
 use math::{Color32, CornerRadii, Rect, Vec2};

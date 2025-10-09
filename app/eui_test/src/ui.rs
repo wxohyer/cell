@@ -3,8 +3,8 @@ use eui::{
     ContextMenu, Frame, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView,
     MenuItem, MenuItemId, Modal, ModalEvent, Panel, PanelStyle, ProgressBar, RadioButton,
     RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
-    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, VBox,
-    UniformGridPanel, Widget, WidgetId, Window, WrapBox,
+    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime,
+    UniformGridPanel, VBox, Widget, WidgetId, Window, WrapBox,
 };
 use log::info;
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -70,10 +70,7 @@ pub struct TestUi {
 impl TestUi {
     pub fn new() -> Self {
         let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
-        let mut panel_style = PanelStyle::default();
-        panel_style.background = Some(Color32::from_rgb(244, 245, 252));
-        panel_style.border_color = Some(Color32::from_rgb(214, 218, 230));
-        let mut panel = Panel::new(panel_style);
+        let mut panel = Panel::new(PanelStyle::default());
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
 
@@ -364,7 +361,6 @@ impl TestUi {
             style.overlay_color = Color32::from_rgba_unmultiplied(15, 23, 42, 180);
             style.content_padding = Vec2::splat(80.0);
         }
-        let layout_modal_id = panel.add_child(Box::new(modal));
 
         let window_status_label_id = panel.push(Label::new(
             "窗口事件：无；当前状态：展开，位置 (220, 110)，大小 360×260",
@@ -383,6 +379,8 @@ impl TestUi {
             ));
         }
         let window_id = panel.push(window);
+
+        let layout_modal_id = panel.add_child(Box::new(modal));
 
         let scene = eui::UiScene::with_font(panel, font);
         let runtime = UiRuntime::new(scene);

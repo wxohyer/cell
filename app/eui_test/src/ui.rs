@@ -940,12 +940,9 @@ impl TestUi {
     }
 
     fn widget_mut<T: 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
-        self.runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(id)?
-            .as_any_mut()
-            .downcast_mut::<T>()
+        let root = self.runtime.scene_mut().root_mut();
+        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        widget.as_any_mut().downcast_mut::<T>()
     }
 
     fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
@@ -1128,6 +1125,97 @@ fn layout_colored_label(text: &str, color: Color32) -> Label {
     style.background = None;
     style.border_width = 0.0;
     Label::with_style(text, style)
+}
+
+fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
+    if widget.id() == id {
+        return Some(widget);
+    }
+
+    if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
+        if window.is_open() && !window.is_collapsed() {
+            for child in window.content_mut().children_mut() {
+                if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                    return Some(found);
+                }
+            }
+        }
+        return None;
+    }
+
+    if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
+        if modal.is_visible() {
+            if let Some(found) = find_widget_mut(modal.content_mut().as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+        for child in panel.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
+        for child in vbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
+        for child in hbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
+        for child in wrap.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
+        for child in grid.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
+        for child in uniform.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(child) = size_box.child_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    None
 }
 
 fn layout_body_label(text: &str) -> Label {

@@ -1,7 +1,7 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 pub type ListItemId = Uuid;
@@ -144,7 +144,12 @@ impl ListView {
 
                 if pointer.released {
                     if let Some(index) = self.hovered {
-                        if self.items.get(index).map(|item| item.enabled).unwrap_or(false) {
+                        if self
+                            .items
+                            .get(index)
+                            .map(|item| item.enabled)
+                            .unwrap_or(false)
+                        {
                             if self.selected != Some(index) {
                                 self.selected = Some(index);
                                 self.dirty = true;
@@ -166,7 +171,12 @@ impl ListView {
 
         if interaction.activate && interaction.focus {
             if let Some(index) = self.selected.or(self.hovered) {
-                if self.items.get(index).map(|item| item.enabled).unwrap_or(false) {
+                if self
+                    .items
+                    .get(index)
+                    .map(|item| item.enabled)
+                    .unwrap_or(false)
+                {
                     if self.selected != Some(index) {
                         self.selected = Some(index);
                         self.dirty = true;
@@ -180,9 +190,7 @@ impl ListView {
             event.hovered = self.hovered.map(|index| self.items[index].id);
         }
         if selection_changed {
-            event.selected = self
-                .selected
-                .map(|index| self.items[index].id);
+            event.selected = self.selected.map(|index| self.items[index].id);
         }
         event.hover_changed = hovered_changed;
         event.selection_changed = selection_changed;
@@ -221,18 +229,17 @@ impl ListView {
         );
         for _ in &self.items {
             let item_rect = Rect::from_min_max(
-                Vec2::new(
-                    self.bounds.min.x + self.style.padding.x,
-                    cursor_y,
-                ),
+                Vec2::new(self.bounds.min.x + self.style.padding.x, cursor_y),
                 Vec2::new(
                     self.bounds.max.x - self.style.padding.x,
                     cursor_y + self.style.row_height,
                 ),
             );
             self.item_bounds.push(item_rect);
-            self.text_origins
-                .push(Vec2::new(item_rect.min.x + text_offset.x, item_rect.min.y + text_offset.y));
+            self.text_origins.push(Vec2::new(
+                item_rect.min.x + text_offset.x,
+                item_rect.min.y + text_offset.y,
+            ));
             cursor_y = item_rect.max.y + self.style.row_spacing;
         }
         self.dirty = true;
@@ -269,12 +276,7 @@ impl Widget for ListView {
                 .style
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rounded_rect(
-                self.bounds,
-                self.style.corner_radii,
-                Some(bg),
-                stroke,
-            );
+            renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(bg), stroke);
         } else if let Some(color) = self.style.border_color {
             renderer.draw_rounded_rect(
                 self.bounds,

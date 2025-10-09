@@ -1,8 +1,9 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
+use super::cursor::CursorIcon;
 use super::panel::{Panel, PanelStyle};
-use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::frame::Shadow;
 use crate::renderer::{Renderer, StrokeStyle};
 
@@ -32,6 +33,25 @@ struct ResizeEdges {
 impl ResizeEdges {
     fn any(&self) -> bool {
         self.left || self.right || self.top || self.bottom
+    }
+
+    fn to_cursor_icon(&self) -> Option<CursorIcon> {
+        let horizontal = self.left || self.right;
+        let vertical = self.top || self.bottom;
+
+        if horizontal && vertical {
+            if (self.left && self.top) || (self.right && self.bottom) {
+                Some(CursorIcon::NwseResize)
+            } else {
+                Some(CursorIcon::NeswResize)
+            }
+        } else if horizontal {
+            Some(CursorIcon::EwResize)
+        } else if vertical {
+            Some(CursorIcon::NsResize)
+        } else {
+            None
+        }
     }
 }
 
@@ -68,6 +88,7 @@ pub struct Window {
     close_hovered: bool,
     close_pressed: bool,
     resize_hovered: bool,
+    hover_edges: ResizeEdges,
     dragging: bool,
     drag_offset: Vec2,
     resizing: bool,
@@ -118,6 +139,7 @@ impl Window {
             close_hovered: false,
             close_pressed: false,
             resize_hovered: false,
+            hover_edges: ResizeEdges::default(),
             dragging: false,
             drag_offset: Vec2::ZERO,
             resizing: false,
@@ -566,6 +588,7 @@ impl Window {
             self.collapse_hovered = false;
             self.close_hovered = false;
             self.resize_hovered = false;
+            self.hover_edges = ResizeEdges::default();
             return event;
         }
 
@@ -585,7 +608,10 @@ impl Window {
 
         self.collapse_hovered = false;
         self.close_hovered = false;
-        self.resize_hovered = false;
+        if !self.resizing {
+            self.resize_hovered = false;
+            self.hover_edges = ResizeEdges::default();
+        }
 
         if let Some(position) = pointer_position {
             let in_bounds = rect_contains(self.bounds, position);
@@ -594,6 +620,9 @@ impl Window {
                     self.dragging = false;
                     self.resizing = false;
                     self.resize_edges = ResizeEdges::default();
+                    if !self.resizing {
+                        self.hover_edges = ResizeEdges::default();
+                    }
                 }
             }
 
@@ -616,6 +645,13 @@ impl Window {
             self.collapse_hovered = in_collapse;
             self.close_hovered = in_close;
             self.resize_hovered = in_resize;
+            if !self.resizing {
+                self.hover_edges = if in_resize {
+                    resize_edges
+                } else {
+                    ResizeEdges::default()
+                };
+            }
 
             if self.collapsible {
                 if just_pressed && in_collapse {
@@ -717,6 +753,9 @@ impl Window {
                 self.close_pressed = false;
                 self.dirty = true;
             }
+            if !self.resizing {
+                self.hover_edges = ResizeEdges::default();
+            }
         }
 
         if !self.open {
@@ -733,6 +772,7 @@ impl Window {
             self.collapse_hovered = false;
             self.close_hovered = false;
             self.resize_hovered = false;
+            self.hover_edges = ResizeEdges::default();
         }
 
         if !self.collapsed && !self.open {
@@ -740,6 +780,22 @@ impl Window {
         }
 
         event
+    }
+
+    pub fn cursor_icon(&self) -> Option<CursorIcon> {
+        if !self.open || self.collapsed || !self.resizable {
+            return None;
+        }
+
+        if self.resizing {
+            return self.resize_edges.to_cursor_icon();
+        }
+
+        if self.resize_hovered {
+            return self.hover_edges.to_cursor_icon();
+        }
+
+        None
     }
 
     fn render_title_bar(&self, renderer: &mut Renderer) {

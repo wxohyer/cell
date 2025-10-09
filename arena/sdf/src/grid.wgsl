@@ -56,9 +56,9 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let minor_color = vec3<f32>(0.16, 0.18, 0.22);
     let major_color = vec3<f32>(0.25, 0.28, 0.33);
 
-    let color = mix(background, minor_color, minor_alpha);
-    let color = mix(color, major_color, major_alpha);
+    let with_minor = mix(background, minor_color, minor_alpha);
+    let final_color = mix(with_minor, major_color, major_alpha);
     let alpha = max(minor_alpha, major_alpha);
 
-    return vec4<f32>(color, alpha + 0.001);
+    return vec4<f32>(final_color, alpha + 0.001);
 }

@@ -308,7 +308,7 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<(), winit::error::EventLoopError> {
-    env_logger::init();
+    let _ = env_logger::builder().is_test(false).try_init();
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);

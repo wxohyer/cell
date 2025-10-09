@@ -272,14 +272,6 @@ impl LinearPanel {
             child.mark_clean();
         }
     }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
 }
 
 macro_rules! impl_linear_widget {
@@ -376,11 +368,11 @@ macro_rules! impl_linear_widget {
             }
 
             fn as_any(&self) -> &dyn std::any::Any {
-                self.inner.as_any()
+                self
             }
 
             fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-                self.inner.as_any_mut()
+                self
             }
         }
     };

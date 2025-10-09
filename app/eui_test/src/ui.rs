@@ -1117,6 +1117,18 @@ impl TestUi {
         self.widget_mut::<TextInput>(self.text_input_id)
             .map(|input| input.text().to_owned())
     }
+
+    #[cfg(test)]
+    fn widget_bounds(&mut self, id: WidgetId) -> Option<Rect> {
+        let root = self.runtime.scene_mut().root_mut();
+        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        Some(widget.bounds())
+    }
+
+    #[cfg(test)]
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        &mut self.runtime
+    }
 }
 
 fn layout_colored_label(text: &str, color: Color32) -> Label {
@@ -1191,7 +1203,10 @@ fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a m
         }
         return None;
     } else if widget.as_any().is::<UniformGridPanel>() {
-        let uniform = widget.as_any_mut().downcast_mut::<UniformGridPanel>().unwrap();
+        let uniform = widget
+            .as_any_mut()
+            .downcast_mut::<UniformGridPanel>()
+            .unwrap();
         for child in uniform.children_mut() {
             if let Some(found) = find_widget_mut(child.as_mut(), id) {
                 return Some(found);
@@ -1437,9 +1452,10 @@ impl Widget for FramePreview {
 
 #[cfg(test)]
 mod tests {
+    use super::TestUi;
     use eui::{
-        Checkbox, CheckboxEvent, Panel, PanelStyle, RadioButton, RadioButtonEvent, UiRuntime,
-        UiScene, Widget, WidgetId, Window,
+        Button, ButtonEvent, Checkbox, CheckboxEvent, Label, Panel, PanelStyle, RadioButton,
+        RadioButtonEvent, UiRuntime, UiScene, Widget, WidgetId, Window,
     };
     use math::Vec2;
 
@@ -1701,6 +1717,55 @@ mod tests {
                 .radio_button_events
                 .iter()
                 .any(|(id, event)| *id == radio_id && *event == RadioButtonEvent::Selected)
+        );
+    }
+
+    #[test]
+    fn layout_modal_open_button_emits_click() {
+        let mut ui = TestUi::new();
+        let size = Vec2::new(1024.0, 768.0);
+        let _ = ui.update(size);
+
+        assert!(
+            ui.widget_mut::<Label>(ui.layout_modal_status_label_id)
+                .is_some(),
+            "status label not found via widget_mut"
+        );
+        assert!(
+            ui.widget_mut::<Button>(ui.layout_modal_open_button_id)
+                .is_some(),
+            "open button not found via widget_mut"
+        );
+
+        let center = {
+            let bounds = ui
+                .widget_bounds(ui.layout_modal_open_button_id)
+                .expect("open button bounds");
+            Vec2::new(
+                (bounds.min.x + bounds.max.x) * 0.5,
+                (bounds.min.y + bounds.max.y) * 0.5,
+            )
+        };
+
+        ui.runtime_mut().pointer_moved(center);
+        ui.runtime_mut().pointer_pressed();
+        let frame_press = ui.update(size);
+        assert!(
+            frame_press
+                .button_events
+                .iter()
+                .any(|(id, event)| *id == ui.layout_modal_open_button_id
+                    && matches!(event, ButtonEvent::Pressed | ButtonEvent::Clicked))
+        );
+
+        ui.runtime_mut().pointer_released();
+        let frame_release = ui.update(size);
+        assert!(
+            frame_release
+                .button_events
+                .iter()
+                .any(|(id, event)| *id == ui.layout_modal_open_button_id
+                    && matches!(event, ButtonEvent::Clicked))
         );
     }
 }

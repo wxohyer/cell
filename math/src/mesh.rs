@@ -10,13 +10,21 @@ use crate::path::Path;
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 网格中的单个顶点，包含绘制所需的所有属性。
 pub struct Vertex {
+    /// 顶点在屏幕空间中的位置。
     pub pos: Vec2,
+    /// 顶点自身的颜色。
     pub color: Color32,
+    /// 与纹理采样对应的 UV 坐标。
     pub uv: Vec2,
+    /// 自定义的模式或类型参数，由着色器解析。
     pub mode: f32,
+    /// 裁剪区域的最小角坐标。
     pub clip_min: Vec2,
+    /// 裁剪区域的最大角坐标。
     pub clip_max: Vec2,
+    /// 额外的着色器数据通道，按需使用。
     pub data: [f32; 4],
 }
 
@@ -58,20 +66,32 @@ impl Vertex {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 用于描述字体字形的矩形区域。
 pub struct GlyphQuad {
+    /// 字形矩形的左下角坐标。
     pub min: Vec2,
+    /// 字形矩形的右上角坐标。
     pub max: Vec2,
+    /// 纹理区域的左下角 UV 坐标。
     pub uv_min: Vec2,
+    /// 纹理区域的右上角 UV 坐标。
     pub uv_max: Vec2,
+    /// 渲染该字形时使用的颜色。
     pub color: Color32,
+    /// 字形可见区域的裁剪最小坐标。
     pub clip_min: Vec2,
+    /// 字形可见区域的裁剪最大坐标。
     pub clip_max: Vec2,
 }
 
 #[derive(Clone, Debug, Default)]
+/// UI 组合出来的网格数据集合。
 pub struct UiMesh {
+    /// 存储所有参与绘制的顶点。
     pub vertices: Vec<Vertex>,
+    /// 索引缓冲，用来定义三角形拓扑。
     pub indices: Vec<u32>,
+    /// 单独收集的字形四边形数据。
     pub glyphs: Vec<GlyphQuad>,
 }
 
@@ -126,8 +146,11 @@ impl UiMesh {
     }
 }
 
+/// 用于逐步构建 UI 网格的辅助类型。
 pub struct MeshBuilder {
+    /// 正在累积的网格数据。
     mesh: UiMesh,
+    /// 曲线细分的精度阈值。
     tessellation_tolerance: f32,
 }
 

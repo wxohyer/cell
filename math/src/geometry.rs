@@ -4,8 +4,11 @@ use std::ops::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 二维向量，表示平面上的点或方向。
 pub struct Vec2 {
+    /// X 轴上的分量。
     pub x: f32,
+    /// Y 轴上的分量。
     pub y: f32,
 }
 
@@ -159,8 +162,11 @@ impl Neg for Vec2 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 以最小点和最大点表示的轴对齐矩形。
 pub struct Rect {
+    /// 矩形左下角（最小值）坐标。
     pub min: Vec2,
+    /// 矩形右上角（最大值）坐标。
     pub max: Vec2,
 }
 
@@ -200,10 +206,15 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 描述矩形四个角圆角大小的集合。
 pub struct CornerRadii {
+    /// 左上角的圆角半径。
     pub top_left: f32,
+    /// 右上角的圆角半径。
     pub top_right: f32,
+    /// 右下角的圆角半径。
     pub bottom_right: f32,
+    /// 左下角的圆角半径。
     pub bottom_left: f32,
 }
 
@@ -327,8 +338,11 @@ impl From<f32> for CornerRadii {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 带有圆角信息的矩形。
 pub struct RoundedRect {
+    /// 外接的轴对齐矩形。
     pub rect: Rect,
+    /// 对应四个角的圆角半径。
     pub radii: CornerRadii,
 }
 
@@ -419,8 +433,11 @@ impl RoundedRect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 圆形的几何描述。
 pub struct Circle {
+    /// 圆心位置。
     pub center: Vec2,
+    /// 半径大小。
     pub radius: f32,
 }
 
@@ -431,8 +448,11 @@ impl Circle {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 椭圆的几何描述。
 pub struct Ellipse {
+    /// 椭圆的中心点。
     pub center: Vec2,
+    /// 沿 X、Y 轴的半径。
     pub radii: Vec2,
 }
 

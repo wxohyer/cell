@@ -7,6 +7,7 @@ use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
+use super::cursor::CursorIcon;
 use super::layout::{GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
 use super::list::{ListView, ListViewEvent};
 use super::modal::{Modal, ModalEvent};
@@ -61,6 +62,7 @@ pub struct UiFrame {
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub ui_events: Vec<UiEventRecord>,
+    pub cursor_icon: Option<CursorIcon>,
 }
 
 /// 记录一次事件在某个控件上的分发情况。
@@ -190,6 +192,7 @@ impl UiScene {
             self.last_pointer_position = None;
         }
 
+        let mut cursor_icon = None;
         update_widget_interactions(
             self.root_mut(),
             input.pointer,
@@ -198,6 +201,7 @@ impl UiScene {
             input.text_edit.as_ref(),
             &mut frame,
             &mut focus_request,
+            &mut cursor_icon,
         );
 
         if let Some(requested) = focus_request {
@@ -205,6 +209,7 @@ impl UiScene {
             self.dirty = true;
         }
 
+        frame.cursor_icon = cursor_icon;
         frame.mesh = self.render_after_layout();
         frame
     }
@@ -236,6 +241,7 @@ fn update_widget_interactions(
     text_edit: Option<&TextEditState>,
     frame: &mut UiFrame,
     focus_request: &mut Option<WidgetId>,
+    cursor_icon: &mut Option<CursorIcon>,
 ) {
     let widget_id = widget.id();
     let is_focused = focused == Some(widget_id);
@@ -300,6 +306,9 @@ fn update_widget_interactions(
         if !event.is_empty() {
             frame.window_events.push((widget_id, event));
         }
+        if let Some(icon) = window.cursor_icon() {
+            *cursor_icon = Some(icon);
+        }
         if window.is_open() && !window.is_collapsed() {
             for child in window.content_mut().children_mut() {
                 update_widget_interactions(
@@ -310,6 +319,7 @@ fn update_widget_interactions(
                     text_edit,
                     frame,
                     focus_request,
+                    cursor_icon,
                 );
             }
         }
@@ -388,6 +398,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     }
@@ -402,6 +413,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
@@ -414,6 +426,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
@@ -426,6 +439,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
@@ -438,6 +452,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
@@ -450,6 +465,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
@@ -462,6 +478,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     } else if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
@@ -474,6 +491,7 @@ fn update_widget_interactions(
                 text_edit,
                 frame,
                 focus_request,
+                cursor_icon,
             );
         }
     }

@@ -1,7 +1,7 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{estimate_text_size, Widget, WidgetId, WidgetInteraction};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 pub type TreeNodeId = Uuid;
@@ -343,7 +343,14 @@ impl TreeView {
                 }
             }
         }
-        walk(&self.roots, 0, &self.style, self.bounds, &mut cursor_y, &mut self.rows);
+        walk(
+            &self.roots,
+            0,
+            &self.style,
+            self.bounds,
+            &mut cursor_y,
+            &mut self.rows,
+        );
         if let Some(selected) = self.selected {
             if !self.rows.iter().any(|row| row.id == selected) {
                 self.selected = None;
@@ -396,12 +403,7 @@ impl Widget for TreeView {
                 .style
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rounded_rect(
-                self.bounds,
-                self.style.corner_radii,
-                Some(bg),
-                stroke,
-            );
+            renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(bg), stroke);
         } else if let Some(color) = self.style.border_color {
             renderer.draw_rounded_rect(
                 self.bounds,
@@ -462,7 +464,13 @@ impl Widget for TreeView {
             } else {
                 self.style.disabled_text_color
             };
-            renderer.draw_text(row.text_origin, &row.label, text_color, self.style.font_size, None);
+            renderer.draw_text(
+                row.text_origin,
+                &row.label,
+                text_color,
+                self.style.font_size,
+                None,
+            );
         }
     }
 

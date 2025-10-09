@@ -1,6 +1,7 @@
 mod ui;
 
 use bytemuck::{Pod, Zeroable};
+use eui::CursorIcon;
 use math::{Color32, UiMesh, Vec2, Vertex};
 use std::{num::NonZeroU64, sync::Arc};
 use ui::TestUi;
@@ -9,7 +10,7 @@ use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
-    window::WindowBuilder,
+    window::{CursorIcon as WinitCursorIcon, WindowBuilder},
 };
 
 fn main() {
@@ -81,6 +82,7 @@ struct State {
     glyph_sampler: wgpu::Sampler,
     glyph_texture_size: (u32, u32),
     ui: TestUi,
+    current_cursor_icon: Option<CursorIcon>,
 }
 
 impl State {
@@ -313,6 +315,7 @@ impl State {
             glyph_sampler,
             glyph_texture_size: (atlas_width, atlas_height),
             ui,
+            current_cursor_icon: None,
         };
 
         state.update_uniforms();
@@ -420,9 +423,23 @@ impl State {
     fn update_ui(&mut self) {
         let screen = Vec2::new(self.size.width as f32, self.size.height as f32);
         let frame = self.ui.update(screen);
+        let cursor_icon = frame.cursor_icon;
         let mesh = self.ui.process_frame(frame, screen);
         self.ensure_font_texture();
         self.upload_mesh(mesh);
+        self.apply_cursor_icon(cursor_icon);
+    }
+
+    fn apply_cursor_icon(&mut self, icon: Option<CursorIcon>) {
+        if self.current_cursor_icon == icon {
+            return;
+        }
+
+        self.current_cursor_icon = icon;
+        let mapped = icon
+            .map(map_cursor_icon)
+            .unwrap_or(WinitCursorIcon::Default);
+        self._window.set_cursor_icon(mapped);
     }
 
     fn upload_mesh(&mut self, mesh: UiMesh) {
@@ -532,6 +549,16 @@ impl State {
         self.queue.submit(Some(encoder.finish()));
         output.present();
         Ok(())
+    }
+}
+
+fn map_cursor_icon(icon: CursorIcon) -> WinitCursorIcon {
+    match icon {
+        CursorIcon::Default => WinitCursorIcon::Default,
+        CursorIcon::EwResize => WinitCursorIcon::EwResize,
+        CursorIcon::NsResize => WinitCursorIcon::NsResize,
+        CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
+        CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
     }
 }
 

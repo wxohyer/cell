@@ -2,6 +2,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::button::Button;
+use super::modal::Modal;
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
     WidgetId, WidgetRef,
@@ -227,8 +228,7 @@ impl Panel {
                     let track_height = (track_rect.max.y - track_rect.min.y).max(0.0);
                     let thumb_height = (thumb_rect.max.y - thumb_rect.min.y).max(0.0);
                     let scroll_range = (track_height - thumb_height).max(0.0);
-                    let mut target =
-                        pointer.position.y - track_rect.min.y - thumb_height * 0.5;
+                    let mut target = pointer.position.y - track_rect.min.y - thumb_height * 0.5;
                     target = target.clamp(0.0, scroll_range);
                     let fraction = if scroll_range > 0.0 {
                         target / scroll_range
@@ -273,8 +273,7 @@ impl Panel {
                     let track_width = (track_rect.max.x - track_rect.min.x).max(0.0);
                     let thumb_width = (thumb_rect.max.x - thumb_rect.min.x).max(0.0);
                     let scroll_range = (track_width - thumb_width).max(0.0);
-                    let mut target =
-                        pointer.position.x - track_rect.min.x - thumb_width * 0.5;
+                    let mut target = pointer.position.x - track_rect.min.x - thumb_width * 0.5;
                     target = target.clamp(0.0, scroll_range);
                     let fraction = if scroll_range > 0.0 {
                         target / scroll_range
@@ -397,7 +396,8 @@ impl Panel {
                 if handled {
                     return;
                 }
-                let vertical_changed = self.update_thumb_hover(ScrollAxis::Vertical, pointer.position);
+                let vertical_changed =
+                    self.update_thumb_hover(ScrollAxis::Vertical, pointer.position);
                 let horizontal_changed =
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
@@ -411,7 +411,8 @@ impl Panel {
                 if handled {
                     return;
                 }
-                let vertical_changed = self.update_thumb_hover(ScrollAxis::Vertical, pointer.position);
+                let vertical_changed =
+                    self.update_thumb_hover(ScrollAxis::Vertical, pointer.position);
                 let horizontal_changed =
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
@@ -468,13 +469,19 @@ impl Widget for Panel {
 
         let mut total_height = self.padding * 2.0;
         let mut max_width: f32 = 0.0;
-        for (index, child) in self.children.iter().enumerate() {
+        let mut non_modal_count = 0;
+        for child in self.children.iter() {
+            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+                continue;
+            }
+
             let size = child.preferred_size();
-            total_height += size.y;
-            if index + 1 < self.children.len() {
+            if non_modal_count > 0 {
                 total_height += self.spacing;
             }
+            total_height += size.y;
             max_width = max_width.max(size.x);
+            non_modal_count += 1;
         }
 
         Vec2::new(max_width + self.padding * 2.0, total_height)
@@ -485,16 +492,20 @@ impl Widget for Panel {
             return;
         }
         self.in_layout = true;
-        let child_count = self.children.len();
         let mut content_height = 0.0;
         let mut max_child_width: f32 = 0.0;
-        for (index, child) in self.children.iter().enumerate() {
+        let mut non_modal_count: usize = 0;
+        for child in self.children.iter() {
+            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+                continue;
+            }
             let preferred = child.preferred_size();
-            content_height += preferred.y;
-            if index + 1 < child_count {
+            if non_modal_count > 0 {
                 content_height += self.spacing;
             }
+            content_height += preferred.y;
             max_child_width = max_child_width.max(preferred.x);
+            non_modal_count += 1;
         }
 
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
@@ -506,11 +517,17 @@ impl Widget for Panel {
             let needs_vertical = content_height > inner_height + f32::EPSILON;
             let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
 
-            let new_inner_width = (max_size.x - self.padding * 2.0
+            let new_inner_width = (max_size.x
+                - self.padding * 2.0
                 - if needs_vertical { scrollbar_space } else { 0.0 })
             .max(0.0);
-            let new_inner_height = (max_size.y - self.padding * 2.0
-                - if needs_horizontal { scrollbar_space } else { 0.0 })
+            let new_inner_height = (max_size.y
+                - self.padding * 2.0
+                - if needs_horizontal {
+                    scrollbar_space
+                } else {
+                    0.0
+                })
             .max(0.0);
 
             if (new_inner_width - inner_width).abs() <= f32::EPSILON
@@ -528,11 +545,16 @@ impl Widget for Panel {
         let needs_vertical = content_height > inner_height + f32::EPSILON;
         let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
 
-        inner_width = (max_size.x - self.padding * 2.0
-            - if needs_vertical { scrollbar_space } else { 0.0 })
-        .max(0.0);
-        inner_height = (max_size.y - self.padding * 2.0
-            - if needs_horizontal { scrollbar_space } else { 0.0 })
+        inner_width =
+            (max_size.x - self.padding * 2.0 - if needs_vertical { scrollbar_space } else { 0.0 })
+                .max(0.0);
+        inner_height = (max_size.y
+            - self.padding * 2.0
+            - if needs_horizontal {
+                scrollbar_space
+            } else {
+                0.0
+            })
         .max(0.0);
 
         self.content_size = Vec2::new(max_child_width, content_height);
@@ -569,16 +591,24 @@ impl Widget for Panel {
         }
 
         let mut cursor_y = origin.y + self.padding - self.scroll_offset_y;
-        for (index, child) in self.children.iter_mut().enumerate() {
-            let preferred = child.preferred_size();
+        let mut laid_out_non_modal = 0;
+        for child in self.children.iter_mut() {
+            let child_widget = child.as_mut();
+            if child_widget.as_any().downcast_ref::<Modal>().is_some() {
+                child_widget.layout(origin, max_size);
+                continue;
+            }
+
+            let preferred = child_widget.preferred_size();
             let child_width = preferred.x.max(viewport_width);
-            child.layout(
+            child_widget.layout(
                 Vec2::new(origin.x + self.padding - self.scroll_offset_x, cursor_y),
                 Vec2::new(child_width, preferred.y),
             );
-            let bounds = child.bounds();
+            let bounds = child_widget.bounds();
             cursor_y = bounds.max.y;
-            if index + 1 < child_count {
+            laid_out_non_modal += 1;
+            if laid_out_non_modal < non_modal_count {
                 cursor_y += self.spacing;
             }
         }
@@ -661,8 +691,7 @@ impl Widget for Panel {
             );
             let track = Rect::from_min_max(track_min, track_max);
             let track_width = (track_max.x - track_min.x).max(0.0);
-            let mut thumb_width =
-                track_width * (viewport_width / max_child_width).clamp(0.0, 1.0);
+            let mut thumb_width = track_width * (viewport_width / max_child_width).clamp(0.0, 1.0);
             thumb_width = thumb_width.max(self.style.scrollbar.min_thumb_size);
             let scroll_range = (track_width - thumb_width).max(0.0);
             let fraction = if self.max_scroll_x > f32::EPSILON {
@@ -725,10 +754,18 @@ impl Widget for Panel {
             renderer.push_clip(self.viewport);
         }
         for child in &self.children {
+            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+                continue;
+            }
             child.render(renderer);
         }
         if use_clip {
             renderer.pop_clip();
+        }
+        for child in &self.children {
+            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+                child.render(renderer);
+            }
         }
 
         self.render_scrollbar(renderer, &self.vertical_scrollbar);

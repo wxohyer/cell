@@ -5,29 +5,93 @@ use std::io;
 use std::path::Path as StdPath;
 
 use crate::color::color32::Color32;
-use crate::geometry::{Circle, Ellipse, Rect, Vec2};
+use crate::geometry::{Circle, Ellipse, Rect, RoundedRect, Vec2};
 use crate::path::Path;
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 网格中的单个顶点，包含绘制所需的所有属性。
 pub struct Vertex {
+    /// 顶点在屏幕空间中的位置。
     pub pos: Vec2,
+    /// 顶点自身的颜色。
     pub color: Color32,
+    /// 与纹理采样对应的 UV 坐标。
+    pub uv: Vec2,
+    /// 自定义的模式或类型参数，由着色器解析。
+    pub mode: f32,
+    /// 裁剪区域的最小角坐标。
+    pub clip_min: Vec2,
+    /// 裁剪区域的最大角坐标。
+    pub clip_max: Vec2,
+    /// 额外的着色器数据通道，按需使用。
+    pub data: [f32; 4],
+}
+
+impl Vertex {
+    pub fn new(pos: Vec2, color: Color32) -> Self {
+        Self {
+            pos,
+            color,
+            uv: Vec2::ZERO,
+            mode: 0.0,
+            clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+            clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+            data: [0.0; 4],
+        }
+    }
+
+    pub fn with_uv(mut self, uv: Vec2) -> Self {
+        self.uv = uv;
+        self
+    }
+
+    pub fn with_mode(mut self, mode: f32) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub fn with_clip(mut self, clip: Option<Rect>) -> Self {
+        if let Some(rect) = clip {
+            self.clip_min = rect.min;
+            self.clip_max = rect.max;
+        }
+        self
+    }
+
+    pub fn with_data(mut self, data: [f32; 4]) -> Self {
+        self.data = data;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 用于描述字体字形的矩形区域。
 pub struct GlyphQuad {
+    /// 字形矩形的左下角坐标。
     pub min: Vec2,
+    /// 字形矩形的右上角坐标。
     pub max: Vec2,
+    /// 纹理区域的左下角 UV 坐标。
     pub uv_min: Vec2,
+    /// 纹理区域的右上角 UV 坐标。
     pub uv_max: Vec2,
+    /// 渲染该字形时使用的颜色。
     pub color: Color32,
+    /// 字形可见区域的裁剪最小坐标。
+    pub clip_min: Vec2,
+    /// 字形可见区域的裁剪最大坐标。
+    pub clip_max: Vec2,
 }
 
 #[derive(Clone, Debug, Default)]
+/// UI 组合出来的网格数据集合。
 pub struct UiMesh {
+    /// 存储所有参与绘制的顶点。
     pub vertices: Vec<Vertex>,
+    /// 索引缓冲，用来定义三角形拓扑。
     pub indices: Vec<u32>,
+    /// 单独收集的字形四边形数据。
     pub glyphs: Vec<GlyphQuad>,
 }
 
@@ -82,9 +146,18 @@ impl UiMesh {
     }
 }
 
+/// 用于逐步构建 UI 网格的辅助类型。
 pub struct MeshBuilder {
+    /// 正在累积的网格数据。
     mesh: UiMesh,
+    /// 曲线细分的精度阈值。
     tessellation_tolerance: f32,
+}
+
+impl Default for MeshBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MeshBuilder {
@@ -106,10 +179,23 @@ impl MeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
     ) -> &mut Self {
+        self.add_rect_with_clip(rect, fill, stroke, None)
+    }
+
+    pub fn add_rect_with_clip(
+        &mut self,
+        rect: Rect,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         if let Some(color) = fill {
             let base = self.mesh.vertices.len() as u32;
-            for corner in rect.corners() {
-                self.mesh.vertices.push(Vertex { pos: corner, color });
+            let corners = rect.corners();
+            for corner in corners {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(corner, color).with_clip(clip));
             }
             self.mesh.indices.extend_from_slice(&[
                 base,
@@ -123,9 +209,75 @@ impl MeshBuilder {
 
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
             let corners = rect.corners();
-            self.stroke_polyline(&corners, stroke, true, stroke.kind);
+            self.stroke_polyline(&corners, stroke, true, stroke.kind, clip);
         }
         self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_quad_with_attributes(
+        &mut self,
+        rect: Rect,
+        color: Color32,
+        uv_min: Vec2,
+        uv_max: Vec2,
+        mode: f32,
+        data: [f32; 4],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let base = self.mesh.vertices.len() as u32;
+        let corners = [
+            (
+                Vec2::new(rect.min.x, rect.min.y),
+                Vec2::new(uv_min.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.min.y),
+                Vec2::new(uv_max.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.max.y),
+                Vec2::new(uv_max.x, uv_max.y),
+            ),
+            (
+                Vec2::new(rect.min.x, rect.max.y),
+                Vec2::new(uv_min.x, uv_max.y),
+            ),
+        ];
+        for (position, uv) in &corners {
+            let vertex = Vertex::new(*position, color)
+                .with_clip(clip)
+                .with_uv(*uv)
+                .with_mode(mode)
+                .with_data(data);
+            self.mesh.vertices.push(vertex);
+        }
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self
+    }
+
+    pub fn add_rounded_rect(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+    ) -> &mut Self {
+        self.add_rounded_rect_with_clip(rounded, segments_per_corner, fill, stroke, None)
+    }
+
+    pub fn add_rounded_rect_with_clip(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let points = rounded.to_path(segments_per_corner);
+        self.add_polygon_with_clip(&points, fill, stroke, clip)
     }
 
     pub fn add_circle(
@@ -135,8 +287,19 @@ impl MeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
     ) -> &mut Self {
+        self.add_circle_with_clip(circle, segments, fill, stroke, None)
+    }
+
+    pub fn add_circle_with_clip(
+        &mut self,
+        circle: Circle,
+        segments: usize,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         let ellipse = Ellipse::new(circle.center, Vec2::splat(circle.radius));
-        self.add_ellipse(ellipse, segments, fill, stroke)
+        self.add_ellipse_with_clip(ellipse, segments, fill, stroke, clip)
     }
 
     pub fn add_ellipse(
@@ -145,6 +308,17 @@ impl MeshBuilder {
         segments: usize,
         fill: Option<Color32>,
         stroke: Option<Stroke>,
+    ) -> &mut Self {
+        self.add_ellipse_with_clip(ellipse, segments, fill, stroke, None)
+    }
+
+    pub fn add_ellipse_with_clip(
+        &mut self,
+        ellipse: Ellipse,
+        segments: usize,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
     ) -> &mut Self {
         let segments = segments.max(4);
         let mut points = Vec::with_capacity(segments);
@@ -156,7 +330,7 @@ impl MeshBuilder {
                 ellipse.center.y + ellipse.radii.y * angle.sin(),
             ));
         }
-        self.add_polygon(&points, fill, stroke);
+        self.add_polygon_with_clip(&points, fill, stroke, clip);
         self
     }
 
@@ -166,18 +340,38 @@ impl MeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
     ) -> &mut Self {
+        self.add_polygon_with_clip(points, fill, stroke, None)
+    }
+
+    pub fn add_polygon_with_clip(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         if let Some(color) = fill {
-            self.tessellate_convex_polygon(points, color);
+            self.tessellate_convex_polygon(points, color, clip);
         }
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-            self.stroke_polyline(points, stroke, true, stroke.kind);
+            self.stroke_polyline(points, stroke, true, stroke.kind, clip);
         }
         self
     }
 
     pub fn add_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) -> &mut Self {
+        self.add_polyline_with_clip(points, stroke, closed, None)
+    }
+
+    pub fn add_polyline_with_clip(
+        &mut self,
+        points: &[Vec2],
+        stroke: Stroke,
+        closed: bool,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         if stroke.is_visible() {
-            self.stroke_polyline(points, stroke, closed, stroke.kind);
+            self.stroke_polyline(points, stroke, closed, stroke.kind, clip);
         }
         self
     }
@@ -192,6 +386,19 @@ impl MeshBuilder {
     ) -> &mut Self {
         self.tessellate_convex_polygon_shadow(points, offset, spread, blur, fill_color);
         self
+    }
+
+    pub fn add_rounded_rect_shadow(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        fill_color: Color32,
+    ) -> &mut Self {
+        let points = rounded.to_path(segments_per_corner);
+        self.add_polygon_shadow(&points, offset, spread, blur, fill_color)
     }
 
     pub fn tessellate_convex_polygon_shadow(
@@ -220,7 +427,7 @@ impl MeshBuilder {
             return false;
         }
 
-        self.tessellate_convex_polygon(&spread_offset, fill_color);
+        self.tessellate_convex_polygon(&spread_offset, fill_color, None);
 
         let blur = blur.max(0.0);
         if blur <= f32::EPSILON {
@@ -234,18 +441,12 @@ impl MeshBuilder {
 
         let base_index = self.mesh.vertices.len() as u32;
         for &pos in &spread_offset {
-            self.mesh.vertices.push(Vertex {
-                pos,
-                color: fill_color,
-            });
+            self.mesh.vertices.push(Vertex::new(pos, fill_color));
         }
 
         let transparent = fill_color.with_alpha(0);
         for &pos in &outer {
-            self.mesh.vertices.push(Vertex {
-                pos,
-                color: transparent,
-            });
+            self.mesh.vertices.push(Vertex::new(pos, transparent));
         }
 
         let inner_base = base_index;
@@ -272,13 +473,13 @@ impl MeshBuilder {
     ) -> &mut Self {
         let contours = path.contours(self.tessellation_tolerance);
         for contour in contours {
-            if contour.closed {
-                if let Some(color) = fill {
-                    self.tessellate_convex_polygon(&contour.points, color);
-                }
+            if contour.closed
+                && let Some(color) = fill
+            {
+                self.tessellate_convex_polygon(&contour.points, color, None);
             }
             if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind);
+                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, None);
             }
         }
         self
@@ -333,14 +534,16 @@ impl MeshBuilder {
         self.mesh
     }
 
-    fn tessellate_convex_polygon(&mut self, points: &[Vec2], color: Color32) {
+    fn tessellate_convex_polygon(&mut self, points: &[Vec2], color: Color32, clip: Option<Rect>) {
         let unique_points = normalize_polygon(points);
         if unique_points.len() < 3 {
             return;
         }
         let base = self.mesh.vertices.len() as u32;
         for &pos in &unique_points {
-            self.mesh.vertices.push(Vertex { pos, color });
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, color).with_clip(clip));
         }
         for i in 1..(unique_points.len() - 1) {
             self.mesh
@@ -355,6 +558,7 @@ impl MeshBuilder {
         stroke: Stroke,
         closed: bool,
         stroke_kind: StrokeKind,
+        clip: Option<Rect>,
     ) {
         let mut normalized = normalize_polyline(points, closed);
         if normalized.len() < 2 {
@@ -365,13 +569,13 @@ impl MeshBuilder {
             if normalized.len() < 3 {
                 return;
             }
-            if normalized.first() != normalized.last() {
-                if let Some(first) = normalized.first().copied() {
-                    normalized.push(first);
-                }
+            if normalized.first() != normalized.last()
+                && let Some(first) = normalized.first().copied()
+            {
+                normalized.push(first);
             }
             normalized.pop();
-            self.stroke_closed_ring(&normalized, stroke, stroke_kind);
+            self.stroke_closed_ring(&normalized, stroke, stroke_kind, clip);
             return;
         }
 
@@ -412,22 +616,18 @@ impl MeshBuilder {
             let left = normal * left_offset;
             let right = -normal * right_offset;
             let base = self.mesh.vertices.len() as u32;
-            self.mesh.vertices.push(Vertex {
-                pos: from + left,
-                color: stroke.color,
-            });
-            self.mesh.vertices.push(Vertex {
-                pos: from + right,
-                color: stroke.color,
-            });
-            self.mesh.vertices.push(Vertex {
-                pos: to + left,
-                color: stroke.color,
-            });
-            self.mesh.vertices.push(Vertex {
-                pos: to + right,
-                color: stroke.color,
-            });
+            self.mesh
+                .vertices
+                .push(Vertex::new(from + left, stroke.color).with_clip(clip));
+            self.mesh
+                .vertices
+                .push(Vertex::new(from + right, stroke.color).with_clip(clip));
+            self.mesh
+                .vertices
+                .push(Vertex::new(to + left, stroke.color).with_clip(clip));
+            self.mesh
+                .vertices
+                .push(Vertex::new(to + right, stroke.color).with_clip(clip));
             self.mesh.indices.extend_from_slice(&[
                 base,
                 base + 1,
@@ -447,6 +647,7 @@ impl MeshBuilder {
                 half_width,
                 stroke.color,
                 true,
+                clip,
             );
             let end_dir = *dirs.last().unwrap();
             let end_point = *points.last().unwrap();
@@ -457,11 +658,18 @@ impl MeshBuilder {
                 half_width,
                 stroke.color,
                 false,
+                clip,
             );
         }
     }
 
-    fn stroke_closed_ring(&mut self, ring: &[Vec2], stroke: Stroke, kind: StrokeKind) {
+    fn stroke_closed_ring(
+        &mut self,
+        ring: &[Vec2],
+        stroke: Stroke,
+        kind: StrokeKind,
+        clip: Option<Rect>,
+    ) {
         if ring.len() < 3 || !stroke.is_visible() {
             return;
         }
@@ -485,16 +693,14 @@ impl MeshBuilder {
 
         let base = self.mesh.vertices.len() as u32;
         for &pos in &outer {
-            self.mesh.vertices.push(Vertex {
-                pos,
-                color: stroke.color,
-            });
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, stroke.color).with_clip(clip));
         }
         for &pos in &inner {
-            self.mesh.vertices.push(Vertex {
-                pos,
-                color: stroke.color,
-            });
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, stroke.color).with_clip(clip));
         }
 
         let inner_base = base + count as u32;
@@ -568,12 +774,11 @@ fn normalize_polyline(points: &[Vec2], closed: bool) -> Vec<Vec2> {
             result.push(point);
         }
     }
-    if closed {
-        if let (Some(first), Some(last)) = (result.first().copied(), result.last().copied()) {
-            if first != last {
-                result.push(first);
-            }
-        }
+    if closed
+        && let (Some(first), Some(last)) = (result.first().copied(), result.last().copied())
+        && first != last
+    {
+        result.push(first);
     }
     result
 }
@@ -598,6 +803,7 @@ fn add_round_cap(
     radius: f32,
     color: Color32,
     start: bool,
+    clip: Option<Rect>,
 ) {
     let angle = dir.y.atan2(dir.x);
     let (start_angle, end_angle) = if start {
@@ -606,15 +812,13 @@ fn add_round_cap(
         (angle - PI / 2.0, angle + PI / 2.0)
     };
     let steps = 12;
-    let base = mesh.push_vertex(Vertex { pos: center, color });
+    let base = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
         let ang = start_angle + (end_angle - start_angle) * t;
         let offset = Vec2::new(ang.cos(), ang.sin()) * radius;
-        mesh.vertices.push(Vertex {
-            pos: center + offset,
-            color,
-        });
+        mesh.vertices
+            .push(Vertex::new(center + offset, color).with_clip(clip));
     }
     for i in 1..=steps {
         mesh.push_triangle(base, base + i as u32, base + i as u32 + 1);
@@ -624,39 +828,6 @@ fn add_round_cap(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
-        let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-        let segments = segments_per_corner.max(1);
-        let centers = [
-            Vec2::new(rect.max.x - radius, rect.max.y - radius),
-            Vec2::new(rect.max.x - radius, rect.min.y + radius),
-            Vec2::new(rect.min.x + radius, rect.min.y + radius),
-            Vec2::new(rect.min.x + radius, rect.max.y - radius),
-        ];
-        let angles = [
-            (PI / 2.0, 0.0),
-            (0.0, -PI / 2.0),
-            (-PI / 2.0, -PI),
-            (PI, PI / 2.0),
-        ];
-
-        let mut points = Vec::with_capacity(4 * segments);
-        for (corner_index, ((start, end), center)) in angles.iter().zip(centers.iter()).enumerate()
-        {
-            for step in 0..=segments {
-                if corner_index != 0 && step == 0 {
-                    continue;
-                }
-                let t = step as f32 / segments as f32;
-                let angle = start + (end - start) * t;
-                let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
-                points.push(*center + offset);
-            }
-        }
-
-        points
-    }
 
     #[test]
     fn rectangle_fill_creates_two_triangles() {
@@ -690,10 +861,11 @@ mod tests {
     #[test]
     fn polygon_stroke_generates_quads() {
         let mut builder = MeshBuilder::new();
-        let mut points = Vec::new();
-        points.push(Vec2::new(0.0, 0.0));
-        points.push(Vec2::new(1.0, 0.0));
-        points.push(Vec2::new(0.5, 1.0));
+        let points = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.5, 1.0),
+        ];
         builder.add_polygon(&points, None, Some(Stroke::new(0.1, Color32::white())));
         let mesh = builder.finish();
         assert!(!mesh.vertices.is_empty());
@@ -819,10 +991,10 @@ mod tests {
     #[test]
     fn rounded_rect_fill_and_stroke() {
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0));
-        let points = rounded_rect_points(rect, 20.0, 6);
+        let rounded = RoundedRect::new(rect, 20.0);
 
         let mut fill_builder = MeshBuilder::new();
-        fill_builder.add_polygon(&points, Some(Color32::white()), None);
+        fill_builder.add_rounded_rect(rounded, 6, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
             .write_obj(StdPath::new("assets/tests/rounded_rect_fill.obj"))
@@ -831,7 +1003,7 @@ mod tests {
 
         let mut stroke_builder = MeshBuilder::new();
         let stroke = Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round);
-        stroke_builder.add_polyline(&points, stroke, true);
+        stroke_builder.add_rounded_rect(rounded, 6, None, Some(stroke));
         let stroke_mesh = stroke_builder.finish();
         stroke_mesh
             .write_obj(StdPath::new("assets/tests/rounded_rect_stroke.obj"))
@@ -842,10 +1014,11 @@ mod tests {
     #[test]
     fn rounded_rect_fill_with_shadow_to_obj() {
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(160.0, 120.0));
-        let points = rounded_rect_points(rect, 18.0, 8);
+        let rounded = RoundedRect::new(rect, 18.0);
+        let points = rounded.to_path(8);
 
         let mut builder = MeshBuilder::new();
-        builder.add_polygon(&points, Some(Color32::from_rgb(210, 220, 235)), None);
+        builder.add_rounded_rect(rounded, 8, Some(Color32::from_rgb(210, 220, 235)), None);
 
         let offset = Vec2::new(6.0, -6.0);
         let spread = 12.0;
@@ -859,6 +1032,7 @@ mod tests {
             shadow_color,
         ));
 
+        builder.add_rounded_rect_shadow(rounded, 8, offset, spread, blur, shadow_color);
         let mesh = builder.finish();
         let path = StdPath::new("assets/tests/rounded_rect_fill_shadow.obj");
         mesh.write_obj(path)

@@ -1,36 +1,31 @@
 use crate::color::Color32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LineCap {
+    #[default]
     Flat,
     Round,
     Square,
 }
 
-impl Default for LineCap {
-    fn default() -> Self {
-        LineCap::Flat
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StrokeKind {
     Inside,
+    #[default]
     Middle,
     Outside,
 }
 
-impl Default for StrokeKind {
-    fn default() -> Self {
-        StrokeKind::Middle
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 轮廓描边的设置集合。
 pub struct Stroke {
+    /// 描边的宽度，单位为像素。
     pub width: f32,
+    /// 描边使用的颜色。
     pub color: Color32,
+    /// 线段末端的造型。
     pub line_cap: LineCap,
+    /// 描边相对于路径的位置。
     pub kind: StrokeKind,
 }
 

@@ -1,0 +1,246 @@
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+use super::widget::{
+    EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
+    WidgetInteraction, WidgetRef,
+};
+use crate::renderer::Renderer;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModalStyle {
+    pub overlay_color: Color32,
+    pub content_padding: Vec2,
+    pub dismiss_on_background: bool,
+}
+
+impl Default for ModalStyle {
+    fn default() -> Self {
+        Self {
+            overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+            content_padding: Vec2::splat(32.0),
+            dismiss_on_background: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalEvent {
+    None,
+    Dismissed,
+}
+
+pub struct Modal {
+    id: WidgetId,
+    content: WidgetRef,
+    style: ModalStyle,
+    bounds: Rect,
+    content_bounds: Rect,
+    visible: bool,
+    dirty: bool,
+    background_pressed: bool,
+    pending_dismiss: bool,
+}
+
+impl Modal {
+    pub fn new(content: WidgetRef) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            content,
+            style: ModalStyle::default(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            visible: true,
+            dirty: true,
+            background_pressed: false,
+            pending_dismiss: false,
+        }
+    }
+
+    pub fn with_style(content: WidgetRef, style: ModalStyle) -> Self {
+        let mut modal = Self::new(content);
+        modal.style = style;
+        modal
+    }
+
+    pub fn set_content(&mut self, content: WidgetRef) {
+        self.content = content;
+        self.dirty = true;
+    }
+
+    pub fn content(&self) -> &WidgetRef {
+        &self.content
+    }
+
+    pub fn content_mut(&mut self) -> &mut WidgetRef {
+        &mut self.content
+    }
+
+    pub fn content_bounds(&self) -> Rect {
+        self.content_bounds
+    }
+
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    pub fn style(&self) -> &ModalStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut ModalStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.visible != visible {
+            self.visible = visible;
+            self.dirty = true;
+            self.background_pressed = false;
+            self.pending_dismiss = false;
+        }
+    }
+
+    pub fn update_interaction(&mut self, _interaction: WidgetInteraction) -> ModalEvent {
+        if !self.visible {
+            self.background_pressed = false;
+            self.pending_dismiss = false;
+            return ModalEvent::None;
+        }
+
+        if self.pending_dismiss && self.style.dismiss_on_background {
+            self.visible = false;
+            self.pending_dismiss = false;
+            self.background_pressed = false;
+            self.dirty = true;
+            ModalEvent::Dismissed
+        } else {
+            ModalEvent::None
+        }
+    }
+}
+
+impl Widget for Modal {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let pref = self.content.preferred_size();
+        Vec2::new(
+            pref.x + self.style.content_padding.x * 2.0,
+            pref.y + self.style.content_padding.y * 2.0,
+        )
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        if !self.visible {
+            self.bounds = Rect::from_min_max(origin, origin);
+            self.content_bounds = Rect::from_min_max(origin, origin);
+            self.dirty = false;
+            return;
+        }
+
+        let max_width = max_size.x.max(0.0);
+        let max_height = max_size.y.max(0.0);
+        let size = Vec2::new(max_width, max_height);
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
+
+        let available = Vec2::new(
+            (size.x - self.style.content_padding.x * 2.0).max(0.0),
+            (size.y - self.style.content_padding.y * 2.0).max(0.0),
+        );
+        let preferred = self.content.preferred_size();
+        let content_size = Vec2::new(preferred.x.min(available.x), preferred.y.min(available.y));
+        let content_origin = Vec2::new(
+            origin.x + (size.x - content_size.x) * 0.5,
+            origin.y + (size.y - content_size.y) * 0.5,
+        );
+        self.content.layout(content_origin, content_size);
+        self.content_bounds = self.content.bounds();
+        self.dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if !self.visible {
+            return;
+        }
+        renderer.draw_rect(self.bounds, Some(self.style.overlay_color), None);
+        self.content.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.visible {
+            self.dirty || self.content.is_dirty()
+        } else {
+            self.dirty
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        if self.visible {
+            self.content.mark_clean();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !self.visible || ctx.current_target() != self.id {
+            return;
+        }
+
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+
+        match event.kind {
+            UiEventKind::Pointer(pointer) => {
+                let inside_content = rect_contains(self.content_bounds, pointer.position);
+                match pointer.kind {
+                    PointerEventKind::Down => {
+                        self.background_pressed = !inside_content;
+                        if !inside_content {
+                            ctx.stop_propagation();
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        if self.background_pressed && !inside_content {
+                            self.pending_dismiss = true;
+                            ctx.stop_propagation();
+                        }
+                        self.background_pressed = false;
+                    }
+                    PointerEventKind::Move => {
+                        if !inside_content {
+                            ctx.stop_propagation();
+                        }
+                        if inside_content {
+                            self.background_pressed = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

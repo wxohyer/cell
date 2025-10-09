@@ -10,7 +10,9 @@ pub enum PathCommand {
 }
 
 #[derive(Default, Debug)]
+/// 用于逐步创建路径命令序列的构建器。
 pub struct PathBuilder {
+    /// 已累积的路径命令列表。
     commands: Vec<PathCommand>,
 }
 
@@ -53,7 +55,9 @@ impl PathBuilder {
 }
 
 #[derive(Clone, Debug)]
+/// 不可变的路径集合，内部保存命令序列。
 pub struct Path {
+    /// 构成路径的命令序列。
     commands: Vec<PathCommand>,
 }
 
@@ -131,8 +135,11 @@ impl Path {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 展平后的路径轮廓，由离散点组成。
 pub struct PathContour {
+    /// 该轮廓是否闭合。
     pub closed: bool,
+    /// 顺序存储的折线点。
     pub points: Vec<Vec2>,
 }
 

@@ -1,6 +1,6 @@
-use std::f32::consts::PI;
-
-use math::{Circle, Color32, GlyphQuad, MeshBuilder, Rect, Stroke, UiMesh, Vec2};
+use math::{
+    Circle, Color32, CornerRadii, GlyphQuad, MeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
+};
 
 use crate::frame::Shadow;
 
@@ -23,6 +23,7 @@ impl StrokeStyle {
 pub struct Renderer<'a> {
     builder: MeshBuilder,
     font: &'a mut FontAtlas,
+    clip_stack: Vec<Rect>,
 }
 
 impl<'a> Renderer<'a> {
@@ -30,6 +31,7 @@ impl<'a> Renderer<'a> {
         Self {
             builder: MeshBuilder::new(),
             font,
+            clip_stack: Vec::new(),
         }
     }
 
@@ -42,18 +44,19 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_rect(rect, fill, stroke);
+        let clip = self.current_clip();
+        self.builder.add_rect_with_clip(rect, fill, stroke, clip);
     }
 
     /// 绘制圆角矩形，支持填充与描边。
     pub fn draw_rounded_rect(
         &mut self,
         rect: Rect,
-        rounding: f32,
+        rounding: impl Into<CornerRadii>,
         fill: Option<Color32>,
         stroke: Option<StrokeStyle>,
     ) {
-        let points = rounded_rect_points(rect, rounding, 8);
+        let rounded = RoundedRect::new(rect, rounding.into());
         let stroke = stroke.and_then(|style| {
             if style.width > 0.0 {
                 Some(Stroke::new(style.width, style.color))
@@ -61,27 +64,42 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_polygon(&points, fill, stroke);
+        let clip = self.current_clip();
+        self.builder
+            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+    }
+
+    /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
+    pub fn draw_polyline(&mut self, points: &[Vec2], stroke: StrokeStyle, closed: bool) {
+        if points.len() < 2 || stroke.width <= f32::EPSILON {
+            return;
+        }
+
+        let stroke = Stroke::new(stroke.width, stroke.color);
+        let clip = self.current_clip();
+        self.builder
+            .add_polyline_with_clip(points, stroke, closed, clip);
     }
 
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
     pub fn draw_rounded_rect_with_shadow(
         &mut self,
         rect: Rect,
-        rounding: f32,
+        rounding: impl Into<CornerRadii>,
         fill: Option<Color32>,
         stroke: Option<StrokeStyle>,
         shadow: Option<Shadow>,
     ) {
-        let points = rounded_rect_points(rect, rounding, 8);
+        let rounded = RoundedRect::new(rect, rounding.into());
         if let Some(shadow) = shadow.filter(|shadow| {
             shadow.color.a() > 0
                 && (shadow.blur > 0.0
                     || shadow.spread.abs() > f32::EPSILON
                     || shadow.offset.length_squared() > f32::EPSILON)
         }) {
-            self.builder.add_polygon_shadow(
-                &points,
+            self.builder.add_rounded_rect_shadow(
+                rounded,
+                8,
                 shadow.offset,
                 shadow.spread,
                 shadow.blur,
@@ -95,7 +113,9 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        self.builder.add_polygon(&points, fill, stroke);
+        let clip = self.current_clip();
+        self.builder
+            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边
@@ -117,8 +137,9 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
+        let clip = self.current_clip();
         self.builder
-            .add_circle(Circle::new(center, radius), 32, fill, stroke);
+            .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
     pub fn layout_text(
@@ -133,6 +154,7 @@ impl<'a> Renderer<'a> {
 
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
     pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
         for glyph in &layout.glyphs {
             self.builder.add_glyph(GlyphQuad {
                 min: glyph.rect.min,
@@ -140,6 +162,8 @@ impl<'a> Renderer<'a> {
                 uv_min: glyph.uv_min,
                 uv_max: glyph.uv_max,
                 color,
+                clip_min,
+                clip_max,
             });
         }
     }
@@ -167,50 +191,101 @@ impl<'a> Renderer<'a> {
     pub fn into_mesh(self) -> UiMesh {
         self.builder.finish()
     }
+
+    pub fn push_clip(&mut self, rect: Rect) {
+        let next = if let Some(current) = self.current_clip() {
+            intersect_rect(current, rect)
+        } else {
+            rect
+        };
+        self.clip_stack.push(next);
+    }
+
+    pub fn pop_clip(&mut self) {
+        self.clip_stack.pop();
+    }
+
+    fn current_clip(&self) -> Option<Rect> {
+        self.clip_stack.last().copied()
+    }
+
+    fn push_gradient_quad(
+        &mut self,
+        rect: Rect,
+        mode: f32,
+        data: [f32; 4],
+        uv_min: Vec2,
+        uv_max: Vec2,
+    ) {
+        let clip = self.current_clip();
+        self.builder.add_quad_with_attributes(
+            rect,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 255),
+            uv_min,
+            uv_max,
+            mode,
+            data,
+            clip,
+        );
+    }
+
+    pub fn draw_color_picker_palette(&mut self, rect: Rect, hue: f32, alpha: f32) {
+        self.push_gradient_quad(
+            rect,
+            2.0,
+            [hue, alpha, 0.0, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
+
+    pub fn draw_color_picker_hue_bar(&mut self, rect: Rect, alpha: f32) {
+        self.push_gradient_quad(
+            rect,
+            3.0,
+            [alpha, 0.0, 0.0, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
+
+    pub fn draw_color_picker_alpha_bar(
+        &mut self,
+        rect: Rect,
+        hue: f32,
+        saturation: f32,
+        value: f32,
+    ) {
+        self.push_gradient_quad(
+            rect,
+            4.0,
+            [hue, saturation, value, 0.0],
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+        );
+    }
 }
 
-fn rounded_rect_points(rect: Rect, radius: f32, segments_per_corner: usize) -> Vec<Vec2> {
-    let radius = radius
-        .max(0.0)
-        .min(rect.width() * 0.5)
-        .min(rect.height() * 0.5);
-    if radius <= f32::EPSILON {
-        return vec![
-            Vec2::new(rect.min.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.max.y),
-            Vec2::new(rect.min.x, rect.max.y),
-        ];
+fn intersect_rect(a: Rect, b: Rect) -> Rect {
+    let mut min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
+    let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
+    if min.x > max.x {
+        min.x = max.x;
     }
-
-    let segments = segments_per_corner.max(1);
-    let centers = [
-        Vec2::new(rect.max.x - radius, rect.max.y - radius),
-        Vec2::new(rect.max.x - radius, rect.min.y + radius),
-        Vec2::new(rect.min.x + radius, rect.min.y + radius),
-        Vec2::new(rect.min.x + radius, rect.max.y - radius),
-    ];
-    let angles = [
-        (PI / 2.0, 0.0),
-        (0.0, -PI / 2.0),
-        (-PI / 2.0, -PI),
-        (PI, PI / 2.0),
-    ];
-
-    let mut points = Vec::with_capacity(segments * 4);
-    for (corner_index, ((start, end), center)) in angles.iter().zip(centers.iter()).enumerate() {
-        for step in 0..=segments {
-            if corner_index != 0 && step == 0 {
-                continue;
-            }
-            let t = step as f32 / segments as f32;
-            let angle = start + (end - start) * t;
-            let offset = Vec2::new(angle.cos(), angle.sin()) * radius;
-            points.push(*center + offset);
-        }
+    if min.y > max.y {
+        min.y = max.y;
     }
+    Rect::from_min_max(min, max)
+}
 
-    points
+fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
+    match clip {
+        Some(rect) => (rect.min, rect.max),
+        None => (
+            Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+            Vec2::new(f32::INFINITY, f32::INFINITY),
+        ),
+    }
 }
 
 #[cfg(test)]

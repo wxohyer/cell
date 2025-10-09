@@ -1,5 +1,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Color32(pub u32);
+/// 表示一个 32 位 RGBA 颜色值，按 A-R-G-B 顺序存储在 `u32` 中。
+pub struct Color32(
+    /// 原始的 32 位颜色数据，依次为 alpha、red、green、blue 通道。
+    pub u32,
+);
 
 impl Color32 {
     pub const fn from_rgba_unmultiplied(r: u8, g: u8, b: u8, a: u8) -> Self {

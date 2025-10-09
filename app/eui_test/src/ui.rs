@@ -1,10 +1,14 @@
 use eui::{
-    Button, ButtonEvent, Checkbox, CheckboxEvent, ContextMenu, Frame, Label, MenuItem, MenuItemId,
-    Panel, PanelStyle, ProgressBar, RadioButton, RadioButtonEvent, Renderer, Slider, StrokeStyle,
-    Style, Text, TextInput, TextStyle, UiFrame, UiRuntime, Widget, WidgetId, Window,
+    Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContainerStyle,
+    ContextMenu, Frame, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView,
+    MenuItem, MenuItemId, Modal, ModalEvent, Panel, PanelStyle, ProgressBar, RadioButton,
+    RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
+    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime,
+    UniformGridPanel, VBox, Widget, WidgetId, Window, WrapBox,
 };
 use log::info;
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use std::collections::HashMap;
 use winit::{
     event::{ElementState, MouseButton, WindowEvent},
     keyboard::{Key, NamedKey},
@@ -35,9 +39,32 @@ pub struct TestUi {
     radio_gamepad_id: WidgetId,
     radio_status_label_id: WidgetId,
     radio_selected: Option<WidgetId>,
+    segmented_id: WidgetId,
+    segmented_status_label_id: WidgetId,
+    segmented_labels: Vec<String>,
+    segmented_selected: Option<usize>,
+    color_picker_id: WidgetId,
+    color_picker_status_label_id: WidgetId,
+    color_picker_color: Color32,
+    color_picker_last_part: Option<ColorPickerPart>,
+    layout_modal_status_label_id: WidgetId,
+    layout_modal_open_button_id: WidgetId,
+    layout_modal_close_button_id: WidgetId,
+    layout_modal_id: WidgetId,
     window_status_label_id: WidgetId,
     window_reopen_button_id: WidgetId,
     window_id: WidgetId,
+    list_view_id: WidgetId,
+    list_status_label_id: WidgetId,
+    list_items: Vec<(ListItemId, String)>,
+    list_selected: Option<ListItemId>,
+    list_hovered: Option<ListItemId>,
+    tree_view_id: WidgetId,
+    tree_status_label_id: WidgetId,
+    tree_toggle_status_label_id: WidgetId,
+    tree_labels: HashMap<TreeNodeId, String>,
+    tree_selected: Option<TreeNodeId>,
+    tree_last_toggled: Option<(TreeNodeId, bool)>,
 }
 
 impl TestUi {
@@ -118,13 +145,230 @@ impl TestUi {
         let radio_gamepad_id = panel.push(RadioButton::new("手柄控制"));
         let radio_status_label_id = panel.push(Label::new("单选按钮：当前未选择"));
 
+        panel.push(Label::new("分段控件：切换界面主题预设"));
+        let segmented_options = ["浅色主题", "深色主题", "自动跟随系统"];
+        let segmented_labels = segmented_options
+            .iter()
+            .map(|label| label.to_string())
+            .collect::<Vec<_>>();
+        let segmented_id = panel.push(SegmentedControl::new(segmented_options));
+        let segmented_status_label_id = panel.push(Label::new("分段控件：当前选择 <未初始化>"));
+
+        panel.push(Label::new("颜色选择器：调整自定义主题颜色"));
+        let mut color_picker = ColorPicker::new();
+        let color_picker_color = Color32::from_rgba_unmultiplied(120, 180, 255, 255);
+        color_picker.set_color(color_picker_color);
+        let color_picker_id = panel.push(color_picker);
+        let color_picker_status_label_id =
+            panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
+
+        panel.push(Label::new("列表控件：展示常用资产类型"));
+        let list_status_label_id = panel.push(Label::new("列表控件：当前未选择；悬停 <无>"));
+        let mut list_view = ListView::new();
+        let mut list_items = Vec::new();
+        for label in ["关卡蓝图", "粒子系统", "音频混合器", "材质实例", "虚幻日志"]
+        {
+            let item = ListItem::new(label);
+            list_items.push((item.id, label.to_string()));
+            list_view.add_item(item);
+        }
+        let list_view_id = panel.push(list_view);
+
+        panel.push(Label::new("树控件：展开层级结构"));
+        let tree_status_label_id = panel.push(Label::new("树控件：当前未选择节点"));
+        let tree_toggle_status_label_id = panel.push(Label::new("树控件：最近展开/折叠：<无>"));
+        let mut tree_view = TreeView::new();
+        let mut tree_labels = HashMap::new();
+
+        let mut world_settings = TreeNode::new("世界设置");
+        world_settings.add_child(TreeNode::new("时间与天气"));
+        world_settings.add_child(TreeNode::new("世界音效"));
+
+        let mut rendering = TreeNode::new("渲染管线");
+        let post_process = TreeNode::new("后期处理");
+        let mut lighting = TreeNode::new("灯光");
+        lighting.add_child(TreeNode::new("主方向光"));
+        lighting.add_child(TreeNode::new("全局光照"));
+        let mut materials = TreeNode::new("材质");
+        materials.add_child(TreeNode::new("地表材质"));
+        materials.add_child(TreeNode::new("角色材质"));
+        rendering.add_child(post_process);
+        rendering.add_child(lighting);
+        rendering.add_child(materials);
+
+        let mut gameplay = TreeNode::new("游戏框架");
+        gameplay.add_child(TreeNode::new("输入映射"));
+        gameplay.add_child(TreeNode::new("角色组件"));
+
+        tree_view.add_root(world_settings);
+        tree_view.add_root(rendering);
+        tree_view.add_root(gameplay);
+
+        fn collect_tree_labels(node: &TreeNode, labels: &mut HashMap<TreeNodeId, String>) {
+            labels.insert(node.id, node.label.clone());
+            for child in &node.children {
+                collect_tree_labels(child, labels);
+            }
+        }
+
+        for node in tree_view.roots() {
+            collect_tree_labels(node, &mut tree_labels);
+        }
+        let tree_view_id = panel.push(tree_view);
+
+        panel.push(Label::new("布局容器：UMG 风格排列示例"));
+
+        let mut layout_preview_style = ContainerStyle::default();
+        layout_preview_style.background = Some(Color32::from_rgb(249, 250, 255));
+        layout_preview_style.border_color = Some(Color32::from_rgb(214, 220, 235));
+        layout_preview_style.border_width = 1.0;
+        layout_preview_style.corner_radii = CornerRadii::same(18.0);
+
+        let mut layout_preview = VBox::new(layout_preview_style);
+        layout_preview.set_padding(Vec2::new(20.0, 20.0));
+        layout_preview.set_spacing(18.0);
+
+        layout_preview.push(layout_body_label(
+            "VBox：垂直堆叠信息卡片，保持段落之间的间距。",
+        ));
+        let mut card_style = ContainerStyle::default();
+        card_style.background = Some(Color32::from_rgb(255, 255, 255));
+        card_style.border_color = Some(Color32::from_rgb(223, 228, 243));
+        card_style.border_width = 1.0;
+        card_style.corner_radii = CornerRadii::same(14.0);
+
+        let mut vbox_card = VBox::new(card_style);
+        vbox_card.set_padding(Vec2::new(16.0, 16.0));
+        vbox_card.set_spacing(8.0);
+        vbox_card.push(layout_colored_label(
+            "项目概览",
+            Color32::from_rgb(42, 51, 73),
+        ));
+        vbox_card.push(layout_body_label(
+            "使用 VBox 可以快速构建标题、描述与操作的纵向布局。",
+        ));
+        layout_preview.add_child(Box::new(vbox_card));
+
+        layout_preview.push(layout_colored_label(
+            "HBox：将多个操作按钮置于同一行，保持一致的间距。",
+            Color32::from_rgb(72, 83, 104),
+        ));
+        let mut hbox_card = HBox::new(card_style);
+        hbox_card.set_padding(Vec2::new(16.0, 16.0));
+        hbox_card.set_spacing(12.0);
+        hbox_card.push(Button::new("保存"));
+        hbox_card.push(Button::new("发布"));
+        hbox_card.push(Button::new("更多设置"));
+        layout_preview.add_child(Box::new(hbox_card));
+
+        layout_preview.push(layout_colored_label(
+            "WrapBox：根据可用宽度自动换行的标签集合。",
+            Color32::from_rgb(72, 83, 104),
+        ));
+        let mut wrap_card = WrapBox::new(card_style);
+        wrap_card.set_padding(Vec2::new(16.0, 16.0));
+        wrap_card.set_spacing(Vec2::new(10.0, 10.0));
+        for (label, color) in [
+            ("蓝图", Color32::from_rgb(221, 236, 255)),
+            ("动画", Color32::from_rgb(228, 244, 255)),
+            ("音频", Color32::from_rgb(240, 252, 255)),
+            ("材质", Color32::from_rgb(235, 246, 255)),
+            ("UI", Color32::from_rgb(230, 242, 255)),
+            ("脚本", Color32::from_rgb(224, 238, 255)),
+        ] {
+            wrap_card.push(make_layout_chip(label, color));
+        }
+        layout_preview.add_child(Box::new(wrap_card));
+
+        layout_preview.push(layout_colored_label(
+            "UniformGridPanel：以固定单元尺寸排列预设模块。",
+            Color32::from_rgb(72, 83, 104),
+        ));
+        let mut uniform_grid = UniformGridPanel::new(card_style);
+        uniform_grid.set_padding(Vec2::new(16.0, 16.0));
+        uniform_grid.set_spacing(Vec2::new(12.0, 12.0));
+        for (index, (label, color)) in [
+            ("照明", Color32::from_rgb(246, 250, 255)),
+            ("环境", Color32::from_rgb(240, 248, 255)),
+            ("后期", Color32::from_rgb(236, 244, 255)),
+            ("音效", Color32::from_rgb(242, 248, 255)),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let row = index / 2;
+            let column = index % 2;
+            uniform_grid.add_child(make_layout_tile(label, *color), row, column);
+        }
+        layout_preview.add_child(Box::new(uniform_grid));
+
+        layout_preview.push(layout_colored_label(
+            "GridPanel：灵活对齐属性与数值，支持自由列宽。",
+            Color32::from_rgb(72, 83, 104),
+        ));
+        let mut grid_panel = GridPanel::new(card_style);
+        grid_panel.set_padding(Vec2::new(16.0, 16.0));
+        grid_panel.set_spacing(Vec2::new(12.0, 6.0));
+        let property_rows = [
+            ("制作人", "Alex Chen"),
+            ("上次修改", "2 小时前"),
+            ("目标平台", "PC / PS5"),
+            ("版本", "1.3.0-preview"),
+        ];
+        for (row, (label, value)) in property_rows.iter().enumerate() {
+            grid_panel.add_child(
+                layout_colored_label(label, Color32::from_rgb(92, 104, 125)),
+                row,
+                0,
+            );
+            let mut value_box = SizeBox::new(ContainerStyle::default());
+            value_box.set_padding(Vec2::new(8.0, 4.0));
+            value_box.set_min_width(Some(160.0));
+            value_box.set_child(Box::new(layout_colored_label(
+                value,
+                Color32::from_rgb(44, 54, 77),
+            )));
+            grid_panel.add_child(value_box, row, 1);
+        }
+        layout_preview.add_child(Box::new(grid_panel));
+
+        let layout_modal_status_label_id = layout_preview.push(layout_body_label(
+            "布局 Modal：当前关闭（点击下方按钮预览居中内容）",
+        ));
+        let layout_modal_open_button_id = layout_preview.push(Button::new("打开布局容器 Modal"));
+
+        panel.add_child(Box::new(layout_preview));
+
+        let mut modal_card_style = card_style;
+        modal_card_style.shadow = panel.style().shadow;
+
+        let mut modal_content = VBox::new(modal_card_style);
+        modal_content.set_padding(Vec2::new(24.0, 24.0));
+        modal_content.set_spacing(12.0);
+        modal_content.push(layout_colored_label(
+            "布局容器 Modal",
+            Color32::from_rgb(34, 44, 68),
+        ));
+        modal_content.push(layout_body_label(
+            "Modal 覆盖全屏，并将内容居中显示。点击背景或下方按钮可关闭。",
+        ));
+        let layout_modal_close_button_id = modal_content.push(Button::new("关闭 Modal"));
+
+        let mut modal = Modal::new(Box::new(modal_content));
+        modal.set_visible(false);
+        {
+            let style = modal.style_mut();
+            style.overlay_color = Color32::from_rgba_unmultiplied(15, 23, 42, 180);
+            style.content_padding = Vec2::splat(80.0);
+        }
+
         let window_status_label_id = panel.push(Label::new(
-            "窗口事件：无；当前状态：展开，位置 (520, 180)，大小 360×260",
+            "窗口事件：无；当前状态：展开，位置 (220, 110)，大小 360×260",
         ));
         let window_reopen_button_id = panel.push(Button::new("重新打开测试窗口"));
 
         let mut window = Window::new("窗口交互演示");
-        window.set_position(Vec2::new(520.0, 180.0));
+        window.set_position(Vec2::new(220.0, 110.0));
         window.set_size(Vec2::new(360.0, 260.0));
         {
             let content = window.content_mut();
@@ -135,6 +379,8 @@ impl TestUi {
             ));
         }
         let window_id = panel.push(window);
+
+        let layout_modal_id = panel.add_child(Box::new(modal));
 
         let scene = eui::UiScene::with_font(panel, font);
         let runtime = UiRuntime::new(scene);
@@ -163,9 +409,32 @@ impl TestUi {
             radio_gamepad_id,
             radio_status_label_id,
             radio_selected: None,
+            segmented_id,
+            segmented_status_label_id,
+            segmented_labels,
+            segmented_selected: None,
+            color_picker_id,
+            color_picker_status_label_id,
+            color_picker_color,
+            color_picker_last_part: None,
+            layout_modal_status_label_id,
+            layout_modal_open_button_id,
+            layout_modal_close_button_id,
+            layout_modal_id,
             window_status_label_id,
             window_reopen_button_id,
             window_id,
+            list_view_id,
+            list_status_label_id,
+            list_items,
+            list_selected: None,
+            list_hovered: None,
+            tree_view_id,
+            tree_status_label_id,
+            tree_toggle_status_label_id,
+            tree_labels,
+            tree_selected: None,
+            tree_last_toggled: None,
         };
 
         if let Some(radio) = ui.widget_mut::<RadioButton>(ui.radio_keyboard_id) {
@@ -174,7 +443,13 @@ impl TestUi {
         ui.radio_selected = Some(ui.radio_keyboard_id);
         ui.update_radio_status_label();
         ui.update_checkbox_status_label();
+        ui.segmented_selected = Some(0);
+        ui.update_segmented_status_label();
+        ui.update_color_picker_status_label();
         ui.update_window_label(None);
+        ui.update_list_status_label();
+        ui.update_tree_status_label();
+        ui.update_tree_toggle_label();
 
         ui
     }
@@ -315,6 +590,46 @@ impl TestUi {
                     }
                     ui_changed |= self.update_window_label(Some(summary));
                 }
+            } else if *id == self.layout_modal_open_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id) {
+                        if !modal.is_visible() {
+                            modal.set_visible(true);
+                            ui_changed = true;
+                        }
+                    }
+                    ui_changed |= self.set_label_text(
+                        self.layout_modal_status_label_id,
+                        "布局 Modal：通过按钮打开（点击背景或内部按钮关闭）",
+                    );
+                    info!("Layout modal opened via button");
+                }
+            } else if *id == self.layout_modal_close_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id) {
+                        if modal.is_visible() {
+                            modal.set_visible(false);
+                            ui_changed = true;
+                        }
+                    }
+                    ui_changed |= self.set_label_text(
+                        self.layout_modal_status_label_id,
+                        "布局 Modal：通过内部按钮关闭",
+                    );
+                    info!("Layout modal closed via internal button");
+                }
+            }
+        }
+
+        for (id, event) in &frame.modal_events {
+            if *id == self.layout_modal_id {
+                if *event == ModalEvent::Dismissed {
+                    ui_changed |= self.set_label_text(
+                        self.layout_modal_status_label_id,
+                        "布局 Modal：点击背景关闭",
+                    );
+                    info!("Layout modal dismissed via background tap");
+                }
             }
         }
 
@@ -431,6 +746,63 @@ impl TestUi {
             }
         }
 
+        for (id, event) in &frame.list_events {
+            if *id == self.list_view_id {
+                let mut needs_update = false;
+                if event.selection_changed {
+                    self.list_selected = event.selected;
+                    needs_update = true;
+                    if let Some(selected) = event.selected {
+                        info!("List view selected: {}", self.list_label(selected));
+                    } else {
+                        info!("List view selection cleared");
+                    }
+                }
+                if event.hover_changed {
+                    self.list_hovered = event.hovered;
+                    needs_update = true;
+                    if let Some(hovered) = event.hovered {
+                        info!("List view hovered: {}", self.list_label(hovered));
+                    }
+                }
+                if needs_update {
+                    ui_changed |= self.update_list_status_label();
+                }
+            }
+        }
+
+        let mut tree_status_dirty = false;
+        for (id, event) in &frame.tree_events {
+            if *id == self.tree_view_id {
+                if event.selection_changed {
+                    self.tree_selected = event.selected;
+                    tree_status_dirty = true;
+                    if let Some(selected) = event.selected {
+                        info!("Tree view selected: {}", self.tree_label(selected));
+                    } else {
+                        info!("Tree view selection cleared");
+                    }
+                }
+                if let Some((node, expanded)) = event.toggled {
+                    self.tree_last_toggled = Some((node, expanded));
+                    ui_changed |= self.update_tree_toggle_label();
+                    tree_status_dirty = true;
+                    info!(
+                        "Tree view toggled: {} -> {}",
+                        self.tree_label(node),
+                        if expanded { "展开" } else { "折叠" }
+                    );
+                }
+            }
+        }
+
+        if tree_status_dirty {
+            if let Some(tree) = self.widget_mut::<TreeView>(self.tree_view_id) {
+                self.tree_selected = tree.selected();
+            }
+            ui_changed |= self.update_tree_status_label();
+        }
+
         for (id, event) in &frame.checkbox_events {
             if *id == self.checkbox_music_id {
                 if let CheckboxEvent::Changed(value) = event {
@@ -475,6 +847,36 @@ impl TestUi {
                     };
                     info!("Radio button selected: {label}");
                 }
+            }
+        }
+
+        for (id, event) in &frame.segmented_events {
+            if *id == self.segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    if self.segmented_selected != Some(*index) {
+                        self.segmented_selected = Some(*index);
+                        ui_changed |= self.update_segmented_status_label();
+                        if let Some(label) = self.segmented_labels.get(*index) {
+                            info!("Segmented control selected: {label}");
+                        }
+                    }
+                }
+            }
+        }
+
+        for (id, event) in &frame.color_picker_events {
+            if *id == self.color_picker_id && event.changed {
+                self.color_picker_color = event.color;
+                self.color_picker_last_part = event.part;
+                ui_changed |= self.update_color_picker_status_label();
+                let hex = Self::color_to_hex(event.color);
+                let part = match event.part {
+                    Some(ColorPickerPart::Palette) => "色盘",
+                    Some(ColorPickerPart::Hue) => "色相",
+                    Some(ColorPickerPart::Alpha) => "透明度",
+                    None => "外部设置",
+                };
+                info!("Color picker changed: {hex}（来源：{part}）");
             }
         }
 
@@ -538,12 +940,9 @@ impl TestUi {
     }
 
     fn widget_mut<T: 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
-        self.runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(id)?
-            .as_any_mut()
-            .downcast_mut::<T>()
+        let root = self.runtime.scene_mut().root_mut();
+        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        widget.as_any_mut().downcast_mut::<T>()
     }
 
     fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
@@ -581,6 +980,87 @@ impl TestUi {
             _ => "单选按钮：当前未选择".to_string(),
         };
         self.set_label_text(self.radio_status_label_id, message)
+    }
+
+    fn update_segmented_status_label(&mut self) -> bool {
+        let message = if let Some(index) = self.segmented_selected {
+            if let Some(label) = self.segmented_labels.get(index) {
+                format!("分段控件：当前选择 {label}")
+            } else {
+                "分段控件：当前选择 <未知选项>".to_string()
+            }
+        } else {
+            "分段控件：当前未选择".to_string()
+        };
+        self.set_label_text(self.segmented_status_label_id, message)
+    }
+
+    fn update_color_picker_status_label(&mut self) -> bool {
+        let hex = Self::color_to_hex(self.color_picker_color);
+        let part = match self.color_picker_last_part {
+            Some(ColorPickerPart::Palette) => "（来源：色盘）",
+            Some(ColorPickerPart::Hue) => "（来源：色相）",
+            Some(ColorPickerPart::Alpha) => "（来源：透明度）",
+            None => "（来源：初始值）",
+        };
+        self.set_label_text(
+            self.color_picker_status_label_id,
+            format!("颜色选择器：当前颜色 {hex}{part}"),
+        )
+    }
+
+    fn update_list_status_label(&mut self) -> bool {
+        let selected = self
+            .list_selected
+            .map(|id| self.list_label(id).to_string())
+            .unwrap_or_else(|| "<无>".to_string());
+        let hovered = self
+            .list_hovered
+            .map(|id| self.list_label(id).to_string())
+            .unwrap_or_else(|| "<无>".to_string());
+        self.set_label_text(
+            self.list_status_label_id,
+            format!("列表控件：当前选择 {selected}；悬停 {hovered}"),
+        )
+    }
+
+    fn update_tree_status_label(&mut self) -> bool {
+        let message = if let Some(id) = self.tree_selected {
+            format!("树控件：当前选择节点 {}", self.tree_label(id))
+        } else {
+            "树控件：当前未选择节点".to_string()
+        };
+        self.set_label_text(self.tree_status_label_id, message)
+    }
+
+    fn update_tree_toggle_label(&mut self) -> bool {
+        let message = if let Some((id, expanded)) = self.tree_last_toggled {
+            let state = if expanded { "展开" } else { "折叠" };
+            format!("树控件：最近{state}节点 {}", self.tree_label(id))
+        } else {
+            "树控件：最近展开/折叠：<无>".to_string()
+        };
+        self.set_label_text(self.tree_toggle_status_label_id, message)
+    }
+
+    fn color_to_hex(color: Color32) -> String {
+        let [r, g, b, a] = color.to_rgba();
+        format!("#{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
+    }
+
+    fn list_label(&self, id: ListItemId) -> &str {
+        self.list_items
+            .iter()
+            .find(|(item_id, _)| *item_id == id)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or("<未知>")
+    }
+
+    fn tree_label(&self, id: TreeNodeId) -> &str {
+        self.tree_labels
+            .get(&id)
+            .map(|label| label.as_str())
+            .unwrap_or("<未知节点>")
     }
 
     fn update_window_label(&mut self, event_summary: Option<String>) -> bool {
@@ -637,6 +1117,148 @@ impl TestUi {
         self.widget_mut::<TextInput>(self.text_input_id)
             .map(|input| input.text().to_owned())
     }
+
+    #[cfg(test)]
+    fn widget_bounds(&mut self, id: WidgetId) -> Option<Rect> {
+        let root = self.runtime.scene_mut().root_mut();
+        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        Some(widget.bounds())
+    }
+
+    #[cfg(test)]
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        &mut self.runtime
+    }
+}
+
+fn layout_colored_label(text: &str, color: Color32) -> Label {
+    let mut style = LabelStyle::default();
+    style.text_color = color;
+    style.background = None;
+    style.border_width = 0.0;
+    Label::with_style(text, style)
+}
+
+fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
+    if widget.id() == id {
+        return Some(widget);
+    }
+
+    if widget.as_any().is::<Window>() {
+        let window = widget.as_any_mut().downcast_mut::<Window>().unwrap();
+        if window.is_open() && !window.is_collapsed() {
+            for child in window.content_mut().children_mut() {
+                if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                    return Some(found);
+                }
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<Modal>() {
+        let modal = widget.as_any_mut().downcast_mut::<Modal>().unwrap();
+        if modal.is_visible() {
+            if let Some(found) = find_widget_mut(modal.content_mut().as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<Panel>() {
+        let panel = widget.as_any_mut().downcast_mut::<Panel>().unwrap();
+        for child in panel.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<VBox>() {
+        let vbox = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
+        for child in vbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<HBox>() {
+        let hbox = widget.as_any_mut().downcast_mut::<HBox>().unwrap();
+        for child in hbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<WrapBox>() {
+        let wrap = widget.as_any_mut().downcast_mut::<WrapBox>().unwrap();
+        for child in wrap.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<GridPanel>() {
+        let grid = widget.as_any_mut().downcast_mut::<GridPanel>().unwrap();
+        for child in grid.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<UniformGridPanel>() {
+        let uniform = widget
+            .as_any_mut()
+            .downcast_mut::<UniformGridPanel>()
+            .unwrap();
+        for child in uniform.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<SizeBox>() {
+        let size_box = widget.as_any_mut().downcast_mut::<SizeBox>().unwrap();
+        if let Some(child) = size_box.child_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
+
+    None
+}
+
+fn layout_body_label(text: &str) -> Label {
+    layout_colored_label(text, Color32::from_rgb(72, 83, 104))
+}
+
+fn make_layout_chip(text: &str, background: Color32) -> SizeBox {
+    let mut style = ContainerStyle::default();
+    style.background = Some(background);
+    style.corner_radii = CornerRadii::same(12.0);
+    let mut chip = SizeBox::new(style);
+    chip.set_padding(Vec2::new(12.0, 8.0));
+    chip.set_min_width(Some(72.0));
+    chip.set_child(Box::new(layout_colored_label(
+        text,
+        Color32::from_rgb(48, 57, 79),
+    )));
+    chip
+}
+
+fn make_layout_tile(text: &str, background: Color32) -> SizeBox {
+    let mut style = ContainerStyle::default();
+    style.background = Some(background);
+    style.corner_radii = CornerRadii::same(14.0);
+    let mut tile = SizeBox::new(style);
+    tile.set_padding(Vec2::new(18.0, 16.0));
+    tile.set_min_width(Some(140.0));
+    tile.set_min_height(Some(72.0));
+    let mut label_style = LabelStyle::default();
+    label_style.text_color = Color32::from_rgb(32, 42, 64);
+    label_style.background = None;
+    label_style.border_width = 0.0;
+    label_style.font_size = 18.0;
+    tile.set_child(Box::new(Label::with_style(text, label_style)));
+    tile
 }
 
 struct FramePreview {
@@ -723,7 +1345,11 @@ impl Widget for FramePreview {
 
         renderer.draw_rounded_rect(
             widget_rect,
-            (rounding + stroke_width).max(rounding),
+            if stroke_width > 0.0 {
+                rounding.map(|radius| (radius + stroke_width).max(radius))
+            } else {
+                rounding
+            },
             None,
             Some(StrokeStyle::new(
                 Color32::from_rgba_unmultiplied(200, 220, 255, 90),
@@ -826,9 +1452,10 @@ impl Widget for FramePreview {
 
 #[cfg(test)]
 mod tests {
+    use super::TestUi;
     use eui::{
-        Checkbox, CheckboxEvent, Panel, PanelStyle, RadioButton, RadioButtonEvent, UiRuntime,
-        UiScene, Widget, WidgetId, Window,
+        Button, ButtonEvent, Checkbox, CheckboxEvent, Label, Panel, PanelStyle, RadioButton,
+        RadioButtonEvent, UiRuntime, UiScene, Widget, WidgetId, Window,
     };
     use math::Vec2;
 
@@ -1090,6 +1717,55 @@ mod tests {
                 .radio_button_events
                 .iter()
                 .any(|(id, event)| *id == radio_id && *event == RadioButtonEvent::Selected)
+        );
+    }
+
+    #[test]
+    fn layout_modal_open_button_emits_click() {
+        let mut ui = TestUi::new();
+        let size = Vec2::new(1024.0, 768.0);
+        let _ = ui.update(size);
+
+        assert!(
+            ui.widget_mut::<Label>(ui.layout_modal_status_label_id)
+                .is_some(),
+            "status label not found via widget_mut"
+        );
+        assert!(
+            ui.widget_mut::<Button>(ui.layout_modal_open_button_id)
+                .is_some(),
+            "open button not found via widget_mut"
+        );
+
+        let center = {
+            let bounds = ui
+                .widget_bounds(ui.layout_modal_open_button_id)
+                .expect("open button bounds");
+            Vec2::new(
+                (bounds.min.x + bounds.max.x) * 0.5,
+                (bounds.min.y + bounds.max.y) * 0.5,
+            )
+        };
+
+        ui.runtime_mut().pointer_moved(center);
+        ui.runtime_mut().pointer_pressed();
+        let frame_press = ui.update(size);
+        assert!(
+            frame_press
+                .button_events
+                .iter()
+                .any(|(id, event)| *id == ui.layout_modal_open_button_id
+                    && matches!(event, ButtonEvent::Pressed | ButtonEvent::Clicked))
+        );
+
+        ui.runtime_mut().pointer_released();
+        let frame_release = ui.update(size);
+        assert!(
+            frame_release
+                .button_events
+                .iter()
+                .any(|(id, event)| *id == ui.layout_modal_open_button_id
+                    && matches!(event, ButtonEvent::Clicked))
         );
     }
 }

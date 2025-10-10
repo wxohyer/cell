@@ -1,3 +1,4 @@
+// 与 Rust 端 `SdfParams` 一一对应的参数结构体。
 struct SdfParams {
     resolution: vec2<f32>,
     resolution_pad: vec2<f32>,
@@ -31,6 +32,7 @@ fn select_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
     }
 }
 
+// 带四角独立圆角的矩形 SDF。
 fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
     let radius = select_radius(p, radii);
     let inner_extent = max(half_size - vec2<f32>(radius, radius), vec2<f32>(0.0, 0.0));
@@ -40,6 +42,7 @@ fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
     return length(outside) + inside - radius;
 }
 
+// 圆形 SDF。
 fn sd_circle(p: vec2<f32>, radius: f32) -> f32 {
     return length(p) - radius;
 }
@@ -56,6 +59,7 @@ fn sd_equilateral_triangle_unit(p: vec2<f32>) -> f32 {
     return -length(q) * sign(q.y);
 }
 
+// 等边三角形 SDF。
 fn sd_equilateral_triangle(p: vec2<f32>, scale: f32) -> f32 {
     if (scale <= 0.0) {
         return length(p);
@@ -64,6 +68,7 @@ fn sd_equilateral_triangle(p: vec2<f32>, scale: f32) -> f32 {
     return sd_equilateral_triangle_unit(p * inv) * scale;
 }
 
+// 正六边形 SDF。
 fn sd_hexagon(p: vec2<f32>, radius: f32) -> f32 {
     let k = vec3<f32>(-0.8660254, 0.5, 0.57735);
     var q = abs(p);
@@ -72,6 +77,7 @@ fn sd_hexagon(p: vec2<f32>, radius: f32) -> f32 {
     return length(q) * sign(q.y);
 }
 
+// 按枚举类型选择对应形状的 SDF 函数。
 fn decode_shape_sdf(p: vec2<f32>) -> f32 {
     let shape_kind = u32(params.flags.x);
     let shape_data0 = params.shape_data0;
@@ -92,11 +98,13 @@ fn decode_shape_sdf(p: vec2<f32>) -> f32 {
     return 1e5;
 }
 
+// 计算填充通道，使用双向 smoothstep 控制边缘过渡。
 fn compute_fill(distance_px: f32, edge_softness: f32) -> f32 {
     let aa = max(edge_softness, 1.0);
     return 1.0 - smoothstep(-aa, aa, distance_px);
 }
 
+// 计算描边通道，可同时支持相对和绝对宽度。
 fn compute_stroke(distance_px: f32, stroke_thickness: f32, edge_softness: f32) -> f32 {
     if (stroke_thickness <= 0.0) {
         return 0.0;
@@ -108,6 +116,7 @@ fn compute_stroke(distance_px: f32, stroke_thickness: f32, edge_softness: f32) -
     return clamp(stroke * 2.0, 0.0, 1.0);
 }
 
+// 计算 Glow 掩码，Glow 以距离区间控制衰减。
 fn compute_glow(distance_px: f32, glow_min: f32, glow_max: f32) -> f32 {
     if (glow_max <= glow_min) {
         return step(distance_px, glow_min);
@@ -117,11 +126,13 @@ fn compute_glow(distance_px: f32, glow_min: f32, glow_max: f32) -> f32 {
     return clamp(1.0 - t, 0.0, 1.0);
 }
 
+// 将距离值映射到 0-1 范围，便于后续在着色器中恢复。
 fn encode_sdf(distance_px: f32, range: f32) -> f32 {
     let scaled = clamp(distance_px / range, -1.0, 1.0);
     return 0.5 + scaled * 0.5;
 }
 
+// 每个工作组处理 8x8 像素块。
 @compute
 @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {

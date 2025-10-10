@@ -1,0 +1,459 @@
+#![allow(dead_code)]
+
+use ahash::AHashMap;
+use anyhow::{anyhow, ensure};
+
+const MAX_PAGE_DIM: u32 = 8192;
+const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u32;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Rect {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+impl Rect {
+    fn new(x: u32, y: u32, w: u32, h: u32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn area(&self) -> u32 {
+        self.w * self.h
+    }
+
+    fn fits(&self, width: u32, height: u32) -> bool {
+        self.w >= width && self.h >= height
+    }
+
+    fn contains(&self, other: &Rect) -> bool {
+        other.x >= self.x
+            && other.y >= self.y
+            && other.x + other.w <= self.x + self.w
+            && other.y + other.h <= self.y + self.h
+    }
+}
+
+/// Simple MaxRects allocator implementation (Best Short Side Fit heuristic).
+#[derive(Debug)]
+pub(crate) struct RectAllocator {
+    width: u32,
+    height: u32,
+    free: Vec<Rect>,
+}
+
+impl RectAllocator {
+    pub(crate) fn new(width: u32, height: u32) -> anyhow::Result<Self> {
+        ensure!(width > 0 && height > 0, "allocator size must be positive");
+        Ok(Self {
+            width,
+            height,
+            free: vec![Rect::new(0, 0, width, height)],
+        })
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    pub(crate) fn allocate(&mut self, width: u32, height: u32) -> Option<Rect> {
+        if width == 0 || height == 0 || width > self.width || height > self.height {
+            return None;
+        }
+
+        let mut best_idx: Option<usize> = None;
+        let mut best_short_side = u32::MAX;
+        let mut best_long_side = u32::MAX;
+
+        for (idx, rect) in self.free.iter().enumerate() {
+            if !rect.fits(width, height) {
+                continue;
+            }
+
+            let leftover_h = (rect.w as i32 - width as i32).abs() as u32;
+            let leftover_v = (rect.h as i32 - height as i32).abs() as u32;
+            let short_side = leftover_h.min(leftover_v);
+            let long_side = leftover_h.max(leftover_v);
+
+            if short_side < best_short_side
+                || (short_side == best_short_side && long_side < best_long_side)
+            {
+                best_idx = Some(idx);
+                best_short_side = short_side;
+                best_long_side = long_side;
+            }
+        }
+
+        let best_idx = best_idx?;
+        let chosen = self.free[best_idx];
+        let placed = Rect::new(chosen.x, chosen.y, width, height);
+
+        self.split_free_rectangles(best_idx, placed);
+        self.prune_free_list();
+
+        Some(placed)
+    }
+
+    pub(crate) fn free(&mut self, rect: Rect) {
+        if rect.w == 0 || rect.h == 0 {
+            return;
+        }
+        self.free.push(rect);
+        self.prune_free_list();
+    }
+
+    fn split_free_rectangles(&mut self, free_idx: usize, used: Rect) {
+        let free_rect = self.free[free_idx];
+        self.free.swap_remove(free_idx);
+
+        // Split horizontally
+        if used.x > free_rect.x && used.x < free_rect.x + free_rect.w {
+            let width = used.x - free_rect.x;
+            if width > 0 {
+                self.free
+                    .push(Rect::new(free_rect.x, free_rect.y, width, free_rect.h));
+            }
+        }
+        if used.x + used.w < free_rect.x + free_rect.w {
+            let width = free_rect.x + free_rect.w - (used.x + used.w);
+            if width > 0 {
+                self.free
+                    .push(Rect::new(used.x + used.w, free_rect.y, width, free_rect.h));
+            }
+        }
+
+        // Split vertically
+        if used.y > free_rect.y && used.y < free_rect.y + free_rect.h {
+            let height = used.y - free_rect.y;
+            if height > 0 {
+                self.free
+                    .push(Rect::new(free_rect.x, free_rect.y, free_rect.w, height));
+            }
+        }
+        if used.y + used.h < free_rect.y + free_rect.h {
+            let height = free_rect.y + free_rect.h - (used.y + used.h);
+            if height > 0 {
+                self.free
+                    .push(Rect::new(free_rect.x, used.y + used.h, free_rect.w, height));
+            }
+        }
+    }
+
+    fn prune_free_list(&mut self) {
+        // Remove fully contained rectangles
+        let mut i = 0;
+        while i < self.free.len() {
+            let mut j = i + 1;
+            let mut remove_i = false;
+            while j < self.free.len() {
+                if self.free[i].contains(&self.free[j]) {
+                    self.free.swap_remove(j);
+                } else if self.free[j].contains(&self.free[i]) {
+                    self.free.swap_remove(i);
+                    remove_i = true;
+                    break;
+                } else {
+                    j += 1;
+                }
+            }
+            if !remove_i {
+                i += 1;
+            }
+        }
+    }
+}
+
+pub struct AtlasPage {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub allocator: RectAllocator,
+    pub size: (u32, u32),
+    pub mip_level_count: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AtlasEntry {
+    pub page: u32,
+    pub rect: (u32, u32, u32, u32), // x, y, w, h
+    pub uv: [f32; 4],
+}
+
+pub struct TextureAtlas {
+    pub pages: Vec<AtlasPage>,
+    pub entries: AHashMap<String, AtlasEntry>,
+    pub format: wgpu::TextureFormat,
+    pub usage: wgpu::TextureUsages,
+    max_page_size: (u32, u32),
+    mip_level_count: u32,
+}
+
+impl TextureAtlas {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+        page_size: (u32, u32),
+        mip_level_count: u32,
+    ) -> anyhow::Result<Self> {
+        ensure!(page_size.0 > 0 && page_size.1 > 0, "page size must be > 0");
+        ensure!(
+            page_size.0 <= MAX_PAGE_DIM && page_size.1 <= MAX_PAGE_DIM,
+            "page size exceeds {MAX_PAGE_DIM}"
+        );
+        ensure!(mip_level_count > 0, "mip_level_count must be > 0");
+
+        let mut atlas = Self {
+            pages: Vec::new(),
+            entries: AHashMap::default(),
+            format,
+            usage: usage | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            max_page_size: page_size,
+            mip_level_count,
+        };
+        atlas.create_page(device)?;
+        Ok(atlas)
+    }
+
+    /// Insert raw RGBA8 pixel data into the atlas under the provided key.
+    pub fn insert_rgba8(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: impl Into<String>,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) -> anyhow::Result<AtlasEntry> {
+        ensure!(
+            data.len() as u32 == width * height * 4,
+            "data len mismatch: expected {} got {}",
+            width * height * 4,
+            data.len()
+        );
+        self.insert_raw(device, queue, key, width, height, data, 4)
+    }
+
+    /// Insert arbitrary pixel data with specified bytes per pixel.
+    pub fn insert_raw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: impl Into<String>,
+        width: u32,
+        height: u32,
+        data: &[u8],
+        bytes_per_pixel: u32,
+    ) -> anyhow::Result<AtlasEntry> {
+        ensure!(width > 0 && height > 0, "texture dimensions must be > 0");
+        ensure!(
+            width <= self.max_page_size.0 && height <= self.max_page_size.1,
+            "texture {}x{} exceeds page capacity {:?}",
+            width,
+            height,
+            self.max_page_size
+        );
+        ensure!(bytes_per_pixel > 0, "bytes_per_pixel must be > 0");
+
+        let key = key.into();
+        if let Some(entry) = self.entries.get(&key) {
+            return Ok(*entry);
+        }
+
+        let (page_index, rect) = self.allocate_rect(device, width, height)?;
+        let page = &self.pages[page_index as usize];
+
+        write_texture_with_alignment(
+            queue,
+            &page.texture,
+            rect.x,
+            rect.y,
+            width,
+            height,
+            data,
+            bytes_per_pixel,
+        );
+
+        let uv = self.compute_uv(page, &rect);
+        let entry = AtlasEntry {
+            page: page_index,
+            rect: (rect.x, rect.y, rect.w, rect.h),
+            uv,
+        };
+        self.entries.insert(key.clone(), entry);
+        Ok(entry)
+    }
+
+    pub fn get(&self, key: &str) -> Option<&AtlasEntry> {
+        self.entries.get(key)
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<AtlasEntry> {
+        if let Some(entry) = self.entries.remove(key) {
+            if let Some(page) = self.pages.get_mut(entry.page as usize) {
+                let rect = Rect::new(entry.rect.0, entry.rect.1, entry.rect.2, entry.rect.3);
+                page.allocator.free(rect);
+            }
+            Some(entry)
+        } else {
+            None
+        }
+    }
+
+    fn allocate_rect(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<(u32, Rect)> {
+        for (index, page) in self.pages.iter_mut().enumerate() {
+            if let Some(rect) = page.allocator.allocate(width, height) {
+                return Ok((index as u32, rect));
+            }
+        }
+
+        self.create_page(device)?;
+        let last_index = (self.pages.len() - 1) as u32;
+        let rect = self
+            .pages
+            .last_mut()
+            .unwrap()
+            .allocator
+            .allocate(width, height)
+            .ok_or_else(|| anyhow!("failed to allocate rect after adding page"))?;
+        Ok((last_index, rect))
+    }
+
+    fn create_page(&mut self, device: &wgpu::Device) -> anyhow::Result<()> {
+        let size = self.max_page_size;
+        let descriptor = wgpu::TextureDescriptor {
+            label: Some("atlas-page"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: self.mip_level_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: self.usage,
+            view_formats: &[],
+        };
+        let texture = device.create_texture(&descriptor);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let allocator = RectAllocator::new(size.0, size.1)?;
+
+        self.pages.push(AtlasPage {
+            texture,
+            view,
+            allocator,
+            size,
+            mip_level_count: self.mip_level_count,
+        });
+        Ok(())
+    }
+
+    fn compute_uv(&self, page: &AtlasPage, rect: &Rect) -> [f32; 4] {
+        let inv_w = 1.0 / page.size.0 as f32;
+        let inv_h = 1.0 / page.size.1 as f32;
+        [
+            rect.x as f32 * inv_w,
+            rect.y as f32 * inv_h,
+            (rect.x + rect.w) as f32 * inv_w,
+            (rect.y + rect.h) as f32 * inv_h,
+        ]
+    }
+}
+
+fn write_texture_with_alignment(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    dst_x: u32,
+    dst_y: u32,
+    width: u32,
+    height: u32,
+    data: &[u8],
+    bytes_per_pixel: u32,
+) {
+    let row_bytes = width * bytes_per_pixel;
+    let aligned_row = align_to(row_bytes, COPY_ALIGNMENT);
+
+    if aligned_row == row_bytes {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: dst_x,
+                    y: dst_y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(aligned_row),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    } else {
+        let mut staging = vec![0u8; aligned_row as usize * height as usize];
+        for row in 0..height as usize {
+            let dst_offset = row * aligned_row as usize;
+            let src_offset = row * row_bytes as usize;
+            staging[dst_offset..dst_offset + row_bytes as usize]
+                .copy_from_slice(&data[src_offset..src_offset + row_bytes as usize]);
+        }
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: dst_x,
+                    y: dst_y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &staging,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(aligned_row),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+fn align_to(value: u32, alignment: u32) -> u32 {
+    ((value + alignment - 1) / alignment) * alignment
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_allocator_simple() {
+        let mut alloc = RectAllocator::new(64, 64).unwrap();
+        let r1 = alloc.allocate(32, 32).unwrap();
+        let r2 = alloc.allocate(16, 16).unwrap();
+        assert_ne!(r1.x, r2.x);
+        alloc.free(r1);
+        let r3 = alloc.allocate(32, 32).unwrap();
+        assert_eq!(r3.w, 32);
+    }
+}

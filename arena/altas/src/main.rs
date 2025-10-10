@@ -1,4 +1,5 @@
 // 渲染资产生成入口，依次调度渐变纹理和 SDF 纹理两个子模块。
+mod atlas;
 mod gradient;
 mod sdf;
 

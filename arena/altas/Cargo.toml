@@ -13,3 +13,4 @@ log = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 flume = "0.11.0"
+ahash = "0.8.11"

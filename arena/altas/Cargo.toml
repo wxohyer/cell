@@ -1,0 +1,15 @@
+[package]
+name = "altas"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.95"
+bytemuck = { workspace = true }
+env_logger = { workspace = true }
+image = { version = "0.25.5", default-features = false, features = ["png"] }
+pollster = { workspace = true }
+log = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+flume = "0.11.0"

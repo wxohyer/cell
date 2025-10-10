@@ -1,4 +1,9 @@
-use std::{borrow::Cow, path::Path, sync::Arc};
+use std::{
+    borrow::Cow,
+    env,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Context, anyhow};
 use flume::bounded;
@@ -9,7 +14,7 @@ use winit::{
 };
 
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
-const OUTPUT_DIR: &str = "/assets/gradients";
+const OUTPUT_DIR: &str = "assets/gradients";
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
@@ -312,8 +317,8 @@ fn align_to(value: u32, alignment: u32) -> u32 {
 }
 
 fn write_image(name: &str, image: &image::RgbaImage) -> anyhow::Result<()> {
-    let output_dir = Path::new(OUTPUT_DIR);
-    std::fs::create_dir_all(output_dir).context("failed to create assets directory")?;
+    let output_dir = resolve_output_dir(OUTPUT_DIR)?;
+    std::fs::create_dir_all(&output_dir).context("failed to create assets directory")?;
 
     let path = output_dir.join(format!("{name}.png"));
     image
@@ -321,4 +326,23 @@ fn write_image(name: &str, image: &image::RgbaImage) -> anyhow::Result<()> {
         .with_context(|| format!("failed to save image to {}", path.display()))?;
     log::info!("saved {}", path.display());
     Ok(())
+}
+
+fn resolve_output_dir(raw: &str) -> anyhow::Result<PathBuf> {
+    let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let target_path = Path::new(raw);
+    if target_path.is_absolute() {
+        let mut normalized = PathBuf::new();
+        for component in target_path.components() {
+            match component {
+                Component::RootDir | Component::Prefix(_) => continue,
+                Component::CurDir => continue,
+                Component::ParentDir => continue,
+                Component::Normal(segment) => normalized.push(segment),
+            }
+        }
+        return Ok(base_dir.join(normalized));
+    }
+
+    Ok(base_dir.join(target_path))
 }

@@ -5,6 +5,7 @@
 ## 提供的模块
 - `core`：向量 (`Vec2/Vec3/Vec4`)、点 (`Point2/Point3`)、尺寸、包围盒 (`Aabb`)、平面、射线、矩阵 (`Mat3/Mat4`)、四元数与欧拉角，以及统一的 `Transform3` 变换接口。
 - `shape2d`：矩形 `Rect`、圆、椭圆、圆角矩形等二维几何原语及工具函数。
+- `geometry`：线段等基础曲线类型，便于与 `cgmath` 的空间运算对照测试。
 - `color`：`Color32` 表示未预乘的 RGBA 颜色，包含常用构造函数。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。

@@ -2,7 +2,7 @@ use super::{Point3, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 3D 轴对齐边界框，由最小点和最大点定义。
-pub struct  Box3d{
+pub struct Box3d {
     /// 最小点（通常是左下后角）。
     pub min: Point3,
     /// 最大点（通常是右上前角）。

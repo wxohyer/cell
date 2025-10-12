@@ -53,8 +53,7 @@ impl Mat3 {
 
     pub fn determinant(self) -> f32 {
         let m = self.to_cols_array();
-        m[0] * (m[4] * m[8] - m[7] * m[5])
-            - m[3] * (m[1] * m[8] - m[7] * m[2])
+        m[0] * (m[4] * m[8] - m[7] * m[5]) - m[3] * (m[1] * m[8] - m[7] * m[2])
             + m[6] * (m[1] * m[5] - m[4] * m[2])
     }
 
@@ -109,12 +108,7 @@ impl Mat3 {
             [self.cols[0].z, self.cols[1].z, self.cols[2].z],
         ];
         rows.iter()
-            .map(|row| {
-                format!(
-                    "[{:>10.4}, {:>10.4}, {:>10.4}]",
-                    row[0], row[1], row[2]
-                )
-            })
+            .map(|row| format!("[{:>10.4}, {:>10.4}, {:>10.4}]", row[0], row[1], row[2]))
             .collect::<Vec<_>>()
             .join("\n")
     }

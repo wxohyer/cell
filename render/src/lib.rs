@@ -10,6 +10,9 @@ pub mod ui;
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
 pub use scene::camera::{CameraKind, PerspectiveCamera, UiCamera};
-pub use scene::camera_controller::{CameraController, FreeFlyController};
+pub use scene::camera_controller::{
+    CameraController, FirstPersonController, FreeFlyController, OrbitController,
+    ThirdPersonController,
+};
 pub use scene::{Renderable, Scene};
 pub use ui::surface::UiSurface;

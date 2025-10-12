@@ -83,13 +83,32 @@ impl Mat4 {
     /// Formats the matrix into a multi-line string, arranged by rows.
     pub fn to_pretty_string(&self) -> String {
         let rows = [
-            [self.cols[0].x, self.cols[1].x, self.cols[2].x, self.cols[3].x],
-            [self.cols[0].y, self.cols[1].y, self.cols[2].y, self.cols[3].y],
-            [self.cols[0].z, self.cols[1].z, self.cols[2].z, self.cols[3].z],
-            [self.cols[0].w, self.cols[1].w, self.cols[2].w, self.cols[3].w],
+            [
+                self.cols[0].x,
+                self.cols[1].x,
+                self.cols[2].x,
+                self.cols[3].x,
+            ],
+            [
+                self.cols[0].y,
+                self.cols[1].y,
+                self.cols[2].y,
+                self.cols[3].y,
+            ],
+            [
+                self.cols[0].z,
+                self.cols[1].z,
+                self.cols[2].z,
+                self.cols[3].z,
+            ],
+            [
+                self.cols[0].w,
+                self.cols[1].w,
+                self.cols[2].w,
+                self.cols[3].w,
+            ],
         ];
-        rows
-            .iter()
+        rows.iter()
             .map(|row| {
                 format!(
                     "[{:>10.4}, {:>10.4}, {:>10.4}, {:>10.4}]",

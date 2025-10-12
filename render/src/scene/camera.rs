@@ -109,7 +109,14 @@ impl UiCamera {
     }
 
     pub fn view_projection(&self) -> Mat4 {
-        orthographic_rh(0.0, self.viewport_size.x, self.viewport_size.y, 0.0, -1.0, 1.0)
+        orthographic_rh(
+            0.0,
+            self.viewport_size.x,
+            self.viewport_size.y,
+            0.0,
+            -1.0,
+            1.0,
+        )
     }
 }
 

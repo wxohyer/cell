@@ -22,8 +22,10 @@ impl Vec4 {
     }
 
     pub fn dot(self, rhs: Self) -> f32 {
-        self.x
-            .mul_add(rhs.x, self.y.mul_add(rhs.y, self.z.mul_add(rhs.z, self.w * rhs.w)))
+        self.x.mul_add(
+            rhs.x,
+            self.y.mul_add(rhs.y, self.z.mul_add(rhs.z, self.w * rhs.w)),
+        )
     }
 
     pub fn length_squared(self) -> f32 {

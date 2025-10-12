@@ -1,19 +1,19 @@
 //! Core math primitives shared across the project.
 
+mod box3d;
+mod euler;
+mod mat3;
+mod mat4;
+mod plane;
+mod point2;
+mod point3;
+mod quaternion;
+mod ray3;
+mod size;
+mod transform;
 mod vec2;
 mod vec3;
 mod vec4;
-mod point2;
-mod point3;
-mod size;
-mod box3d;
-mod plane;
-mod ray3;
-mod mat3;
-mod mat4;
-mod quaternion;
-mod euler;
-mod transform;
 
 pub use box3d::Box3d;
 pub use euler::{Euler, RotationOrder};

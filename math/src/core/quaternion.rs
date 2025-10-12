@@ -44,7 +44,10 @@ impl Quat {
     }
 
     pub fn dot(self, rhs: Self) -> f32 {
-        self.x.mul_add(rhs.x, self.y.mul_add(rhs.y, self.z.mul_add(rhs.z, self.w * rhs.w)))
+        self.x.mul_add(
+            rhs.x,
+            self.y.mul_add(rhs.y, self.z.mul_add(rhs.z, self.w * rhs.w)),
+        )
     }
 
     pub fn length_squared(self) -> f32 {
@@ -184,7 +187,12 @@ impl std::ops::Add for Quat {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self::Output {
-        Self::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z, self.w + rhs.w)
+        Self::new(
+            self.x + rhs.x,
+            self.y + rhs.y,
+            self.z + rhs.z,
+            self.w + rhs.w,
+        )
     }
 }
 
@@ -192,7 +200,12 @@ impl std::ops::Sub for Quat {
     type Output = Self;
 
     fn sub(self, rhs: Self) -> Self::Output {
-        Self::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z, self.w - rhs.w)
+        Self::new(
+            self.x - rhs.x,
+            self.y - rhs.y,
+            self.z - rhs.z,
+            self.w - rhs.w,
+        )
     }
 }
 

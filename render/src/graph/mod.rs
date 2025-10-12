@@ -20,12 +20,7 @@ impl RenderGraph {
         self.nodes.push(Box::new(node));
     }
 
-    pub fn execute(
-        &mut self,
-        ctx: &mut RenderContext,
-        scene: &Scene,
-        ui: &UiSurface,
-    ) {
+    pub fn execute(&mut self, ctx: &mut RenderContext, scene: &Scene, ui: &UiSurface) {
         for node in self.nodes.iter_mut() {
             node.run(ctx, scene, ui);
         }

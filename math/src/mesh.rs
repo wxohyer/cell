@@ -6,8 +6,8 @@ use std::path::Path as StdPath;
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
-use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::path::Path;
+use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]

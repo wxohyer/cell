@@ -21,7 +21,13 @@ impl InputState {
                 self.handle_keyboard(event);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor_position = Some((position.x as f32, position.y as f32));
+                let new_pos = (position.x as f32, position.y as f32);
+                if self.mouse_dragging {
+                    if let Some(prev) = self.cursor_position {
+                        self.drag_delta = (new_pos.0 - prev.0, new_pos.1 - prev.1);
+                    }
+                }
+                self.cursor_position = Some(new_pos);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if *button == MouseButton::Right {

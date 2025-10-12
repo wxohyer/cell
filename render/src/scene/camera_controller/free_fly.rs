@@ -1,11 +1,9 @@
 use math::core::Vec3;
 
-use super::camera::{CameraKind, PerspectiveCamera};
-
-/// Abstraction over camera input behaviours.
-pub trait CameraController: Send {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputState, dt: f32);
-}
+use super::{
+    super::camera::{CameraKind, PerspectiveCamera},
+    CameraController,
+};
 
 /// Simple free-flying camera controller using WASD + QE style movement.
 pub struct FreeFlyController {
@@ -27,7 +25,18 @@ impl FreeFlyController {
         }
     }
 
-    fn update_perspective(&mut self, camera: &mut PerspectiveCamera, input: &crate::input::InputState, dt: f32) {
+    fn update_perspective(
+        &mut self,
+        camera: &mut PerspectiveCamera,
+        input: &crate::input::InputState,
+        dt: f32,
+    ) {
+        if self.last_cursor.is_none() {
+            let dir = (camera.target - camera.position).normalize_or_zero();
+            self.yaw = dir.z.atan2(dir.x);
+            self.pitch = dir.y.asin();
+        }
+
         let forward = (camera.target - camera.position).normalize_or_zero();
         let right = forward.cross(camera.up).normalize_or_zero();
         let up = camera.up.normalize_or_zero();
@@ -62,8 +71,10 @@ impl FreeFlyController {
             if input.mouse_dragging && input.drag_delta != (0.0, 0.0) {
                 let delta = input.drag_delta;
                 self.yaw += delta.0 * self.look_sensitivity * dt;
-                self.pitch = (self.pitch - delta.1 * self.look_sensitivity * dt)
-                    .clamp(-std::f32::consts::FRAC_PI_2 + 0.01, std::f32::consts::FRAC_PI_2 - 0.01);
+                self.pitch = (self.pitch - delta.1 * self.look_sensitivity * dt).clamp(
+                    -std::f32::consts::FRAC_PI_2 + 0.01,
+                    std::f32::consts::FRAC_PI_2 - 0.01,
+                );
 
                 let direction = Vec3::new(
                     self.yaw.cos() * self.pitch.cos(),

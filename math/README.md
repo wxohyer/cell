@@ -3,7 +3,8 @@
 `math` crate 为 Cell 渲染管线提供轻量的几何与网格构建工具，接口设计参考了 [`epaint`](https://github.com/emilk/egui/tree/master/crates/epaint)。该模块聚焦二维场景：将基础图元、路径、文字占位等数据转为可供 GPU 使用的顶点与索引缓冲。
 
 ## 提供的模块
-- `geometry`：向量 `Vec2`、矩形 `Rect`、圆与椭圆等基础几何原语及运算。
+- `core`：向量 (`Vec2/Vec3/Vec4`)、点 (`Point2/Point3`)、尺寸、包围盒 (`Aabb`)、平面、射线、矩阵 (`Mat3/Mat4`)、四元数与欧拉角，以及统一的 `Transform3` 变换接口。
+- `shape2d`：矩形 `Rect`、圆、椭圆、圆角矩形等二维几何原语及工具函数。
 - `color`：`Color32` 表示未预乘的 RGBA 颜色，包含常用构造函数。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。

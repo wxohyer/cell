@@ -1,6 +1,6 @@
 use std::{iter, sync::Arc};
 
-use cgmath::prelude::*;
+use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -20,20 +20,20 @@ mod texture;
 use model::{DrawModel, Vertex};
 
 #[rustfmt::skip]
-pub const OPENGL_TO_WGPU_MATRIX: cgmath::Matrix4<f32> = cgmath::Matrix4::from_cols(
-    cgmath::Vector4::new(1.0, 0.0, 0.0, 0.0),
-    cgmath::Vector4::new(0.0, 1.0, 0.0, 0.0),
-    cgmath::Vector4::new(0.0, 0.0, 0.5, 0.0),
-    cgmath::Vector4::new(0.0, 0.0, 0.5, 1.0),
+pub const OPENGL_TO_WGPU_MATRIX: Mat4 = Mat4::from_cols(
+    Vec4::new(1.0, 0.0, 0.0, 0.0),
+    Vec4::new(0.0, 1.0, 0.0, 0.0),
+    Vec4::new(0.0, 0.0, 0.5, 0.0),
+    Vec4::new(0.0, 0.0, 0.5, 1.0),
 );
 
 const NUM_INSTANCES_PER_ROW: u32 = 10;
 
 #[derive(Debug)]
 struct Camera {
-    eye: cgmath::Point3<f32>,
-    target: cgmath::Point3<f32>,
-    up: cgmath::Vector3<f32>,
+    eye: Point3,
+    target: Point3,
+    up: Vec3,
     aspect: f32,
     fovy: f32,
     znear: f32,
@@ -41,10 +41,15 @@ struct Camera {
 }
 
 impl Camera {
-    fn build_view_projection_matrix(&self) -> cgmath::Matrix4<f32> {
-        let view = cgmath::Matrix4::look_at_rh(self.eye, self.target, self.up);
-        let proj = cgmath::perspective(cgmath::Deg(self.fovy), self.aspect, self.znear, self.zfar);
-        proj * view
+    fn build_view_projection_matrix(&self) -> Mat4 {
+        let view = Mat4::look_at_rh(self.eye, self.target, self.up);
+        let proj = Mat4::perspective_rh_gl(
+            self.fovy.to_radians(),
+            self.aspect,
+            self.znear,
+            self.zfar,
+        );
+        proj.mul_mat4(&view)
     }
 }
 
@@ -57,12 +62,14 @@ struct CameraUniform {
 impl CameraUniform {
     fn new() -> Self {
         Self {
-            view_proj: cgmath::Matrix4::identity().into(),
+            view_proj: Mat4::IDENTITY.to_cols_array_2d(),
         }
     }
 
     fn update_view_proj(&mut self, camera: &Camera) {
-        self.view_proj = (OPENGL_TO_WGPU_MATRIX * camera.build_view_projection_matrix()).into();
+        let view_proj = OPENGL_TO_WGPU_MATRIX
+            .mul_mat4(&camera.build_view_projection_matrix());
+        self.view_proj = view_proj.to_cols_array_2d();
     }
 }
 
@@ -121,8 +128,8 @@ impl CameraController {
 
     fn update_camera(&self, camera: &mut Camera) {
         let forward = camera.target - camera.eye;
-        let forward_norm = forward.normalize();
-        let forward_mag = forward.magnitude();
+        let forward_norm = forward.normalize_or_zero();
+        let forward_mag = forward.length();
 
         // Prevents glitching when camera gets too close to the
         // center of the scene.
@@ -137,32 +144,68 @@ impl CameraController {
 
         // Redo radius calc in case the up/ down is pressed.
         let forward = camera.target - camera.eye;
-        let forward_mag = forward.magnitude();
+        let forward_mag = forward.length();
 
         if self.is_right_pressed {
             // Rescale the distance between the target and eye so
             // that it doesn't change. The eye therefore still
             // lies on the circle made by the target and eye.
-            camera.eye = camera.target - (forward + right * self.speed).normalize() * forward_mag;
+            let new_dir = (forward + right * self.speed).normalize_or_zero();
+            if new_dir.length() > 1.0e-6 {
+                camera.eye = camera.target - new_dir * forward_mag;
+            }
         }
         if self.is_left_pressed {
-            camera.eye = camera.target - (forward - right * self.speed).normalize() * forward_mag;
+            let new_dir = (forward - right * self.speed).normalize_or_zero();
+            if new_dir.length() > 1.0e-6 {
+                camera.eye = camera.target - new_dir * forward_mag;
+            }
         }
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Transform {
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+impl Transform {
+    fn new(translation: Vec3, rotation: Quat, scale: Vec3) -> Self {
+        Self {
+            translation,
+            rotation: rotation.normalize(),
+            scale,
+        }
+    }
+
+    fn from_translation_rotation(translation: Vec3, rotation: Quat) -> Self {
+        Self::new(translation, rotation, Vec3::splat(1.0))
+    }
+
+    fn matrix(&self) -> Mat4 {
+        Mat4::compose(self.translation, self.rotation, self.scale)
+    }
+}
+
+impl Transform3 for Transform {
+    fn transform_point(&self, point: Point3) -> Point3 {
+        self.matrix().transform_point(point)
+    }
+
+    fn transform_vector(&self, vector: Vec3) -> Vec3 {
+        self.matrix().transform_vector(vector)
+    }
+}
+
 struct Instance {
-    position: cgmath::Vector3<f32>,
-    rotation: cgmath::Quaternion<f32>,
+    transform: Transform,
 }
 
 impl Instance {
     fn to_raw(&self) -> InstanceRaw {
-        InstanceRaw {
-            model: (cgmath::Matrix4::from_translation(self.position)
-                * cgmath::Matrix4::from(self.rotation))
-            .into(),
-        }
+        InstanceRaw::from_mat4(self.transform.matrix())
     }
 }
 
@@ -174,6 +217,12 @@ struct InstanceRaw {
 }
 
 impl InstanceRaw {
+    fn from_mat4(matrix: Mat4) -> Self {
+        Self {
+            model: matrix.to_cols_array_2d(),
+        }
+    }
+
     fn desc() -> wgpu::VertexBufferLayout<'static> {
         use std::mem;
         wgpu::VertexBufferLayout {
@@ -322,9 +371,9 @@ impl State {
             });
 
         let camera = Camera {
-            eye: (0.0, 5.0, -10.0).into(),
-            target: (0.0, 0.0, 0.0).into(),
-            up: cgmath::Vector3::unit_y(),
+            eye: Point3::new(0.0, 5.0, -10.0),
+            target: Point3::new(0.0, 0.0, 0.0),
+            up: Vec3::Y,
             aspect: config.width as f32 / config.height as f32,
             fovy: 45.0,
             znear: 0.1,
@@ -348,18 +397,20 @@ impl State {
                     let x = SPACE_BETWEEN * (x as f32 - NUM_INSTANCES_PER_ROW as f32 / 2.0);
                     let z = SPACE_BETWEEN * (z as f32 - NUM_INSTANCES_PER_ROW as f32 / 2.0);
 
-                    let position = cgmath::Vector3 { x, y: 0.0, z };
+                    let translation = Vec3::new(x, 0.0, z);
 
-                    let rotation = if position.is_zero() {
-                        cgmath::Quaternion::from_axis_angle(
-                            cgmath::Vector3::unit_z(),
-                            cgmath::Deg(0.0),
-                        )
+                    let rotation = if translation.length_squared() <= f32::EPSILON {
+                        Quat::IDENTITY
                     } else {
-                        cgmath::Quaternion::from_axis_angle(position.normalize(), cgmath::Deg(45.0))
+                        Quat::from_axis_angle(
+                            translation.normalize_or_zero(),
+                            45.0f32.to_radians(),
+                        )
                     };
 
-                    Instance { position, rotation }
+                    Instance {
+                        transform: Transform::from_translation_rotation(translation, rotation),
+                    }
                 })
             })
             .collect::<Vec<_>>();

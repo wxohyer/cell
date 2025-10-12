@@ -314,20 +314,21 @@ impl Mat4 {
     }
 
     pub fn look_at_rh(eye: Point3, target: Point3, up: Vec3) -> Self {
-        let forward = (eye - target).normalize_or_zero();
-        let right = up.cross(forward).normalize_or_zero();
-        let up = forward.cross(right);
+        let forward = (target - eye).normalize_or_zero();
+        let right = forward.cross(up).normalize_or_zero();
+        let true_up = right.cross(forward);
 
+        let eye_vec: Vec3 = eye.into();
         let translation = Vec3::new(
-            -right.dot(eye.into()),
-            -up.dot(eye.into()),
-            -forward.dot(eye.into()),
+            -right.dot(eye_vec),
+            -true_up.dot(eye_vec),
+            forward.dot(eye_vec),
         );
 
         Self::from_rows(
             Vec4::new(right.x, right.y, right.z, 0.0),
-            Vec4::new(up.x, up.y, up.z, 0.0),
-            Vec4::new(forward.x, forward.y, forward.z, 0.0),
+            Vec4::new(true_up.x, true_up.y, true_up.z, 0.0),
+            Vec4::new(-forward.x, -forward.y, -forward.z, 0.0),
             Vec4::new(translation.x, translation.y, translation.z, 1.0),
         )
     }

@@ -545,8 +545,19 @@ impl State {
 
     fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
-            self.config.width = width;
-            self.config.height = height;
+            let max_extent = self.device.limits().max_texture_dimension_2d;
+            let clamped_width = width.min(max_extent);
+            let clamped_height = height.min(max_extent);
+
+            if clamped_width != width || clamped_height != height {
+                log::warn!(
+                    "Surface size ({}, {}) exceeded device limit {}; clamped to ({}, {})",
+                    width, height, max_extent, clamped_width, clamped_height
+                );
+            }
+
+            self.config.width = clamped_width;
+            self.config.height = clamped_height;
             self.is_surface_configured = true;
             self.camera.aspect = self.config.width as f32 / self.config.height as f32;
             self.surface.configure(&self.device, &self.config);

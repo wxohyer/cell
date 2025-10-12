@@ -78,7 +78,7 @@ mod tests {
             Point3::new(3.0, -2.0, 1.5),
             Point3::new(0.0, 1.0, -4.0),
         ];
-        let aabb = Aabb::from_points(points).unwrap();
+        let aabb = Box3d::from_points(points).unwrap();
         assert_eq!(aabb.min, Point3::new(-1.0, -2.0, -4.0));
         assert_eq!(aabb.max, Point3::new(3.0, 2.0, 1.5));
     }

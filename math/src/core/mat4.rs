@@ -52,10 +52,30 @@ impl Mat4 {
 
     pub fn to_cols_array_2d(&self) -> [[f32; 4]; 4] {
         [
-            [self.cols[0].x, self.cols[0].y, self.cols[0].z, self.cols[0].w],
-            [self.cols[1].x, self.cols[1].y, self.cols[1].z, self.cols[1].w],
-            [self.cols[2].x, self.cols[2].y, self.cols[2].z, self.cols[2].w],
-            [self.cols[3].x, self.cols[3].y, self.cols[3].z, self.cols[3].w],
+            [
+                self.cols[0].x,
+                self.cols[0].y,
+                self.cols[0].z,
+                self.cols[0].w,
+            ],
+            [
+                self.cols[1].x,
+                self.cols[1].y,
+                self.cols[1].z,
+                self.cols[1].w,
+            ],
+            [
+                self.cols[2].x,
+                self.cols[2].y,
+                self.cols[2].z,
+                self.cols[2].w,
+            ],
+            [
+                self.cols[3].x,
+                self.cols[3].y,
+                self.cols[3].z,
+                self.cols[3].w,
+            ],
         ]
     }
 
@@ -92,20 +112,16 @@ impl Mat4 {
         let m32 = m[14];
         let m33 = m[15];
 
-        m00 * (m11 * (m22 * m33 - m23 * m32)
-            - m12 * (m21 * m33 - m23 * m31)
+        m00 * (m11 * (m22 * m33 - m23 * m32) - m12 * (m21 * m33 - m23 * m31)
             + m13 * (m21 * m32 - m22 * m31))
             - m10
-                * (m01 * (m22 * m33 - m23 * m32)
-                    - m02 * (m21 * m33 - m23 * m31)
+                * (m01 * (m22 * m33 - m23 * m32) - m02 * (m21 * m33 - m23 * m31)
                     + m03 * (m21 * m32 - m22 * m31))
             + m20
-                * (m01 * (m12 * m33 - m13 * m32)
-                    - m02 * (m11 * m33 - m13 * m31)
+                * (m01 * (m12 * m33 - m13 * m32) - m02 * (m11 * m33 - m13 * m31)
                     + m03 * (m11 * m32 - m12 * m31))
             - m30
-                * (m01 * (m12 * m23 - m13 * m22)
-                    - m02 * (m11 * m23 - m13 * m21)
+                * (m01 * (m12 * m23 - m13 * m22) - m02 * (m11 * m23 - m13 * m21)
                     + m03 * (m11 * m22 - m12 * m21))
     }
 
@@ -297,9 +313,9 @@ impl Mat4 {
     }
 
     pub fn is_finite(&self) -> bool {
-        self.cols.iter().all(|c| {
-            c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite()
-        })
+        self.cols
+            .iter()
+            .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite())
     }
 
     pub fn perspective_rh_gl(fovy: f32, aspect: f32, near: f32, far: f32) -> Self {
@@ -351,7 +367,7 @@ impl Default for Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cgmath::{Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3, Matrix};
+    use cgmath::{Matrix, Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3};
 
     fn cgmath_to_mat4(mat: CgMatrix4<f32>) -> Mat4 {
         let mt = mat.transpose();
@@ -379,9 +395,9 @@ mod tests {
 
     #[test]
     fn mat4_look_at_rh_matches_reference() {
-        let eye = Point3::new(0.0, 0.0, 5.0);
+        let eye = Point3::new(0.0, 5.0, -10.0);
         let target = Point3::new(0.0, 0.0, 0.0);
-        let up = Vec3::Y;
+        let up = Vec3::new(0.0, 1.0, 0.0);
         let view = Mat4::look_at_rh(eye, target, up);
         let expected = cgmath_view_matrix(eye, target, up);
         let lhs = view.to_cols_array();

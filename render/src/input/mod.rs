@@ -12,6 +12,9 @@ pub struct InputState {
     pub mouse_dragging: bool,
     pub cursor_position: Option<(f32, f32)>,
     pub drag_delta: (f32, f32),
+    pub primary_down: bool,
+    pub primary_pressed_event: bool,
+    pub primary_released_event: bool,
 }
 
 impl InputState {
@@ -29,11 +32,29 @@ impl InputState {
                 }
                 self.cursor_position = Some(new_pos);
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                if *button == MouseButton::Right {
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor_position = None;
+            }
+            WindowEvent::MouseInput { state, button, .. } => match button {
+                MouseButton::Right => {
                     self.mouse_dragging = *state == ElementState::Pressed;
                 }
-            }
+                MouseButton::Left => match state {
+                    ElementState::Pressed => {
+                        if !self.primary_down {
+                            self.primary_pressed_event = true;
+                        }
+                        self.primary_down = true;
+                    }
+                    ElementState::Released => {
+                        if self.primary_down {
+                            self.primary_released_event = true;
+                        }
+                        self.primary_down = false;
+                    }
+                },
+                _ => {}
+            },
             WindowEvent::MouseWheel { .. } => {}
             _ => {}
         }
@@ -41,6 +62,12 @@ impl InputState {
 
     pub fn record_drag_delta(&mut self, delta: (f32, f32)) {
         self.drag_delta = delta;
+    }
+
+    pub fn end_frame(&mut self) {
+        self.drag_delta = (0.0, 0.0);
+        self.primary_pressed_event = false;
+        self.primary_released_event = false;
     }
 
     fn handle_keyboard(&mut self, input: &KeyEvent) {

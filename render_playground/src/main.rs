@@ -1,48 +1,78 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bytemuck::{Pod, Zeroable};
+use eui::{
+    Button, ButtonEvent, Label, Panel, PanelStyle, SharedFontAtlas, UiFrame, UiRuntime, WidgetId,
+};
 use log::info;
+use math::{Color32, UiMesh, Vec2};
 use render::core::context::RenderContext;
-use render::graph::{RenderGraph, pass::forward::ForwardPass, pass::ui::UiPass};
 use render::input::InputState;
+use render::playground::{CameraUniformRaw, PlaygroundRenderer};
 use render::scene::Scene;
 use render::scene::camera::CameraUniform as SceneCameraUniform;
-use render::{CameraController, OrbitController, UiSurface};
+use render::{CameraController, FreeFlyController, OrbitController};
 use wgpu::SurfaceConfiguration;
-use wgpu::util::DeviceExt;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::window::{Window, WindowAttributes};
+use winit::window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes};
+
+const ORBIT_LOOK_SENSITIVITY: f32 = 1.2;
+const ORBIT_ZOOM_SPEED: f32 = 4.0;
+const ORBIT_DEFAULT_DISTANCE: f32 = 6.0;
+
+const FREEFLY_MOVE_SPEED: f32 = 5.0;
+const FREEFLY_LOOK_SENSITIVITY: f32 = 1.5;
+
+const UI_PANEL_PADDING: f32 = 18.0;
+const UI_PANEL_SPACING: f32 = 12.0;
 
 struct PlaygroundApp<'a> {
     window: Option<Arc<Window>>,
     context: Option<RenderContext<'a>>,
     surface_config: Option<SurfaceConfiguration>,
     scene: Scene,
-    ui_surface: UiSurface,
-    render_graph: RenderGraph,
     input_state: InputState,
-    camera_controller: OrbitController,
+    orbit_controller: OrbitController,
+    freefly_controller: FreeFlyController,
+    controller_mode: ControllerMode,
+    ui: PlaygroundUi,
+    current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
-    resources: Option<GfxResources>,
+    renderer: Option<PlaygroundRenderer>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum ControllerMode {
+    Orbit,
+    FreeFly,
 }
 
 impl<'a> PlaygroundApp<'a> {
     fn new() -> Self {
+        let controller_mode = ControllerMode::Orbit;
         Self {
             window: None,
             context: None,
             surface_config: None,
             scene: Scene::default(),
-            ui_surface: UiSurface::new(1280.0, 720.0),
-            render_graph: RenderGraph::new(),
             input_state: InputState::default(),
-            camera_controller: OrbitController::new(1.2, 4.0, 6.0),
+            orbit_controller: OrbitController::new(
+                ORBIT_LOOK_SENSITIVITY,
+                ORBIT_ZOOM_SPEED,
+                ORBIT_DEFAULT_DISTANCE,
+            ),
+            freefly_controller: FreeFlyController::new(
+                FREEFLY_MOVE_SPEED,
+                FREEFLY_LOOK_SENSITIVITY,
+            ),
+            controller_mode,
+            ui: PlaygroundUi::new(controller_mode),
+            current_cursor_icon: None,
             last_frame: Instant::now(),
-            resources: None,
+            renderer: None,
         }
     }
 
@@ -88,15 +118,63 @@ impl<'a> PlaygroundApp<'a> {
             RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
         context.configure_surface(config.clone());
 
-        self.ui_surface
-            .resize(size.width as f32, size.height as f32);
         let surface_format = config.format;
-        self.resources = Some(create_resources(context.device(), surface_format));
+        let renderer =
+            PlaygroundRenderer::new(context.device(), surface_format, self.ui.font_atlas());
+        renderer.update_viewport(context.queue(), config.width as f32, config.height as f32);
+
         self.context = Some(context);
         self.surface_config = Some(config);
-        self.render_graph.add_node(ForwardPass::new());
-        self.render_graph.add_node(UiPass::new());
+        self.renderer = Some(renderer);
         self.window = Some(window);
+    }
+
+    fn handle_resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        if let (Some(ctx), Some(config), Some(renderer)) = (
+            self.context.as_mut(),
+            self.surface_config.as_mut(),
+            self.renderer.as_mut(),
+        ) {
+            config.width = width;
+            config.height = height;
+            ctx.configure_surface(config.clone());
+            renderer.update_viewport(ctx.queue(), width as f32, height as f32);
+        }
+    }
+
+    fn toggle_controller(&mut self) {
+        self.controller_mode = match self.controller_mode {
+            ControllerMode::Orbit => {
+                self.freefly_controller =
+                    FreeFlyController::new(FREEFLY_MOVE_SPEED, FREEFLY_LOOK_SENSITIVITY);
+                ControllerMode::FreeFly
+            }
+            ControllerMode::FreeFly => {
+                self.orbit_controller = OrbitController::new(
+                    ORBIT_LOOK_SENSITIVITY,
+                    ORBIT_ZOOM_SPEED,
+                    ORBIT_DEFAULT_DISTANCE,
+                );
+                ControllerMode::Orbit
+            }
+        };
+        self.ui.set_mode(self.controller_mode);
+    }
+
+    fn apply_cursor_icon(&mut self, icon: Option<eui::CursorIcon>) {
+        if self.current_cursor_icon == icon {
+            return;
+        }
+        self.current_cursor_icon = icon;
+        if let Some(window) = self.window.as_ref() {
+            let mapped = icon
+                .map(map_cursor_icon)
+                .unwrap_or(WinitCursorIcon::Default);
+            window.set_cursor(mapped);
+        }
     }
 }
 
@@ -119,7 +197,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
     fn window_event(
         &mut self,
-        _event_loop: &ActiveEventLoop,
+        event_loop: &ActiveEventLoop,
         window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
@@ -133,48 +211,95 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
         match event {
             WindowEvent::CloseRequested => {
-                _event_loop.exit();
+                event_loop.exit();
             }
             WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 {
-                    if let (Some(ctx), Some(config)) =
-                        (self.context.as_mut(), self.surface_config.as_mut())
-                    {
-                        config.width = size.width;
-                        config.height = size.height;
-                        ctx.configure_surface(config.clone());
-                        self.ui_surface
-                            .resize(size.width as f32, size.height as f32);
-                    }
-                }
+                self.handle_resize(size.width, size.height);
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
 
-                self.camera_controller
-                    .update(&mut self.scene.camera, &self.input_state, dt);
-                if self.context.is_some() {
-                    {
-                        let ctx = self.context.as_mut().unwrap();
-                        self.ui_surface.prepare(ctx);
-                        self.render_graph
-                            .execute(ctx, &self.scene, &self.ui_surface);
+                let (width, height) = match self.surface_config.as_ref() {
+                    Some(config) => (config.width.max(1) as f32, config.height.max(1) as f32),
+                    None => return,
+                };
+                let screen = Vec2::new(width, height);
+
+                self.ui.update_input(&self.input_state);
+                let ui_frame = self.ui.run_frame(screen);
+                let toggle_requested = self.ui.process_events(&ui_frame);
+                if toggle_requested {
+                    self.toggle_controller();
+                }
+                let cursor_icon = ui_frame.cursor_icon;
+                let ui_mesh = if toggle_requested {
+                    self.ui.render(screen)
+                } else {
+                    ui_frame.mesh
+                };
+                self.apply_cursor_icon(cursor_icon);
+
+                match self.controller_mode {
+                    ControllerMode::Orbit => {
+                        self.orbit_controller
+                            .update(&mut self.scene.camera, &self.input_state, dt)
                     }
-                    if let Some(ctx) = self.context.as_mut() {
-                        let camera_uniform = SceneCameraUniform::from_camera(&self.scene.camera);
-                        render_frame(
-                            ctx,
-                            &mut self.surface_config,
-                            self.resources.as_mut(),
-                            CameraUniformRaw {
-                                view_proj: camera_uniform.view_proj,
-                            },
-                        );
+                    ControllerMode::FreeFly => self.freefly_controller.update(
+                        &mut self.scene.camera,
+                        &self.input_state,
+                        dt,
+                    ),
+                }
+
+                if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
+                {
+                    let camera_uniform = SceneCameraUniform::from_camera(&self.scene.camera);
+                    renderer.update_camera(
+                        ctx.queue(),
+                        &CameraUniformRaw {
+                            view_proj: camera_uniform.view_proj,
+                        },
+                    );
+                    renderer.update_ui(ctx.device(), ctx.queue(), &ui_mesh);
+
+                    if let Some(surface) = ctx.surface() {
+                        let device = ctx.device();
+                        let queue = ctx.queue();
+
+                        let frame = match surface.get_current_texture() {
+                            Ok(frame) => frame,
+                            Err(err) => {
+                                if matches!(
+                                    err,
+                                    wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost
+                                ) {
+                                    if let Some(config) = self.surface_config.clone() {
+                                        ctx.configure_surface(config);
+                                    }
+                                }
+                                return;
+                            }
+                        };
+
+                        let view = frame
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default());
+
+                        let mut encoder =
+                            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("render_playground.encoder"),
+                            });
+
+                        renderer.render(&mut encoder, &view);
+
+                        queue.submit(std::iter::once(encoder.finish()));
+                        frame.present();
                     }
                 }
-                self.input_state.drag_delta = (0.0, 0.0);
+
+                self.input_state.end_frame();
             }
             _ => {}
         }
@@ -196,215 +321,100 @@ fn main() {
     event_loop.run_app(&mut app).expect("run app");
 }
 
-struct GfxResources {
-    pipeline: wgpu::RenderPipeline,
-    vertex_buffer: wgpu::Buffer,
-    camera_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+struct PlaygroundUi {
+    runtime: UiRuntime,
+    status_label: WidgetId,
+    toggle_button: WidgetId,
+    current_mode: ControllerMode,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CameraUniformRaw {
-    view_proj: [[f32; 4]; 4],
-}
+impl PlaygroundUi {
+    fn new(initial_mode: ControllerMode) -> Self {
+        let mut panel_style = PanelStyle::default();
+        panel_style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 44, 220));
+        let mut panel = Panel::new(panel_style);
+        panel.set_padding(UI_PANEL_PADDING);
+        panel.set_spacing(UI_PANEL_SPACING);
 
-impl CameraUniformRaw {
-    fn identity() -> Self {
-        Self {
-            view_proj: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
+        let status_label = panel.push(Label::new(""));
+        let toggle_button = panel.push(Button::new(""));
+
+        let runtime = UiRuntime::new(eui::UiScene::new(panel));
+        let mut ui = Self {
+            runtime,
+            status_label,
+            toggle_button,
+            current_mode: initial_mode,
+        };
+        ui.set_mode(initial_mode);
+        ui
+    }
+
+    fn font_atlas(&self) -> SharedFontAtlas {
+        self.runtime.font_atlas()
+    }
+
+    fn update_input(&mut self, input: &InputState) {
+        if let Some((x, y)) = input.cursor_position {
+            self.runtime.pointer_moved(Vec2::new(x, y));
+        } else {
+            self.runtime.pointer_left();
+        }
+        if input.primary_pressed_event {
+            self.runtime.pointer_pressed();
+        }
+        if input.primary_released_event {
+            self.runtime.pointer_released();
         }
     }
-}
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Vertex {
-    position: [f32; 3],
-    color: [f32; 3],
-}
-
-impl Vertex {
-    fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        const ATTRS: [wgpu::VertexAttribute; 2] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &ATTRS,
-        }
+    fn run_frame(&mut self, size: Vec2) -> UiFrame {
+        self.runtime.update(size)
     }
-}
 
-const TRIANGLE_VERTICES: &[Vertex] = &[
-    Vertex {
-        position: [0.0, 0.6, 0.0],
-        color: [1.0, 0.2, 0.2],
-    },
-    Vertex {
-        position: [-0.5, -0.4, 0.0],
-        color: [0.2, 1.0, 0.2],
-    },
-    Vertex {
-        position: [0.5, -0.4, 0.0],
-        color: [0.2, 0.2, 1.0],
-    },
-];
-
-fn create_resources(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> GfxResources {
-    let camera_bind_group_layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render_playground.camera_bind_group_layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("render_playground.shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("triangle.wgsl").into()),
-    });
-
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("render_playground.pipeline_layout"),
-        bind_group_layouts: &[&camera_bind_group_layout],
-        push_constant_ranges: &[],
-    });
-
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("render_playground.pipeline"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            buffers: &[Vertex::layout()],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: surface_format,
-                blend: Some(wgpu::BlendState::REPLACE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview: None,
-        cache: None,
-    });
-
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("render_playground.vertex_buffer"),
-        contents: bytemuck::cast_slice(TRIANGLE_VERTICES),
-        usage: wgpu::BufferUsages::VERTEX,
-    });
-
-    let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("render_playground.camera_buffer"),
-        contents: bytemuck::bytes_of(&CameraUniformRaw::identity()),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    });
-
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("render_playground.camera_bind_group"),
-        layout: &camera_bind_group_layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: camera_buffer.as_entire_binding(),
-        }],
-    });
-
-    GfxResources {
-        pipeline,
-        vertex_buffer,
-        camera_buffer,
-        bind_group,
+    fn process_events(&mut self, frame: &UiFrame) -> bool {
+        frame
+            .button_events
+            .iter()
+            .any(|(id, event)| *id == self.toggle_button && matches!(event, ButtonEvent::Clicked))
     }
-}
 
-fn render_frame<'a>(
-    ctx: &mut RenderContext<'a>,
-    surface_config: &mut Option<SurfaceConfiguration>,
-    resources: Option<&mut GfxResources>,
-    camera_uniform: CameraUniformRaw,
-) {
-    let surface = match ctx.surface() {
-        Some(surface) => surface,
-        None => return,
-    };
-    let device = ctx.device();
-    let queue = ctx.queue();
+    fn render(&mut self, size: Vec2) -> UiMesh {
+        self.runtime.render(size)
+    }
 
-    let frame = match surface.get_current_texture() {
-        Ok(frame) => frame,
-        Err(err) => {
-            if matches!(err, wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) {
-                if let Some(config) = surface_config.clone() {
-                    ctx.configure_surface(config);
-                }
+    fn set_mode(&mut self, mode: ControllerMode) {
+        self.current_mode = mode;
+
+        let scene = self.runtime.scene_mut();
+        let panel = scene.root_mut();
+
+        if let Some(widget) = panel.child_mut(self.status_label) {
+            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                let text = match self.current_mode {
+                    ControllerMode::Orbit => "当前控制器：轨道相机",
+                    ControllerMode::FreeFly => "当前控制器：自由飞行",
+                };
+                label.set_text(text);
             }
-            return;
         }
-    };
 
-    let view = frame
-        .texture
-        .create_view(&wgpu::TextureViewDescriptor::default());
-
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("render_playground.encoder"),
-    });
-
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render_playground.pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.05,
-                        g: 0.08,
-                        b: 0.12,
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-
-        if let Some(res) = resources {
-            queue.write_buffer(&res.camera_buffer, 0, bytemuck::bytes_of(&camera_uniform));
-            pass.set_pipeline(&res.pipeline);
-            pass.set_bind_group(0, &res.bind_group, &[]);
-            pass.set_vertex_buffer(0, res.vertex_buffer.slice(..));
-            pass.draw(0..3, 0..1);
+        if let Some(button) = panel.child_button_mut(self.toggle_button) {
+            let label = match self.current_mode {
+                ControllerMode::Orbit => "切换到自由飞行模式",
+                ControllerMode::FreeFly => "切换到轨道模式",
+            };
+            button.set_label(label);
         }
     }
+}
 
-    queue.submit(std::iter::once(encoder.finish()));
-    frame.present();
+fn map_cursor_icon(icon: eui::CursorIcon) -> WinitCursorIcon {
+    match icon {
+        eui::CursorIcon::Default => WinitCursorIcon::Default,
+        eui::CursorIcon::EwResize => WinitCursorIcon::EwResize,
+        eui::CursorIcon::NsResize => WinitCursorIcon::NsResize,
+        eui::CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
+        eui::CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
+    }
 }

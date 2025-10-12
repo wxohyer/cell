@@ -1,4 +1,5 @@
 use super::{Vec3, Vec4};
+use std::fmt;
 /// 3x3 矩阵，采用列主序存储。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat3 {
@@ -99,11 +100,35 @@ impl Mat3 {
             Vec4::new(0.0, 0.0, 0.0, 1.0),
         )
     }
+
+    /// Formats the matrix into a multi-line string, arranged by rows.
+    pub fn to_pretty_string(&self) -> String {
+        let rows = [
+            [self.cols[0].x, self.cols[1].x, self.cols[2].x],
+            [self.cols[0].y, self.cols[1].y, self.cols[2].y],
+            [self.cols[0].z, self.cols[1].z, self.cols[2].z],
+        ];
+        rows.iter()
+            .map(|row| {
+                format!(
+                    "[{:>10.4}, {:>10.4}, {:>10.4}]",
+                    row[0], row[1], row[2]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 impl Default for Mat3 {
     fn default() -> Self {
         Self::IDENTITY
+    }
+}
+
+impl fmt::Display for Mat3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_pretty_string())
     }
 }
 
@@ -127,5 +152,19 @@ mod tests {
         let inverse = rotation.inverse().expect("matrix should be invertible");
         let product = rotation.mul_mat3(&inverse);
         assert!(product.approx_eq(&Mat3::IDENTITY, 1.0e-4));
+    }
+
+    #[test]
+    fn mat3_pretty_string_matches_expected_layout() {
+        let mat = Mat3::from_cols(
+            Vec3::new(1.0, 5.0, 9.0),
+            Vec3::new(2.0, 6.0, 10.0),
+            Vec3::new(3.0, 7.0, 11.0),
+        );
+        let expected = "[    1.0000,     2.0000,     3.0000]\n\
+[    5.0000,     6.0000,     7.0000]\n\
+[    9.0000,    10.0000,    11.0000]";
+        assert_eq!(mat.to_pretty_string(), expected);
+        assert_eq!(format!("{}", mat), expected);
     }
 }

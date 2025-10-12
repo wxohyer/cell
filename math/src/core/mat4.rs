@@ -1,4 +1,5 @@
 use super::{Mat3, Point3, Quat, Transform3, Vec3, Vec4};
+use std::fmt;
 /// 4x4 矩阵，采用列主序存储。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat4 {
@@ -77,6 +78,26 @@ impl Mat4 {
                 self.cols[3].w,
             ],
         ]
+    }
+
+    /// Formats the matrix into a multi-line string, arranged by rows.
+    pub fn to_pretty_string(&self) -> String {
+        let rows = [
+            [self.cols[0].x, self.cols[1].x, self.cols[2].x, self.cols[3].x],
+            [self.cols[0].y, self.cols[1].y, self.cols[2].y, self.cols[3].y],
+            [self.cols[0].z, self.cols[1].z, self.cols[2].z, self.cols[3].z],
+            [self.cols[0].w, self.cols[1].w, self.cols[2].w, self.cols[3].w],
+        ];
+        rows
+            .iter()
+            .map(|row| {
+                format!(
+                    "[{:>10.4}, {:>10.4}, {:>10.4}, {:>10.4}]",
+                    row[0], row[1], row[2], row[3]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub fn to_rows_array(&self) -> [f32; 16] {
@@ -364,6 +385,12 @@ impl Default for Mat4 {
     }
 }
 
+impl fmt::Display for Mat4 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_pretty_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +488,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn mat4_pretty_string_matches_expected_layout() {
+        let mat = Mat4::from_cols(
+            Vec4::new(1.0, 5.0, 9.0, 13.0),
+            Vec4::new(2.0, 6.0, 10.0, 14.0),
+            Vec4::new(3.0, 7.0, 11.0, 15.0),
+            Vec4::new(4.0, 8.0, 12.0, 16.0),
+        );
+        let expected = "[    1.0000,     2.0000,     3.0000,     4.0000]\n\
+[    5.0000,     6.0000,     7.0000,     8.0000]\n\
+[    9.0000,    10.0000,    11.0000,    12.0000]\n\
+[   13.0000,    14.0000,    15.0000,    16.0000]";
+        assert_eq!(mat.to_pretty_string(), expected);
+        assert_eq!(format!("{}", mat), expected);
     }
 }

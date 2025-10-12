@@ -314,23 +314,21 @@ impl Mat4 {
     }
 
     pub fn look_at_rh(eye: Point3, target: Point3, up: Vec3) -> Self {
-        let forward = (target - eye).normalize_or_zero();
-        let right = forward.cross(up).normalize_or_zero();
-        let true_up = right.cross(forward);
+        let dir = (target - eye).normalize_or_zero();
+        Self::look_to_rh(eye, dir, up)
+    }
 
+    pub fn look_to_rh(eye: Point3, dir: Vec3, up: Vec3) -> Self {
+        let f = dir.normalize_or_zero();
+        let s = f.cross(up).normalize_or_zero();
+        let u = s.cross(f);
         let eye_vec: Vec3 = eye.into();
-        let translation = Vec3::new(
-            -right.dot(eye_vec),
-            -true_up.dot(eye_vec),
-            forward.dot(eye_vec),
-        );
 
-        Self::from_rows(
-            Vec4::new(right.x, right.y, right.z, 0.0),
-            Vec4::new(true_up.x, true_up.y, true_up.z, 0.0),
-            Vec4::new(-forward.x, -forward.y, -forward.z, 0.0),
-            Vec4::new(translation.x, translation.y, translation.z, 1.0),
-        )
+        let row0 = Vec4::new(s.x, u.x, -f.x, 0.0);
+        let row1 = Vec4::new(s.y, u.y, -f.y, 0.0);
+        let row2 = Vec4::new(s.z, u.z, -f.z, 0.0);
+        let row3 = Vec4::new(-eye_vec.dot(s), -eye_vec.dot(u), eye_vec.dot(f), 1.0);
+        Self::from_rows(row0, row1, row2, row3)
     }
 }
 
@@ -353,11 +351,44 @@ impl Default for Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cgmath::{Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3, Matrix};
+
+    fn cgmath_to_mat4(mat: CgMatrix4<f32>) -> Mat4 {
+        let mt = mat.transpose();
+        Mat4::from_cols(
+            Vec4::new(mt.x.x, mt.x.y, mt.x.z, mt.x.w),
+            Vec4::new(mt.y.x, mt.y.y, mt.y.z, mt.y.w),
+            Vec4::new(mt.z.x, mt.z.y, mt.z.z, mt.z.w),
+            Vec4::new(mt.w.x, mt.w.y, mt.w.z, mt.w.w),
+        )
+    }
+
+    fn cgmath_view_matrix(eye: Point3, target: Point3, up: Vec3) -> Mat4 {
+        let eye_cg = CgPoint3::new(eye.x, eye.y, eye.z);
+        let target_cg = CgPoint3::new(target.x, target.y, target.z);
+        let up_cg = CgVector3::new(up.x, up.y, up.z);
+        let cg: CgMatrix4<f32> = CgMatrix4::look_at_rh(eye_cg, target_cg, up_cg);
+        cgmath_to_mat4(cg)
+    }
 
     #[test]
     fn mat4_identity_transforms_point() {
         let point = Point3::new(1.0, 2.0, 3.0);
         assert_eq!(Mat4::IDENTITY.transform_point(point), point);
+    }
+
+    #[test]
+    fn mat4_look_at_rh_matches_reference() {
+        let eye = Point3::new(0.0, 0.0, 5.0);
+        let target = Point3::new(0.0, 0.0, 0.0);
+        let up = Vec3::Y;
+        let view = Mat4::look_at_rh(eye, target, up);
+        let expected = cgmath_view_matrix(eye, target, up);
+        let lhs = view.to_cols_array();
+        let rhs = expected.to_cols_array();
+        for (a, b) in lhs.iter().zip(rhs.iter()) {
+            assert!((a - b).abs() < 1.0e-5);
+        }
     }
 
     #[test]
@@ -385,5 +416,35 @@ mod tests {
         let recovered_vec: Vec3 = recovered.into();
         let original_vec = Vec3::new(1.0, 2.0, -3.0);
         assert!((recovered_vec - original_vec).length() < 1.0e-4);
+    }
+
+    #[test]
+    fn mat4_look_to_rh_matches_cgmath() {
+        let eye = Point3::new(3.0, 4.0, 5.0);
+        let dir = Vec3::new(-0.5, -0.2, -0.8).normalize_or_zero();
+        let up = Vec3::new(0.1, 1.0, 0.05).normalize_or_zero();
+
+        let ours = Mat4::look_to_rh(eye, dir, up);
+        let cg = cgmath_to_mat4(CgMatrix4::look_to_rh(
+            CgPoint3::new(eye.x, eye.y, eye.z),
+            CgVector3::new(dir.x, dir.y, dir.z),
+            CgVector3::new(up.x, up.y, up.z),
+        ));
+        let lhs = ours.to_cols_array_2d();
+        let rhs = cg.to_cols_array_2d();
+        for (col, (lhs_col, rhs_col)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            for row in 0..4 {
+                let a = lhs_col[row];
+                let b = rhs_col[row];
+                assert!(
+                    (a - b).abs() < 2.0e-3,
+                    "look_to mismatch at col {} row {}: ours={} cg={}",
+                    col,
+                    row,
+                    a,
+                    b
+                );
+            }
+        }
     }
 }

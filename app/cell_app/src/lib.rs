@@ -129,37 +129,34 @@ impl CameraController {
     fn update_camera(&self, camera: &mut Camera) {
         let forward = camera.target - camera.eye;
         let forward_norm = forward.normalize_or_zero();
-        let forward_mag = forward.length();
 
-        // Prevents glitching when camera gets too close to the
-        // center of the scene.
-        if self.is_forward_pressed && forward_mag > self.speed {
+        if self.is_forward_pressed {
             camera.eye += forward_norm * self.speed;
+            camera.target += forward_norm * self.speed;
         }
         if self.is_backward_pressed {
             camera.eye -= forward_norm * self.speed;
+            camera.target -= forward_norm * self.speed;
         }
 
-        let right = forward_norm.cross(camera.up);
-
-        // Redo radius calc in case the up/ down is pressed.
-        let forward = camera.target - camera.eye;
-        let forward_mag = forward.length();
+        let right = forward_norm.cross(camera.up).normalize_or_zero();
 
         if self.is_right_pressed {
-            // Rescale the distance between the target and eye so
-            // that it doesn't change. The eye therefore still
-            // lies on the circle made by the target and eye.
-            let new_dir = (forward + right * self.speed).normalize_or_zero();
-            if new_dir.length() > 1.0e-6 {
-                camera.eye = camera.target - new_dir * forward_mag;
-            }
+            camera.eye += right * self.speed;
+            camera.target += right * self.speed;
         }
         if self.is_left_pressed {
-            let new_dir = (forward - right * self.speed).normalize_or_zero();
-            if new_dir.length() > 1.0e-6 {
-                camera.eye = camera.target - new_dir * forward_mag;
-            }
+            camera.eye -= right * self.speed;
+            camera.target -= right * self.speed;
+        }
+
+        if self.is_up_pressed {
+            camera.eye.y -= self.speed;
+            camera.target.y -= self.speed;
+        }
+        if self.is_down_pressed {
+            camera.eye.y += self.speed;
+            camera.target.y += self.speed;
         }
     }
 }

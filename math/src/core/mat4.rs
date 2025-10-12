@@ -339,12 +339,12 @@ impl Mat4 {
         let s = f.cross(up).normalize_or_zero();
         let u = s.cross(f);
         let eye_vec: Vec3 = eye.into();
-
-        let row0 = Vec4::new(s.x, u.x, -f.x, 0.0);
-        let row1 = Vec4::new(s.y, u.y, -f.y, 0.0);
-        let row2 = Vec4::new(s.z, u.z, -f.z, 0.0);
-        let row3 = Vec4::new(-eye_vec.dot(s), -eye_vec.dot(u), eye_vec.dot(f), 1.0);
-        Self::from_rows(row0, row1, row2, row3)
+        Self::from_cols(
+            Vec4::new(s.x, u.x, -f.x, 0.0),
+            Vec4::new(s.y, u.y, -f.y, 0.0),
+            Vec4::new(s.z, u.z, -f.z, 0.0),
+            Vec4::new(-eye_vec.dot(s), -eye_vec.dot(u), eye_vec.dot(f), 1.0),
+        )
     }
 }
 
@@ -367,15 +367,14 @@ impl Default for Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cgmath::{Matrix, Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3};
+    use cgmath::{Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3};
 
     fn cgmath_to_mat4(mat: CgMatrix4<f32>) -> Mat4 {
-        let mt = mat.transpose();
         Mat4::from_cols(
-            Vec4::new(mt.x.x, mt.x.y, mt.x.z, mt.x.w),
-            Vec4::new(mt.y.x, mt.y.y, mt.y.z, mt.y.w),
-            Vec4::new(mt.z.x, mt.z.y, mt.z.z, mt.z.w),
-            Vec4::new(mt.w.x, mt.w.y, mt.w.z, mt.w.w),
+            Vec4::new(mat.x.x, mat.x.y, mat.x.z, mat.x.w),
+            Vec4::new(mat.y.x, mat.y.y, mat.y.z, mat.y.w),
+            Vec4::new(mat.z.x, mat.z.y, mat.z.z, mat.z.w),
+            Vec4::new(mat.w.x, mat.w.y, mat.w.z, mat.w.w),
         )
     }
 

@@ -1,5 +1,5 @@
 use super::{Vec3, Vec4};
-
+/// 3x3 矩阵，采用列主序存储。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat3 {
     /// Column-major storage.

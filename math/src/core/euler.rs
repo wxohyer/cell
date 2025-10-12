@@ -1,5 +1,5 @@
 use super::{Quat, Vec3};
-
+/// 旋转顺序枚举，定义了欧拉角的旋转顺序。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RotationOrder {
     XYZ,
@@ -9,7 +9,7 @@ pub enum RotationOrder {
     ZXY,
     ZYX,
 }
-
+/// 欧拉角表示，包含绕 X、Y、Z 轴的旋转角度和旋转顺序。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Euler {
     pub x: f32,
@@ -17,7 +17,7 @@ pub struct Euler {
     pub z: f32,
     pub order: RotationOrder,
 }
-
+/// 欧拉角相关的方法实现。
 impl Euler {
     pub const fn new(x: f32, y: f32, z: f32, order: RotationOrder) -> Self {
         Self { x, y, z, order }
@@ -65,6 +65,7 @@ impl Euler {
     }
 }
 
+/// 默认实现，初始化为零角度和默认旋转顺序 XYZ。
 impl Default for Euler {
     fn default() -> Self {
         Self::new(0.0, 0.0, 0.0, RotationOrder::XYZ)

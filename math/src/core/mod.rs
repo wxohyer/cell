@@ -6,7 +6,7 @@ mod vec4;
 mod point2;
 mod point3;
 mod size;
-mod aabb;
+mod box3d;
 mod plane;
 mod ray3;
 mod mat3;
@@ -15,7 +15,7 @@ mod quaternion;
 mod euler;
 mod transform;
 
-pub use aabb::Aabb;
+pub use box3d::Box3d;
 pub use euler::{Euler, RotationOrder};
 pub use mat3::Mat3;
 pub use mat4::Mat4;

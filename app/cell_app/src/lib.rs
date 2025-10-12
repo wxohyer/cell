@@ -75,35 +75,35 @@ impl CameraUniform {
 
 struct CameraController {
     speed: f32,
-    is_up_pressed: bool,
-    is_down_pressed: bool,
     is_forward_pressed: bool,
     is_backward_pressed: bool,
     is_left_pressed: bool,
     is_right_pressed: bool,
+    is_raise_pressed: bool,
+    is_lower_pressed: bool,
 }
 
 impl CameraController {
     fn new(speed: f32) -> Self {
         Self {
             speed,
-            is_up_pressed: false,
-            is_down_pressed: false,
             is_forward_pressed: false,
             is_backward_pressed: false,
             is_left_pressed: false,
             is_right_pressed: false,
+            is_raise_pressed: false,
+            is_lower_pressed: false,
         }
     }
 
     fn handle_key(&mut self, key: KeyCode, is_pressed: bool) -> bool {
         match key {
             KeyCode::Space => {
-                self.is_up_pressed = is_pressed;
+                self.is_raise_pressed = is_pressed;
                 true
             }
             KeyCode::ShiftLeft => {
-                self.is_down_pressed = is_pressed;
+                self.is_lower_pressed = is_pressed;
                 true
             }
             KeyCode::KeyW | KeyCode::ArrowUp => {
@@ -120,6 +120,14 @@ impl CameraController {
             }
             KeyCode::KeyD | KeyCode::ArrowRight => {
                 self.is_right_pressed = is_pressed;
+                true
+            }
+            KeyCode::KeyQ => {
+                self.is_raise_pressed = is_pressed;
+                true
+            }
+            KeyCode::KeyE => {
+                self.is_lower_pressed = is_pressed;
                 true
             }
             _ => false,
@@ -150,11 +158,11 @@ impl CameraController {
             camera.target -= right * self.speed;
         }
 
-        if self.is_up_pressed {
+        if self.is_raise_pressed {
             camera.eye.y -= self.speed;
             camera.target.y -= self.speed;
         }
-        if self.is_down_pressed {
+        if self.is_lower_pressed {
             camera.eye.y += self.speed;
             camera.target.y += self.speed;
         }

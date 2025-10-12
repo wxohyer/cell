@@ -1,14 +1,10 @@
+use math::core::{Mat3, Mat4, Point2, Point3, Quat, Vec2, Vec3, Vec4};
+
 #[derive(Debug, Clone, Copy)]
 pub struct Transform2D {
-    pub position: Point2, // 平移
-    pub rotation: f32,    // 弧度
-    pub scale: Point2,    // 缩放
-}
-#[derive(Debug, Clone, Copy)]
-pub struct Transform3D {
-    pub position: Point3,
-    pub rotation: Quaternion, // 用四元数存旋转更稳
-    pub scale: Point3,
+    pub position: Point2,
+    pub rotation: f32,
+    pub scale: Vec2,
 }
 
 impl Transform2D {
@@ -16,68 +12,76 @@ impl Transform2D {
         Self {
             position: Point2::new(0.0, 0.0),
             rotation: 0.0,
-            scale: Point2::new(1.0, 1.0),
+            scale: Vec2::new(1.0, 1.0),
         }
     }
 
-    /// 转换成 3x3 齐次矩阵
     pub fn to_matrix(&self) -> Mat3 {
-        let (cos, sin) = (self.rotation.cos(), self.rotation.sin());
+        let (sin, cos) = self.rotation.sin_cos();
         let (sx, sy) = (self.scale.x, self.scale.y);
-        Mat3::from_cols([
-            [cos * sx, sin * sx, 0.0],
-            [-sin * sy, cos * sy, 0.0],
-            [self.position.x, self.position.y, 1.0],
-        ])
+        Mat3::from_cols(
+            Vec3::new(cos * sx, sin * sx, 0.0),
+            Vec3::new(-sin * sy, cos * sy, 0.0),
+            Vec3::new(self.position.x, self.position.y, 1.0),
+        )
     }
 
-    /// 从矩阵分解（注意数值精度）
-    pub fn from_matrix(m: &Mat3) -> Self {
-        let pos = Point2::new(m[2][0], m[2][1]);
-        let sx = (m[0][0].powi(2) + m[0][1].powi(2)).sqrt();
-        let sy = (m[1][0].powi(2) + m[1][1].powi(2)).sqrt();
-        let rot = m[0][0].atan2(m[1][0]);
+    pub fn from_matrix(matrix: &Mat3) -> Self {
+        let cols = &matrix.cols;
+        let sx = (cols[0].x * cols[0].x + cols[0].y * cols[0].y).sqrt();
+        let sy = (cols[1].x * cols[1].x + cols[1].y * cols[1].y).sqrt();
+        let rotation = cols[0].y.atan2(cols[0].x);
         Self {
-            position: pos,
-            rotation: rot,
-            scale: Point2::new(sx, sy),
+            position: Point2::new(cols[2].x, cols[2].y),
+            rotation,
+            scale: Vec2::new(sx, sy),
         }
     }
+}
 
-    /// 变换一个点
-    pub fn transform_point(&self, p: Point2) -> Point2 {
-        self.to_matrix() * p
-    }
+#[derive(Debug, Clone, Copy)]
+pub struct Transform3D {
+    pub translation: Vec3,
+    pub rotation: Quat,
+    pub scale: Vec3,
 }
 
 impl Transform3D {
     pub fn identity() -> Self {
         Self {
-            position: Point3::new(0.0, 0.0, 0.0),
-            rotation: Quaternion::identity(),
-            scale: Point3::new(1.0, 1.0, 1.0),
+            translation: Vec3::new(0.0, 0.0, 0.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::new(1.0, 1.0, 1.0),
         }
     }
 
-    /// 组合成 4x4 矩阵
-    pub fn to_matrix(&self) -> Mat4 {
-        Mat4::from_translation(self.position)
-            * Mat4::from_quaternion(self.rotation)
-            * Mat4::from_nonuniform_scale(self.scale.x, self.scale.y, self.scale.z)
-    }
-
-    /// 从矩阵分解
-    pub fn from_matrix(m: &Mat4) -> Self {
-        let (scale, rotation, position) = m.to_scale_rotation_translation();
+    pub fn new(translation: Vec3, rotation: Quat, scale: Vec3) -> Self {
         Self {
-            position,
+            translation,
             rotation,
             scale,
         }
     }
 
-    /// 变换一个点
-    pub fn transform_point(&self, p: Point3) -> Point3 {
-        (self.to_matrix() * p.extend(1.0)).truncate()
+    pub fn to_matrix(&self) -> Mat4 {
+        Mat4::compose(self.translation, self.rotation, self.scale)
+    }
+
+    pub fn from_matrix(matrix: &Mat4) -> Self {
+        if let Some((translation, rotation, scale)) = matrix.decompose() {
+            Self {
+                translation,
+                rotation,
+                scale,
+            }
+        } else {
+            Self::identity()
+        }
+    }
+
+    pub fn transform_point(&self, point: Point3) -> Point3 {
+        let matrix = self.to_matrix();
+        let result = matrix.mul_vec4(Vec4::new(point.x, point.y, point.z, 1.0));
+        Point3::new(result.x, result.y, result.z)
     }
 }

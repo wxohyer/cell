@@ -3,7 +3,7 @@
 //! 顶点按顺序存储，默认假设首尾相连构成闭合曲线。方向约定为逆时针
 //! 为正，顺时针为负，这一点会体现在面积相关的函数返回值中。
 
-use super::{Box2d, Point2, Vec2};
+use crate::core::{Box2d, Point2, Vec2};
 
 /// 表示一个二维多边形，按顺序存储顶点。
 #[derive(Clone, Debug, PartialEq)]

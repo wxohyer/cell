@@ -2,4 +2,4 @@
 
 pub mod curve;
 
-pub use curve::{Line2, Line3};
+pub use curve::{Line2, Line3, Loop, Polygon2d, Polygon3d};

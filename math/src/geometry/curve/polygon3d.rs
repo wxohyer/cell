@@ -3,7 +3,7 @@
 //! 顶点按顺序存储，通常位于同一平面上。与二维版本相比主要区别在于
 //! 面积、法线等计算使用 Newell 算法，以避免先投影再计算所带来的误差。
 
-use super::{Box3d, Point3, Vec3};
+use crate::core::{Box3d, Point3, Vec3};
 
 /// 表示一个三维多边形，按顺序存储顶点。
 #[derive(Clone, Debug, PartialEq)]

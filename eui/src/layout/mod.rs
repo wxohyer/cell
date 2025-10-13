@@ -1,11 +1,13 @@
+pub mod panel;
+pub use panel::{Panel, PanelStyle};
+
 use std::slice::{Iter, IterMut};
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetRef};
-use crate::frame::Shadow;
-use crate::renderer::{Renderer, StrokeStyle};
+use crate::widgets::widget::{Widget, WidgetId, WidgetRef};
+use crate::{frame::Shadow, renderer::{Renderer, StrokeStyle}};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ContainerStyle {

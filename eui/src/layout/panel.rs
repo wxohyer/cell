@@ -1,14 +1,15 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::button::Button;
-use super::modal::Modal;
-use super::widget::{
-    EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
-    WidgetId, WidgetRef,
+use crate::widgets::{
+    button::Button,
+    modal::Modal,
+    widget::{
+        EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
+        WidgetId, WidgetRef,
+    },
 };
-use crate::frame::Shadow;
-use crate::renderer::{Renderer, StrokeStyle};
+use crate::{frame::Shadow, renderer::{Renderer, StrokeStyle}};
 
 /// 面板容器：按垂直方向排布子控件，可设置 padding / spacing
 pub struct Panel {
@@ -871,9 +872,11 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::button::Button;
-    use super::super::text::{Text, TextStyle};
     use super::*;
+    use crate::widgets::{
+        button::Button,
+        text::{Text, TextStyle},
+    };
     use math::Vec2;
 
     #[test]

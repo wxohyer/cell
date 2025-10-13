@@ -5,10 +5,8 @@ pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
 pub mod label;
-pub mod layout;
 pub mod list;
 pub mod modal;
-pub mod panel;
 pub mod progress_bar;
 pub mod radio_button;
 pub mod scene;
@@ -26,10 +24,11 @@ pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPick
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use label::{Label, LabelStyle};
-pub use layout::{ContainerStyle, GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
+pub use crate::layout::{
+    ContainerStyle, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
+};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
-pub use panel::{Panel, PanelStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use scene::{UiEventRecord, UiFrame, UiInput, UiScene};

@@ -8,10 +8,8 @@ use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
-use super::layout::{GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
 use super::list::{ListView, ListViewEvent};
 use super::modal::{Modal, ModalEvent};
-use super::panel::Panel;
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
@@ -23,6 +21,7 @@ use super::widget::{
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
+use crate::layout::{GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
 use crate::renderer::Renderer;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
@@ -946,7 +945,7 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 mod tests {
     use super::*;
     use crate::renderer::Renderer;
-    use crate::widgets::panel::PanelStyle;
+    use crate::layout::PanelStyle;
     use crate::widgets::widget::WidgetRef;
     use math::{Rect, Vec2};
     use uuid::Uuid;

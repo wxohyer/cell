@@ -10,6 +10,7 @@
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
 - `mesh`：`MeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。
+- `algorithm::boolean2d`：原生实现的多边形布尔运算与偏移工具，支持并/交/差、偏移以及矩形裁剪（校准测试可通过 `--features clipper-calibration` 启用 `clipper2` 比对）。
 
 ## 快速上手
 ```rust

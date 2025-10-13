@@ -4,7 +4,9 @@
 //! 入/输出。与 [`Polygon2d`] 的区别在于它显式保留了闭合点，从而在
 //! 迭代时不必额外处理补尾逻辑。
 
-use super::{Point2, Polygon2d};
+use crate::core::Point2;
+
+use super::Polygon2d;
 
 /// 表示一个闭合的二维环。
 #[derive(Clone, Debug, PartialEq)]

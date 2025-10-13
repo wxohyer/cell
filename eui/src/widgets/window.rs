@@ -4,8 +4,8 @@ use uuid::Uuid;
 use super::cursor::CursorIcon;
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::frame::Shadow;
-use crate::renderer::{Renderer, StrokeStyle};
 use crate::layout::{Panel, PanelStyle};
+use crate::renderer::{Renderer, StrokeStyle};
 
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
 #[derive(Clone, Debug, Default)]

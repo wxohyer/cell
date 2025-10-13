@@ -1,15 +1,22 @@
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Rect, Vec2};
 use uuid::Uuid;
 
-use crate::widgets::{
-    button::Button,
-    modal::Modal,
-    widget::{
-        EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
-        WidgetId, WidgetRef,
+use crate::{
+    renderer::{Renderer, StrokeStyle},
+    widgets::{
+        button::Button,
+        modal::Modal,
+        widget::{
+            EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase,
+            Widget, WidgetId, WidgetRef,
+        },
     },
 };
-use crate::{frame::Shadow, renderer::{Renderer, StrokeStyle}};
+
+use super::{
+    scroll::{ScrollAxis, ScrollMetrics, ScrollbarState},
+    style::PanelStyle,
+};
 
 /// 面板容器：按垂直方向排布子控件，可设置 padding / spacing
 pub struct Panel {
@@ -20,42 +27,13 @@ pub struct Panel {
     spacing: f32,
     bounds: Rect,
     content_size: Vec2,
-    scroll_offset_x: f32,
-    scroll_offset_y: f32,
-    max_scroll_x: f32,
-    max_scroll_y: f32,
+    horizontal: ScrollMetrics,
+    vertical: ScrollMetrics,
     viewport: Rect,
     vertical_scrollbar: ScrollbarState,
     horizontal_scrollbar: ScrollbarState,
     dirty: bool,
     in_layout: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScrollAxis {
-    Vertical,
-    Horizontal,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ScrollbarState {
-    track: Option<Rect>,
-    thumb: Option<Rect>,
-    thumb_hovered: bool,
-    thumb_pressed: bool,
-    thumb_drag_anchor: f32,
-}
-
-impl ScrollbarState {
-    fn new() -> Self {
-        Self {
-            track: None,
-            thumb: None,
-            thumb_hovered: false,
-            thumb_pressed: false,
-            thumb_drag_anchor: 0.0,
-        }
-    }
 }
 
 impl Panel {
@@ -68,10 +46,8 @@ impl Panel {
             spacing: 8.0,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             content_size: Vec2::ZERO,
-            scroll_offset_x: 0.0,
-            scroll_offset_y: 0.0,
-            max_scroll_x: 0.0,
-            max_scroll_y: 0.0,
+            horizontal: ScrollMetrics::default(),
+            vertical: ScrollMetrics::default(),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             vertical_scrollbar: ScrollbarState::new(),
             horizontal_scrollbar: ScrollbarState::new(),
@@ -143,23 +119,34 @@ impl Panel {
         }
     }
 
-    fn set_scroll_offset(&mut self, axis: ScrollAxis, offset: f32) {
-        let (max_scroll, scroll_offset) = match axis {
-            ScrollAxis::Vertical => (&mut self.max_scroll_y, &mut self.scroll_offset_y),
-            ScrollAxis::Horizontal => (&mut self.max_scroll_x, &mut self.scroll_offset_x),
-        };
+    fn metrics(&self, axis: ScrollAxis) -> &ScrollMetrics {
+        match axis {
+            ScrollAxis::Vertical => &self.vertical,
+            ScrollAxis::Horizontal => &self.horizontal,
+        }
+    }
 
-        if *max_scroll <= f32::EPSILON {
-            if *scroll_offset != 0.0 {
-                *scroll_offset = 0.0;
+    fn metrics_mut(&mut self, axis: ScrollAxis) -> &mut ScrollMetrics {
+        match axis {
+            ScrollAxis::Vertical => &mut self.vertical,
+            ScrollAxis::Horizontal => &mut self.horizontal,
+        }
+    }
+
+    fn set_scroll_offset(&mut self, axis: ScrollAxis, offset: f32) {
+        let metrics = self.metrics_mut(axis);
+
+        if metrics.max_scroll <= f32::EPSILON {
+            if metrics.offset != 0.0 {
+                metrics.offset = 0.0;
                 self.dirty = true;
             }
             return;
         }
 
-        let clamped = offset.clamp(0.0, *max_scroll);
-        if (clamped - *scroll_offset).abs() > f32::EPSILON {
-            *scroll_offset = clamped;
+        let clamped = offset.clamp(0.0, metrics.max_scroll);
+        if (clamped - metrics.offset).abs() > f32::EPSILON {
+            metrics.offset = clamped;
             self.dirty = true;
             if !self.in_layout {
                 let size = self.bounds.size();
@@ -171,10 +158,7 @@ impl Panel {
     }
 
     fn set_scroll_fraction(&mut self, axis: ScrollAxis, fraction: f32) {
-        let max_scroll = match axis {
-            ScrollAxis::Vertical => self.max_scroll_y,
-            ScrollAxis::Horizontal => self.max_scroll_x,
-        };
+        let max_scroll = self.metrics(axis).max_scroll;
         if max_scroll <= f32::EPSILON {
             self.set_scroll_offset(axis, 0.0);
         } else {
@@ -563,35 +547,21 @@ impl Widget for Panel {
         let viewport_width = inner_width;
         let viewport_height = inner_height;
 
-        self.max_scroll_y = (content_height - viewport_height).max(0.0);
-        if self.max_scroll_y <= f32::EPSILON {
-            if self.scroll_offset_y != 0.0 {
-                self.scroll_offset_y = 0.0;
-                self.dirty = true;
-            }
-        } else {
-            let clamped = self.scroll_offset_y.clamp(0.0, self.max_scroll_y);
-            if (clamped - self.scroll_offset_y).abs() > f32::EPSILON {
-                self.scroll_offset_y = clamped;
-                self.dirty = true;
-            }
+        let previous_vertical_offset = self.vertical.offset;
+        self.vertical.max_scroll = (content_height - viewport_height).max(0.0);
+        self.vertical.clamp_offset();
+        if (self.vertical.offset - previous_vertical_offset).abs() > f32::EPSILON {
+            self.dirty = true;
         }
 
-        self.max_scroll_x = (max_child_width - viewport_width).max(0.0);
-        if self.max_scroll_x <= f32::EPSILON {
-            if self.scroll_offset_x != 0.0 {
-                self.scroll_offset_x = 0.0;
-                self.dirty = true;
-            }
-        } else {
-            let clamped = self.scroll_offset_x.clamp(0.0, self.max_scroll_x);
-            if (clamped - self.scroll_offset_x).abs() > f32::EPSILON {
-                self.scroll_offset_x = clamped;
-                self.dirty = true;
-            }
+        let previous_horizontal_offset = self.horizontal.offset;
+        self.horizontal.max_scroll = (max_child_width - viewport_width).max(0.0);
+        self.horizontal.clamp_offset();
+        if (self.horizontal.offset - previous_horizontal_offset).abs() > f32::EPSILON {
+            self.dirty = true;
         }
 
-        let mut cursor_y = origin.y + self.padding - self.scroll_offset_y;
+        let mut cursor_y = origin.y + self.padding - self.vertical.offset;
         let mut laid_out_non_modal = 0;
         for child in self.children.iter_mut() {
             let child_widget = child.as_mut();
@@ -603,7 +573,7 @@ impl Widget for Panel {
             let preferred = child_widget.preferred_size();
             let child_width = preferred.x.max(viewport_width);
             child_widget.layout(
-                Vec2::new(origin.x + self.padding - self.scroll_offset_x, cursor_y),
+                Vec2::new(origin.x + self.padding - self.horizontal.offset, cursor_y),
                 Vec2::new(child_width, preferred.y),
             );
             let bounds = child_widget.bounds();
@@ -649,8 +619,8 @@ impl Widget for Panel {
                 track_height * (viewport_height / content_height).clamp(0.0, 1.0);
             thumb_height = thumb_height.max(self.style.scrollbar.min_thumb_size);
             let scroll_range = (track_height - thumb_height).max(0.0);
-            let fraction = if self.max_scroll_y > f32::EPSILON {
-                self.scroll_offset_y / self.max_scroll_y
+            let fraction = if self.vertical.max_scroll > f32::EPSILON {
+                self.vertical.offset / self.vertical.max_scroll
             } else {
                 0.0
             };
@@ -678,7 +648,7 @@ impl Widget for Panel {
             if self.vertical_scrollbar.track.is_some() || self.vertical_scrollbar.thumb.is_some() {
                 self.dirty = true;
             }
-            self.vertical_scrollbar = ScrollbarState::new();
+            self.vertical_scrollbar.reset();
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
@@ -695,8 +665,8 @@ impl Widget for Panel {
             let mut thumb_width = track_width * (viewport_width / max_child_width).clamp(0.0, 1.0);
             thumb_width = thumb_width.max(self.style.scrollbar.min_thumb_size);
             let scroll_range = (track_width - thumb_width).max(0.0);
-            let fraction = if self.max_scroll_x > f32::EPSILON {
-                self.scroll_offset_x / self.max_scroll_x
+            let fraction = if self.horizontal.max_scroll > f32::EPSILON {
+                self.horizontal.offset / self.horizontal.max_scroll
             } else {
                 0.0
             };
@@ -726,7 +696,7 @@ impl Widget for Panel {
             {
                 self.dirty = true;
             }
-            self.horizontal_scrollbar = ScrollbarState::new();
+            self.horizontal_scrollbar.reset();
         }
         self.in_layout = false;
     }
@@ -804,107 +774,6 @@ impl Widget for Panel {
     }
 }
 
-/// 面板外观相关参数
-#[derive(Clone, Copy, Debug)]
-pub struct PanelStyle {
-    pub background: Option<Color32>,
-    pub border_color: Option<Color32>,
-    pub border_width: f32,
-    pub corner_radii: CornerRadii,
-    pub shadow: Option<Shadow>,
-    pub scrollbar: ScrollbarStyle,
-}
-
-impl Default for PanelStyle {
-    fn default() -> Self {
-        Self {
-            background: Some(Color32::from_rgb(32, 32, 36)),
-            border_color: Some(Color32::from_rgb(64, 64, 72)),
-            border_width: 1.0,
-            corner_radii: CornerRadii::same(12.0),
-            shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 6.0),
-                spread: 0.0,
-                blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
-            }),
-            scrollbar: ScrollbarStyle::default(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollbarStyle {
-    pub thickness: f32,
-    pub padding: f32,
-    pub min_thumb_size: f32,
-    pub track_color: Color32,
-    pub thumb_color: Color32,
-    pub thumb_hover_color: Color32,
-    pub thumb_pressed_color: Color32,
-    pub track_corner_radii: CornerRadii,
-    pub thumb_corner_radii: CornerRadii,
-    pub border_color: Option<Color32>,
-    pub border_width: f32,
-}
-
-impl Default for ScrollbarStyle {
-    fn default() -> Self {
-        Self {
-            thickness: 12.0,
-            padding: 6.0,
-            min_thumb_size: 28.0,
-            track_color: Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-            thumb_color: Color32::from_rgba_unmultiplied(200, 200, 210, 180),
-            thumb_hover_color: Color32::from_rgba_unmultiplied(220, 220, 230, 210),
-            thumb_pressed_color: Color32::from_rgba_unmultiplied(180, 180, 190, 220),
-            track_corner_radii: CornerRadii::same(6.0),
-            thumb_corner_radii: CornerRadii::same(6.0),
-            border_color: None,
-            border_width: 0.0,
-        }
-    }
-}
-
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::widgets::{
-        button::Button,
-        text::{Text, TextStyle},
-    };
-    use math::Vec2;
-
-    #[test]
-    fn panel_preferred_size_empty_and_with_children() {
-        let mut panel = Panel::new(PanelStyle::default());
-        let empty_pref = panel.preferred_size();
-        // when empty, preferred should be padding * 2
-        assert!(empty_pref.x > 0.0 && empty_pref.y > 0.0);
-
-        // add a text and a button and verify preferred grows
-        panel.push(Text::new("Hi", TextStyle::default()));
-        panel.push(Button::new("Launch"));
-        let pref = panel.preferred_size();
-        assert!(pref.y > empty_pref.y);
-        assert!(pref.x >= empty_pref.x);
-    }
-
-    #[test]
-    fn panel_layout_positions_children() {
-        let mut panel = Panel::new(PanelStyle::default());
-        let id_text = panel.push(Text::new("One", TextStyle::default()));
-        let id_btn = panel.push(Button::new("Two"));
-
-        panel.layout(Vec2::new(0.0, 0.0), Vec2::new(300.0, 200.0));
-
-        // children should have bounds within panel bounds and stacked vertically
-        let text_bounds = panel.child_mut(id_text).unwrap().bounds();
-        let btn_bounds = panel.child_mut(id_btn).unwrap().bounds();
-        assert!(text_bounds.min.y < btn_bounds.min.y);
-    }
 }

@@ -72,6 +72,17 @@ pub fn segment_to_segment_3d(a0: Point3, a1: Point3, b0: Point3, b1: Point3) -> 
     let d = u.dot(w0);
     let e = v.dot(w0);
 
+    if a <= f32::EPSILON {
+        if c <= f32::EPSILON {
+            return a0.distance(b0);
+        }
+        return point_to_segment_3d(a0, b0, b1);
+    }
+
+    if c <= f32::EPSILON {
+        return point_to_segment_3d(b0, a0, a1);
+    }
+
     let denom = a * c - b * b;
     let mut sc;
     let mut tc;
@@ -144,5 +155,38 @@ mod tests {
         let b1 = Point3::new(0.5, 1.0, 0.5);
         let dist = segment_to_segment_3d(a0, a1, b0, b1);
         assert!((dist - 0.5).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn segment_to_segment_distance_handles_degenerate_a() {
+        let a0 = Point3::new(0.0, 0.0, 0.0);
+        let a1 = Point3::new(0.0, 0.0, 0.0);
+        let b0 = Point3::new(1.0, -1.0, 0.0);
+        let b1 = Point3::new(1.0, 1.0, 0.0);
+        let dist = segment_to_segment_3d(a0, a1, b0, b1);
+        assert!(!dist.is_nan());
+        assert!((dist - 1.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn segment_to_segment_distance_handles_degenerate_b() {
+        let a0 = Point3::new(-1.0, 0.0, 0.0);
+        let a1 = Point3::new(1.0, 0.0, 0.0);
+        let b0 = Point3::new(0.5, 1.0, 0.0);
+        let b1 = Point3::new(0.5, 1.0, 0.0);
+        let dist = segment_to_segment_3d(a0, a1, b0, b1);
+        assert!(!dist.is_nan());
+        assert!((dist - 1.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn segment_to_segment_distance_handles_both_degenerate() {
+        let a0 = Point3::new(0.0, 0.0, 0.0);
+        let a1 = Point3::new(0.0, 0.0, 0.0);
+        let b0 = Point3::new(0.0, 1.0, 0.0);
+        let b1 = Point3::new(0.0, 1.0, 0.0);
+        let dist = segment_to_segment_3d(a0, a1, b0, b1);
+        assert!(!dist.is_nan());
+        assert!((dist - 1.0).abs() < 1.0e-4);
     }
 }

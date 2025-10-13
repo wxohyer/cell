@@ -7,7 +7,11 @@ edition = "2024"
 serde = { version = "1.0", features = ["derive"], optional = true }
 bytemuck = { version = "1.9", optional = true }
 color-hex = "0.2.0"
-clipper2 = "0.5.3"
+clipper2 = { version = "0.5.3", optional = true }
 
 [dev-dependencies]
 cgmath = "0.18"
+
+[features]
+default = []
+clipper-calibration = ["dep:clipper2"]

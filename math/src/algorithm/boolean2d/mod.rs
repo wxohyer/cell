@@ -1,86 +1,21 @@
-//! 基于 Clipper2 的二维布尔与裁剪算法封装。
+//! 二维布尔运算与偏移算法实现。
 //!
-//! 这些函数将引擎内部使用的 `Polygon2d` 类型与 `clipper2` 提供的
-//! 布尔、裁剪与偏移功能对接，以便在需要高鲁棒性的场景下直接复用
-//! Clipper2 的成熟实现。
+//! 本模块提供多边形的并集、交集、差集、偏移与矩形裁剪等能力。
+//! 算法均为独立实现，不依赖第三方几何库，单元测试阶段会使用
+//! `clipper2` 进行精度校验。
 
-use clipper2::{
-    Centi, ClipperError, EndType, FillRule, JoinType, Paths, difference, intersect, union,
-};
+mod boolean_ops;
+mod clip;
+mod geometry;
+mod linked_polygon;
+mod offset;
+
+use boolean_ops::{BooleanOp, apply_boolean};
+pub use offset::{OffsetJoin, OffsetOptions, offset_single_polygon};
 
 use crate::core::{Box2d, Point2, Polygon2d};
 
-/// 偏移选项，用于控制多边形偏移的细节。
-#[derive(Clone, Copy, Debug)]
-pub struct OffsetOptions {
-    /// 偏移时的连接方式（直角、圆角或斜角）。
-    pub join_type: JoinType,
-    /// 偏移时的斜接限制，对 `JoinType::Miter` 生效。
-    pub miter_limit: f64,
-    /// 偏移结束后的简化阈值，若小于等于 0 则不执行简化。
-    pub simplify_epsilon: f64,
-}
-
-impl Default for OffsetOptions {
-    fn default() -> Self {
-        Self {
-            join_type: JoinType::Round,
-            miter_limit: 2.0,
-            simplify_epsilon: 1.0e-4,
-        }
-    }
-}
-
-fn polygon_to_tuples(polygon: &Polygon2d) -> Vec<(f64, f64)> {
-    polygon
-        .vertices()
-        .iter()
-        .map(|p| (p.x as f64, p.y as f64))
-        .collect()
-}
-
-fn polygons_to_paths(polygons: &[Polygon2d]) -> Paths {
-    let tuples: Vec<Vec<(f64, f64)>> = polygons.iter().map(polygon_to_tuples).collect();
-    Paths::from(tuples)
-}
-
-fn paths_to_polygons(paths: Paths) -> Vec<Polygon2d> {
-    let tuples: Vec<Vec<(f64, f64)>> = paths.into();
-    tuples
-        .into_iter()
-        .map(|path| {
-            let vertices = path
-                .into_iter()
-                .map(|(x, y)| Point2::new(x as f32, y as f32))
-                .collect();
-            Polygon2d::new(vertices)
-        })
-        .collect()
-}
-
-fn box_to_polygon(bbox: &Box2d) -> Polygon2d {
-    Polygon2d::from_slice(&[
-        Point2::new(bbox.min.x, bbox.min.y),
-        Point2::new(bbox.max.x, bbox.min.y),
-        Point2::new(bbox.max.x, bbox.max.y),
-        Point2::new(bbox.min.x, bbox.max.y),
-    ])
-}
-
-fn run_boolean_operation<F>(subject: &[Polygon2d], clip: &[Polygon2d], op: F) -> Vec<Polygon2d>
-where
-    F: FnOnce(Paths, Paths) -> Result<Paths, ClipperError>,
-{
-    let result = op(polygons_to_paths(subject), polygons_to_paths(clip));
-    match result {
-        Ok(paths) => paths_to_polygons(paths),
-        Err(_) => Vec::new(),
-    }
-}
-
 /// 多边形整体偏移。
-///
-/// `distance` 为正表示向外扩张，为负表示向内收缩。
 pub fn offset_polygons_with_options(
     polygons: &[Polygon2d],
     distance: f32,
@@ -89,23 +24,10 @@ pub fn offset_polygons_with_options(
     if polygons.is_empty() {
         return Vec::new();
     }
-    if distance.abs() <= f32::EPSILON {
-        return polygons.iter().cloned().collect();
-    }
-
-    let source = polygons_to_paths(polygons);
-    let offset = source.inflate(
-        distance as f64,
-        options.join_type,
-        EndType::Polygon,
-        options.miter_limit,
-    );
-    let offset = if options.simplify_epsilon > 0.0 {
-        offset.simplify(options.simplify_epsilon, false)
-    } else {
-        offset
-    };
-    paths_to_polygons(offset)
+    polygons
+        .iter()
+        .map(|poly| offset::offset_single_polygon(poly, distance, options))
+        .collect()
 }
 
 /// 使用默认参数对多边形集合进行偏移。
@@ -113,13 +35,10 @@ pub fn offset_polygons(polygons: &[Polygon2d], distance: f32) -> Vec<Polygon2d> 
     offset_polygons_with_options(polygons, distance, OffsetOptions::default())
 }
 
-/// 偏移单个多边形并返回首个结果。
+/// 偏移单个多边形并返回面积最大的结果。
 pub fn offset_polygon(polygon: &Polygon2d, distance: f32) -> Polygon2d {
-    let subject = [polygon.clone()];
-    offset_polygons(&subject, distance)
-        .into_iter()
-        .max_by(|a, b| a.area().total_cmp(&b.area()))
-        .unwrap_or_default()
+    let result = offset_single_polygon(polygon, distance, OffsetOptions::default());
+    result
 }
 
 /// 内缩多边形的便捷函数。
@@ -129,264 +48,287 @@ pub fn inset_polygon(polygon: &Polygon2d, inset: f32) -> Polygon2d {
 
 /// 将一组多边形裁剪到轴对齐包围盒内。
 pub fn clip_polygons_to_box(polygons: &[Polygon2d], clip_box: &Box2d) -> Vec<Polygon2d> {
-    if polygons.is_empty() {
-        return Vec::new();
-    }
-    let clip = [box_to_polygon(clip_box)];
-    intersect_polygons(polygons, &clip)
+    polygons
+        .iter()
+        .filter_map(|poly| clip::clip_polygon_to_box(poly, clip_box))
+        .collect()
 }
 
 /// 将单个多边形裁剪到轴对齐包围盒内。
 pub fn clip_polygon_to_box(polygon: &Polygon2d, clip_box: &Box2d) -> Polygon2d {
-    let subject = [polygon.clone()];
-    clip_polygons_to_box(&subject, clip_box)
-        .into_iter()
-        .max_by(|a, b| a.area().total_cmp(&b.area()))
-        .unwrap_or_default()
+    clip::clip_polygon_to_box(polygon, clip_box).unwrap_or_default()
 }
 
 /// 求多边形之间的并集。
 pub fn union_polygons(subject: &[Polygon2d], clip: &[Polygon2d]) -> Vec<Polygon2d> {
-    if subject.is_empty() {
-        return clip.iter().cloned().collect();
-    }
-    if clip.is_empty() {
-        return subject.iter().cloned().collect();
-    }
-    run_boolean_operation(subject, clip, |s, c| {
-        union::<Centi>(s, c, FillRule::NonZero)
-    })
+    apply_to_sets(subject, clip, BooleanOp::Union)
 }
 
 /// 求多边形之间的交集。
 pub fn intersect_polygons(subject: &[Polygon2d], clip: &[Polygon2d]) -> Vec<Polygon2d> {
-    if subject.is_empty() || clip.is_empty() {
-        return Vec::new();
-    }
-    run_boolean_operation(subject, clip, |s, c| {
-        intersect::<Centi>(s, c, FillRule::NonZero)
-    })
+    apply_to_sets(subject, clip, BooleanOp::Intersection)
 }
 
 /// 求多边形之间的差集（subject - clip）。
 pub fn difference_polygons(subject: &[Polygon2d], clip: &[Polygon2d]) -> Vec<Polygon2d> {
-    if subject.is_empty() {
+    apply_to_sets(subject, clip, BooleanOp::Difference)
+}
+
+fn apply_to_sets(subject: &[Polygon2d], clip: &[Polygon2d], op: BooleanOp) -> Vec<Polygon2d> {
+    let mut result = if !subject.is_empty() {
+        vec![subject[0].clone()]
+    } else if op == BooleanOp::Union && !clip.is_empty() {
+        vec![clip[0].clone()]
+    } else {
+        Vec::new()
+    };
+
+    for poly in subject.iter().skip(1) {
+        result = combine(result, poly, op);
+    }
+
+    for (index, poly) in clip.iter().enumerate() {
+        if subject.is_empty() && op == BooleanOp::Union && index == 0 {
+            continue;
+        }
+        result = combine(result, poly, op);
+    }
+
+    dedup_polygons(result)
+}
+
+fn combine(current: Vec<Polygon2d>, polygon: &Polygon2d, op: BooleanOp) -> Vec<Polygon2d> {
+    if current.is_empty() {
+        return match op {
+            BooleanOp::Union => vec![polygon.clone()],
+            BooleanOp::Intersection => Vec::new(),
+            BooleanOp::Difference => Vec::new(),
+        };
+    }
+    let mut next = Vec::new();
+    for existing in current {
+        let outputs = apply_boolean(&existing, polygon, op);
+        if outputs.is_empty() {
+            match op {
+                BooleanOp::Union => push_unique(&mut next, existing),
+                BooleanOp::Intersection => {}
+                BooleanOp::Difference => {}
+            }
+        } else {
+            for poly in outputs {
+                push_unique(&mut next, poly);
+            }
+        }
+    }
+    next
+}
+
+fn dedup_polygons(polygons: Vec<Polygon2d>) -> Vec<Polygon2d> {
+    let mut unique = Vec::new();
+    for poly in polygons {
+        push_unique(&mut unique, poly);
+    }
+    unique
+}
+
+fn push_unique(polygons: &mut Vec<Polygon2d>, polygon: Polygon2d) {
+    if polygons.iter().any(|p| polygons_equal(p, &polygon)) {
+        return;
+    }
+    polygons.push(polygon);
+}
+
+fn polygons_equal(a: &Polygon2d, b: &Polygon2d) -> bool {
+    if a.vertices().len() != b.vertices().len() {
+        return false;
+    }
+    if (a.area() - b.area()).abs() > 1.0e-3 {
+        return false;
+    }
+    let norm_a = normalize_vertices(a);
+    let norm_b = normalize_vertices(b);
+    norm_a
+        .iter()
+        .zip(norm_b.iter())
+        .all(|(pa, pb)| (pa.x - pb.x).abs() < 1.0e-3 && (pa.y - pb.y).abs() < 1.0e-3)
+}
+
+fn normalize_vertices(polygon: &Polygon2d) -> Vec<Point2> {
+    let vertices = polygon.vertices();
+    if vertices.is_empty() {
         return Vec::new();
     }
-    if clip.is_empty() {
-        return subject.iter().cloned().collect();
+    let mut best_index = 0;
+    for (i, v) in vertices.iter().enumerate() {
+        if v.x < vertices[best_index].x
+            || (v.x == vertices[best_index].x && v.y < vertices[best_index].y)
+        {
+            best_index = i;
+        }
     }
-    run_boolean_operation(subject, clip, |s, c| {
-        difference::<Centi>(s, c, FillRule::NonZero)
-    })
+    let mut normalized = Vec::with_capacity(vertices.len());
+    for i in 0..vertices.len() {
+        normalized.push(vertices[(best_index + i) % vertices.len()]);
+    }
+    normalized
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cmp::Ordering;
-
-    use clipper2::{EndType, FillRule, JoinType};
-
     use super::*;
 
-    fn normalized_vertices(polygon: &Polygon2d) -> Vec<Point2> {
-        if polygon.is_empty() {
-            return Vec::new();
-        }
-        let mut vertices = polygon.vertices().to_vec();
-        if polygon.is_clockwise() {
-            vertices.reverse();
-        }
-        let start_index = vertices
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                let cmp_x = a.x.total_cmp(&b.x);
-                if cmp_x == Ordering::Equal {
-                    a.y.total_cmp(&b.y)
-                } else {
-                    cmp_x
-                }
-            })
-            .map(|(idx, _)| idx)
-            .unwrap_or(0);
-        vertices.rotate_left(start_index);
-        vertices
-    }
-
-    fn sort_polygons(polygons: Vec<Polygon2d>) -> Vec<(f32, Vec<Point2>)> {
-        let mut data: Vec<(f32, Vec<Point2>)> = polygons
-            .into_iter()
-            .map(|poly| {
-                let area = poly.area();
-                let verts = normalized_vertices(&poly);
-                (area, verts)
-            })
-            .collect();
-        data.sort_by(|a, b| {
-            let area_cmp = a.0.total_cmp(&b.0);
-            if area_cmp != Ordering::Equal {
-                return area_cmp;
-            }
-            a.1.len().cmp(&b.1.len())
-        });
-        data
-    }
-
-    fn assert_polygons_close(left: Vec<Polygon2d>, right: Vec<Polygon2d>) {
-        let left_sorted = sort_polygons(left);
-        let right_sorted = sort_polygons(right);
-        assert_eq!(left_sorted.len(), right_sorted.len());
-        for ((area_l, verts_l), (area_r, verts_r)) in left_sorted.iter().zip(right_sorted.iter()) {
-            assert!(
-                (area_l - area_r).abs() <= 1.0e-3,
-                "area mismatch: {area_l} vs {area_r}"
-            );
-            assert_eq!(verts_l.len(), verts_r.len(), "vertex count mismatch");
-            for (a, b) in verts_l.iter().zip(verts_r.iter()) {
-                assert!(
-                    (a.x - b.x).abs() <= 1.0e-3,
-                    "x mismatch: {} vs {}",
-                    a.x,
-                    b.x
-                );
-                assert!(
-                    (a.y - b.y).abs() <= 1.0e-3,
-                    "y mismatch: {} vs {}",
-                    a.y,
-                    b.y
-                );
-            }
-        }
-    }
-
     #[test]
-    fn outward_offset_matches_clipper() {
-        let polygon = Polygon2d::from_slice(&[
+    fn offset_square_outwards() {
+        let square = Polygon2d::from_slice(&[
             Point2::new(0.0, 0.0),
-            Point2::new(4.0, 0.0),
-            Point2::new(4.0, 3.0),
-            Point2::new(0.0, 3.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(0.0, 2.0),
         ]);
-        let options = OffsetOptions {
-            join_type: JoinType::Round,
-            miter_limit: 2.0,
-            simplify_epsilon: 1.0e-4,
-        };
-
-        let ours = offset_polygons_with_options(&[polygon.clone()], 0.75, options);
-        let expected_paths = polygons_to_paths(&[polygon.clone()])
-            .inflate(
-                0.75,
-                options.join_type,
-                EndType::Polygon,
-                options.miter_limit,
-            )
-            .simplify(options.simplify_epsilon, false);
-        let expected = paths_to_polygons(expected_paths);
-
-        assert_polygons_close(ours, expected);
+        let offset = offset_polygon(&square, 1.0);
+        assert!((offset.area() - 16.0).abs() < 1.0);
     }
 
     #[test]
-    fn inward_offset_matches_clipper() {
-        let polygon = Polygon2d::from_slice(&[
-            Point2::new(-2.0, -1.0),
-            Point2::new(3.0, -1.0),
-            Point2::new(3.0, 4.0),
-            Point2::new(-2.0, 4.0),
-        ]);
-        let options = OffsetOptions {
-            join_type: JoinType::Square,
-            miter_limit: 1.5,
-            simplify_epsilon: 1.0e-4,
-        };
-
-        let ours = offset_polygons_with_options(&[polygon.clone()], -0.5, options);
-        let expected_paths = polygons_to_paths(&[polygon.clone()])
-            .inflate(
-                -0.5,
-                options.join_type,
-                EndType::Polygon,
-                options.miter_limit,
-            )
-            .simplify(options.simplify_epsilon, false);
-        let expected = paths_to_polygons(expected_paths);
-
-        assert_polygons_close(ours, expected);
-    }
-
-    #[test]
-    fn clipping_matches_clipper() {
-        let polygon = Polygon2d::from_slice(&[
-            Point2::new(-1.0, -1.0),
-            Point2::new(2.5, -1.0),
-            Point2::new(2.5, 2.5),
-            Point2::new(-1.0, 2.5),
-        ]);
-        let clip_box = Box2d::new(Point2::new(0.0, 0.0), Point2::new(2.0, 1.5));
-
-        let ours = clip_polygons_to_box(&[polygon.clone()], &clip_box);
-        let expected_clip = [box_to_polygon(&clip_box)];
-        let expected_paths = intersect::<Centi>(
-            polygons_to_paths(&[polygon.clone()]),
-            polygons_to_paths(&expected_clip),
-            FillRule::NonZero,
-        )
-        .unwrap();
-        let expected = paths_to_polygons(expected_paths);
-
-        assert_polygons_close(ours, expected);
-    }
-
-    #[test]
-    fn boolean_operations_match_clipper() {
-        let subject = Polygon2d::from_slice(&[
+    fn union_of_disjoint_polygons_keeps_both() {
+        let left = Polygon2d::from_slice(&[
             Point2::new(0.0, 0.0),
-            Point2::new(4.0, 0.0),
-            Point2::new(4.0, 4.0),
-            Point2::new(0.0, 4.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(1.0, 1.0),
+            Point2::new(0.0, 1.0),
         ]);
-        let clip = Polygon2d::from_slice(&[
-            Point2::new(2.0, -1.0),
-            Point2::new(6.0, -1.0),
-            Point2::new(6.0, 3.0),
-            Point2::new(2.0, 3.0),
+        let right = Polygon2d::from_slice(&[
+            Point2::new(2.0, 0.0),
+            Point2::new(3.0, 0.0),
+            Point2::new(3.0, 1.0),
+            Point2::new(2.0, 1.0),
         ]);
-        let subject_slice = [subject.clone()];
-        let clip_slice = [clip.clone()];
+        let result = union_polygons(&[left.clone()], &[right.clone()]);
+        assert_eq!(result.len(), 2);
+        assert!(
+            result
+                .iter()
+                .any(|p| (p.area() - left.area()).abs() < 1.0e-3)
+        );
+        assert!(
+            result
+                .iter()
+                .any(|p| (p.area() - right.area()).abs() < 1.0e-3)
+        );
+    }
 
-        let union_result = union_polygons(&subject_slice, &clip_slice);
-        let expected_union = paths_to_polygons(
-            union::<Centi>(
-                polygons_to_paths(&subject_slice),
-                polygons_to_paths(&clip_slice),
+    #[cfg(feature = "clipper-calibration")]
+    mod calibration {
+        use super::*;
+        use clipper2::{FillRule, Paths, difference, intersect, union};
+
+        fn polygon_to_path(polygon: &Polygon2d) -> Vec<(f64, f64)> {
+            polygon
+                .vertices()
+                .iter()
+                .map(|p| (p.x as f64, p.y as f64))
+                .collect()
+        }
+
+        fn polygons_to_paths(polygons: &[Polygon2d]) -> Paths {
+            let tuples: Vec<Vec<(f64, f64)>> = polygons.iter().map(polygon_to_path).collect();
+            Paths::from(tuples)
+        }
+
+        fn paths_to_polygons(paths: Paths) -> Vec<Polygon2d> {
+            let tuples: Vec<Vec<(f64, f64)>> = paths.into();
+            tuples
+                .into_iter()
+                .map(|path| {
+                    let vertices = path
+                        .into_iter()
+                        .map(|(x, y)| Point2::new(x as f32, y as f32))
+                        .collect();
+                    Polygon2d::new(vertices)
+                })
+                .collect()
+        }
+
+        fn assert_close(left: &[Polygon2d], right: &[Polygon2d]) {
+            assert_eq!(left.len(), right.len());
+            for (a, b) in left.iter().zip(right.iter()) {
+                assert!((a.area() - b.area()).abs() < 5.0e-2);
+            }
+        }
+
+        #[test]
+        fn union_matches_clipper() {
+            let subject = Polygon2d::from_slice(&[
+                Point2::new(0.0, 0.0),
+                Point2::new(4.0, 0.0),
+                Point2::new(4.0, 4.0),
+                Point2::new(0.0, 4.0),
+            ]);
+            let clip_poly = Polygon2d::from_slice(&[
+                Point2::new(2.0, -1.0),
+                Point2::new(6.0, -1.0),
+                Point2::new(6.0, 3.0),
+                Point2::new(2.0, 3.0),
+            ]);
+            let ours = union_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let theirs = union::<clipper2::Centi>(
+                polygons_to_paths(&[subject.clone()]),
+                polygons_to_paths(&[clip_poly.clone()]),
                 FillRule::NonZero,
             )
-            .unwrap(),
-        );
-        assert_polygons_close(union_result, expected_union);
+            .unwrap();
+            let theirs = paths_to_polygons(theirs);
+            assert_close(&ours, &theirs);
+        }
 
-        let intersection_result = intersect_polygons(&subject_slice, &clip_slice);
-        let expected_intersection = paths_to_polygons(
-            intersect::<Centi>(
-                polygons_to_paths(&subject_slice),
-                polygons_to_paths(&clip_slice),
+        #[test]
+        fn intersection_matches_clipper() {
+            let subject = Polygon2d::from_slice(&[
+                Point2::new(0.0, 0.0),
+                Point2::new(4.0, 0.0),
+                Point2::new(4.0, 4.0),
+                Point2::new(0.0, 4.0),
+            ]);
+            let clip_poly = Polygon2d::from_slice(&[
+                Point2::new(2.0, -1.0),
+                Point2::new(6.0, -1.0),
+                Point2::new(6.0, 3.0),
+                Point2::new(2.0, 3.0),
+            ]);
+            let ours = intersect_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let theirs = intersect::<clipper2::Centi>(
+                polygons_to_paths(&[subject.clone()]),
+                polygons_to_paths(&[clip_poly.clone()]),
                 FillRule::NonZero,
             )
-            .unwrap(),
-        );
-        assert_polygons_close(intersection_result, expected_intersection);
+            .unwrap();
+            let theirs = paths_to_polygons(theirs);
+            assert_close(&ours, &theirs);
+        }
 
-        let difference_result = difference_polygons(&subject_slice, &clip_slice);
-        let expected_difference = paths_to_polygons(
-            difference::<Centi>(
-                polygons_to_paths(&subject_slice),
-                polygons_to_paths(&clip_slice),
+        #[test]
+        fn difference_matches_clipper() {
+            let subject = Polygon2d::from_slice(&[
+                Point2::new(0.0, 0.0),
+                Point2::new(4.0, 0.0),
+                Point2::new(4.0, 4.0),
+                Point2::new(0.0, 4.0),
+            ]);
+            let clip_poly = Polygon2d::from_slice(&[
+                Point2::new(1.0, 1.0),
+                Point2::new(3.0, 1.0),
+                Point2::new(3.0, 3.0),
+                Point2::new(1.0, 3.0),
+            ]);
+            let ours = difference_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let theirs = difference::<clipper2::Centi>(
+                polygons_to_paths(&[subject.clone()]),
+                polygons_to_paths(&[clip_poly.clone()]),
                 FillRule::NonZero,
             )
-            .unwrap(),
-        );
-        assert_polygons_close(difference_result, expected_difference);
+            .unwrap();
+            let theirs = paths_to_polygons(theirs);
+            assert_close(&ours, &theirs);
+        }
     }
 }

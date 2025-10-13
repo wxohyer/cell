@@ -1,5 +1,5 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, UiMeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
 use crate::frame::Shadow;

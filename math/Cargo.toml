@@ -8,6 +8,7 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 bytemuck = { version = "1.9", optional = true }
 color-hex = "0.2.0"
 clipper2 = { version = "0.5.3", optional = true }
+serde_json = "1.0"
 
 [dev-dependencies]
 cgmath = "0.18"

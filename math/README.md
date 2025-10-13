@@ -10,14 +10,15 @@
 - `color`：`Color32` 表示未预乘的 RGBA 颜色，包含常用构造函数。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
-- `mesh`：`MeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。
+- `uimesh`：`UiMeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。
+- `mesh3d`：Unity 风格的 `Mesh3d`/`SubMesh`/`Vertex3d` 数据结构，支持材质、纹理以及 OBJ / glTF 序列化。
 - `algorithm::boolean2d`：原生实现的多边形布尔运算与偏移工具，支持并/交/差、偏移以及矩形裁剪（校准测试可通过 `--features clipper-calibration` 启用 `clipper2` 比对）。
 
 ## 快速上手
 ```rust
-use math::{Color32, MeshBuilder, Rect, Stroke, Vec2};
+use math::{Color32, Rect, Stroke, UiMeshBuilder, Vec2};
 
-let mut builder = MeshBuilder::new();
+let mut builder = UiMeshBuilder::new();
 let fill_color = Color32::from_rgb(64, 128, 192);
 let stroke = Stroke::new(2.0, Color32::white()).with_line_cap(math::LineCap::Round);
 
@@ -44,14 +45,15 @@ let mesh = builder.finish();
 - 多边形：针对凸多边形采用三角扇细分；输入顶点允许首尾重复。
 - 贝塞尔曲线：通过 `add_quadratic_bezier` / `add_cubic_bezier` 或 `PathBuilder` 中的对应命令生成折线并描边。
 - Path：支持线段、二次/三次贝塞尔、`Close` 指令组合；对闭合路径可填充，对任意路径可描边。
-- 文字占位：`add_text_quad` 将字形信息存入 `Mesh::glyphs`，方便后续纹理采样渲染。
+- 文字占位：`add_text_quad` 将字形信息存入 `UiMesh::glyphs`，方便后续纹理采样渲染。
 - 样式：描边支持线宽和线帽，`Round` 线帽会自动添加半圆帽；`Square` 线帽会延长端点。
-- OBJ 导出：`Mesh::to_obj_string()` 或 `Mesh::write_obj(path)` 可将网格导出为 Wavefront OBJ，便于快速导入 DCC 或查看器验证结果。
+- OBJ 导出：`UiMesh::write_obj(path)` 与 `Mesh3d::write_obj(path)` 可将二维/三维网格导出为 Wavefront OBJ，便于快速导入 DCC 或查看器验证结果。
+- glTF 导出：`Mesh3d::write_gltf(path)` 会生成 `.gltf` 与配套 `.bin` 缓冲文件，可携带材质、纹理索引等 PBR 信息。
 
 ## 实现细节
 - 所有浮点运算采用 `f32`，与渲染端的 MVP 变换保持一致。
 - 填充针对凸图形执行扇形三角化，后续可替换为更通用的 Earcut/Monotone 分割算法。
-- 贝塞尔细分采用基于曲线长度的自适应步数；`MeshBuilder::with_tolerance` 可调节离散化误差。
+- 贝塞尔细分采用基于曲线长度的自适应步数；`UiMeshBuilder::with_tolerance` 可调节离散化误差。
 - Round 线帽与椭圆细分使用 12 段采样，如需更平滑可考虑在外部调节。
 
 ## 后续扩展建议

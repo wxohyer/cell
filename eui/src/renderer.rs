@@ -1,5 +1,5 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, MeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, UiMeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
 };
 
 use crate::frame::Shadow;
@@ -21,7 +21,7 @@ impl StrokeStyle {
 
 /// 渲染器：收集所有 UI 几何并构建最终 Mesh
 pub struct Renderer<'a> {
-    builder: MeshBuilder,
+    builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
     clip_stack: Vec<Rect>,
 }
@@ -29,7 +29,7 @@ pub struct Renderer<'a> {
 impl<'a> Renderer<'a> {
     pub fn new(font: &'a mut FontAtlas) -> Self {
         Self {
-            builder: MeshBuilder::new(),
+            builder: UiMeshBuilder::new(),
             font,
             clip_stack: Vec::new(),
         }

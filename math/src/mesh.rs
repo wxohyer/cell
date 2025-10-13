@@ -148,20 +148,20 @@ impl UiMesh {
 }
 
 /// 用于逐步构建 UI 网格的辅助类型。
-pub struct MeshBuilder {
+pub struct UiMeshBuilder {
     /// 正在累积的网格数据。
     mesh: UiMesh,
     /// 曲线细分的精度阈值。
     tessellation_tolerance: f32,
 }
 
-impl Default for MeshBuilder {
+impl Default for UiMeshBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl MeshBuilder {
+impl UiMeshBuilder {
     pub fn new() -> Self {
         Self {
             mesh: UiMesh::default(),
@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn rectangle_fill_creates_two_triangles() {
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_rect(
             Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(2.0, 1.0)),
             Some(Color32::white()),
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn circle_generates_vertices() {
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_circle(
             Circle::new(Vec2::ZERO, 1.0),
             16,
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn polygon_stroke_generates_quads() {
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         let points = vec![
             Vec2::new(0.0, 0.0),
             Vec2::new(1.0, 0.0),
@@ -883,7 +883,7 @@ mod tests {
         ];
 
         let inside_stroke = Stroke::new(0.2, Color32::white()).with_kind(StrokeKind::Inside);
-        let mut inside_builder = MeshBuilder::new();
+        let mut inside_builder = UiMeshBuilder::new();
         inside_builder.add_polygon(&square, None, Some(inside_stroke));
         let inside_mesh = inside_builder.finish();
         let mut min_inside = Vec2::new(f32::INFINITY, f32::INFINITY);
@@ -900,7 +900,7 @@ mod tests {
         assert!(max_inside.y <= 1.0 + 1.0e-3);
 
         let outside_stroke = Stroke::new(0.2, Color32::white()).with_kind(StrokeKind::Outside);
-        let mut outside_builder = MeshBuilder::new();
+        let mut outside_builder = UiMeshBuilder::new();
         outside_builder.add_polygon(&square, None, Some(outside_stroke));
         let outside_mesh = outside_builder.finish();
         let mut max_extent = f32::NEG_INFINITY;
@@ -919,7 +919,7 @@ mod tests {
         ];
         let color = Color32::from_rgba_unmultiplied(10, 20, 30, 200);
 
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_polygon_shadow(&triangle, Vec2::new(1.0, 2.0), 0.2, 0.3, color);
         let mesh = builder.finish();
         assert!(mesh.vertices.len() >= triangle.len() * 2);
@@ -941,7 +941,7 @@ mod tests {
             Vec2::new(1.0, 0.0),
             Vec2::new(0.0, 1.0),
         ];
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         assert!(builder.tessellate_convex_polygon_shadow(
             &triangle,
             Vec2::new(0.0, 0.0),
@@ -950,7 +950,7 @@ mod tests {
             Color32::from_rgba_unmultiplied(1, 2, 3, 100),
         ));
 
-        let mut degenerate = MeshBuilder::new();
+        let mut degenerate = UiMeshBuilder::new();
         assert!(!degenerate.tessellate_convex_polygon_shadow(
             &triangle[..2],
             Vec2::ZERO,
@@ -967,7 +967,7 @@ mod tests {
             .quadratic_to(Vec2::new(0.5, 1.0), Vec2::new(1.0, 0.0))
             .close()
             .build();
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_path(&path, Some(Color32::white()), None);
         let mesh = builder.finish();
         assert!(mesh.vertices.len() >= 3);
@@ -975,7 +975,7 @@ mod tests {
 
     #[test]
     fn obj_export_contains_vertices_and_faces() {
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_rect(
             Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
             Some(Color32::white()),
@@ -994,7 +994,7 @@ mod tests {
         let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0));
         let rounded = RoundedRect::new(rect, 20.0);
 
-        let mut fill_builder = MeshBuilder::new();
+        let mut fill_builder = UiMeshBuilder::new();
         fill_builder.add_rounded_rect(rounded, 6, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
@@ -1002,7 +1002,7 @@ mod tests {
             .expect("rounded rect fill obj");
         assert!(fill_mesh.indices.len() >= 6);
 
-        let mut stroke_builder = MeshBuilder::new();
+        let mut stroke_builder = UiMeshBuilder::new();
         let stroke = Stroke::new(5.0, Color32::white()).with_line_cap(LineCap::Round);
         stroke_builder.add_rounded_rect(rounded, 6, None, Some(stroke));
         let stroke_mesh = stroke_builder.finish();
@@ -1018,7 +1018,7 @@ mod tests {
         let rounded = RoundedRect::new(rect, 18.0);
         let points = rounded.to_path(8);
 
-        let mut builder = MeshBuilder::new();
+        let mut builder = UiMeshBuilder::new();
         builder.add_rounded_rect(rounded, 8, Some(Color32::from_rgb(210, 220, 235)), None);
 
         let offset = Vec2::new(6.0, -6.0);
@@ -1063,7 +1063,7 @@ mod tests {
             Vec2::new(-80.0, 40.0),
         ];
 
-        let mut fill_builder = MeshBuilder::new();
+        let mut fill_builder = UiMeshBuilder::new();
         fill_builder.add_polygon(&points, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
@@ -1071,7 +1071,7 @@ mod tests {
             .expect("polygon fill obj");
         assert!(fill_mesh.indices.len() >= 6);
 
-        let mut stroke_builder = MeshBuilder::new();
+        let mut stroke_builder = UiMeshBuilder::new();
         stroke_builder.add_polygon(
             &points,
             None,
@@ -1097,7 +1097,7 @@ mod tests {
             .close()
             .build();
 
-        let mut fill_builder = MeshBuilder::new();
+        let mut fill_builder = UiMeshBuilder::new();
         fill_builder.add_path(&path, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
@@ -1105,7 +1105,7 @@ mod tests {
             .expect("bezier fill obj");
         assert!(fill_mesh.indices.len() >= 6);
 
-        let mut stroke_builder = MeshBuilder::new();
+        let mut stroke_builder = UiMeshBuilder::new();
         stroke_builder.add_path(
             &path,
             None,
@@ -1122,7 +1122,7 @@ mod tests {
     fn circle_fill_and_stroke_to_obj() {
         let circle = Circle::new(Vec2::ZERO, 75.0);
 
-        let mut fill_builder = MeshBuilder::new();
+        let mut fill_builder = UiMeshBuilder::new();
         fill_builder.add_circle(circle, 48, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
@@ -1130,7 +1130,7 @@ mod tests {
             .expect("circle fill obj");
         assert!(fill_mesh.indices.len() >= 96);
 
-        let mut stroke_builder = MeshBuilder::new();
+        let mut stroke_builder = UiMeshBuilder::new();
         stroke_builder.add_circle(
             circle,
             48,
@@ -1148,7 +1148,7 @@ mod tests {
     fn ellipse_fill_and_stroke_to_obj() {
         let ellipse = Ellipse::new(Vec2::new(20.0, -10.0), Vec2::new(120.0, 60.0));
 
-        let mut fill_builder = MeshBuilder::new();
+        let mut fill_builder = UiMeshBuilder::new();
         fill_builder.add_ellipse(ellipse, 64, Some(Color32::white()), None);
         let fill_mesh = fill_builder.finish();
         fill_mesh
@@ -1156,7 +1156,7 @@ mod tests {
             .expect("ellipse fill obj");
         assert!(fill_mesh.indices.len() >= 120);
 
-        let mut stroke_builder = MeshBuilder::new();
+        let mut stroke_builder = UiMeshBuilder::new();
         stroke_builder.add_ellipse(
             ellipse,
             64,
@@ -1177,7 +1177,7 @@ mod tests {
         let points = [Vec2::new(-50.0, 0.0), Vec2::new(50.0, 0.0)];
         let stroke_width = 6.0;
 
-        let mut flat_builder = MeshBuilder::new();
+        let mut flat_builder = UiMeshBuilder::new();
         flat_builder.add_polyline(
             &points,
             Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Flat),
@@ -1189,7 +1189,7 @@ mod tests {
             .expect("flat line obj");
         assert!(!flat_mesh.indices.is_empty());
 
-        let mut square_builder = MeshBuilder::new();
+        let mut square_builder = UiMeshBuilder::new();
         square_builder.add_polyline(
             &points,
             Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Square),
@@ -1201,7 +1201,7 @@ mod tests {
             .expect("square line obj");
         assert!(!square_mesh.indices.is_empty());
 
-        let mut round_builder = MeshBuilder::new();
+        let mut round_builder = UiMeshBuilder::new();
         round_builder.add_polyline(
             &points,
             Stroke::new(stroke_width, Color32::white()).with_line_cap(LineCap::Round),
@@ -1258,7 +1258,7 @@ mod tests {
         );
 
         let path = builder.build();
-        let mut mesh_builder = MeshBuilder::new();
+        let mut mesh_builder = UiMeshBuilder::new();
         mesh_builder.add_path(
             &path,
             None,

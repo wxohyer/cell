@@ -15,7 +15,7 @@ members = [
     "arena/altas",
     "arena/console",
     "arena/render_demo",
-    "render_playground",
+    "arena/render_playground",
 ]
 resolver = "3"
 

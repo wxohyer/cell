@@ -2,7 +2,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::container::{draw_container_background, ContainerStyle},
+    layout::container::{ContainerStyle, draw_container_background},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -162,10 +162,7 @@ impl Widget for WrapBox {
 
         let width = (max_x - content_origin.x + self.padding.x).clamp(0.0, max_size.x);
         let height = (max_y - content_origin.y + self.padding.y).clamp(0.0, max_size.y);
-        self.bounds = Rect::from_min_max(
-            origin,
-            Vec2::new(origin.x + width, origin.y + height),
-        );
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
         self.dirty = false;
     }
 

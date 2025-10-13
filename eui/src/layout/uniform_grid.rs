@@ -4,7 +4,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::container::{draw_container_background, ContainerStyle},
+    layout::container::{ContainerStyle, draw_container_background},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -212,8 +212,7 @@ impl Widget for UniformGridPanel {
 
         if columns > 0 {
             cell.x = cell.x.min(
-                (content_size.x
-                    - self.spacing.x * (columns.saturating_sub(1) as f32))
+                (content_size.x - self.spacing.x * (columns.saturating_sub(1) as f32))
                     / columns.max(1) as f32,
             );
         }

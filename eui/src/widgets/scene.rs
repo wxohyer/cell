@@ -22,7 +22,7 @@ use super::widget::{
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
-use crate::layout::{GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
+use crate::layout::{Canvas, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
 use crate::renderer::Renderer;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
@@ -600,6 +600,12 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
         return widget_exists(container.content().as_ref(), id);
     }
 
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
+        if let Some(child) = canvas.content() {
+            return widget_exists(child.as_ref(), id);
+        }
+    }
+
     false
 }
 
@@ -826,6 +832,15 @@ where
         return None;
     }
 
+    if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>() {
+        if let Some(child) = canvas.content_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
     if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
         if !modal.is_visible() {
             return None;
@@ -966,6 +981,18 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
             path.insert(0, frame.id());
             return Some(path);
         }
+    }
+
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
+        if rect_contains(canvas.viewport_rect(), position) {
+            if let Some(child) = canvas.content() {
+                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                    path.insert(0, canvas.id());
+                    return Some(path);
+                }
+            }
+        }
+        return Some(vec![canvas.id()]);
     }
 
     Some(vec![widget.id()])

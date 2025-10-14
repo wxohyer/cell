@@ -12,17 +12,18 @@ pub use renderer::{Renderer, StrokeStyle};
 pub use runtime::UiRuntime;
 pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
 pub use widgets::{
-    Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
-    ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContextMenu,
-    ContextMenuEvent, ContextMenuStyle, CursorIcon, FrameContainer, GridPanel, HBox, Label,
-    LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
-    Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
-    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
-    SizeBox, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput, TextInputEvent,
-    TextInputStyle, TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle,
-    UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction,
-    WidgetRef, Window, WindowEvent, WindowStyle, WrapBox,
+    Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
+    CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
+    ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, FrameContainer,
+    GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, ListViewEvent,
+    ListViewStyle, MenuItem, MenuItemId, Modal, ModalEvent, ModalStyle, Panel, PointerState,
+    ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual,
+    RetainerPanel, RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet,
+    SegmentedControl, SegmentedEvent, SegmentedStyle, SizeBox, Slider, SliderResponse, SliderStyle,
+    Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle, TreeNode,
+    TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
+    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
+    WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

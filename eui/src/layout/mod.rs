@@ -1,3 +1,4 @@
+pub mod canvas;
 pub mod container;
 pub mod grid;
 pub mod hbox;
@@ -8,6 +9,7 @@ pub mod uniform_grid;
 pub mod vbox;
 pub mod wrap_box;
 
+pub use canvas::{Canvas, CanvasTransform};
 pub use container::ContainerStyle;
 pub use grid::{GridChildren, GridChildrenMut, GridPanel};
 pub use hbox::HBox;

@@ -19,7 +19,9 @@ pub mod tree;
 pub mod widget;
 pub mod window;
 
-pub use crate::layout::{GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
+pub use crate::layout::{
+    ContainerStyle, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
+};
 pub use button::{Button, ButtonEvent, ButtonStyle};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};

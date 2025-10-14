@@ -8,6 +8,7 @@ use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
+use super::frame_container::FrameContainer;
 use super::list::{ListView, ListViewEvent};
 use super::modal::{Modal, ModalEvent};
 use super::radio_button::{RadioButton, RadioButtonEvent};
@@ -493,6 +494,17 @@ fn update_widget_interactions(
                 cursor_icon,
             );
         }
+    } else if let Some(container) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+        update_widget_interactions(
+            container.content_mut().as_mut(),
+            pointer,
+            focused,
+            activate,
+            text_edit,
+            frame,
+            focus_request,
+            cursor_icon,
+        );
     }
 }
 
@@ -582,6 +594,10 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
                 return true;
             }
         }
+    }
+
+    if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
+        return widget_exists(container.content().as_ref(), id);
     }
 
     false
@@ -803,6 +819,13 @@ where
         return None;
     }
 
+    if let Some(frame) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+        if frame.content().id() == child_id {
+            return Some(f(frame.content_mut().as_mut()));
+        }
+        return None;
+    }
+
     if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
         if !modal.is_visible() {
             return None;
@@ -935,6 +958,13 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
                 path.insert(0, size_box.id());
                 return Some(path);
             }
+        }
+    }
+
+    if let Some(frame) = widget.as_any().downcast_ref::<FrameContainer>() {
+        if let Some(mut path) = hit_test_path(frame.content().as_ref(), position) {
+            path.insert(0, frame.id());
+            return Some(path);
         }
     }
 

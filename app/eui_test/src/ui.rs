@@ -65,6 +65,7 @@ pub struct TestUi {
     tree_labels: HashMap<TreeNodeId, String>,
     tree_selected: Option<TreeNodeId>,
     tree_last_toggled: Option<(TreeNodeId, bool)>,
+    last_size: Option<Vec2>,
 }
 
 impl TestUi {
@@ -394,7 +395,7 @@ impl TestUi {
         }
         let window_id = panel.push(window);
 
-        let layout_modal_id = panel.add_overlay(Box::new(modal));
+        let layout_modal_id = panel.add_child(Box::new(modal));
 
         let scene = eui::UiScene::with_font(panel, font);
         let runtime = UiRuntime::new(scene);
@@ -449,6 +450,7 @@ impl TestUi {
             tree_labels,
             tree_selected: None,
             tree_last_toggled: None,
+            last_size: None,
         };
 
         if let Some(radio) = ui.widget_mut::<RadioButton>(ui.radio_keyboard_id) {
@@ -542,6 +544,7 @@ impl TestUi {
     }
 
     pub fn update(&mut self, size: Vec2) -> UiFrame {
+        self.last_size = Some(size);
         self.runtime.update(size)
     }
 
@@ -1134,9 +1137,53 @@ impl TestUi {
 
     #[cfg(test)]
     fn widget_bounds(&mut self, id: WidgetId) -> Option<Rect> {
+        self.ensure_widget_visible(id);
         let root = self.runtime.scene_mut().root_mut();
         let widget = find_widget_mut(root as &mut dyn Widget, id)?;
-        Some(widget.bounds())
+        let mut bounds = widget.bounds();
+        let viewport = root.viewport_rect();
+        bounds.min.y = bounds.min.y.max(viewport.min.y);
+        bounds.max.y = bounds.max.y.min(viewport.max.y);
+        Some(bounds)
+    }
+
+    #[cfg(test)]
+    fn ensure_widget_visible(&mut self, id: WidgetId) {
+        let size = match self.last_size {
+            Some(size) => size,
+            None => return,
+        };
+
+        let mut needs_relayout = false;
+        {
+            let scene = self.runtime.scene_mut();
+            let root = scene.root_mut();
+            let Some(bounds) =
+                find_widget_mut(root as &mut dyn Widget, id).map(|widget| widget.bounds())
+            else {
+                return;
+            };
+
+            let viewport = root.viewport_rect();
+            let current_offset = root.vertical_scroll_offset();
+            let max_scroll = root.vertical_scroll_range();
+
+            let mut desired_offset = current_offset;
+            if bounds.min.y < viewport.min.y {
+                desired_offset = (current_offset - (viewport.min.y - bounds.min.y)).max(0.0);
+            } else if bounds.max.y > viewport.max.y {
+                desired_offset = (current_offset + (bounds.max.y - viewport.max.y)).min(max_scroll);
+            }
+
+            if (desired_offset - current_offset).abs() > f32::EPSILON {
+                root.set_vertical_scroll_offset(desired_offset);
+                needs_relayout = true;
+            }
+        }
+
+        if needs_relayout {
+            let _ = self.update(size);
+        }
     }
 
     #[cfg(test)]
@@ -1764,15 +1811,15 @@ mod tests {
             "open button not found via widget_mut"
         );
 
-        let center = {
-            let bounds = ui
-                .widget_bounds(ui.layout_modal_open_button_id)
-                .expect("open button bounds");
-            Vec2::new(
-                (bounds.min.x + bounds.max.x) * 0.5,
-                (bounds.min.y + bounds.max.y) * 0.5,
-            )
-        };
+        let center = ui
+            .widget_bounds(ui.layout_modal_open_button_id)
+            .map(|bounds| {
+                Vec2::new(
+                    (bounds.min.x + bounds.max.x) * 0.5,
+                    (bounds.min.y + bounds.max.y) * 0.5,
+                )
+            })
+            .expect("open button bounds");
 
         ui.runtime_mut().pointer_moved(center);
         ui.runtime_mut().pointer_pressed();

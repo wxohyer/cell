@@ -2,7 +2,6 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::container::{draw_container_background, ContainerStyle},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -10,7 +9,6 @@ use crate::{
 pub struct WrapBox {
     id: WidgetId,
     children: Vec<WidgetRef>,
-    style: ContainerStyle,
     padding: Vec2,
     spacing: Vec2,
     bounds: Rect,
@@ -18,11 +16,10 @@ pub struct WrapBox {
 }
 
 impl WrapBox {
-    pub fn new(style: ContainerStyle) -> Self {
+    pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
             children: Vec::new(),
-            style,
             padding: Vec2::splat(12.0),
             spacing: Vec2::new(8.0, 8.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -50,15 +47,6 @@ impl WrapBox {
 
     pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
         &mut self.children
-    }
-
-    pub fn style(&self) -> &ContainerStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.dirty = true;
-        &mut self.style
     }
 
     pub fn padding(&self) -> Vec2 {
@@ -97,7 +85,7 @@ impl WrapBox {
 
 impl Default for WrapBox {
     fn default() -> Self {
-        Self::new(ContainerStyle::default())
+        Self::new()
     }
 }
 
@@ -162,10 +150,7 @@ impl Widget for WrapBox {
 
         let width = (max_x - content_origin.x + self.padding.x).clamp(0.0, max_size.x);
         let height = (max_y - content_origin.y + self.padding.y).clamp(0.0, max_size.y);
-        self.bounds = Rect::from_min_max(
-            origin,
-            Vec2::new(origin.x + width, origin.y + height),
-        );
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
         self.dirty = false;
     }
 
@@ -174,13 +159,6 @@ impl Widget for WrapBox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.style.background.is_some()
-            || self.style.border_color.is_some()
-            || self.style.shadow.is_some()
-        {
-            draw_container_background(renderer, self.bounds, &self.style);
-        }
-
         for child in &self.children {
             child.render(renderer);
         }

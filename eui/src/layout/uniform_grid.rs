@@ -4,7 +4,6 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::container::{draw_container_background, ContainerStyle},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -54,7 +53,6 @@ impl<'a> DoubleEndedIterator for UniformGridChildrenMut<'a> {
 pub struct UniformGridPanel {
     id: WidgetId,
     children: Vec<UniformGridChild>,
-    style: ContainerStyle,
     padding: Vec2,
     spacing: Vec2,
     bounds: Rect,
@@ -62,11 +60,10 @@ pub struct UniformGridPanel {
 }
 
 impl UniformGridPanel {
-    pub fn new(style: ContainerStyle) -> Self {
+    pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
             children: Vec::new(),
-            style,
             padding: Vec2::splat(12.0),
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -120,15 +117,6 @@ impl UniformGridPanel {
             .map(|child| child.widget.as_mut())
     }
 
-    pub fn style(&self) -> &ContainerStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.dirty = true;
-        &mut self.style
-    }
-
     pub fn set_padding(&mut self, padding: Vec2) {
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
@@ -164,7 +152,7 @@ impl UniformGridPanel {
 
 impl Default for UniformGridPanel {
     fn default() -> Self {
-        Self::new(ContainerStyle::default())
+        Self::new()
     }
 }
 
@@ -212,8 +200,7 @@ impl Widget for UniformGridPanel {
 
         if columns > 0 {
             cell.x = cell.x.min(
-                (content_size.x
-                    - self.spacing.x * (columns.saturating_sub(1) as f32))
+                (content_size.x - self.spacing.x * (columns.saturating_sub(1) as f32))
                     / columns.max(1) as f32,
             );
         }
@@ -258,12 +245,6 @@ impl Widget for UniformGridPanel {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.style.background.is_some()
-            || self.style.border_color.is_some()
-            || self.style.shadow.is_some()
-        {
-            draw_container_background(renderer, self.bounds, &self.style);
-        }
         for child in &self.children {
             child.widget.render(renderer);
         }

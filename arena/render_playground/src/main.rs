@@ -1,11 +1,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use eui::{
-    Button, ButtonEvent, Label, Panel, PanelStyle, SharedFontAtlas, UiFrame, UiRuntime, WidgetId,
-};
+use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
 use log::info;
-use math::{Color32, UiMesh, Vec2};
+use math::{UiMesh, Vec2};
 use render::core::context::RenderContext;
 use render::input::InputState;
 use render::playground::{CameraUniformRaw, PlaygroundRenderer};
@@ -330,9 +328,7 @@ struct PlaygroundUi {
 
 impl PlaygroundUi {
     fn new(initial_mode: ControllerMode) -> Self {
-        let mut panel_style = PanelStyle::default();
-        panel_style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 44, 220));
-        let mut panel = Panel::new(panel_style);
+        let mut panel = Panel::new();
         panel.set_padding(UI_PANEL_PADDING);
         panel.set_spacing(UI_PANEL_SPACING);
 
@@ -399,12 +395,14 @@ impl PlaygroundUi {
             }
         }
 
-        if let Some(button) = panel.child_button_mut(self.toggle_button) {
-            let label = match self.current_mode {
-                ControllerMode::Orbit => "切换到自由飞行模式",
-                ControllerMode::FreeFly => "切换到轨道模式",
-            };
-            button.set_label(label);
+        if let Some(widget) = panel.child_mut(self.toggle_button) {
+            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                let label = match self.current_mode {
+                    ControllerMode::Orbit => "切换到自由飞行模式",
+                    ControllerMode::FreeFly => "切换到轨道模式",
+                };
+                button.set_label(label);
+            }
         }
     }
 }

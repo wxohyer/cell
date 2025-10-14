@@ -945,14 +945,13 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 mod tests {
     use super::*;
     use crate::renderer::Renderer;
-    use crate::layout::PanelStyle;
     use crate::widgets::widget::WidgetRef;
     use math::{Rect, Vec2};
     use uuid::Uuid;
 
     #[test]
     fn pointer_down_event_captures_target_and_bubbles() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let leaf = TestLeaf::default();
         let leaf_id = leaf.id();
         root.add_child(Box::new(leaf));
@@ -994,7 +993,7 @@ mod tests {
 
     #[test]
     fn capture_stop_prevents_target_and_bubble() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let root_id = root.id();
         let mut interceptor = Interceptor::new(Some(UiEventPhase::Capture));
         let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
@@ -1038,7 +1037,7 @@ mod tests {
 
     #[test]
     fn bubble_stop_prevents_ancestors_from_receiving_event() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let root_id = root.id();
         let mut interceptor = Interceptor::new(Some(UiEventPhase::Bubble));
         let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
@@ -1145,7 +1144,7 @@ mod tests {
 
     impl Interceptor {
         fn new(stop_phase: Option<UiEventPhase>) -> Self {
-            let mut panel = Panel::new(PanelStyle::default());
+            let mut panel = Panel::new();
             panel.set_padding(0.0);
             panel.set_spacing(0.0);
             Self { panel, stop_phase }

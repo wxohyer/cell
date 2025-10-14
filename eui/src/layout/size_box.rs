@@ -2,9 +2,6 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::{
-        container::{draw_container_background, ContainerStyle},
-    },
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -12,7 +9,6 @@ use crate::{
 pub struct SizeBox {
     id: WidgetId,
     child: Option<WidgetRef>,
-    style: ContainerStyle,
     padding: Vec2,
     width: Option<f32>,
     height: Option<f32>,
@@ -25,11 +21,10 @@ pub struct SizeBox {
 }
 
 impl SizeBox {
-    pub fn new(style: ContainerStyle) -> Self {
+    pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
             child: None,
-            style,
             padding: Vec2::splat(8.0),
             width: None,
             height: None,
@@ -63,15 +58,6 @@ impl SizeBox {
 
     pub fn child_mut(&mut self) -> Option<&mut WidgetRef> {
         self.child.as_mut()
-    }
-
-    pub fn style(&self) -> &ContainerStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.dirty = true;
-        &mut self.style
     }
 
     pub fn set_padding(&mut self, padding: Vec2) {
@@ -145,7 +131,7 @@ impl SizeBox {
 
 impl Default for SizeBox {
     fn default() -> Self {
-        Self::new(ContainerStyle::default())
+        Self::new()
     }
 }
 
@@ -220,12 +206,6 @@ impl Widget for SizeBox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.style.background.is_some()
-            || self.style.border_color.is_some()
-            || self.style.shadow.is_some()
-        {
-            draw_container_background(renderer, self.bounds, &self.style);
-        }
         if let Some(child) = &self.child {
             child.render(renderer);
         }

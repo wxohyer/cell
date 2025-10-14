@@ -1,16 +1,45 @@
+//! EUI（Editor UI） 框架主入口。
+//!
+//! 该 crate 为编辑器提供保留模式 UI 的所有基元：
+//! - `font` 模块负责字体图集与字形缓存；
+//! - `frame` 模块定义框架、阴影等视觉装饰；
+//! - `layout` 模块实现布局算法；
+//! - `prelude` 模块整理常用导出，简化调用端引用；
+//! - `renderer` 模块与渲染后端对接；
+//! - `runtime` 模块驱动 UI 场景与输入事件；
+//! - `style` 模块维护样式主题；
+//! - `widgets` 模块提供丰富的控件集合。
+//!
+//! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
+
+/// 字体资源与字形缓存。
 pub mod font;
+/// 框架元素（边距、阴影）与视觉容器。
 pub mod frame;
+/// 布局系统与节点测量逻辑。
 pub mod layout;
+/// 预导出模块，聚合常用类型。
+pub mod prelude;
+/// UI 网格、纹理与绘制命令的封装。
 pub mod renderer;
+/// UI 场景运行时，负责输入、调度与脏标记刷新。
 pub mod runtime;
+/// 样式与外观描述，包括间距、颜色与主题。
 pub mod style;
+/// 各种交互控件与复合组件。
 pub mod widgets;
 
+/// 字体资源相关的核心类型。
 pub use font::{FontAtlas, SharedFontAtlas};
+/// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{Frame, Margin, Shadow};
+/// 渲染器与描边样式。
 pub use renderer::{Renderer, StrokeStyle};
+/// UI 运行时入口。
 pub use runtime::UiRuntime;
+/// 样式系统中的常用别名。
 pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
+/// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
     CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,

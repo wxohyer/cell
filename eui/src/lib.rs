@@ -17,12 +17,12 @@ pub use widgets::{
     ContextMenuEvent, ContextMenuStyle, CursorIcon, FrameContainer, GridPanel, HBox, Label,
     LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
     Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, SegmentId, SegmentItem, SegmentVisual,
-    SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle, SizeBox, Slider,
-    SliderResponse, SliderStyle, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle,
-    TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput,
-    UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window,
-    WindowEvent, WindowStyle, WrapBox,
+    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
+    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
+    SizeBox, Slider, SliderResponse, SliderStyle, Text, TextEditState, TextInput, TextInputEvent,
+    TextInputStyle, TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle,
+    UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction,
+    WidgetRef, Window, WindowEvent, WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

@@ -97,6 +97,39 @@ impl Panel {
         &mut self.children
     }
 
+    pub fn scroll_offset(&self) -> Vec2 {
+        Vec2::new(self.horizontal.offset, self.vertical.offset)
+    }
+
+    pub fn set_scroll_offsets(&mut self, offset: Vec2) {
+        self.set_scroll_offset(ScrollAxis::Horizontal, offset.x);
+        self.set_scroll_offset(ScrollAxis::Vertical, offset.y);
+    }
+
+    pub fn horizontal_scroll_offset(&self) -> f32 {
+        self.horizontal.offset
+    }
+
+    pub fn set_horizontal_scroll_offset(&mut self, offset: f32) {
+        self.set_scroll_offset(ScrollAxis::Horizontal, offset);
+    }
+
+    pub fn vertical_scroll_offset(&self) -> f32 {
+        self.vertical.offset
+    }
+
+    pub fn set_vertical_scroll_offset(&mut self, offset: f32) {
+        self.set_scroll_offset(ScrollAxis::Vertical, offset);
+    }
+
+    pub fn horizontal_scroll_range(&self) -> f32 {
+        self.horizontal.max_scroll
+    }
+
+    pub fn vertical_scroll_range(&self) -> f32 {
+        self.vertical.max_scroll
+    }
+
     pub fn viewport_rect(&self) -> Rect {
         self.viewport
     }

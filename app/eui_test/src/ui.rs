@@ -1,13 +1,13 @@
 use eui::{
-    Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContainerStyle,
-    ContextMenu, Frame, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView,
-    MenuItem, MenuItemId, Modal, ModalEvent, Panel, PanelStyle, ProgressBar, RadioButton,
-    RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
-    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime,
-    UniformGridPanel, VBox, Widget, WidgetId, Window, WrapBox,
+    Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
+    FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
+    MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton, RadioButtonEvent, Renderer,
+    SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle, Style, Text, TextInput,
+    TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
+    WidgetId, Window, WrapBox,
 };
 use log::info;
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use std::collections::HashMap;
 use winit::{
     event::{ElementState, MouseButton, WindowEvent},
@@ -70,7 +70,7 @@ pub struct TestUi {
 impl TestUi {
     pub fn new() -> Self {
         let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
-        let mut panel = Panel::new(PanelStyle::default());
+        let mut panel = Panel::new();
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
 
@@ -218,26 +218,24 @@ impl TestUi {
 
         panel.push(Label::new("布局容器：UMG 风格排列示例"));
 
-        let mut layout_preview_style = ContainerStyle::default();
-        layout_preview_style.background = Some(Color32::from_rgb(249, 250, 255));
-        layout_preview_style.border_color = Some(Color32::from_rgb(214, 220, 235));
-        layout_preview_style.border_width = 1.0;
-        layout_preview_style.corner_radii = CornerRadii::same(18.0);
+        let layout_preview_frame = Frame::none()
+            .with_fill(Some(Color32::from_rgb(249, 250, 255)))
+            .with_stroke(Some(Stroke::new(1.0, Color32::from_rgb(214, 220, 235))))
+            .with_rounding(CornerRadii::same(18.0));
 
-        let mut layout_preview = VBox::new(layout_preview_style);
-        layout_preview.set_padding(Vec2::new(20.0, 20.0));
-        layout_preview.set_spacing(18.0);
+        let card_frame = Frame::none()
+            .with_fill(Some(Color32::from_rgb(255, 255, 255)))
+            .with_stroke(Some(Stroke::new(1.0, Color32::from_rgb(223, 228, 243))))
+            .with_rounding(CornerRadii::same(14.0));
 
-        layout_preview.push(layout_body_label(
+        let mut layout_preview_content = VBox::new();
+        layout_preview_content.set_padding(Vec2::new(20.0, 20.0));
+        layout_preview_content.set_spacing(18.0);
+
+        layout_preview_content.push(layout_body_label(
             "VBox：垂直堆叠信息卡片，保持段落之间的间距。",
         ));
-        let mut card_style = ContainerStyle::default();
-        card_style.background = Some(Color32::from_rgb(255, 255, 255));
-        card_style.border_color = Some(Color32::from_rgb(223, 228, 243));
-        card_style.border_width = 1.0;
-        card_style.corner_radii = CornerRadii::same(14.0);
-
-        let mut vbox_card = VBox::new(card_style);
+        let mut vbox_card = VBox::new();
         vbox_card.set_padding(Vec2::new(16.0, 16.0));
         vbox_card.set_spacing(8.0);
         vbox_card.push(layout_colored_label(
@@ -247,25 +245,31 @@ impl TestUi {
         vbox_card.push(layout_body_label(
             "使用 VBox 可以快速构建标题、描述与操作的纵向布局。",
         ));
-        layout_preview.add_child(Box::new(vbox_card));
+        layout_preview_content.add_child(Box::new(FrameContainer::new(
+            card_frame,
+            Box::new(vbox_card),
+        )));
 
-        layout_preview.push(layout_colored_label(
+        layout_preview_content.push(layout_colored_label(
             "HBox：将多个操作按钮置于同一行，保持一致的间距。",
             Color32::from_rgb(72, 83, 104),
         ));
-        let mut hbox_card = HBox::new(card_style);
+        let mut hbox_card = HBox::new();
         hbox_card.set_padding(Vec2::new(16.0, 16.0));
         hbox_card.set_spacing(12.0);
         hbox_card.push(Button::new("保存"));
         hbox_card.push(Button::new("发布"));
         hbox_card.push(Button::new("更多设置"));
-        layout_preview.add_child(Box::new(hbox_card));
+        layout_preview_content.add_child(Box::new(FrameContainer::new(
+            card_frame,
+            Box::new(hbox_card),
+        )));
 
-        layout_preview.push(layout_colored_label(
+        layout_preview_content.push(layout_colored_label(
             "WrapBox：根据可用宽度自动换行的标签集合。",
             Color32::from_rgb(72, 83, 104),
         ));
-        let mut wrap_card = WrapBox::new(card_style);
+        let mut wrap_card = WrapBox::new();
         wrap_card.set_padding(Vec2::new(16.0, 16.0));
         wrap_card.set_spacing(Vec2::new(10.0, 10.0));
         for (label, color) in [
@@ -278,13 +282,16 @@ impl TestUi {
         ] {
             wrap_card.push(make_layout_chip(label, color));
         }
-        layout_preview.add_child(Box::new(wrap_card));
+        layout_preview_content.add_child(Box::new(FrameContainer::new(
+            card_frame,
+            Box::new(wrap_card),
+        )));
 
-        layout_preview.push(layout_colored_label(
+        layout_preview_content.push(layout_colored_label(
             "UniformGridPanel：以固定单元尺寸排列预设模块。",
             Color32::from_rgb(72, 83, 104),
         ));
-        let mut uniform_grid = UniformGridPanel::new(card_style);
+        let mut uniform_grid = UniformGridPanel::new();
         uniform_grid.set_padding(Vec2::new(16.0, 16.0));
         uniform_grid.set_spacing(Vec2::new(12.0, 12.0));
         for (index, (label, color)) in [
@@ -300,13 +307,16 @@ impl TestUi {
             let column = index % 2;
             uniform_grid.add_child(make_layout_tile(label, *color), row, column);
         }
-        layout_preview.add_child(Box::new(uniform_grid));
+        layout_preview_content.add_child(Box::new(FrameContainer::new(
+            card_frame,
+            Box::new(uniform_grid),
+        )));
 
-        layout_preview.push(layout_colored_label(
+        layout_preview_content.push(layout_colored_label(
             "GridPanel：灵活对齐属性与数值，支持自由列宽。",
             Color32::from_rgb(72, 83, 104),
         ));
-        let mut grid_panel = GridPanel::new(card_style);
+        let mut grid_panel = GridPanel::new();
         grid_panel.set_padding(Vec2::new(16.0, 16.0));
         grid_panel.set_spacing(Vec2::new(12.0, 6.0));
         let property_rows = [
@@ -321,7 +331,7 @@ impl TestUi {
                 row,
                 0,
             );
-            let mut value_box = SizeBox::new(ContainerStyle::default());
+            let mut value_box = SizeBox::new();
             value_box.set_padding(Vec2::new(8.0, 4.0));
             value_box.set_min_width(Some(160.0));
             value_box.set_child(Box::new(layout_colored_label(
@@ -330,19 +340,22 @@ impl TestUi {
             )));
             grid_panel.add_child(value_box, row, 1);
         }
-        layout_preview.add_child(Box::new(grid_panel));
+        layout_preview_content.add_child(Box::new(FrameContainer::new(
+            card_frame,
+            Box::new(grid_panel),
+        )));
 
-        let layout_modal_status_label_id = layout_preview.push(layout_body_label(
+        let layout_modal_status_label_id = layout_preview_content.push(layout_body_label(
             "布局 Modal：当前关闭（点击下方按钮预览居中内容）",
         ));
-        let layout_modal_open_button_id = layout_preview.push(Button::new("打开布局容器 Modal"));
+        let layout_modal_open_button_id =
+            layout_preview_content.push(Button::new("打开布局容器 Modal"));
 
+        let layout_preview =
+            FrameContainer::new(layout_preview_frame, Box::new(layout_preview_content));
         panel.add_child(Box::new(layout_preview));
 
-        let mut modal_card_style = card_style;
-        modal_card_style.shadow = panel.style().shadow;
-
-        let mut modal_content = VBox::new(modal_card_style);
+        let mut modal_content = VBox::new();
         modal_content.set_padding(Vec2::new(24.0, 24.0));
         modal_content.set_spacing(12.0);
         modal_content.push(layout_colored_label(
@@ -354,7 +367,8 @@ impl TestUi {
         ));
         let layout_modal_close_button_id = modal_content.push(Button::new("关闭 Modal"));
 
-        let mut modal = Modal::new(Box::new(modal_content));
+        let framed_modal = FrameContainer::new(card_frame, Box::new(modal_content));
+        let mut modal = Modal::new(Box::new(framed_modal));
         modal.set_visible(false);
         {
             let style = modal.style_mut();
@@ -380,7 +394,7 @@ impl TestUi {
         }
         let window_id = panel.push(window);
 
-        let layout_modal_id = panel.add_child(Box::new(modal));
+        let layout_modal_id = panel.add_overlay(Box::new(modal));
 
         let scene = eui::UiScene::with_font(panel, font);
         let runtime = UiRuntime::new(scene);
@@ -1194,6 +1208,15 @@ fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a m
             }
         }
         return None;
+    } else if widget.as_any().is::<FrameContainer>() {
+        let frame = widget
+            .as_any_mut()
+            .downcast_mut::<FrameContainer>()
+            .unwrap();
+        if let Some(found) = find_widget_mut(frame.content_mut().as_mut(), id) {
+            return Some(found);
+        }
+        return None;
     } else if widget.as_any().is::<GridPanel>() {
         let grid = widget.as_any_mut().downcast_mut::<GridPanel>().unwrap();
         for child in grid.children_mut() {
@@ -1230,25 +1253,24 @@ fn layout_body_label(text: &str) -> Label {
     layout_colored_label(text, Color32::from_rgb(72, 83, 104))
 }
 
-fn make_layout_chip(text: &str, background: Color32) -> SizeBox {
-    let mut style = ContainerStyle::default();
-    style.background = Some(background);
-    style.corner_radii = CornerRadii::same(12.0);
-    let mut chip = SizeBox::new(style);
+fn make_layout_chip(text: &str, background: Color32) -> FrameContainer {
+    let mut chip = SizeBox::new();
     chip.set_padding(Vec2::new(12.0, 8.0));
     chip.set_min_width(Some(72.0));
     chip.set_child(Box::new(layout_colored_label(
         text,
         Color32::from_rgb(48, 57, 79),
     )));
-    chip
+    FrameContainer::new(
+        Frame::none()
+            .with_fill(Some(background))
+            .with_rounding(CornerRadii::same(12.0)),
+        Box::new(chip),
+    )
 }
 
-fn make_layout_tile(text: &str, background: Color32) -> SizeBox {
-    let mut style = ContainerStyle::default();
-    style.background = Some(background);
-    style.corner_radii = CornerRadii::same(14.0);
-    let mut tile = SizeBox::new(style);
+fn make_layout_tile(text: &str, background: Color32) -> FrameContainer {
+    let mut tile = SizeBox::new();
     tile.set_padding(Vec2::new(18.0, 16.0));
     tile.set_min_width(Some(140.0));
     tile.set_min_height(Some(72.0));
@@ -1258,7 +1280,12 @@ fn make_layout_tile(text: &str, background: Color32) -> SizeBox {
     label_style.border_width = 0.0;
     label_style.font_size = 18.0;
     tile.set_child(Box::new(Label::with_style(text, label_style)));
-    tile
+    FrameContainer::new(
+        Frame::none()
+            .with_fill(Some(background))
+            .with_rounding(CornerRadii::same(14.0)),
+        Box::new(tile),
+    )
 }
 
 struct FramePreview {
@@ -1454,8 +1481,8 @@ impl Widget for FramePreview {
 mod tests {
     use super::TestUi;
     use eui::{
-        Button, ButtonEvent, Checkbox, CheckboxEvent, Label, Panel, PanelStyle, RadioButton,
-        RadioButtonEvent, UiRuntime, UiScene, Widget, WidgetId, Window,
+        Button, ButtonEvent, Checkbox, CheckboxEvent, Label, Panel, RadioButton, RadioButtonEvent,
+        UiRuntime, UiScene, Widget, WidgetId, Window,
     };
     use math::Vec2;
 
@@ -1495,7 +1522,7 @@ mod tests {
 
     #[test]
     fn window_drag_produces_move_event() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.set_padding(0.0);
         root.set_spacing(0.0);
         let mut window = Window::new("Drag Window");
@@ -1542,7 +1569,7 @@ mod tests {
 
     #[test]
     fn window_collapse_emits_event() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.set_padding(0.0);
         root.set_spacing(0.0);
         let window_id = root.push(Window::new("Collapsible"));
@@ -1581,7 +1608,7 @@ mod tests {
 
     #[test]
     fn window_close_hides_window() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.set_padding(0.0);
         root.set_spacing(0.0);
         let window_id = root.push(Window::new("Closable"));
@@ -1620,7 +1647,7 @@ mod tests {
 
     #[test]
     fn checkbox_click_emits_changed_event() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.set_padding(0.0);
         root.set_spacing(0.0);
         let checkbox_id = root.push(Checkbox::new("Accept"));
@@ -1674,7 +1701,7 @@ mod tests {
 
     #[test]
     fn radio_button_selection_emits_event_once() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.set_padding(0.0);
         root.set_spacing(0.0);
         let radio_id = root.push(RadioButton::new("Option"));

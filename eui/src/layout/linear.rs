@@ -16,7 +16,6 @@ pub(crate) enum Orientation {
 pub(crate) struct LinearPanel {
     id: WidgetId,
     children: Vec<WidgetRef>,
-    style: ContainerStyle,
     padding: Vec2,
     spacing: f32,
     bounds: Rect,
@@ -25,11 +24,10 @@ pub(crate) struct LinearPanel {
 }
 
 impl LinearPanel {
-    pub(crate) fn new(orientation: Orientation, style: ContainerStyle) -> Self {
+    pub(crate) fn new(orientation: Orientation) -> Self {
         Self {
             id: Uuid::new_v4(),
             children: Vec::new(),
-            style,
             padding: Vec2::splat(12.0),
             spacing: 8.0,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -69,15 +67,6 @@ impl LinearPanel {
             .iter_mut()
             .find(|child| child.id() == id)
             .map(|child| child.as_mut())
-    }
-
-    pub(crate) fn style(&self) -> &ContainerStyle {
-        &self.style
-    }
-
-    pub(crate) fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.dirty = true;
-        &mut self.style
     }
 
     pub(crate) fn padding(&self) -> Vec2 {
@@ -213,13 +202,6 @@ impl LinearPanel {
     }
 
     pub(crate) fn render(&self, renderer: &mut Renderer) {
-        if self.style.background.is_some()
-            || self.style.border_color.is_some()
-            || self.style.shadow.is_some()
-        {
-            draw_container_background(renderer, self.bounds, &self.style);
-        }
-
         for child in &self.children {
             child.render(renderer);
         }

@@ -54,7 +54,6 @@ impl<'a> DoubleEndedIterator for GridChildrenMut<'a> {
 pub struct GridPanel {
     id: WidgetId,
     children: Vec<GridChild>,
-    style: ContainerStyle,
     padding: Vec2,
     spacing: Vec2,
     bounds: Rect,
@@ -62,11 +61,10 @@ pub struct GridPanel {
 }
 
 impl GridPanel {
-    pub fn new(style: ContainerStyle) -> Self {
+    pub fn new() -> Self {
         Self {
             id: Uuid::new_v4(),
             children: Vec::new(),
-            style,
             padding: Vec2::splat(12.0),
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -120,15 +118,6 @@ impl GridPanel {
             .map(|child| child.widget.as_mut())
     }
 
-    pub fn style(&self) -> &ContainerStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.dirty = true;
-        &mut self.style
-    }
-
     pub fn set_padding(&mut self, padding: Vec2) {
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
@@ -164,7 +153,7 @@ impl GridPanel {
 
 impl Default for GridPanel {
     fn default() -> Self {
-        Self::new(ContainerStyle::default())
+        Self::new()
     }
 }
 
@@ -307,12 +296,6 @@ impl Widget for GridPanel {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.style.background.is_some()
-            || self.style.border_color.is_some()
-            || self.style.shadow.is_some()
-        {
-            draw_container_background(renderer, self.bounds, &self.style);
-        }
         for child in &self.children {
             child.widget.render(renderer);
         }

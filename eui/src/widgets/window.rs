@@ -103,7 +103,7 @@ pub struct Window {
 impl Window {
     pub fn new(title: impl Into<String>) -> Self {
         let style = WindowStyle::default();
-        let mut content = Panel::new(PanelStyle::default());
+        let mut content = Panel::new();
         content.set_padding(12.0);
         content.set_spacing(8.0);
 

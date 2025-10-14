@@ -1,10 +1,7 @@
 use math::{Rect, Vec2};
 
 use crate::{
-    layout::{
-        container::ContainerStyle,
-        linear::{LinearPanel, Orientation},
-    },
+    layout::linear::{LinearPanel, Orientation},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -14,9 +11,9 @@ pub struct VBox {
 }
 
 impl VBox {
-    pub fn new(style: ContainerStyle) -> Self {
+    pub fn new() -> Self {
         Self {
-            inner: LinearPanel::new(Orientation::Vertical, style),
+            inner: LinearPanel::new(Orientation::Vertical),
         }
     }
 
@@ -34,14 +31,6 @@ impl VBox {
 
     pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
         self.inner.children_mut()
-    }
-
-    pub fn style(&self) -> &ContainerStyle {
-        self.inner.style()
-    }
-
-    pub fn style_mut(&mut self) -> &mut ContainerStyle {
-        self.inner.style_mut()
     }
 
     pub fn padding(&self) -> Vec2 {
@@ -67,7 +56,7 @@ impl VBox {
 
 impl Default for VBox {
     fn default() -> Self {
-        Self::new(ContainerStyle::default())
+        Self::new()
     }
 }
 

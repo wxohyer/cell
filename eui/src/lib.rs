@@ -13,10 +13,10 @@ pub use runtime::UiRuntime;
 pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual,
-    ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContainerStyle, ContextMenu,
-    ContextMenuEvent, ContextMenuStyle, CursorIcon, GridPanel, HBox, Label, LabelStyle, ListItem,
-    ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId, Modal, ModalEvent,
-    ModalStyle, Panel, PanelStyle, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
+    ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContextMenu,
+    ContextMenuEvent, ContextMenuStyle, CursorIcon, FrameContainer, GridPanel, HBox, Label,
+    LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
+    Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
     RadioButtonEvent, RadioButtonStyle, RadioVisual, SegmentId, SegmentItem, SegmentVisual,
     SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle, SizeBox, Slider,
     SliderResponse, SliderStyle, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle,
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn scene_produces_mesh_geometry() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         root.push(Text::new("Status: Ready", TextStyle::default()));
         root.push(Button::new("Launch"));
 

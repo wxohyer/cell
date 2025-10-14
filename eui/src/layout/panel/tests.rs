@@ -1,6 +1,7 @@
 #![cfg(test)]
 
-use super::{Panel, PanelStyle};
+use super::Panel;
+use crate::widgets::widget::Widget;
 use crate::widgets::{
     button::Button,
     text::{Text, TextStyle},
@@ -9,7 +10,7 @@ use math::Vec2;
 
 #[test]
 fn panel_preferred_size_empty_and_with_children() {
-    let mut panel = Panel::new(PanelStyle::default());
+    let mut panel = Panel::new();
     let empty_pref = panel.preferred_size();
     assert!(empty_pref.x > 0.0 && empty_pref.y > 0.0);
 
@@ -22,7 +23,7 @@ fn panel_preferred_size_empty_and_with_children() {
 
 #[test]
 fn panel_layout_positions_children() {
-    let mut panel = Panel::new(PanelStyle::default());
+    let mut panel = Panel::new();
     let id_text = panel.push(Text::new("One", TextStyle::default()));
     let id_btn = panel.push(Button::new("Two"));
 

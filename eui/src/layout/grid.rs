@@ -4,7 +4,6 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::container::{ContainerStyle, draw_container_background},
     renderer::Renderer,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };

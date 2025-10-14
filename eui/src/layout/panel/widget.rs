@@ -37,7 +37,11 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(style: PanelStyle) -> Self {
+    pub fn new() -> Self {
+        Self::with_style(PanelStyle::default())
+    }
+
+    pub fn with_style(style: PanelStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
             children: Vec::new(),

@@ -944,7 +944,6 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::PanelStyle;
     use crate::renderer::Renderer;
     use crate::widgets::widget::WidgetRef;
     use math::{Rect, Vec2};

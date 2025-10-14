@@ -95,6 +95,10 @@ pub struct UiMesh {
 }
 
 impl UiMesh {
+    pub fn is_empty(&self) -> bool {
+        self.vertices.is_empty() && self.indices.is_empty() && self.glyphs.is_empty()
+    }
+
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
         let index = self.vertices.len() as u32;
         self.vertices.push(vertex);
@@ -216,6 +220,58 @@ impl UiMeshBuilder {
             .indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.mesh.vertices.len()
+    }
+
+    pub fn index_count(&self) -> usize {
+        self.mesh.indices.len()
+    }
+
+    pub fn glyph_count(&self) -> usize {
+        self.mesh.glyphs.len()
+    }
+
+    pub fn split_since(
+        &mut self,
+        vertex_start: usize,
+        index_start: usize,
+        glyph_start: usize,
+    ) -> UiMesh {
+        debug_assert!(vertex_start <= self.mesh.vertices.len());
+        debug_assert!(index_start <= self.mesh.indices.len());
+        debug_assert!(glyph_start <= self.mesh.glyphs.len());
+
+        let vertices = self.mesh.vertices.split_off(vertex_start);
+        let mut indices = self.mesh.indices.split_off(index_start);
+        let glyphs = self.mesh.glyphs.split_off(glyph_start);
+
+        let base = vertex_start as u32;
+        for index in &mut indices {
+            debug_assert!(*index >= base);
+            *index -= base;
+        }
+
+        UiMesh {
+            vertices,
+            indices,
+            glyphs,
+        }
+    }
+
+    pub fn append_mesh(&mut self, mesh: &UiMesh) {
+        if mesh.is_empty() {
+            return;
+        }
+
+        let base = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.extend_from_slice(&mesh.vertices);
+        self.mesh
+            .indices
+            .extend(mesh.indices.iter().map(|index| index + base));
+        self.mesh.glyphs.extend_from_slice(&mesh.glyphs);
     }
 
     pub fn add_rounded_rect(

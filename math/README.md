@@ -7,7 +7,8 @@
 - `core::scalar`：提供常用的标量常数（如 `PI`、`TAU`、角度转换因子）与插值、`smoothstep`、`ping_pong` 等高频函数，方便在几何与动画代码中复用。
 - `shape2d`：矩形 `Rect`、圆、椭圆、圆角矩形等二维几何原语及工具函数。
 - `geometry`：线段等基础曲线类型，便于与 `cgmath` 的空间运算对照测试。
-- `color`：`Color32` 表示未预乘的 RGBA 颜色，包含常用构造函数。
+- `color`：`Color32` 表示未预乘的 RGBA 颜色，`Rgba`/`Hsva`/`HsvaGamma` 提供线性与 HSV
+  颜色空间之间的互转工具。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
 - `uimesh`：`UiMeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。

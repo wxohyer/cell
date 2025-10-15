@@ -1,4 +1,4 @@
-use math::core::{Point3, Vec3};
+use math::core::{Point3, Vec2, Vec3};
 
 use super::{
     super::camera::{CameraKind, PerspectiveCamera},
@@ -14,7 +14,7 @@ pub struct ThirdPersonController {
     yaw: f32,
     pitch: f32,
     focus: Option<Point3>,
-    last_cursor: Option<(f32, f32)>,
+    last_cursor: Option<Vec2>,
 }
 
 impl ThirdPersonController {
@@ -49,7 +49,7 @@ impl ThirdPersonController {
     fn update_perspective(
         &mut self,
         camera: &mut PerspectiveCamera,
-        input: &crate::input::InputState,
+        input: &crate::input::InputFrame,
         dt: f32,
     ) {
         self.initialise_state(camera);
@@ -61,30 +61,30 @@ impl ThirdPersonController {
         let forward_dir = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin()).normalize_or_zero();
         let right_dir = forward_dir.cross(Vec3::Y).normalize_or_zero();
 
-        if input.is_forward_pressed {
+        if input.bool("move.forward") {
             focus += forward_dir * speed;
         }
-        if input.is_backward_pressed {
+        if input.bool("move.backward") {
             focus -= forward_dir * speed;
         }
-        if input.is_left_pressed {
+        if input.bool("move.left") {
             focus -= right_dir * speed;
         }
-        if input.is_right_pressed {
+        if input.bool("move.right") {
             focus += right_dir * speed;
         }
-        if input.is_raise_pressed {
+        if input.bool("move.up") {
             self.follow_distance =
                 (self.follow_distance - zoom_speed).max(self.min_follow_distance);
         }
-        if input.is_lower_pressed {
+        if input.bool("move.down") {
             self.follow_distance += zoom_speed;
         }
 
-        if input.mouse_dragging && input.drag_delta != (0.0, 0.0) {
-            let delta = input.drag_delta;
-            self.yaw += delta.0 * self.look_sensitivity * dt;
-            self.pitch = (self.pitch - delta.1 * self.look_sensitivity * dt).clamp(-1.2, 1.2);
+        let look_delta = input.axis2d("camera.look_delta");
+        if input.bool("camera.look_active") && look_delta != Vec2::ZERO {
+            self.yaw += look_delta.x * self.look_sensitivity * dt;
+            self.pitch = (self.pitch - look_delta.y * self.look_sensitivity * dt).clamp(-1.2, 1.2);
         }
 
         self.focus = Some(focus);
@@ -99,12 +99,12 @@ impl ThirdPersonController {
         camera.position = focus - direction_to_camera * self.follow_distance;
         camera.target = focus;
         camera.up = Vec3::Y;
-        self.last_cursor = input.cursor_position;
+        self.last_cursor = input.pointer_position();
     }
 }
 
 impl CameraController for ThirdPersonController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputState, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

@@ -12,5 +12,5 @@ use super::camera::CameraKind;
 
 /// Abstraction over camera input behaviours.
 pub trait CameraController: Send {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputState, dt: f32);
+    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32);
 }

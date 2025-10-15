@@ -2,6 +2,7 @@ mod ui;
 
 use bytemuck::{Pod, Zeroable};
 use eui::CursorIcon;
+use input::{InputFrame, InputManager};
 use math::{Color32, UiMesh, Vec2, Vertex};
 use std::{num::NonZeroU64, sync::Arc};
 use ui::TestUi;
@@ -10,23 +11,26 @@ use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
-    window::{CursorIcon as WinitCursorIcon, WindowBuilder},
+    window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
 
 fn main() {
     env_logger::init();
 
     let event_loop = EventLoop::new().expect("failed to create event loop");
-    let window = WindowBuilder::new()
+    let window_attributes = WindowAttributes::default()
         .with_title("EUI 控件测试")
-        .with_inner_size(PhysicalSize::new(800, 480))
-        .build(&event_loop)
+        .with_inner_size(PhysicalSize::new(800, 480));
+    #[allow(deprecated)]
+    let window = event_loop
+        .create_window(window_attributes)
         .expect("failed to build window");
     let window = Arc::new(window);
 
     let mut state = pollster::block_on(State::new(window.clone()));
 
     let event_loop = event_loop;
+    #[allow(deprecated)]
     event_loop
         .run(move |event, target| {
             target.set_control_flow(ControlFlow::Poll);
@@ -53,7 +57,7 @@ fn main() {
                     }
                 }
                 Event::AboutToWait => {
-                    state.update_ui();
+                    state.advance_input();
                     window.request_redraw();
                 }
                 _ => {}
@@ -83,6 +87,8 @@ struct State {
     glyph_texture_size: (u32, u32),
     ui: TestUi,
     current_cursor_icon: Option<CursorIcon>,
+    input: InputManager,
+    last_input: InputFrame,
 }
 
 impl State {
@@ -316,6 +322,8 @@ impl State {
             glyph_texture_size: (atlas_width, atlas_height),
             ui,
             current_cursor_icon: None,
+            input: InputManager::new(),
+            last_input: InputFrame::default(),
         };
 
         state.update_uniforms();
@@ -328,7 +336,8 @@ impl State {
     }
 
     fn input(&mut self, event: &WindowEvent) -> bool {
-        self.ui.handle_event(event)
+        self.input.handle_window_event(event);
+        false
     }
 
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
@@ -420,7 +429,14 @@ impl State {
         }
     }
 
+    fn advance_input(&mut self) {
+        let frame = self.input.next_frame();
+        self.last_input = frame;
+        self.update_ui();
+    }
+
     fn update_ui(&mut self) {
+        self.ui.apply_input(self.last_input.ui());
         let screen = Vec2::new(self.size.width as f32, self.size.height as f32);
         let frame = self.ui.update(screen);
         let cursor_icon = frame.cursor_icon;
@@ -439,7 +455,7 @@ impl State {
         let mapped = icon
             .map(map_cursor_icon)
             .unwrap_or(WinitCursorIcon::Default);
-        self._window.set_cursor_icon(mapped);
+        self._window.set_cursor(mapped);
     }
 
     fn upload_mesh(&mut self, mesh: UiMesh) {

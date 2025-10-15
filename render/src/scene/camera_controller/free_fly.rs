@@ -1,4 +1,4 @@
-use math::core::Vec3;
+use math::core::{Vec2, Vec3};
 
 use super::{
     super::camera::{CameraKind, PerspectiveCamera},
@@ -11,7 +11,7 @@ pub struct FreeFlyController {
     pub look_sensitivity: f32,
     yaw: f32,
     pitch: f32,
-    last_cursor: Option<(f32, f32)>,
+    last_cursor: Option<Vec2>,
 }
 
 impl FreeFlyController {
@@ -28,7 +28,7 @@ impl FreeFlyController {
     fn update_perspective(
         &mut self,
         camera: &mut PerspectiveCamera,
-        input: &crate::input::InputState,
+        input: &crate::input::InputFrame,
         dt: f32,
     ) {
         if self.last_cursor.is_none() {
@@ -42,54 +42,53 @@ impl FreeFlyController {
         let up = camera.up.normalize_or_zero();
         let speed = self.move_speed * dt;
 
-        if input.is_forward_pressed {
+        if input.bool("move.forward") {
             camera.position += forward * speed;
             camera.target += forward * speed;
         }
-        if input.is_backward_pressed {
+        if input.bool("move.backward") {
             camera.position -= forward * speed;
             camera.target -= forward * speed;
         }
-        if input.is_left_pressed {
+        if input.bool("move.left") {
             camera.position -= right * speed;
             camera.target -= right * speed;
         }
-        if input.is_right_pressed {
+        if input.bool("move.right") {
             camera.position += right * speed;
             camera.target += right * speed;
         }
-        if input.is_raise_pressed {
+        if input.bool("move.up") {
             camera.position += up * speed;
             camera.target += up * speed;
         }
-        if input.is_lower_pressed {
+        if input.bool("move.down") {
             camera.position -= up * speed;
             camera.target -= up * speed;
         }
 
-        if let Some(cursor) = input.cursor_position {
-            if input.mouse_dragging && input.drag_delta != (0.0, 0.0) {
-                let delta = input.drag_delta;
-                self.yaw += delta.0 * self.look_sensitivity * dt;
-                self.pitch = (self.pitch - delta.1 * self.look_sensitivity * dt).clamp(
-                    -std::f32::consts::FRAC_PI_2 + 0.01,
-                    std::f32::consts::FRAC_PI_2 - 0.01,
-                );
+        let look_delta = input.axis2d("camera.look_delta");
+        if input.bool("camera.look_active") && look_delta != Vec2::ZERO {
+            self.yaw += look_delta.x * self.look_sensitivity * dt;
+            self.pitch = (self.pitch - look_delta.y * self.look_sensitivity * dt).clamp(
+                -std::f32::consts::FRAC_PI_2 + 0.01,
+                std::f32::consts::FRAC_PI_2 - 0.01,
+            );
 
-                let direction = Vec3::new(
-                    self.yaw.cos() * self.pitch.cos(),
-                    self.pitch.sin(),
-                    self.yaw.sin() * self.pitch.cos(),
-                );
-                camera.target = camera.position + direction.normalize_or_zero();
-            }
-            self.last_cursor = Some(cursor);
+            let direction = Vec3::new(
+                self.yaw.cos() * self.pitch.cos(),
+                self.pitch.sin(),
+                self.yaw.sin() * self.pitch.cos(),
+            );
+            camera.target = camera.position + direction.normalize_or_zero();
         }
+
+        self.last_cursor = input.pointer_position();
     }
 }
 
 impl CameraController for FreeFlyController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputState, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

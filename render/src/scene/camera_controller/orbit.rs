@@ -1,4 +1,4 @@
-use math::core::{Point3, Vec3};
+use math::core::{Point3, Vec2, Vec3};
 
 use super::{
     super::camera::{CameraKind, PerspectiveCamera},
@@ -15,7 +15,7 @@ pub struct OrbitController {
     pitch: f32,
     distance: f32,
     pivot: Option<Point3>,
-    last_cursor: Option<(f32, f32)>,
+    last_cursor: Option<Vec2>,
 }
 
 impl OrbitController {
@@ -51,30 +51,30 @@ impl OrbitController {
     fn update_perspective(
         &mut self,
         camera: &mut PerspectiveCamera,
-        input: &crate::input::InputState,
+        input: &crate::input::InputFrame,
         dt: f32,
     ) {
         self.initialise_state(camera);
         let pivot = self.pivot.unwrap_or(camera.target);
 
-        if input.mouse_dragging && input.drag_delta != (0.0, 0.0) {
-            let delta = input.drag_delta;
-            self.yaw += delta.0 * self.look_sensitivity * dt;
-            self.pitch = (self.pitch - delta.1 * self.look_sensitivity * dt).clamp(-1.3, 1.3);
+        let look_delta = input.axis2d("camera.look_delta");
+        if input.bool("camera.look_active") && look_delta != Vec2::ZERO {
+            self.yaw += look_delta.x * self.look_sensitivity * dt;
+            self.pitch = (self.pitch - look_delta.y * self.look_sensitivity * dt).clamp(-1.3, 1.3);
         }
 
-        if input.is_forward_pressed {
+        if input.bool("move.forward") {
             self.distance =
                 (self.distance - self.zoom_speed * dt).clamp(self.min_distance, self.max_distance);
         }
-        if input.is_backward_pressed {
+        if input.bool("move.backward") {
             self.distance =
                 (self.distance + self.zoom_speed * dt).clamp(self.min_distance, self.max_distance);
         }
-        if input.is_raise_pressed {
+        if input.bool("move.up") {
             self.pivot = Some(pivot + Vec3::Y * self.zoom_speed * dt);
         }
-        if input.is_lower_pressed {
+        if input.bool("move.down") {
             self.pivot = Some(pivot - Vec3::Y * self.zoom_speed * dt);
         }
 
@@ -90,12 +90,12 @@ impl OrbitController {
         camera.position = pivot - direction * self.distance;
         camera.target = pivot;
         camera.up = Vec3::Y;
-        self.last_cursor = input.cursor_position;
+        self.last_cursor = input.pointer_position();
     }
 }
 
 impl CameraController for OrbitController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputState, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

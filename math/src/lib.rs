@@ -9,7 +9,11 @@ pub mod shape2d;
 pub mod stroke;
 pub mod uimesh;
 
-pub use color::Color32;
+pub use color::{
+    Color32, HexColorError, Hsva, HsvaGamma, Rgba, gamma_from_linear, gamma_u8_from_linear_f32,
+    hsv_from_rgb, linear_f32_from_gamma_u8, linear_f32_from_linear_u8, linear_from_gamma,
+    linear_u8_from_linear_f32, rgb_from_hsv,
+};
 pub use core::{Box2d, Box3d, Loop, Point2, Point3, Polygon2d, Polygon3d, Vec2, Vec3, Vec4};
 pub use geometry::{Line2, Line3};
 pub use mesh3d::{Material, Mesh3d, SubMesh, Texture, Vertex3d};

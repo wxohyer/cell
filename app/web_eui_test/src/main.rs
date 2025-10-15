@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
@@ -31,7 +32,7 @@ impl ApplicationHandler for CubeApp {
             return;
         }
 
-        let mut attributes = WindowAttributes::default()
+        let attributes = WindowAttributes::default()
             .with_title("WGPU Cube")
             .with_inner_size(LogicalSize::new(800.0, 600.0));
 
@@ -46,6 +47,7 @@ impl ApplicationHandler for CubeApp {
             .create_window(attributes)
             .expect("Failed to create window");
 
+        let window = Arc::new(window);
         self.state = Some(block_on(State::new(window)));
     }
 
@@ -76,8 +78,9 @@ impl ApplicationHandler for CubeApp {
                     Err(wgpu::SurfaceError::Timeout) => log::warn!("Surface timeout"),
                 }
             }
-            WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
-                state.resize(*new_inner_size);
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let new_size = state.window().inner_size();
+                state.resize(new_size);
             }
             WindowEvent::MouseInput {
                 state: input_state,
@@ -114,8 +117,8 @@ impl ApplicationHandler for CubeApp {
 }
 
 struct State {
-    window: Window,
-    surface: wgpu::Surface,
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -131,18 +134,19 @@ struct State {
 }
 
 impl State {
-    async fn new(window: Window) -> Self {
+    async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             dx12_shader_compiler: Default::default(),
             flags: wgpu::InstanceFlags::empty(),
             gles_minor_version: Default::default(),
         });
 
-        let surface =
-            unsafe { instance.create_surface(&window) }.expect("Failed to create surface");
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("Failed to create surface");
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -164,9 +168,9 @@ impl State {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
-                    features: wgpu::Features::empty(),
-                    limits: wgpu::Limits::default(),
                     label: None,
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::default(),
                 },
                 None,
             )
@@ -181,6 +185,7 @@ impl State {
             present_mode: caps.present_modes[0],
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
 
@@ -267,6 +272,7 @@ impl State {
                 module: &shader,
                 entry_point: "vs_main",
                 buffers: &[Vertex::layout()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -293,6 +299,7 @@ impl State {
                     blend: Some(wgpu::BlendState::REPLACE),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
             }),
             multiview: None,
         });
@@ -316,7 +323,7 @@ impl State {
     }
 
     fn window(&self) -> &Window {
-        &self.window
+        self.window.as_ref()
     }
 
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
@@ -605,8 +612,8 @@ fn run() -> Result<(), winit::error::EventLoopError> {
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let app = CubeApp::default();
-    event_loop.run_app(app)
+    let mut app = CubeApp::default();
+    event_loop.run_app(&mut app)
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]

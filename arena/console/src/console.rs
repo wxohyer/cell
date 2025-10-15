@@ -38,35 +38,30 @@ impl Console {
     }
 
     fn register_builtins(&mut self) {
-        self.registry.register("help", "help: list commands", |_, ctx| {
-            let items = ctx.registry.list_snapshot();
-            let lines: Vec<String> = items
-                .into_iter()
-                .map(|(name, help)| format!("{name:12} - {help}"))
-                .collect();
-            for line in lines {
-                ctx.write_line(&line);
-            }
-            Ok(())
-        });
+        self.registry
+            .register("help", "help: list commands", |_, ctx| {
+                let items = ctx.registry.list_snapshot();
+                let lines: Vec<String> = items
+                    .into_iter()
+                    .map(|(name, help)| format!("{name:12} - {help}"))
+                    .collect();
+                for line in lines {
+                    ctx.write_line(&line);
+                }
+                Ok(())
+            });
 
-        self.registry.register(
-            "clear",
-            "clear: clear the screen",
-            |_, ctx| {
+        self.registry
+            .register("clear", "clear: clear the screen", |_, ctx| {
                 ctx.clear_screen();
                 Ok(())
-            },
-        );
+            });
 
-        self.registry.register(
-            "echo",
-            "echo <text>: print text",
-            |args, ctx| {
+        self.registry
+            .register("echo", "echo <text>: print text", |args, ctx| {
                 ctx.write_line(&args.join(" "));
                 Ok(())
-            },
-        );
+            });
 
         self.registry.register(
             "loglevel",
@@ -113,10 +108,8 @@ impl Console {
             },
         );
 
-        self.registry.register(
-            "fps",
-            "fps [on|off]: toggle fps in prompt",
-            |args, ctx| {
+        self.registry
+            .register("fps", "fps [on|off]: toggle fps in prompt", |args, ctx| {
                 if let Some(a0) = args.get(0) {
                     match a0.to_ascii_lowercase().as_str() {
                         "on" => ctx.show_fps = true,
@@ -126,10 +119,12 @@ impl Console {
                 } else {
                     ctx.show_fps = !ctx.show_fps;
                 }
-                ctx.write_line(&format!("fps display: {}", if ctx.show_fps {"on"} else {"off"}));
+                ctx.write_line(&format!(
+                    "fps display: {}",
+                    if ctx.show_fps { "on" } else { "off" }
+                ));
                 Ok(())
-            },
-        );
+            });
     }
 
     pub fn execute(&mut self, line: &str) -> CommandResult {
@@ -170,7 +165,11 @@ impl Console {
         if level < self.log_level {
             return;
         }
-        self.output.push_back(LogRecord { level, time: Instant::now(), msg: msg.to_string() });
+        self.output.push_back(LogRecord {
+            level,
+            time: Instant::now(),
+            msg: msg.to_string(),
+        });
         while self.output.len() > self.config.max_history_lines {
             self.output.pop_front();
         }
@@ -228,4 +227,3 @@ impl Console {
         format!("[{lvl}] {}", r.msg)
     }
 }
-

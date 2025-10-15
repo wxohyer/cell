@@ -8,4 +8,3 @@ pub struct LogRecord {
     pub time: Instant,
     pub msg: String,
 }
-

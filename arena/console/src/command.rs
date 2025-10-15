@@ -20,7 +20,9 @@ pub struct CommandRegistry {
 
 impl CommandRegistry {
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
     pub fn register<F>(&mut self, name: &str, help: &str, f: F)
     where
@@ -50,4 +52,3 @@ impl CommandRegistry {
         }
     }
 }
-

@@ -170,11 +170,11 @@ impl UiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{Panel, PanelStyle, Text, TextStyle};
+    use crate::widgets::{Panel, Text, TextStyle};
 
     #[test]
     fn update_resets_transient_flags() {
-        let mut panel = Panel::new(PanelStyle::default());
+        let mut panel = Panel::new();
         panel.push(Text::new("hello", TextStyle::default()));
         let mut runtime = UiRuntime::new(UiScene::new(panel));
 
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn render_reuses_scene_layout() {
-        let mut panel = Panel::new(PanelStyle::default());
+        let mut panel = Panel::new();
         panel.push(Text::new("mesh", TextStyle::default()));
         let mut runtime = UiRuntime::new(UiScene::new(panel));
 

@@ -8,10 +8,9 @@ use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
-use super::layout::{GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
+use super::frame_container::FrameContainer;
 use super::list::{ListView, ListViewEvent};
 use super::modal::{Modal, ModalEvent};
-use super::panel::Panel;
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
@@ -23,6 +22,7 @@ use super::widget::{
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
+use crate::layout::{Canvas, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
 use crate::renderer::Renderer;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
@@ -494,6 +494,17 @@ fn update_widget_interactions(
                 cursor_icon,
             );
         }
+    } else if let Some(container) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+        update_widget_interactions(
+            container.content_mut().as_mut(),
+            pointer,
+            focused,
+            activate,
+            text_edit,
+            frame,
+            focus_request,
+            cursor_icon,
+        );
     }
 }
 
@@ -582,6 +593,16 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
             if widget_exists(child.as_ref(), id) {
                 return true;
             }
+        }
+    }
+
+    if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
+        return widget_exists(container.content().as_ref(), id);
+    }
+
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
+        if let Some(child) = canvas.content() {
+            return widget_exists(child.as_ref(), id);
         }
     }
 
@@ -804,6 +825,22 @@ where
         return None;
     }
 
+    if let Some(frame) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+        if frame.content().id() == child_id {
+            return Some(f(frame.content_mut().as_mut()));
+        }
+        return None;
+    }
+
+    if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>() {
+        if let Some(child) = canvas.content_mut() {
+            if child.id() == child_id {
+                return Some(f(child.as_mut()));
+            }
+        }
+        return None;
+    }
+
     if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
         if !modal.is_visible() {
             return None;
@@ -939,6 +976,25 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         }
     }
 
+    if let Some(frame) = widget.as_any().downcast_ref::<FrameContainer>() {
+        if let Some(mut path) = hit_test_path(frame.content().as_ref(), position) {
+            path.insert(0, frame.id());
+            return Some(path);
+        }
+    }
+
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
+        if rect_contains(canvas.viewport_rect(), position) {
+            if let Some(child) = canvas.content() {
+                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                    path.insert(0, canvas.id());
+                    return Some(path);
+                }
+            }
+        }
+        return Some(vec![canvas.id()]);
+    }
+
     Some(vec![widget.id()])
 }
 
@@ -946,14 +1002,13 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 mod tests {
     use super::*;
     use crate::renderer::Renderer;
-    use crate::widgets::panel::PanelStyle;
     use crate::widgets::widget::WidgetRef;
     use math::{Rect, Vec2};
     use uuid::Uuid;
 
     #[test]
     fn pointer_down_event_captures_target_and_bubbles() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let leaf = TestLeaf::default();
         let leaf_id = leaf.id();
         root.add_child(Box::new(leaf));
@@ -995,7 +1050,7 @@ mod tests {
 
     #[test]
     fn capture_stop_prevents_target_and_bubble() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let root_id = root.id();
         let mut interceptor = Interceptor::new(Some(UiEventPhase::Capture));
         let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
@@ -1039,7 +1094,7 @@ mod tests {
 
     #[test]
     fn bubble_stop_prevents_ancestors_from_receiving_event() {
-        let mut root = Panel::new(PanelStyle::default());
+        let mut root = Panel::new();
         let root_id = root.id();
         let mut interceptor = Interceptor::new(Some(UiEventPhase::Bubble));
         let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
@@ -1146,7 +1201,7 @@ mod tests {
 
     impl Interceptor {
         fn new(stop_phase: Option<UiEventPhase>) -> Self {
-            let mut panel = Panel::new(PanelStyle::default());
+            let mut panel = Panel::new();
             panel.set_padding(0.0);
             panel.set_spacing(0.0);
             Self { panel, stop_phase }

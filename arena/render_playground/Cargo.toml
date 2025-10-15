@@ -1,0 +1,15 @@
+[package]
+name = "render_playground"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+render = { path = "../../render" }
+math = { path = "../../math" }
+eui = { path = "../../eui" }
+wgpu = { workspace = true }
+winit = { workspace = true }
+pollster = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+

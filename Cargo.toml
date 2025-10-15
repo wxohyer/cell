@@ -7,9 +7,15 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "app/cell_app",
     "app/eui_test",
     "app/web_eui_test",
     "app/wasm_debug_demo",
+    "arena/sdf",
+    "arena/altas",
+    "arena/console",
+    "arena/render_demo",
+    "arena/render_playground",
 ]
 resolver = "3"
 

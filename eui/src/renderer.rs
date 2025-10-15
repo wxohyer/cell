@@ -1,5 +1,5 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, MeshBuilder, Rect, RoundedRect, Stroke, UiMesh, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
 use crate::frame::Shadow;
@@ -21,18 +21,45 @@ impl StrokeStyle {
 
 /// 渲染器：收集所有 UI 几何并构建最终 Mesh
 pub struct Renderer<'a> {
-    builder: MeshBuilder,
+    builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
     clip_stack: Vec<Rect>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RenderCapture {
+    vertex_start: usize,
+    index_start: usize,
+    glyph_start: usize,
 }
 
 impl<'a> Renderer<'a> {
     pub fn new(font: &'a mut FontAtlas) -> Self {
         Self {
-            builder: MeshBuilder::new(),
+            builder: UiMeshBuilder::new(),
             font,
             clip_stack: Vec::new(),
         }
+    }
+
+    pub fn begin_capture(&self) -> RenderCapture {
+        RenderCapture {
+            vertex_start: self.builder.vertex_count(),
+            index_start: self.builder.index_count(),
+            glyph_start: self.builder.glyph_count(),
+        }
+    }
+
+    pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
+        self.builder.split_since(
+            capture.vertex_start,
+            capture.index_start,
+            capture.glyph_start,
+        )
+    }
+
+    pub fn draw_mesh(&mut self, mesh: &UiMesh) {
+        self.builder.append_mesh(mesh);
     }
 
     /// 绘制矩形，可选填充与描边
@@ -348,5 +375,25 @@ mod tests {
         let mesh = r.into_mesh();
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn capture_and_replay_mesh() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font);
+        let capture = renderer.begin_capture();
+        renderer.draw_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let captured = renderer.end_capture(capture);
+        assert!(!captured.vertices.is_empty());
+        assert!(!captured.indices.is_empty());
+
+        renderer.draw_mesh(&captured);
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.vertices.len(), captured.vertices.len());
+        assert_eq!(mesh.indices.len(), captured.indices.len());
     }
 }

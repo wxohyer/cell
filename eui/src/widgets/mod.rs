@@ -4,14 +4,15 @@ pub mod checkbox;
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
+pub mod frame_container;
 pub mod label;
-pub mod layout;
 pub mod list;
 pub mod modal;
-pub mod panel;
 pub mod progress_bar;
 pub mod radio_button;
+pub mod retainer;
 pub mod scene;
+pub mod scroll_view;
 pub mod segmented;
 pub mod slider;
 pub mod text;
@@ -20,19 +21,24 @@ pub mod tree;
 pub mod widget;
 pub mod window;
 
+pub use crate::layout::{
+    Canvas, CanvasTransform, ContainerStyle, GridPanel, HBox, Panel, PanelStyle, SizeBox,
+    UniformGridPanel, VBox, WrapBox,
+};
 pub use button::{Button, ButtonEvent, ButtonStyle};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
+pub use frame_container::FrameContainer;
 pub use label::{Label, LabelStyle};
-pub use layout::{ContainerStyle, GridPanel, HBox, SizeBox, UniformGridPanel, VBox, WrapBox};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
-pub use panel::{Panel, PanelStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
+pub use retainer::{RetainerPanel, RetainerUpdateMode};
 pub use scene::{UiEventRecord, UiFrame, UiInput, UiScene};
+pub use scroll_view::ScrollView;
 pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedStyle,

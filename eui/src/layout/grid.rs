@@ -1,0 +1,324 @@
+use std::slice::{Iter, IterMut};
+
+use math::{Rect, Vec2};
+use uuid::Uuid;
+
+use crate::{
+    renderer::Renderer,
+    widgets::widget::{Widget, WidgetId, WidgetRef},
+};
+
+pub struct GridChild {
+    widget: WidgetRef,
+    row: usize,
+    column: usize,
+}
+
+pub struct GridChildren<'a> {
+    iter: Iter<'a, GridChild>,
+}
+
+impl<'a> Iterator for GridChildren<'a> {
+    type Item = &'a WidgetRef;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|child| &child.widget)
+    }
+}
+
+impl<'a> DoubleEndedIterator for GridChildren<'a> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.iter.next_back().map(|child| &child.widget)
+    }
+}
+
+pub struct GridChildrenMut<'a> {
+    iter: IterMut<'a, GridChild>,
+}
+
+impl<'a> Iterator for GridChildrenMut<'a> {
+    type Item = &'a mut WidgetRef;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.iter.next().map(|child| &mut child.widget)
+    }
+}
+
+impl<'a> DoubleEndedIterator for GridChildrenMut<'a> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.iter.next_back().map(|child| &mut child.widget)
+    }
+}
+
+pub struct GridPanel {
+    id: WidgetId,
+    children: Vec<GridChild>,
+    padding: Vec2,
+    spacing: Vec2,
+    bounds: Rect,
+    dirty: bool,
+}
+
+impl GridPanel {
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            children: Vec::new(),
+            padding: Vec2::splat(12.0),
+            spacing: Vec2::new(12.0, 12.0),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: true,
+        }
+    }
+
+    pub fn add_child<W: Widget + 'static>(
+        &mut self,
+        widget: W,
+        row: usize,
+        column: usize,
+    ) -> WidgetId {
+        let id = widget.id();
+        self.children.push(GridChild {
+            widget: Box::new(widget),
+            row,
+            column,
+        });
+        self.dirty = true;
+        id
+    }
+
+    pub fn add_child_box(&mut self, widget: WidgetRef, row: usize, column: usize) -> WidgetId {
+        let id = widget.id();
+        self.children.push(GridChild {
+            widget,
+            row,
+            column,
+        });
+        self.dirty = true;
+        id
+    }
+
+    pub fn children(&self) -> GridChildren<'_> {
+        GridChildren {
+            iter: self.children.iter(),
+        }
+    }
+
+    pub fn children_mut(&mut self) -> GridChildrenMut<'_> {
+        GridChildrenMut {
+            iter: self.children.iter_mut(),
+        }
+    }
+
+    pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.children
+            .iter_mut()
+            .find(|child| child.widget.id() == id)
+            .map(|child| child.widget.as_mut())
+    }
+
+    pub fn set_padding(&mut self, padding: Vec2) {
+        if (self.padding.x - padding.x).abs() > f32::EPSILON
+            || (self.padding.y - padding.y).abs() > f32::EPSILON
+        {
+            self.padding = padding;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_spacing(&mut self, spacing: Vec2) {
+        if (self.spacing.x - spacing.x).abs() > f32::EPSILON
+            || (self.spacing.y - spacing.y).abs() > f32::EPSILON
+        {
+            self.spacing = spacing;
+            self.dirty = true;
+        }
+    }
+
+    fn row_column_count(&self) -> (usize, usize) {
+        let mut max_row = 0usize;
+        let mut max_col = 0usize;
+        for child in &self.children {
+            max_row = max_row.max(child.row);
+            max_col = max_col.max(child.column);
+        }
+        if self.children.is_empty() {
+            (0, 0)
+        } else {
+            (max_row + 1, max_col + 1)
+        }
+    }
+}
+
+impl Default for GridPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for GridPanel {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let (rows, columns) = self.row_column_count();
+        if rows == 0 || columns == 0 {
+            return Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0);
+        }
+
+        let mut column_widths = vec![0.0_f32; columns];
+        let mut row_heights = vec![0.0_f32; rows];
+
+        for child in &self.children {
+            let pref = child.widget.preferred_size();
+            column_widths[child.column] = column_widths[child.column].max(pref.x);
+            row_heights[child.row] = row_heights[child.row].max(pref.y);
+        }
+
+        let width: f32 = column_widths.iter().sum::<f32>()
+            + self.spacing.x * (columns.saturating_sub(1) as f32)
+            + self.padding.x * 2.0;
+        let height: f32 = row_heights.iter().sum::<f32>()
+            + self.spacing.y * (rows.saturating_sub(1) as f32)
+            + self.padding.y * 2.0;
+        Vec2::new(width, height)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let (rows, columns) = self.row_column_count();
+        let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
+        let content_size = Vec2::new(
+            (max_size.x - self.padding.x * 2.0).max(0.0),
+            (max_size.y - self.padding.y * 2.0).max(0.0),
+        );
+
+        let mut column_widths = vec![0.0_f32; columns.max(1)];
+        let mut row_heights = vec![0.0_f32; rows.max(1)];
+
+        for child in &self.children {
+            let pref = child.widget.preferred_size();
+            if !column_widths.is_empty() {
+                column_widths[child.column] = column_widths[child.column].max(pref.x);
+            }
+            if !row_heights.is_empty() {
+                row_heights[child.row] = row_heights[child.row].max(pref.y);
+            }
+        }
+
+        let total_pref_width: f32 = column_widths.iter().sum::<f32>()
+            + if columns > 0 {
+                self.spacing.x * (columns - 1) as f32
+            } else {
+                0.0
+            };
+        let total_pref_height: f32 = row_heights.iter().sum::<f32>()
+            + if rows > 0 {
+                self.spacing.y * (rows - 1) as f32
+            } else {
+                0.0
+            };
+
+        let width_scale = if total_pref_width > content_size.x && total_pref_width > 0.0 {
+            content_size.x / total_pref_width
+        } else {
+            1.0
+        };
+        let height_scale = if total_pref_height > content_size.y && total_pref_height > 0.0 {
+            content_size.y / total_pref_height
+        } else {
+            1.0
+        };
+
+        for width in &mut column_widths {
+            *width *= width_scale;
+        }
+        for height in &mut row_heights {
+            *height *= height_scale;
+        }
+
+        let mut column_offsets = Vec::with_capacity(columns);
+        let mut acc = 0.0;
+        for (index, width) in column_widths.iter().enumerate() {
+            if index > 0 {
+                acc += self.spacing.x;
+            }
+            column_offsets.push(acc);
+            acc += *width;
+        }
+
+        let mut row_offsets = Vec::with_capacity(rows);
+        let mut acc_y = 0.0;
+        for (index, height) in row_heights.iter().enumerate() {
+            if index > 0 {
+                acc_y += self.spacing.y;
+            }
+            row_offsets.push(acc_y);
+            acc_y += *height;
+        }
+
+        let mut max_x = content_origin.x;
+        let mut max_y = content_origin.y;
+
+        for child in &mut self.children {
+            if columns == 0 || rows == 0 {
+                continue;
+            }
+            let offset_x = column_offsets[child.column];
+            let offset_y = row_offsets[child.row];
+            let size = Vec2::new(column_widths[child.column], row_heights[child.row]);
+            let position = Vec2::new(content_origin.x + offset_x, content_origin.y + offset_y);
+            child.widget.layout(position, size);
+            let bounds = child.widget.bounds();
+            max_x = max_x.max(bounds.max.x);
+            max_y = max_y.max(bounds.max.y);
+        }
+
+        let used_width = if columns == 0 {
+            0.0
+        } else {
+            (max_x - content_origin.x).max(0.0)
+        };
+        let used_height = if rows == 0 {
+            0.0
+        } else {
+            (max_y - content_origin.y).max(0.0)
+        };
+        let width = (used_width + self.padding.x * 2.0).clamp(0.0, max_size.x);
+        let height = (used_height + self.padding.y * 2.0).clamp(0.0, max_size.y);
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
+        self.dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        for child in &self.children {
+            child.widget.render(renderer);
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        self.children.iter().any(|child| child.widget.is_dirty())
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for child in &mut self.children {
+            child.widget.mark_clean();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}

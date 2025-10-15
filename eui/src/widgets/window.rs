@@ -2,9 +2,9 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::cursor::CursorIcon;
-use super::panel::{Panel, PanelStyle};
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::frame::Shadow;
+use crate::layout::Panel;
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
@@ -103,7 +103,7 @@ pub struct Window {
 impl Window {
     pub fn new(title: impl Into<String>) -> Self {
         let style = WindowStyle::default();
-        let mut content = Panel::new(PanelStyle::default());
+        let mut content = Panel::new();
         content.set_padding(12.0);
         content.set_spacing(8.0);
 

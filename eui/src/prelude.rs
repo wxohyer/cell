@@ -1,0 +1,25 @@
+//! `eui::prelude` 模块整合了构建界面时最常用的类型，
+//! 便于在应用入口通过一次 `use eui::prelude::*;` 引入所需能力。
+//!
+//! 该模块按照功能分区整理：基础框架与样式、运行时驱动以及控件集合，
+//! 既保持结构清晰，也利于阅读和查找。
+
+pub use crate::frame::{Frame, Margin, Shadow};
+pub use crate::renderer::{Renderer, StrokeStyle};
+pub use crate::runtime::UiRuntime;
+pub use crate::style::{FrameVisuals, Spacing as FrameSpacing, Style};
+
+pub use crate::widgets::{
+    Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
+    CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
+    ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, FrameContainer,
+    GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, ListViewEvent,
+    ListViewStyle, MenuItem, MenuItemId, Modal, ModalEvent, ModalStyle, Panel, PointerState,
+    ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual,
+    RetainerPanel, RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet,
+    SegmentedControl, SegmentedEvent, SegmentedStyle, SizeBox, Slider, SliderResponse, SliderStyle,
+    Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle, TreeNode,
+    TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
+    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
+    WindowStyle, WrapBox,
+};

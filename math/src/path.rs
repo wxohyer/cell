@@ -1,4 +1,4 @@
-use crate::geometry::Vec2;
+use crate::core::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PathCommand {

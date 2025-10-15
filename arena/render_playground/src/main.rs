@@ -9,7 +9,7 @@ use render::core::context::RenderContext;
 use render::input::{InputFrame, InputManager};
 use render::playground::{CameraUniformRaw, PlaygroundRenderer};
 use render::scene::Scene;
-use render::scene::camera::CameraUniform as SceneCameraUniform;
+use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
 use wgpu::SurfaceConfiguration;
 use winit::application::ApplicationHandler;
@@ -150,6 +150,9 @@ impl<'a> PlaygroundApp<'a> {
             config.width = width;
             config.height = height;
             ctx.configure_surface(config.clone());
+            if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+                camera.aspect = width as f32 / height as f32;
+            }
             renderer.update_viewport(ctx.queue(), width as f32, height as f32);
         }
     }

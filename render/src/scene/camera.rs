@@ -42,7 +42,7 @@ impl PerspectiveCamera {
     }
 
     pub fn projection_matrix(&self) -> Mat4 {
-        Mat4::perspective_rh_gl(self.vertical_fov, self.aspect, self.near, self.far)
+        Mat4::perspective_rh(self.vertical_fov, self.aspect, self.near, self.far)
     }
 
     pub fn view_projection(&self) -> Mat4 {

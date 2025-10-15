@@ -31,6 +31,16 @@ Presenter 负责：
 
 将 blueprint 调试接口暴露为 UI 操作（断点列表、单步按钮、Live Value 面板等），通过 Presenter 订阅 Debugger 回调并刷新对应 Widget。
 
+事件传播机制
+----------------
+
+* 指针事件在 `dispatch_pointer_event` 中先命中测试出从根节点到目标控件的路径，再依次穿过捕获（Capture）、目标（Target）、冒泡（Bubble）三
+  个阶段，与 Web/HTML 的事件模型类似。【F:eui/src/widgets/scene.rs†L631-L659】【F:eui/src/widgets/scene.rs†L665-L716】
+* 捕获阶段会自顶向下遍历路径上的所有祖先控件；目标阶段只对命中控件本身调用；冒泡阶段则自底向上返回父节点，允许在更高层统一处理。
+  每个阶段都会把 `UiEventPhase` 写入 `EventContext`，便于控件根据当前阶段调整逻辑。【F:eui/src/widgets/scene.rs†L665-L716】【F:eui/src/widgets/scene.rs†L718-L770】【F:eui/src/widgets/widget.rs†L50-L88】
+* 控件可在任何阶段调用 `EventContext::stop_propagation` 终止后续传播，既可拦截捕获链路，也可阻止事件在目标或冒泡阶段继续上行，实现与 HTML
+  `event.stopPropagation()` 等价的行为。【F:eui/src/widgets/widget.rs†L72-L84】【F:eui/src/widgets/scene.rs†L677-L703】【F:eui/src/widgets/scene.rs†L735-L770】
+
 帧循环与增量更新策略
 输入阶段：winit 事件进入 Presenter，执行命中测试，修改 Widget Instance 状态或派发命令至 blueprint 执行上下文。
 

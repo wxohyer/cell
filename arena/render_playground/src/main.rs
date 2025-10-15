@@ -1,11 +1,12 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
-use log::info;
+use log::{info, warn};
 use math::{UiMesh, Vec2};
 use render::core::context::RenderContext;
-use render::input::InputState;
+use render::input::{InputFrame, InputManager};
 use render::playground::{CameraUniformRaw, PlaygroundRenderer};
 use render::scene::Scene;
 use render::scene::camera::CameraUniform as SceneCameraUniform;
@@ -26,13 +27,14 @@ const FREEFLY_LOOK_SENSITIVITY: f32 = 1.5;
 
 const UI_PANEL_PADDING: f32 = 18.0;
 const UI_PANEL_SPACING: f32 = 12.0;
+const INPUT_CONFIG_FILE: &str = "input.ron";
 
 struct PlaygroundApp<'a> {
     window: Option<Arc<Window>>,
     context: Option<RenderContext<'a>>,
     surface_config: Option<SurfaceConfiguration>,
     scene: Scene,
-    input_state: InputState,
+    input: InputManager,
     orbit_controller: OrbitController,
     freefly_controller: FreeFlyController,
     controller_mode: ControllerMode,
@@ -56,7 +58,7 @@ impl<'a> PlaygroundApp<'a> {
             context: None,
             surface_config: None,
             scene: Scene::default(),
-            input_state: InputState::default(),
+            input: Self::create_input_manager(),
             orbit_controller: OrbitController::new(
                 ORBIT_LOOK_SENSITIVITY,
                 ORBIT_ZOOM_SPEED,
@@ -72,6 +74,15 @@ impl<'a> PlaygroundApp<'a> {
             last_frame: Instant::now(),
             renderer: None,
         }
+    }
+
+    fn create_input_manager() -> InputManager {
+        let mut manager = InputManager::new();
+        let config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(INPUT_CONFIG_FILE);
+        if let Err(err) = manager.load_config_file(&config_path) {
+            warn!("加载输入配置失败（{}）：{err}", config_path.display());
+        }
+        manager
     }
 
     fn init_rendering(&mut self, window: Arc<Window>) {
@@ -205,7 +216,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             }
         }
 
-        self.input_state.update(&event);
+        let _ = self.input.handle_window_event(&event);
 
         match event {
             WindowEvent::CloseRequested => {
@@ -225,7 +236,8 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 };
                 let screen = Vec2::new(width, height);
 
-                self.ui.update_input(&self.input_state);
+                let input_frame = self.input.next_frame();
+                self.ui.apply_input(&input_frame);
                 let ui_frame = self.ui.run_frame(screen);
                 let toggle_requested = self.ui.process_events(&ui_frame);
                 if toggle_requested {
@@ -242,13 +254,12 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 match self.controller_mode {
                     ControllerMode::Orbit => {
                         self.orbit_controller
-                            .update(&mut self.scene.camera, &self.input_state, dt)
+                            .update(&mut self.scene.camera, &input_frame, dt)
                     }
-                    ControllerMode::FreeFly => self.freefly_controller.update(
-                        &mut self.scene.camera,
-                        &self.input_state,
-                        dt,
-                    ),
+                    ControllerMode::FreeFly => {
+                        self.freefly_controller
+                            .update(&mut self.scene.camera, &input_frame, dt)
+                    }
                 }
 
                 if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
@@ -296,8 +307,6 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                         frame.present();
                     }
                 }
-
-                self.input_state.end_frame();
             }
             _ => {}
         }
@@ -350,18 +359,8 @@ impl PlaygroundUi {
         self.runtime.font_atlas()
     }
 
-    fn update_input(&mut self, input: &InputState) {
-        if let Some((x, y)) = input.cursor_position {
-            self.runtime.pointer_moved(Vec2::new(x, y));
-        } else {
-            self.runtime.pointer_left();
-        }
-        if input.primary_pressed_event {
-            self.runtime.pointer_pressed();
-        }
-        if input.primary_released_event {
-            self.runtime.pointer_released();
-        }
+    fn apply_input(&mut self, input: &InputFrame) {
+        input.ui().apply(&mut self.runtime);
     }
 
     fn run_frame(&mut self, size: Vec2) -> UiFrame {

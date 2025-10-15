@@ -6,13 +6,10 @@ use eui::{
     TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
     WidgetId, Window, WrapBox,
 };
+use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use std::collections::HashMap;
-use winit::{
-    event::{ElementState, MouseButton, WindowEvent},
-    keyboard::{Key, NamedKey},
-};
 
 /// 测试界面：封装控件树与交互逻辑，模拟 UE5 UMG 式的保留模式 UI。
 pub struct TestUi {
@@ -474,73 +471,8 @@ impl TestUi {
         self.runtime.font_atlas()
     }
 
-    pub fn handle_event(&mut self, event: &WindowEvent) -> bool {
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.runtime
-                    .pointer_moved(Vec2::new(position.x as f32, position.y as f32));
-                true
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.runtime.pointer_left();
-                true
-            }
-            WindowEvent::MouseInput { state, button, .. } if *button == MouseButton::Left => {
-                match state {
-                    ElementState::Pressed => self.runtime.pointer_pressed(),
-                    ElementState::Released => self.runtime.pointer_released(),
-                }
-                true
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed {
-                    if let Some(text) = &event.text {
-                        self.runtime.insert_text(text);
-                    }
-
-                    if let Key::Named(named) = &event.logical_key {
-                        match named {
-                            NamedKey::Space => {
-                                self.runtime.activate();
-                                return true;
-                            }
-                            NamedKey::Enter => {
-                                self.runtime.activate();
-                                self.runtime.submit_text();
-                                return true;
-                            }
-                            NamedKey::Backspace => {
-                                self.runtime.backspace();
-                                return true;
-                            }
-                            NamedKey::Delete => {
-                                self.runtime.delete();
-                                return true;
-                            }
-                            NamedKey::ArrowLeft => {
-                                self.runtime.move_left();
-                                return true;
-                            }
-                            NamedKey::ArrowRight => {
-                                self.runtime.move_right();
-                                return true;
-                            }
-                            NamedKey::Home => {
-                                self.runtime.move_to_start();
-                                return true;
-                            }
-                            NamedKey::End => {
-                                self.runtime.move_to_end();
-                                return true;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                false
-            }
-            _ => false,
-        }
+    pub fn apply_input(&mut self, input: &UiInputFrame) {
+        input.apply(&mut self.runtime);
     }
 
     pub fn update(&mut self, size: Vec2) -> UiFrame {

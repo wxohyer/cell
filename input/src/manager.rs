@@ -123,7 +123,23 @@ impl InputManager {
         }
         for snapshot in snapshots {
             let id = snapshot.id.clone();
-            actions.entry(id).or_insert(snapshot);
+            match actions.entry(id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(snapshot);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let existing = entry.get();
+                    let existing_active = existing.value.is_active(existing.kind)
+                        || existing.just_triggered
+                        || existing.just_released;
+                    let new_active = snapshot.value.is_active(snapshot.kind)
+                        || snapshot.just_triggered
+                        || snapshot.just_released;
+                    if !existing_active && new_active {
+                        entry.insert(snapshot);
+                    }
+                }
+            }
         }
         let ui = self.ui.next_frame(self.cursor_position);
         InputFrame {
@@ -218,5 +234,67 @@ impl InputFrame {
 
     pub fn actions(&self) -> impl Iterator<Item = (&ActionId, &InputActionSnapshot)> {
         self.actions.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ActionConfig, BindingConfig, ContextConfig, InputConfig};
+    use crate::ActionKind;
+    use winit::event::ElementState;
+    use winit::keyboard::KeyCode;
+
+    fn build_manager() -> InputManager {
+        let high = ContextConfig {
+            name: "high".into(),
+            priority: 200,
+            enabled: true,
+            actions: vec![ActionConfig {
+                name: "action".into(),
+                kind: ActionKind::Digital,
+                consume: false,
+                bindings: vec![BindingConfig::Keyboard {
+                    key: "KeyA".into(),
+                    scale: 1.0,
+                }],
+            }],
+        };
+        let low = ContextConfig {
+            name: "low".into(),
+            priority: 100,
+            enabled: true,
+            actions: vec![ActionConfig {
+                name: "action".into(),
+                kind: ActionKind::Digital,
+                consume: false,
+                bindings: vec![BindingConfig::Keyboard {
+                    key: "KeyD".into(),
+                    scale: 1.0,
+                }],
+            }],
+        };
+        let config = InputConfig {
+            contexts: vec![high, low],
+        };
+
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(config)
+            .expect("apply config for test");
+        manager
+    }
+
+    #[test]
+    fn lower_priority_action_used_when_higher_inactive() {
+        let mut manager = build_manager();
+
+        manager.dispatch_keyboard(KeyCode::KeyD, ElementState::Pressed);
+
+        let frame = manager.next_frame();
+        assert!(
+            frame.bool("action"),
+            "inactive higher priority context should not block lower priority action"
+        );
     }
 }

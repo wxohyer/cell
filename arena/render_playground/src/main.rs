@@ -144,7 +144,7 @@ impl<'a> PlaygroundApp<'a> {
         );
 
         let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("assets/chair/mid_century_lounge_chair_1k.gltf");
+            .join("assets/cube/cube.glb");
         match renderer.load_gltf(context.device(), context.queue(), &model_path) {
             Ok(bounds) => {
                 self.configure_camera_for_bounds(bounds);

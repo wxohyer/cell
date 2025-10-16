@@ -7,7 +7,7 @@
             actions: [
                 (
                     name: "move.forward",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "KeyW"),
                         (type: "keyboard", key: "ArrowUp"),
@@ -15,7 +15,7 @@
                 ),
                 (
                     name: "move.backward",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "KeyS"),
                         (type: "keyboard", key: "ArrowDown"),
@@ -23,7 +23,7 @@
                 ),
                 (
                     name: "move.left",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "KeyA"),
                         (type: "keyboard", key: "ArrowLeft"),
@@ -31,7 +31,7 @@
                 ),
                 (
                     name: "move.right",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "KeyD"),
                         (type: "keyboard", key: "ArrowRight"),
@@ -39,7 +39,7 @@
                 ),
                 (
                     name: "move.up",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "Space"),
                         (type: "keyboard", key: "KeyQ"),
@@ -47,7 +47,7 @@
                 ),
                 (
                     name: "move.down",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "keyboard", key: "ShiftLeft"),
                         (type: "keyboard", key: "KeyE"),
@@ -55,14 +55,14 @@
                 ),
                 (
                     name: "camera.look_active",
-                    kind: "digital",
+                    kind: digital,
                     bindings: [
                         (type: "mouse_button", button: "Right"),
                     ],
                 ),
                 (
                     name: "camera.look_delta",
-                    kind: "axis2d",
+                    kind: axis2_d,
                     bindings: [
                         (type: "pointer_delta", button: "Right", sensitivity: 1.0),
                     ],

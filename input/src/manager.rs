@@ -240,8 +240,8 @@ impl InputFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ActionConfig, BindingConfig, ContextConfig, InputConfig};
     use crate::ActionKind;
+    use crate::config::{ActionConfig, BindingConfig, ContextConfig, InputConfig};
     use winit::event::ElementState;
     use winit::keyboard::KeyCode;
 
@@ -279,9 +279,7 @@ mod tests {
         };
 
         let mut manager = InputManager::new();
-        manager
-            .apply_config(config)
-            .expect("apply config for test");
+        manager.apply_config(config).expect("apply config for test");
         manager
     }
 
@@ -295,6 +293,95 @@ mod tests {
         assert!(
             frame.bool("action"),
             "inactive higher priority context should not block lower priority action"
+        );
+    }
+
+    #[test]
+    fn keyboard_press_triggers_digital_action() {
+        let config = InputConfig {
+            contexts: vec![ContextConfig {
+                name: "ctx".into(),
+                priority: 100,
+                enabled: true,
+                actions: vec![ActionConfig {
+                    name: "move.forward".into(),
+                    kind: ActionKind::Digital,
+                    consume: false,
+                    bindings: vec![BindingConfig::Keyboard {
+                        key: "KeyW".into(),
+                        scale: 1.0,
+                    }],
+                }],
+            }],
+        };
+
+        let mut manager = InputManager::new();
+        manager.apply_config(config).expect("apply config");
+
+        manager.dispatch_keyboard(KeyCode::KeyW, ElementState::Pressed);
+        let frame = manager.next_frame();
+        assert!(
+            frame.bool("move.forward"),
+            "pressed key should activate action"
+        );
+    }
+
+    #[test]
+    fn playground_config_has_move_forward() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../arena/render_playground/input.ron");
+        let config_src = std::fs::read_to_string(&path).expect("read playground config");
+        let parsed = InputConfig::from_ron_str(&config_src)
+            .expect("parse playground config with proper enum syntax");
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(parsed)
+            .expect("apply playground config");
+        assert!(
+            manager
+                .next_frame()
+                .actions()
+                .any(|(id, _)| id.as_str() == "move.forward"),
+            "playground config should define move.forward action"
+        );
+    }
+
+    #[test]
+    fn ron_requires_unquoted_action_kind() {
+        let src = r#"(
+            contexts: [
+                (
+                    name: "ctx",
+                    actions: [
+                        (
+                            name: "action",
+                            kind: digital,
+                        ),
+                    ],
+                ),
+            ],
+        )"#;
+        assert!(
+            InputConfig::from_ron_str(src).is_ok(),
+            "unquoted enum variant should parse"
+        );
+
+        let quoted = r#"(
+            contexts: [
+                (
+                    name: "ctx",
+                    actions: [
+                        (
+                            name: "action",
+                            kind: "digital",
+                        ),
+                    ],
+                ),
+            ],
+        )"#;
+        assert!(
+            InputConfig::from_ron_str(quoted).is_err(),
+            "quoted enum variant should fail to parse"
         );
     }
 }

@@ -286,7 +286,8 @@ impl PlaygroundRenderer {
         if let Some(model) = &self.model {
             model.draw(&mut pass, &self.camera_bind_group, &self.light_bind_group);
         }
-        self.ui.render(&mut pass);
+        // Draw UI on top  
+        //self.ui.render(&mut pass);
     }
 }
 

@@ -1,9 +1,10 @@
+use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
-use log::{info, warn};
+use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
 use render::input::{InputFrame, InputManager};
@@ -502,10 +503,24 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
 fn main() {
     env_logger::init();
+    if env::var_os("DISPLAY").is_none()
+        && env::var_os("WAYLAND_DISPLAY").is_none()
+        && env::var_os("WAYLAND_SOCKET").is_none()
+    {
+        warn!(
+            "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+        );
+        eprintln!(
+            "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+        );
+        return;
+    }
     let event_loop = EventLoop::new().expect("event loop");
     let mut app = PlaygroundApp::new();
     info!("starting render playground");
-    event_loop.run_app(&mut app).expect("run app");
+    if let Err(err) = event_loop.run_app(&mut app) {
+        error!("渲染游乐场运行失败：{err}");
+    }
 }
 
 struct PlaygroundUi {

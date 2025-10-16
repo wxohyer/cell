@@ -154,6 +154,7 @@ fn parse_key_code(name: &str) -> Option<KeyCode> {
         "Space" => Space,
         "ShiftLeft" => ShiftLeft,
         "ShiftRight" => ShiftRight,
+        "Escape" => Escape,
         "ArrowUp" => ArrowUp,
         "ArrowDown" => ArrowDown,
         "ArrowLeft" => ArrowLeft,

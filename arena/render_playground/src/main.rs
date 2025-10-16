@@ -136,11 +136,12 @@ impl<'a> PlaygroundApp<'a> {
     }
 
     fn load_model(&mut self, selection: ModelSelection) {
-        let load_result = if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
-            Some(Self::load_model_with_resources(renderer, ctx, selection))
-        } else {
-            None
-        };
+        let load_result =
+            if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
+                Some(Self::load_model_with_resources(renderer, ctx, selection))
+            } else {
+                None
+            };
 
         if let Some(result) = load_result {
             match result {

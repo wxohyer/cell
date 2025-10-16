@@ -33,6 +33,12 @@ impl OrbitController {
         }
     }
 
+    pub fn focus(&mut self, pivot: Point3, distance: f32) {
+        self.pivot = Some(pivot);
+        self.distance = distance.clamp(self.min_distance, self.max_distance);
+        self.last_cursor = None;
+    }
+
     fn initialise_state(&mut self, camera: &PerspectiveCamera) {
         if self.pivot.is_none() {
             self.pivot = Some(camera.target);

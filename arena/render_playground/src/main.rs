@@ -4,10 +4,10 @@ use std::time::Instant;
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
 use log::{info, warn};
-use math::{UiMesh, Vec2};
+use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
 use render::input::{InputFrame, InputManager};
-use render::playground::{CameraUniformRaw, PlaygroundRenderer};
+use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
@@ -128,12 +128,39 @@ impl<'a> PlaygroundApp<'a> {
         context.configure_surface(config.clone());
 
         let surface_format = config.format;
-        let renderer =
-            PlaygroundRenderer::new(context.device(), surface_format, self.ui.font_atlas());
-        renderer.update_viewport(context.queue(), config.width as f32, config.height as f32);
+        let mut renderer = PlaygroundRenderer::new(
+            context.device(),
+            context.queue(),
+            surface_format,
+            config.width,
+            config.height,
+            self.ui.font_atlas(),
+        );
+        renderer.resize(
+            context.device(),
+            context.queue(),
+            config.width,
+            config.height,
+        );
+
+        let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/chair/mid_century_lounge_chair_1k.gltf");
+        match renderer.load_gltf(context.device(), context.queue(), &model_path) {
+            Ok(bounds) => {
+                self.configure_camera_for_bounds(bounds);
+            }
+            Err(err) => {
+                warn!("加载 glTF 模型失败：{err}");
+            }
+        }
 
         self.context = Some(context);
         self.surface_config = Some(config);
+        if let Some(config) = self.surface_config.as_ref() {
+            if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+                camera.aspect = config.width as f32 / config.height as f32;
+            }
+        }
         self.renderer = Some(renderer);
         self.window = Some(window);
     }
@@ -153,7 +180,7 @@ impl<'a> PlaygroundApp<'a> {
             if let CameraKind::Perspective(camera) = &mut self.scene.camera {
                 camera.aspect = width as f32 / height as f32;
             }
-            renderer.update_viewport(ctx.queue(), width as f32, height as f32);
+            renderer.resize(ctx.device(), ctx.queue(), width, height);
         }
     }
 
@@ -187,6 +214,23 @@ impl<'a> PlaygroundApp<'a> {
                 .unwrap_or(WinitCursorIcon::Default);
             window.set_cursor(mapped);
         }
+    }
+
+    fn configure_camera_for_bounds(&mut self, bounds: ModelBounds) {
+        let center = Point3::new(bounds.center[0], bounds.center[1], bounds.center[2]);
+        let radius = bounds.radius.max(0.5);
+        let distance = radius * 2.5;
+
+        if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+            let offset = Vec3::new(distance * 0.6, distance * 0.4, distance * 0.8);
+            camera.position = center + offset;
+            camera.target = center;
+            camera.up = Vec3::Y;
+            camera.near = (radius * 0.05).max(0.01);
+            camera.far = radius * 20.0;
+        }
+
+        self.orbit_controller.focus(center, distance);
     }
 }
 

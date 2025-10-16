@@ -1,4 +1,4 @@
-use math::core::{Vec2, Vec3};
+use math::core::{Point3, Vec2, Vec3};
 
 use super::{
     super::camera::{CameraKind, PerspectiveCamera},
@@ -37,36 +37,6 @@ impl FreeFlyController {
             self.pitch = dir.y.asin();
         }
 
-        let forward = (camera.target - camera.position).normalize_or_zero();
-        let right = forward.cross(camera.up).normalize_or_zero();
-        let up = camera.up.normalize_or_zero();
-        let speed = self.move_speed * dt;
-
-        if input.bool("move.forward") {
-            camera.position += forward * speed;
-            camera.target += forward * speed;
-        }
-        if input.bool("move.backward") {
-            camera.position -= forward * speed;
-            camera.target -= forward * speed;
-        }
-        if input.bool("move.left") {
-            camera.position -= right * speed;
-            camera.target -= right * speed;
-        }
-        if input.bool("move.right") {
-            camera.position += right * speed;
-            camera.target += right * speed;
-        }
-        if input.bool("move.up") {
-            camera.position += up * speed;
-            camera.target += up * speed;
-        }
-        if input.bool("move.down") {
-            camera.position -= up * speed;
-            camera.target -= up * speed;
-        }
-
         let look_delta = input.axis2d("camera.look_delta");
         if input.bool("camera.look_active") && look_delta != Vec2::ZERO {
             self.yaw += look_delta.x * self.look_sensitivity * dt;
@@ -74,14 +44,49 @@ impl FreeFlyController {
                 -std::f32::consts::FRAC_PI_2 + 0.01,
                 std::f32::consts::FRAC_PI_2 - 0.01,
             );
-
-            let direction = Vec3::new(
-                self.yaw.cos() * self.pitch.cos(),
-                self.pitch.sin(),
-                self.yaw.sin() * self.pitch.cos(),
-            );
-            camera.target = camera.position + direction.normalize_or_zero();
         }
+
+        let forward = Vec3::new(
+            self.yaw.cos() * self.pitch.cos(),
+            self.pitch.sin(),
+            self.yaw.sin() * self.pitch.cos(),
+        )
+        .normalize_or_zero();
+        let mut right = Vec3::Y.cross(forward).normalize_or_zero();
+        if right.length_squared() < 1.0e-6 {
+            right = Vec3::new(1.0, 0.0, 0.0);
+        }
+        let up = right.cross(forward).normalize_or_zero();
+        let speed = self.move_speed * dt;
+
+        let mut position = Vec3::new(camera.position.x, camera.position.y, camera.position.z);
+
+        if input.bool("move.forward") {
+            position += forward * speed;
+        }
+        if input.bool("move.backward") {
+            position -= forward * speed;
+        }
+        if input.bool("move.left") {
+            position -= right * speed;
+        }
+        if input.bool("move.right") {
+            position += right * speed;
+        }
+        if input.bool("move.up") {
+            position += up * speed;
+        }
+        if input.bool("move.down") {
+            position -= up * speed;
+        }
+
+        camera.position = Point3::new(position.x, position.y, position.z);
+        camera.target = Point3::new(
+            camera.position.x + forward.x,
+            camera.position.y + forward.y,
+            camera.position.z + forward.z,
+        );
+        camera.up = up;
 
         self.last_cursor = input.pointer_position();
     }

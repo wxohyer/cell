@@ -6,18 +6,25 @@ use gltf::{buffer::Data as BufferData, image::Data as ImageData};
 use math::core::{Mat3, Mat4, Point3, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
+use super::RenderMode;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ModelVertex {
     position: [f32; 3],
     normal: [f32; 3],
     uv: [f32; 2],
+    tangent: [f32; 4],
 }
 
 impl ModelVertex {
     fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        const ATTRS: [wgpu::VertexAttribute; 3] =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+        const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Float32x3,
+            2 => Float32x2,
+            3 => Float32x4
+        ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ModelVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -30,11 +37,14 @@ impl ModelVertex {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialUniform {
     base_color_factor: [f32; 4],
+    metallic_roughness_normal: [f32; 4],
+    texture_flags: [u32; 4],
 }
 
 pub struct ModelRenderer {
-    pipeline: wgpu::RenderPipeline,
-    pipeline_double_sided: wgpu::RenderPipeline,
+    pipeline_lit: wgpu::RenderPipeline,
+    pipeline_lit_double_sided: wgpu::RenderPipeline,
+    pipeline_wireframe: wgpu::RenderPipeline,
     primitives: Vec<ModelPrimitive>,
 }
 
@@ -44,10 +54,14 @@ impl ModelRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
+        wireframe_supported: bool,
         camera_layout: &wgpu::BindGroupLayout,
         light_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
+        options_layout: &wgpu::BindGroupLayout,
         fallback_texture_view: &wgpu::TextureView,
+        fallback_normal_view: &wgpu::TextureView,
+        fallback_metallic_roughness_view: &wgpu::TextureView,
         fallback_sampler: &wgpu::Sampler,
         path: &Path,
     ) -> Result<(Self, ModelBounds)> {
@@ -61,25 +75,40 @@ impl ModelRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.playground.model_pipeline_layout"),
-            bind_group_layouts: &[camera_layout, light_layout, material_layout],
+            bind_group_layouts: &[camera_layout, light_layout, material_layout, options_layout],
             push_constant_ranges: &[],
         });
 
-        let pipeline = create_pipeline(
+        let pipeline_lit = create_pipeline(
             device,
             surface_format,
             &pipeline_layout,
             &shader,
             "render.playground.model_pipeline",
             Some(wgpu::Face::Back),
+            wgpu::PolygonMode::Fill,
         );
-        let pipeline_double_sided = create_pipeline(
+        let pipeline_lit_double_sided = create_pipeline(
             device,
             surface_format,
             &pipeline_layout,
             &shader,
             "render.playground.model_pipeline.double_sided",
             None,
+            wgpu::PolygonMode::Fill,
+        );
+        let pipeline_wireframe = create_pipeline(
+            device,
+            surface_format,
+            &pipeline_layout,
+            &shader,
+            "render.playground.model_pipeline.wireframe",
+            None,
+            if wireframe_supported {
+                wgpu::PolygonMode::Line
+            } else {
+                wgpu::PolygonMode::Fill
+            },
         );
 
         let mut primitives = Vec::new();
@@ -98,6 +127,8 @@ impl ModelRenderer {
                 queue,
                 material_layout,
                 fallback_texture_view,
+                fallback_normal_view,
+                fallback_metallic_roughness_view,
                 fallback_sampler,
                 &buffers,
                 &images,
@@ -111,8 +142,9 @@ impl ModelRenderer {
         }
 
         let model = Self {
-            pipeline,
-            pipeline_double_sided,
+            pipeline_lit,
+            pipeline_lit_double_sided,
+            pipeline_wireframe,
             primitives,
         };
         Ok((model, bounds.into_model_bounds()))
@@ -123,20 +155,33 @@ impl ModelRenderer {
         pass: &mut wgpu::RenderPass<'a>,
         camera_bind_group: &'a wgpu::BindGroup,
         light_bind_group: &'a wgpu::BindGroup,
+        options_bind_group: &'a wgpu::BindGroup,
+        mode: RenderMode,
     ) {
         pass.set_bind_group(0, camera_bind_group, &[]);
         pass.set_bind_group(1, light_bind_group, &[]);
-        let mut current_pipeline: Option<bool> = None;
+        pass.set_bind_group(3, options_bind_group, &[]);
+        let mut current_state: Option<(RenderMode, bool)> = None;
         for primitive in &self.primitives {
             let use_double_sided = primitive.double_sided;
-            if current_pipeline != Some(use_double_sided) {
-                let pipeline = if use_double_sided {
-                    &self.pipeline_double_sided
-                } else {
-                    &self.pipeline
+            let state_flag = if matches!(mode, RenderMode::Wireframe) {
+                false
+            } else {
+                use_double_sided
+            };
+            if current_state != Some((mode, state_flag)) {
+                let pipeline = match mode {
+                    RenderMode::Lit | RenderMode::White => {
+                        if use_double_sided {
+                            &self.pipeline_lit_double_sided
+                        } else {
+                            &self.pipeline_lit
+                        }
+                    }
+                    RenderMode::Wireframe => &self.pipeline_wireframe,
                 };
                 pass.set_pipeline(pipeline);
-                current_pipeline = Some(use_double_sided);
+                current_state = Some((mode, state_flag));
             }
             pass.set_bind_group(2, &primitive.material_bind_group, &[]);
             pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
@@ -158,7 +203,9 @@ struct ModelPrimitive {
     vertex_count: u32,
     material_bind_group: wgpu::BindGroup,
     _material_buffer: wgpu::Buffer,
-    _texture: Option<GpuTexture>,
+    _base_color_texture: Option<GpuTexture>,
+    _normal_texture: Option<GpuTexture>,
+    _metallic_roughness_texture: Option<GpuTexture>,
     double_sided: bool,
 }
 
@@ -213,8 +260,13 @@ struct GpuTexture {
 }
 
 impl GpuTexture {
-    fn from_image(device: &wgpu::Device, queue: &wgpu::Queue, image: &ImageData) -> Result<Self> {
-        let (format, data) = rgba_from_image(image)?;
+    fn from_image(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &ImageData,
+        srgb: bool,
+    ) -> Result<Self> {
+        let (format, data) = rgba_from_image(image, srgb)?;
         let size = wgpu::Extent3d {
             width: image.width,
             height: image.height,
@@ -263,6 +315,8 @@ fn load_node(
     queue: &wgpu::Queue,
     material_layout: &wgpu::BindGroupLayout,
     fallback_texture_view: &wgpu::TextureView,
+    fallback_normal_view: &wgpu::TextureView,
+    fallback_metallic_roughness_view: &wgpu::TextureView,
     fallback_sampler: &wgpu::Sampler,
     buffers: &[BufferData],
     images: &[ImageData],
@@ -281,6 +335,8 @@ fn load_node(
                 queue,
                 material_layout,
                 fallback_texture_view,
+                fallback_normal_view,
+                fallback_metallic_roughness_view,
                 fallback_sampler,
                 buffers,
                 images,
@@ -297,6 +353,8 @@ fn load_node(
             queue,
             material_layout,
             fallback_texture_view,
+            fallback_normal_view,
+            fallback_metallic_roughness_view,
             fallback_sampler,
             buffers,
             images,
@@ -315,6 +373,8 @@ fn load_primitive(
     queue: &wgpu::Queue,
     material_layout: &wgpu::BindGroupLayout,
     fallback_texture_view: &wgpu::TextureView,
+    fallback_normal_view: &wgpu::TextureView,
+    fallback_metallic_roughness_view: &wgpu::TextureView,
     fallback_sampler: &wgpu::Sampler,
     buffers: &[BufferData],
     images: &[ImageData],
@@ -382,21 +442,70 @@ fn load_primitive(
         }
     }
 
+    let mut tan1 = vec![Vec3::ZERO; transformed_positions.len()];
+    let mut tan2 = vec![Vec3::ZERO; transformed_positions.len()];
+
+    for chunk in indices.chunks_exact(3) {
+        let i0 = chunk[0] as usize;
+        let i1 = chunk[1] as usize;
+        let i2 = chunk[2] as usize;
+
+        let p0 = transformed_positions[i0];
+        let p1 = transformed_positions[i1];
+        let p2 = transformed_positions[i2];
+
+        let uv0 = tex_coords.get(i0).copied().unwrap_or(Vec2::ZERO);
+        let uv1 = tex_coords.get(i1).copied().unwrap_or(Vec2::ZERO);
+        let uv2 = tex_coords.get(i2).copied().unwrap_or(Vec2::ZERO);
+
+        let delta_pos1 = p1 - p0;
+        let delta_pos2 = p2 - p0;
+        let delta_uv1 = uv1 - uv0;
+        let delta_uv2 = uv2 - uv0;
+
+        let denom = delta_uv1.x * delta_uv2.y - delta_uv1.y * delta_uv2.x;
+        if denom.abs() < 1.0e-6 {
+            continue;
+        }
+        let r = 1.0 / denom;
+        let tangent = (delta_pos1 * delta_uv2.y - delta_pos2 * delta_uv1.y) * r;
+        let bitangent = (delta_pos2 * delta_uv1.x - delta_pos1 * delta_uv2.x) * r;
+
+        tan1[i0] = tan1[i0] + tangent;
+        tan1[i1] = tan1[i1] + tangent;
+        tan1[i2] = tan1[i2] + tangent;
+
+        tan2[i0] = tan2[i0] + bitangent;
+        tan2[i1] = tan2[i1] + bitangent;
+        tan2[i2] = tan2[i2] + bitangent;
+    }
+
     let vertices: Vec<ModelVertex> = transformed_positions
         .iter()
         .enumerate()
-        .map(|(i, position)| ModelVertex {
-            position: [position.x, position.y, position.z],
-            normal: [
-                transformed_normals[i].x,
-                transformed_normals[i].y,
-                transformed_normals[i].z,
-            ],
-            uv: tex_coords
-                .get(i)
-                .copied()
-                .unwrap_or_else(|| Vec2::new(0.0, 0.0))
-                .into(),
+        .map(|(i, position)| {
+            let normal = transformed_normals[i];
+            let mut tangent = tan1[i] - normal * normal.dot(tan1[i]);
+            if tangent.length_squared() <= 1.0e-6 {
+                tangent = Vec3::X;
+            }
+            tangent = tangent.normalize_or_zero();
+            let bitangent = tan2[i];
+            let handedness = if normal.cross(tangent).dot(bitangent) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            ModelVertex {
+                position: [position.x, position.y, position.z],
+                normal: [normal.x, normal.y, normal.z],
+                uv: tex_coords
+                    .get(i)
+                    .copied()
+                    .unwrap_or_else(|| Vec2::new(0.0, 0.0))
+                    .into(),
+                tangent: [tangent.x, tangent.y, tangent.z, handedness],
+            }
         })
         .collect();
 
@@ -421,9 +530,14 @@ fn load_primitive(
     let double_sided = material.double_sided();
     let pbr = material.pbr_metallic_roughness();
     let factor = pbr.base_color_factor();
+    let metallic_factor = pbr.metallic_factor();
+    let roughness_factor = pbr.roughness_factor();
+    let normal_scale = material.normal_texture().map(|t| t.scale()).unwrap_or(1.0);
 
-    let material_uniform = MaterialUniform {
+    let mut material_uniform = MaterialUniform {
         base_color_factor: factor,
+        metallic_roughness_normal: [metallic_factor, roughness_factor, normal_scale, 0.0],
+        texture_flags: [0; 4],
     };
 
     let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -432,17 +546,52 @@ fn load_primitive(
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
 
-    let texture = pbr
+    let base_color_texture = pbr
         .base_color_texture()
         .map(|info| info.texture().source().index())
         .and_then(|index| images.get(index))
-        .map(|image_data| GpuTexture::from_image(device, queue, image_data))
+        .map(|image_data| GpuTexture::from_image(device, queue, image_data, true))
         .transpose()?;
 
-    let texture_view = texture
+    let normal_texture = material
+        .normal_texture()
+        .map(|info| info.texture().source().index())
+        .and_then(|index| images.get(index))
+        .map(|image_data| GpuTexture::from_image(device, queue, image_data, false))
+        .transpose()?;
+
+    let metallic_roughness_texture = pbr
+        .metallic_roughness_texture()
+        .map(|info| info.texture().source().index())
+        .and_then(|index| images.get(index))
+        .map(|image_data| GpuTexture::from_image(device, queue, image_data, false))
+        .transpose()?;
+
+    let mut flags = 0u32;
+    if base_color_texture.is_some() {
+        flags |= 1 << 0;
+    }
+    if normal_texture.is_some() {
+        flags |= 1 << 1;
+    }
+    if metallic_roughness_texture.is_some() {
+        flags |= 1 << 2;
+    }
+    material_uniform.texture_flags[0] = flags;
+    queue.write_buffer(&material_buffer, 0, bytemuck::bytes_of(&material_uniform));
+
+    let base_color_view = base_color_texture
         .as_ref()
         .map(|tex| &tex.view)
         .unwrap_or(fallback_texture_view);
+    let normal_view = normal_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_normal_view);
+    let metallic_roughness_view = metallic_roughness_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_metallic_roughness_view);
 
     let material_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("render.playground.model_material_bind_group"),
@@ -454,11 +603,19 @@ fn load_primitive(
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(texture_view),
+                resource: wgpu::BindingResource::TextureView(base_color_view),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::Sampler(fallback_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(normal_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(metallic_roughness_view),
             },
         ],
     });
@@ -471,7 +628,9 @@ fn load_primitive(
         vertex_count: vertices.len() as u32,
         material_bind_group,
         _material_buffer: material_buffer,
-        _texture: texture,
+        _base_color_texture: base_color_texture,
+        _normal_texture: normal_texture,
+        _metallic_roughness_texture: metallic_roughness_texture,
         double_sided,
     })
 }
@@ -483,6 +642,7 @@ fn create_pipeline(
     shader: &wgpu::ShaderModule,
     label: &str,
     cull_mode: Option<wgpu::Face>,
+    polygon_mode: wgpu::PolygonMode,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
@@ -507,6 +667,7 @@ fn create_pipeline(
             topology: wgpu::PrimitiveTopology::TriangleList,
             front_face: wgpu::FrontFace::Ccw,
             cull_mode,
+            polygon_mode,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -522,24 +683,30 @@ fn create_pipeline(
     })
 }
 
-fn rgba_from_image(image: &ImageData) -> Result<(wgpu::TextureFormat, Vec<u8>)> {
+fn rgba_from_image(image: &ImageData, srgb: bool) -> Result<(wgpu::TextureFormat, Vec<u8>)> {
     use gltf::image::Format;
 
-    let (format, data) = match image.format {
-        Format::R8G8B8A8 => (wgpu::TextureFormat::Rgba8UnormSrgb, image.pixels.clone()),
+    let format = if srgb {
+        wgpu::TextureFormat::Rgba8UnormSrgb
+    } else {
+        wgpu::TextureFormat::Rgba8Unorm
+    };
+
+    let data = match image.format {
+        Format::R8G8B8A8 => image.pixels.clone(),
         Format::R8G8B8 => {
             let mut converted = Vec::with_capacity(image.pixels.len() / 3 * 4);
             for chunk in image.pixels.chunks_exact(3) {
                 converted.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
-            (wgpu::TextureFormat::Rgba8UnormSrgb, converted)
+            converted
         }
         Format::R8 => {
             let mut converted = Vec::with_capacity(image.pixels.len() * 4);
             for &value in &image.pixels {
                 converted.extend_from_slice(&[value, value, value, 255]);
             }
-            (wgpu::TextureFormat::Rgba8UnormSrgb, converted)
+            converted
         }
         _ => {
             return Err(anyhow!(

@@ -34,6 +34,7 @@ struct MaterialUniform {
 
 pub struct ModelRenderer {
     pipeline: wgpu::RenderPipeline,
+    pipeline_double_sided: wgpu::RenderPipeline,
     primitives: Vec<ModelPrimitive>,
 }
 
@@ -64,42 +65,22 @@ impl ModelRenderer {
             push_constant_ranges: &[],
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render.playground.model_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[ModelVertex::layout()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let pipeline = create_pipeline(
+            device,
+            surface_format,
+            &pipeline_layout,
+            &shader,
+            "render.playground.model_pipeline",
+            Some(wgpu::Face::Back),
+        );
+        let pipeline_double_sided = create_pipeline(
+            device,
+            surface_format,
+            &pipeline_layout,
+            &shader,
+            "render.playground.model_pipeline.double_sided",
+            None,
+        );
 
         let mut primitives = Vec::new();
         let mut bounds = Bounds::default();
@@ -131,6 +112,7 @@ impl ModelRenderer {
 
         let model = Self {
             pipeline,
+            pipeline_double_sided,
             primitives,
         };
         Ok((model, bounds.into_model_bounds()))
@@ -142,10 +124,20 @@ impl ModelRenderer {
         camera_bind_group: &'a wgpu::BindGroup,
         light_bind_group: &'a wgpu::BindGroup,
     ) {
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, camera_bind_group, &[]);
         pass.set_bind_group(1, light_bind_group, &[]);
+        let mut current_pipeline: Option<bool> = None;
         for primitive in &self.primitives {
+            let use_double_sided = primitive.double_sided;
+            if current_pipeline != Some(use_double_sided) {
+                let pipeline = if use_double_sided {
+                    &self.pipeline_double_sided
+                } else {
+                    &self.pipeline
+                };
+                pass.set_pipeline(pipeline);
+                current_pipeline = Some(use_double_sided);
+            }
             pass.set_bind_group(2, &primitive.material_bind_group, &[]);
             pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
             if let Some(index_buffer) = &primitive.index_buffer {
@@ -167,6 +159,7 @@ struct ModelPrimitive {
     material_bind_group: wgpu::BindGroup,
     _material_buffer: wgpu::Buffer,
     _texture: Option<GpuTexture>,
+    double_sided: bool,
 }
 
 #[derive(Default)]
@@ -425,6 +418,7 @@ fn load_primitive(
     };
 
     let material = primitive.material();
+    let double_sided = material.double_sided();
     let pbr = material.pbr_metallic_roughness();
     let factor = pbr.base_color_factor();
 
@@ -478,6 +472,53 @@ fn load_primitive(
         material_bind_group,
         _material_buffer: material_buffer,
         _texture: texture,
+        double_sided,
+    })
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    surface_format: wgpu::TextureFormat,
+    pipeline_layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    label: &str,
+    cull_mode: Option<wgpu::Face>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[ModelVertex::layout()],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: true,
+            depth_compare: wgpu::CompareFunction::Less,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
     })
 }
 

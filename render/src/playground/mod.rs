@@ -59,7 +59,8 @@ impl CameraUniformRaw {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct RenderOptionsUniform {
     render_mode: u32,
-    _padding: [u32; 3],
+    _padding0: [u32; 3],
+    _padding1: [u32; 4],
 }
 
 pub struct PlaygroundRenderer {
@@ -344,7 +345,8 @@ impl PlaygroundRenderer {
             label: Some("render.playground.options_buffer"),
             contents: bytes_of(&RenderOptionsUniform {
                 render_mode: RenderMode::Lit as u32,
-                _padding: [0; 3],
+                _padding0: [0; 3],
+                _padding1: [0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -446,7 +448,8 @@ impl PlaygroundRenderer {
         self.render_mode = applied_mode;
         let uniform = RenderOptionsUniform {
             render_mode: applied_mode as u32,
-            _padding: [0; 3],
+            _padding0: [0; 3],
+            _padding1: [0; 4],
         };
         queue.write_buffer(&self.options_buffer, 0, bytes_of(&uniform));
         applied_mode

@@ -169,6 +169,7 @@ impl<'a> PlaygroundApp<'a> {
     fn init_rendering(&mut self, window: Arc<Window>) {
         let instance = Arc::new(wgpu::Instance::default());
         let surface = instance.create_surface(window.clone()).expect("surface");
+        info!("wgpu surface created");
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -190,6 +191,7 @@ impl<'a> PlaygroundApp<'a> {
 
         let (device, queue) =
             pollster::block_on(adapter.request_device(&device_descriptor)).expect("device");
+        info!("wgpu device created");
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
@@ -217,6 +219,7 @@ impl<'a> PlaygroundApp<'a> {
         let mut context =
             RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
         context.configure_surface(config.clone());
+        info!("surface configured: {}x{} {:?}", config.width, config.height, config.format);
 
         let surface_format = config.format;
         let mut renderer = PlaygroundRenderer::new(
@@ -264,6 +267,7 @@ impl<'a> PlaygroundApp<'a> {
         self.apply_render_mode();
         self.ui.set_model(self.current_model);
         self.window = Some(window);
+        info!("rendering initialized");
     }
 
     fn handle_resize(&mut self, width: u32, height: u32) {
@@ -364,11 +368,16 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             return;
         }
 
+        info!("event: resumed");
         let window = event_loop
             .create_window(
-                WindowAttributes::default().with_inner_size(PhysicalSize::new(1280, 720)),
+                WindowAttributes::default()
+                    .with_title("Render Playground")
+                    .with_inner_size(PhysicalSize::new(1280, 720)),
             )
             .expect("window");
+        info!("window created");
+        window.request_redraw();
         let window = Arc::new(window);
 
         self.init_rendering(window);
@@ -503,17 +512,28 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
 fn main() {
     env_logger::init();
-    if env::var_os("DISPLAY").is_none()
-        && env::var_os("WAYLAND_DISPLAY").is_none()
-        && env::var_os("WAYLAND_SOCKET").is_none()
+    // 仅在 Linux/类 Unix 平台检查显示环境变量；
+    // macOS/Windows 使用 Metal/DX，无需依赖 DISPLAY/WAYLAND_*
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
     {
-        warn!(
-            "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
-        );
-        eprintln!(
-            "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
-        );
-        return;
+        if env::var_os("DISPLAY").is_none()
+            && env::var_os("WAYLAND_DISPLAY").is_none()
+            && env::var_os("WAYLAND_SOCKET").is_none()
+        {
+            warn!(
+                "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+            );
+            eprintln!(
+                "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+            );
+            return;
+        }
     }
     let event_loop = EventLoop::new().expect("event loop");
     let mut app = PlaygroundApp::new();

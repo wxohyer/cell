@@ -498,7 +498,7 @@ impl PlaygroundRenderer {
             );
         }
         // Draw UI on top
-        //self.ui.render(&mut pass);
+        self.ui.render(&mut pass);
     }
 }
 

@@ -1,0 +1,67 @@
+(
+    contexts: [
+        (
+            name: "camera",
+            priority: 100,
+            enabled: true,
+            actions: [
+                (
+                    name: "move.forward",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "KeyW"),
+                        (type: "keyboard", key: "ArrowUp"),
+                    ],
+                ),
+                (
+                    name: "move.backward",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "KeyS"),
+                        (type: "keyboard", key: "ArrowDown"),
+                    ],
+                ),
+                (
+                    name: "move.left",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "KeyA"),
+                        (type: "keyboard", key: "ArrowLeft"),
+                    ],
+                ),
+                (
+                    name: "move.right",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "KeyD"),
+                        (type: "keyboard", key: "ArrowRight"),
+                    ],
+                ),
+                (
+                    name: "move.up",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "Space"),
+                        (type: "keyboard", key: "KeyQ"),
+                    ],
+                ),
+                (
+                    name: "move.down",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "ShiftLeft"),
+                        (type: "keyboard", key: "KeyE"),
+                    ],
+                ),
+                (
+                    name: "system.exit",
+                    kind: digital,
+                    consume: true,
+                    bindings: [
+                        (type: "keyboard", key: "Escape"),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)

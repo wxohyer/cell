@@ -1,12 +1,12 @@
 use std::{iter, sync::Arc};
 
+use input::{InputConfig, InputFrame, InputManager};
 use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
     event::*,
     event_loop::{ActiveEventLoop, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
     window::Window,
 };
 
@@ -69,94 +69,45 @@ impl CameraUniform {
 
 struct CameraController {
     speed: f32,
-    is_forward_pressed: bool,
-    is_backward_pressed: bool,
-    is_left_pressed: bool,
-    is_right_pressed: bool,
-    is_raise_pressed: bool,
-    is_lower_pressed: bool,
 }
 
 impl CameraController {
     fn new(speed: f32) -> Self {
-        Self {
-            speed,
-            is_forward_pressed: false,
-            is_backward_pressed: false,
-            is_left_pressed: false,
-            is_right_pressed: false,
-            is_raise_pressed: false,
-            is_lower_pressed: false,
-        }
+        Self { speed }
     }
 
-    fn handle_key(&mut self, key: KeyCode, is_pressed: bool) -> bool {
-        match key {
-            KeyCode::Space => {
-                self.is_raise_pressed = is_pressed;
-                true
-            }
-            KeyCode::ShiftLeft => {
-                self.is_lower_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyW | KeyCode::ArrowUp => {
-                self.is_forward_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyA | KeyCode::ArrowLeft => {
-                self.is_left_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyS | KeyCode::ArrowDown => {
-                self.is_backward_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyD | KeyCode::ArrowRight => {
-                self.is_right_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyQ => {
-                self.is_raise_pressed = is_pressed;
-                true
-            }
-            KeyCode::KeyE => {
-                self.is_lower_pressed = is_pressed;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn update_camera(&self, camera: &mut Camera) {
+    fn update_camera(&self, camera: &mut Camera, input: &InputFrame) {
         let forward = camera.target - camera.eye;
         let forward_norm = forward.normalize_or_zero();
 
-        if self.is_forward_pressed {
-            camera.eye += forward_norm * self.speed;
-            camera.target += forward_norm * self.speed;
-        }
-        if self.is_backward_pressed {
-            camera.eye -= forward_norm * self.speed;
-            camera.target -= forward_norm * self.speed;
-        }
-
         let right = forward_norm.cross(camera.up).normalize_or_zero();
 
-        if self.is_right_pressed {
-            camera.eye += right * self.speed;
-            camera.target += right * self.speed;
+        let mut movement = Vec3::ZERO;
+
+        if input.bool("move.forward") {
+            movement += forward_norm;
         }
-        if self.is_left_pressed {
-            camera.eye -= right * self.speed;
-            camera.target -= right * self.speed;
+        if input.bool("move.backward") {
+            movement -= forward_norm;
+        }
+        if input.bool("move.right") {
+            movement += right;
+        }
+        if input.bool("move.left") {
+            movement -= right;
         }
 
-        if self.is_raise_pressed {
+        if movement.length_squared() > 0.0 {
+            let movement = movement.normalize_or_zero() * self.speed;
+            camera.eye += movement;
+            camera.target += movement;
+        }
+
+        if input.bool("move.up") {
             camera.eye.y -= self.speed;
             camera.target.y -= self.speed;
         }
-        if self.is_lower_pressed {
+        if input.bool("move.down") {
             camera.eye.y += self.speed;
             camera.target.y += self.speed;
         }
@@ -273,6 +224,9 @@ pub struct State {
     camera_uniform: CameraUniform,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    input: InputManager,
+    last_input: InputFrame,
+    exit_requested: bool,
     instances: Vec<Instance>,
     #[allow(dead_code)]
     instance_buffer: wgpu::Buffer,
@@ -442,6 +396,12 @@ impl State {
             label: Some("camera_bind_group"),
         });
 
+        let mut input = InputManager::new();
+        let input_config_src = resources::load_string("input.ron").await?;
+        let input_config = InputConfig::from_ron_str(&input_config_src)?;
+        input.apply_config(input_config)?;
+        let last_input = InputFrame::default();
+
         log::warn!("Load model");
         let obj_model =
             resources::load_model("cube.obj", &device, &queue, &texture_bind_group_layout)
@@ -528,9 +488,12 @@ impl State {
             obj_model,
             camera,
             camera_controller,
+            camera_uniform,
             camera_buffer,
             camera_bind_group,
-            camera_uniform,
+            input,
+            last_input,
+            exit_requested: false,
             instances,
             instance_buffer,
             depth_texture,
@@ -568,16 +531,13 @@ impl State {
                 texture::Texture::create_depth_texture(&self.device, &self.config, "depth_texture");
         }
     }
-    fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
-        if key == KeyCode::Escape && pressed {
-            event_loop.exit();
-        } else {
-            self.camera_controller.handle_key(key, pressed);
-        }
-    }
-
     fn update(&mut self) {
-        self.camera_controller.update_camera(&mut self.camera);
+        let frame = self.input.next_frame();
+        if frame.triggered("system.exit") {
+            self.exit_requested = true;
+        }
+        self.camera_controller
+            .update_camera(&mut self.camera, &frame);
         log::info!("{:?}", self.camera);
         self.camera_uniform.update_view_proj(&self.camera);
         log::info!("{:?}", self.camera_uniform);
@@ -586,6 +546,16 @@ impl State {
             0,
             bytemuck::cast_slice(&[self.camera_uniform]),
         );
+        self.last_input = frame;
+    }
+
+    fn take_exit_request(&mut self) -> bool {
+        if self.exit_requested {
+            self.exit_requested = false;
+            true
+        } else {
+            false
+        }
     }
 
     fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
@@ -740,11 +710,17 @@ impl ApplicationHandler<State> for App {
             None => return,
         };
 
+        state.input.handle_window_event(&event);
+
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
                 state.update();
+                if state.take_exit_request() {
+                    event_loop.exit();
+                    return;
+                }
                 match state.render() {
                     Ok(_) => {}
                     // Reconfigure the surface if it's lost or outdated
@@ -757,20 +733,6 @@ impl ApplicationHandler<State> for App {
                     }
                 }
             }
-            WindowEvent::MouseInput { state, button, .. } => match (button, state.is_pressed()) {
-                (MouseButton::Left, true) => {}
-                (MouseButton::Left, false) => {}
-                _ => {}
-            },
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state: key_state,
-                        ..
-                    },
-                ..
-            } => state.handle_key(event_loop, code, key_state.is_pressed()),
             _ => {}
         }
     }

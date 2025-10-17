@@ -2,6 +2,7 @@ mod model;
 mod ui;
 
 use self::model::ModelRenderer;
+use crate::scene::light::SceneLights;
 use bytemuck::bytes_of;
 use eui::SharedFontAtlas;
 use math::UiMesh;
@@ -83,6 +84,7 @@ pub struct PlaygroundRenderer {
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
     render_mode: RenderMode,
+    lights: SceneLights,
     wireframe_supported: bool,
 }
 
@@ -140,9 +142,12 @@ impl PlaygroundRenderer {
                 }],
             });
 
+        let lights = SceneLights::default();
+        let initial_light_uniform = lights.to_uniform();
+
         let light_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.playground.light_buffer"),
-            contents: bytes_of(&LightUniform::default()),
+            contents: bytes_of(&initial_light_uniform),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -197,6 +202,66 @@ impl PlaygroundRenderer {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 7,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 8,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 9,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 10,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -388,6 +453,7 @@ impl PlaygroundRenderer {
             surface_format,
             ui,
             render_mode: RenderMode::Lit,
+            lights,
             wireframe_supported,
         }
     }
@@ -407,8 +473,22 @@ impl PlaygroundRenderer {
         self.ui.upload_mesh(device, mesh);
     }
 
-    pub fn set_light(&self, queue: &wgpu::Queue, light: &LightUniform) {
-        queue.write_buffer(&self.light_buffer, 0, bytes_of(light));
+    pub fn lights(&self) -> &SceneLights {
+        &self.lights
+    }
+
+    pub fn lights_mut(&mut self) -> &mut SceneLights {
+        &mut self.lights
+    }
+
+    pub fn apply_lights(&self, queue: &wgpu::Queue) {
+        let uniform = self.lights.to_uniform();
+        queue.write_buffer(&self.light_buffer, 0, bytes_of(&uniform));
+    }
+
+    pub fn set_lights(&mut self, queue: &wgpu::Queue, lights: SceneLights) {
+        self.lights = lights;
+        self.apply_lights(queue);
     }
 
     pub fn load_gltf(
@@ -499,24 +579,6 @@ impl PlaygroundRenderer {
         }
         // Draw UI on top
         //self.ui.render(&mut pass);
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
-pub struct LightUniform {
-    pub direction: [f32; 4],
-    pub color: [f32; 4],
-    pub ambient: [f32; 4],
-}
-
-impl Default for LightUniform {
-    fn default() -> Self {
-        Self {
-            direction: [-0.5, -1.0, -0.6, 0.0],
-            color: [1.0, 1.0, 1.0, 3.0],
-            ambient: [0.2, 0.2, 0.25, 0.0],
-        }
     }
 }
 

@@ -1,5 +1,7 @@
 pub mod camera;
 pub mod camera_controller;
+pub mod light;
+pub mod material;
 pub mod scene_graph;
 
 use std::sync::Arc;

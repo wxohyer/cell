@@ -219,7 +219,10 @@ impl<'a> PlaygroundApp<'a> {
         let mut context =
             RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
         context.configure_surface(config.clone());
-        info!("surface configured: {}x{} {:?}", config.width, config.height, config.format);
+        info!(
+            "surface configured: {}x{} {:?}",
+            config.width, config.height, config.format
+        );
 
         let surface_format = config.format;
         let mut renderer = PlaygroundRenderer::new(

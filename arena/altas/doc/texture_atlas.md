@@ -46,6 +46,14 @@ RectAllocator
 
 - 若 `request_adapter` 失败，atlas 初始化不会 panic，而是通过 log 提示 CPU fallback；
 - 插入纹理时仍会将像素写入 atlas（使用队列 API，winit sandbox 不阻挡）。
+- UI 资产生成流程在 GPU 不可用时，会改用 `RectAllocator` 将像素拼接到 CPU 内存中的大图，再导出 PNG。
+
+### UI 资产生成
+
+- `gradient::generate_ui_gradient_images` 使用 CPU 渐变器生成水平 / 垂直 / 径向 / 对角 256×256 贴图，并额外输出柔和线条、发光 / 阴影边框条带。
+- `sdf::generate_ui_sdf_images` 生成圆环、填充圆、滑杆、按钮圆角矩形以及 8~128 尺寸的圆角、阴影、发光拐角纹理。
+- `ui_assets::generate_ui_assets_into` 会将上述 PNG 写入 `assets/ui/`，随后尝试通过 `TextureAtlas` 封装打包并导出 `ui_atlas.png`；如 GPU 不可用则自动回退到 CPU 拼接实现。
+- 集成测试覆盖了渐变 / SDF 结果非透明、圆环中心留空、CPU Atlas 拼接等关键校验，方便在后续迁移到 render 模块前保持稳定性。
 
 ## API 使用准则
 
@@ -71,6 +79,6 @@ atlas.remove("old_button");
 ## 进一步扩展建议
 
 - **Mip level 生成**：当前仅创建纹理的 mip 层，但未自动生成，可结合 compute shader 或 `generate_mipmaps` 实现。
-- **持久化**：可序列化 `entries` 用于增量更新。
+- **持久化 / 导出**：`TextureAtlas::save_page_png` 可将指定 page 导出为 PNG 文件，便于人工检查；后续可扩展为序列化 `entries` 用于增量更新。
 - **线程安全**：仅在主线程写入，可进一步封装成 `Arc<Mutex<TextureAtlas>>` 满足多线程资产加载。
 - **异步加载队列**：配合 `wgpu::CommandEncoder::copy_buffer_to_texture` 支持大批量异步上传。

@@ -7,6 +7,7 @@ use std::{
 /// 渐变纹理生成模块，最终会在 `assets/gradients` 下输出 PNG 图像。
 use anyhow::{Context, anyhow, ensure};
 use flume::bounded;
+use image::{ImageBuffer, Rgba, RgbaImage};
 use wgpu::util::DeviceExt;
 
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
@@ -14,6 +15,12 @@ const WORKGROUP_SIZE: (u32, u32) = (8, 8);
 const OUTPUT_DIR: &str = "assets/gradients";
 const MAX_STOPS: usize = 8;
 const GRADIENT_UNIFORM_SIZE: usize = 416;
+
+#[derive(Debug)]
+pub struct GradientImage {
+    pub name: String,
+    pub image: RgbaImage,
+}
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
@@ -400,7 +407,7 @@ async fn generate_gradient(
         .context("map receiver dropped")?;
     map_result.context("map_async returned error")?;
 
-    {
+    let image = {
         let data = buffer_slice.get_mapped_range();
         let mut pixels = vec![0u8; (size.0 * size.1 * 4) as usize];
 
@@ -411,12 +418,20 @@ async fn generate_gradient(
             pixels[dst_offset..dst_offset + size.0 as usize * 4].copy_from_slice(row);
         }
 
-        let image = image::RgbaImage::from_vec(size.0, size.1, pixels)
-            .context("failed to create image buffer")?;
-        write_image(spec.name, &image).context("failed to write image")?;
-    }
+        image::RgbaImage::from_vec(size.0, size.1, pixels)
+            .context("failed to create image buffer")?
+    };
 
     output_buffer.unmap();
+
+    let final_image = if image_is_transparent(&image) {
+        log::warn!("GPU 渐变 `{}` 输出为空，将回退到 CPU 渲染", spec.name);
+        cpu_render_gradient(spec)?
+    } else {
+        image
+    };
+
+    write_image(spec.name, &final_image).context("failed to write image")?;
 
     Ok(())
 }
@@ -441,6 +456,11 @@ fn encode_gradient_uniform(params: &GradientParams) -> [u8; GRADIENT_UNIFORM_SIZ
 }
 
 fn cpu_generate_gradient(spec: &GradientSpec) -> anyhow::Result<()> {
+    let image = cpu_render_gradient(spec)?;
+    write_image(spec.name, &image)
+}
+
+fn cpu_render_gradient(spec: &GradientSpec) -> anyhow::Result<RgbaImage> {
     ensure!(
         spec.stops.len() >= 2,
         "gradient `{}` requires at least two stops for CPU path",
@@ -484,7 +504,7 @@ fn cpu_generate_gradient(spec: &GradientSpec) -> anyhow::Result<()> {
         }
     }
 
-    write_image(spec.name, &image)
+    Ok(image)
 }
 
 fn sample_color(stops: &[GradientStopSpec], t: f32) -> [f32; 4] {
@@ -545,4 +565,153 @@ fn resolve_output_dir(raw: &str) -> anyhow::Result<PathBuf> {
     }
 
     Ok(base_dir.join(target_path))
+}
+
+fn image_is_transparent(image: &RgbaImage) -> bool {
+    image.pixels().all(|px| px[3] == 0)
+}
+
+fn color_to_pixel(color: [f32; 4]) -> [u8; 4] {
+    [
+        (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn create_gradient_image<F>(width: u32, height: u32, mut sample: F) -> RgbaImage
+where
+    F: FnMut(f32, f32) -> [f32; 4],
+{
+    ImageBuffer::from_fn(width, height, |x, y| {
+        let u = (x as f32 + 0.5) / width.max(1) as f32;
+        let v = (y as f32 + 0.5) / height.max(1) as f32;
+        Rgba(color_to_pixel(sample(u, v)))
+    })
+}
+
+pub fn generate_ui_gradient_images() -> Vec<GradientImage> {
+    let mut images = Vec::new();
+
+    images.push(GradientImage {
+        name: "ui_gradient_horizontal".to_string(),
+        image: create_gradient_image(256, 256, |u, _| {
+            let start = [0.09, 0.11, 0.30, 1.0];
+            let end = [0.76, 0.84, 1.0, 1.0];
+            lerp_color(start, end, u)
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_vertical".to_string(),
+        image: create_gradient_image(256, 256, |_, v| {
+            let start = [0.05, 0.23, 0.45, 1.0];
+            let end = [0.95, 0.73, 0.24, 1.0];
+            lerp_color(start, end, v)
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_diagonal".to_string(),
+        image: create_gradient_image(256, 256, |u, v| {
+            let start = [0.08, 0.34, 0.60, 1.0];
+            let end = [0.99, 0.63, 0.19, 1.0];
+            let t = ((u + v) * 0.5).clamp(0.0, 1.0);
+            lerp_color(start, end, t)
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_radial".to_string(),
+        image: create_gradient_image(256, 256, |u, v| {
+            let center = [0.5, 0.5];
+            let dx = u - center[0];
+            let dy = v - center[1];
+            let dist = (dx * dx + dy * dy).sqrt().min(1.0);
+            let start = [0.05, 0.05, 0.14, 1.0];
+            let end = [0.96, 0.45, 0.36, 1.0];
+            lerp_color(start, end, dist)
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_soft_line".to_string(),
+        image: create_gradient_image(256, 32, |_, v| {
+            let center = 0.5;
+            let dist = (v - center).abs();
+            let span = 0.5;
+            let alpha = ((span - dist) / span).clamp(0.0, 1.0).powf(1.5);
+            [1.0, 1.0, 1.0, alpha]
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_edge_glow".to_string(),
+        image: create_gradient_image(256, 32, |_, v| {
+            let glow_width = 0.25;
+            let edge = if v < 0.5 { v } else { 1.0 - v };
+            let intensity = ((glow_width - edge).clamp(0.0, glow_width) / glow_width).powf(1.2);
+            [0.95, 0.82, 0.35, intensity]
+        }),
+    });
+
+    images.push(GradientImage {
+        name: "ui_gradient_edge_shadow".to_string(),
+        image: create_gradient_image(256, 32, |_, v| {
+            let shadow_width = 0.25;
+            let edge = if v < 0.5 { v } else { 1.0 - v };
+            let intensity =
+                ((shadow_width - edge).clamp(0.0, shadow_width) / shadow_width).powf(1.8);
+            [0.05, 0.08, 0.12, intensity]
+        }),
+    });
+
+    images
+}
+
+fn lerp_color(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let clamped = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * clamped,
+        a[1] + (b[1] - a[1]) * clamped,
+        a[2] + (b[2] - a[2]) * clamped,
+        a[3] + (b[3] - a[3]) * clamped,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_gradients_have_visible_pixels() {
+        for gradient in generate_ui_gradient_images() {
+            let has_alpha = gradient
+                .image
+                .pixels()
+                .any(|px| px[3] > 0 && (px[0] > 0 || px[1] > 0 || px[2] > 0));
+            assert!(
+                has_alpha,
+                "gradient {} was fully transparent",
+                gradient.name
+            );
+        }
+    }
+
+    #[test]
+    fn soft_line_is_brighter_in_center() {
+        let soft_line = generate_ui_gradient_images()
+            .into_iter()
+            .find(|g| g.name == "ui_gradient_soft_line")
+            .expect("soft line gradient");
+
+        let height = soft_line.image.height();
+        let mid_alpha = soft_line.image.get_pixel(128, height / 2)[3];
+        let edge_alpha = soft_line.image.get_pixel(128, 0)[3];
+        assert!(
+            mid_alpha > edge_alpha,
+            "soft line center should be more opaque"
+        );
+    }
 }

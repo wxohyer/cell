@@ -41,6 +41,7 @@ struct PlaygroundApp<'a> {
     controller_mode: ControllerMode,
     render_mode: RenderMode,
     current_model: ModelSelection,
+    model_focus: Option<(Point3, f32)>,
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
@@ -105,6 +106,7 @@ impl<'a> PlaygroundApp<'a> {
             controller_mode,
             render_mode,
             current_model,
+            model_focus: None,
             ui: PlaygroundUi::new(controller_mode, render_mode, current_model),
             current_cursor_icon: None,
             last_frame: Instant::now(),
@@ -219,7 +221,10 @@ impl<'a> PlaygroundApp<'a> {
         let mut context =
             RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
         context.configure_surface(config.clone());
-        info!("surface configured: {}x{} {:?}", config.width, config.height, config.format);
+        info!(
+            "surface configured: {}x{} {:?}",
+            config.width, config.height, config.format
+        );
 
         let surface_format = config.format;
         let mut renderer = PlaygroundRenderer::new(
@@ -290,21 +295,32 @@ impl<'a> PlaygroundApp<'a> {
     }
 
     fn toggle_controller(&mut self) {
-        self.controller_mode = match self.controller_mode {
+        match self.controller_mode {
             ControllerMode::Orbit => {
-                self.freefly_controller =
-                    FreeFlyController::new(FREEFLY_MOVE_SPEED, FREEFLY_LOOK_SENSITIVITY);
-                ControllerMode::FreeFly
+                if let CameraKind::Perspective(camera) = &self.scene.camera {
+                    self.freefly_controller.sync_from_camera(camera);
+                }
+                self.controller_mode = ControllerMode::FreeFly;
             }
             ControllerMode::FreeFly => {
-                self.orbit_controller = OrbitController::new(
-                    ORBIT_LOOK_SENSITIVITY,
-                    ORBIT_ZOOM_SPEED,
-                    ORBIT_DEFAULT_DISTANCE,
-                );
-                ControllerMode::Orbit
+                if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+                    if let Some((center, default_distance)) = self.model_focus {
+                        let mut offset = camera.position - center;
+                        let mut distance = offset.length();
+                        if distance <= 1.0e-3 {
+                            distance = default_distance;
+                            offset = Vec3::new(distance * 0.6, distance * 0.4, distance * 0.8);
+                            camera.position = center + offset;
+                        }
+                        camera.target = center;
+                        camera.up = Vec3::Y;
+                        self.orbit_controller.focus(center, distance);
+                    }
+                    self.orbit_controller.sync_from_camera(camera);
+                }
+                self.controller_mode = ControllerMode::Orbit;
             }
-        };
+        }
         self.ui.set_mode(self.controller_mode);
     }
 
@@ -336,6 +352,8 @@ impl<'a> PlaygroundApp<'a> {
         let center = Point3::new(bounds.center[0], bounds.center[1], bounds.center[2]);
         let radius = bounds.radius.max(0.5);
         let distance = radius * 2.5;
+
+        self.model_focus = Some((center, distance));
 
         if let CameraKind::Perspective(camera) = &mut self.scene.camera {
             let offset = Vec3::new(distance * 0.6, distance * 0.4, distance * 0.8);

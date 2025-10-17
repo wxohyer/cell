@@ -39,6 +39,19 @@ impl OrbitController {
         self.last_cursor = None;
     }
 
+    pub fn sync_from_camera(&mut self, camera: &PerspectiveCamera) {
+        let pivot = self.pivot.unwrap_or(camera.target);
+        self.pivot = Some(pivot);
+        let offset = camera.position - pivot;
+        let distance = offset.length();
+        self.distance = distance.clamp(self.min_distance, self.max_distance);
+
+        let dir = (camera.target - camera.position).normalize_or_zero();
+        self.yaw = dir.z.atan2(dir.x);
+        self.pitch = dir.y.asin();
+        self.last_cursor = None;
+    }
+
     fn initialise_state(&mut self, camera: &PerspectiveCamera) {
         if self.pivot.is_none() {
             self.pivot = Some(camera.target);

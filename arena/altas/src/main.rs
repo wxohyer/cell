@@ -2,11 +2,13 @@
 mod atlas;
 mod gradient;
 mod sdf;
+mod ui_assets;
 
 /// 生成所有需要的贴图。该函数在 `main` 中被阻塞执行。
 async fn run() -> anyhow::Result<()> {
     gradient::generate_gradients().await?;
     sdf::generate_sdfs().await?;
+    ui_assets::generate_ui_assets().await?;
     Ok(())
 }
 

@@ -7,11 +7,18 @@ use std::{
 /// SDF 纹理生成模块，负责输出填充 / 描边 / Glow 通道。
 use anyhow::{Context, anyhow};
 use flume::bounded;
+use image::{ImageBuffer, Rgba, RgbaImage};
 use wgpu::util::DeviceExt;
 
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
 /// 输出 PNG 的相对目录。
 const OUTPUT_DIR: &str = "assets/sdfs";
+
+#[derive(Debug)]
+pub struct SdfImage {
+    pub name: String,
+    pub image: RgbaImage,
+}
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
@@ -459,7 +466,7 @@ async fn generate_shape(
         .context("map receiver dropped")?;
     map_result.context("map_async returned error")?;
 
-    {
+    let image = {
         let data = buffer_slice.get_mapped_range();
         let mut pixels = vec![0u8; (resolution.0 * resolution.1 * 4) as usize];
 
@@ -470,12 +477,20 @@ async fn generate_shape(
             pixels[dst_offset..dst_offset + resolution.0 as usize * 4].copy_from_slice(row);
         }
 
-        let image = image::RgbaImage::from_vec(resolution.0, resolution.1, pixels)
-            .context("failed to create SDF image buffer")?;
-        write_image(spec.name, &image).context("failed to write image")?;
-    }
+        image::RgbaImage::from_vec(resolution.0, resolution.1, pixels)
+            .context("failed to create SDF image buffer")?
+    };
 
     output_buffer.unmap();
+
+    let final_image = if image_is_transparent(&image) {
+        log::warn!("GPU SDF `{}` 输出为空，将回退到 CPU 渲染", spec.name);
+        cpu_render_sdf(spec)?
+    } else {
+        image
+    };
+
+    write_image(spec.name, &final_image).context("failed to write image")?;
 
     Ok(())
 }
@@ -518,6 +533,11 @@ fn resolve_output_dir(raw: &str) -> anyhow::Result<PathBuf> {
 }
 
 fn cpu_generate_sdf(spec: &SdfShapeSpec) -> anyhow::Result<()> {
+    let image = cpu_render_sdf(spec)?;
+    write_image(spec.name, &image)
+}
+
+fn cpu_render_sdf(spec: &SdfShapeSpec) -> anyhow::Result<RgbaImage> {
     let (width, height) = spec.resolution;
     let mut image = image::RgbaImage::new(width, height);
     let min_dim = width.min(height) as f32;
@@ -562,7 +582,7 @@ fn cpu_generate_sdf(spec: &SdfShapeSpec) -> anyhow::Result<()> {
         }
     }
 
-    write_image(spec.name, &image)
+    Ok(image)
 }
 
 fn cpu_decode_shape_sdf(spec: &SdfShapeSpec, p: [f32; 2]) -> f32 {
@@ -663,4 +683,295 @@ fn cpu_encode_sdf(distance_px: f32, range: f32) -> f32 {
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+fn image_is_transparent(image: &RgbaImage) -> bool {
+    image.pixels().all(|px| px[3] == 0)
+}
+
+fn color_to_pixel(color: [f32; 4]) -> [u8; 4] {
+    [
+        (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn render_image<F>(width: u32, height: u32, mut sample: F) -> RgbaImage
+where
+    F: FnMut(f32, f32) -> [f32; 4],
+{
+    ImageBuffer::from_fn(width, height, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        Rgba(color_to_pixel(sample(px, py)))
+    })
+}
+
+fn apply_alpha(color: [f32; 4], coverage: f32) -> [f32; 4] {
+    [
+        color[0],
+        color[1],
+        color[2],
+        (color[3] * coverage).clamp(0.0, 1.0),
+    ]
+}
+
+fn blend(bottom: [f32; 4], top: [f32; 4]) -> [f32; 4] {
+    let top_a = top[3];
+    let bottom_a = bottom[3];
+    let out_a = top_a + bottom_a * (1.0 - top_a);
+    let mut out_rgb = [0.0; 3];
+    if out_a > f32::EPSILON {
+        for i in 0..3 {
+            let top_c = top[i] * top_a;
+            let bottom_c = bottom[i] * bottom_a;
+            out_rgb[i] = (top_c + bottom_c * (1.0 - top_a)) / out_a;
+        }
+    }
+    [out_rgb[0], out_rgb[1], out_rgb[2], out_a.clamp(0.0, 1.0)]
+}
+
+fn fill_alpha(dist: f32, softness: f32) -> f32 {
+    if softness <= 0.0 {
+        return if dist < 0.0 { 1.0 } else { 0.0 };
+    }
+    smoothstep(softness, -softness, dist)
+}
+
+fn stroke_alpha(dist: f32, half_width: f32, softness: f32) -> f32 {
+    if half_width <= 0.0 {
+        return 0.0;
+    }
+    let outer = fill_alpha(dist - half_width, softness);
+    let inner = fill_alpha(dist + half_width, softness);
+    (outer - inner).clamp(0.0, 1.0)
+}
+
+fn glow_alpha(dist: f32, inner: f32, outer: f32) -> f32 {
+    if outer <= inner {
+        return if dist <= inner { 1.0 } else { 0.0 };
+    }
+    if dist <= inner {
+        1.0
+    } else if dist >= outer {
+        0.0
+    } else {
+        let t = (dist - inner) / (outer - inner);
+        (1.0 - t).clamp(0.0, 1.0).powf(1.4)
+    }
+}
+
+pub fn generate_ui_sdf_images() -> Vec<SdfImage> {
+    let mut images = Vec::new();
+
+    images.push(SdfImage {
+        name: "ui_circle_stroke_20".to_string(),
+        image: render_circle_stroke(20, 3.0, [1.0, 1.0, 1.0, 1.0]),
+    });
+
+    images.push(SdfImage {
+        name: "ui_circle_fill_stroke_20".to_string(),
+        image: render_circle_fill_stroke(20, 3.0, [0.88, 0.92, 0.96, 1.0], [1.0, 1.0, 1.0, 1.0]),
+    });
+
+    images.push(SdfImage {
+        name: "ui_slider_track".to_string(),
+        image: render_slider_track(256, 32),
+    });
+
+    images.push(SdfImage {
+        name: "ui_button_round_rect_outline".to_string(),
+        image: render_round_rect_asset(
+            220,
+            72,
+            18.0,
+            Some([0.0, 0.0, 0.0, 0.0]),
+            Some(([1.0, 1.0, 1.0, 1.0], 4.0)),
+        ),
+    });
+
+    images.push(SdfImage {
+        name: "ui_button_round_rect_filled".to_string(),
+        image: render_round_rect_asset(
+            220,
+            72,
+            18.0,
+            Some([0.16, 0.27, 0.47, 1.0]),
+            Some(([0.96, 0.99, 1.0, 1.0], 3.0)),
+        ),
+    });
+
+    for &size in &[8u32, 16, 32, 64, 128] {
+        images.push(SdfImage {
+            name: format!("ui_corner_{size}"),
+            image: render_corner(size, CornerVariant::Base),
+        });
+        images.push(SdfImage {
+            name: format!("ui_corner_shadow_{size}"),
+            image: render_corner(size, CornerVariant::Shadow),
+        });
+        images.push(SdfImage {
+            name: format!("ui_corner_glow_{size}"),
+            image: render_corner(size, CornerVariant::Glow),
+        });
+    }
+
+    images
+}
+
+fn render_circle_stroke(size: u32, stroke_width: f32, color: [f32; 4]) -> RgbaImage {
+    let radius = (size as f32 - 1.0) * 0.5 - stroke_width * 0.5;
+    let center = (size as f32 - 1.0) * 0.5;
+    let softness = 1.0;
+    render_image(size, size, |x, y| {
+        let dx = x - center;
+        let dy = y - center;
+        let dist = (dx * dx + dy * dy).sqrt() - radius;
+        let stroke = stroke_alpha(dist, stroke_width * 0.5, softness);
+        apply_alpha(color, stroke)
+    })
+}
+
+fn render_circle_fill_stroke(
+    size: u32,
+    stroke_width: f32,
+    fill_color: [f32; 4],
+    stroke_color: [f32; 4],
+) -> RgbaImage {
+    let radius = (size as f32 - 1.0) * 0.5 - stroke_width * 0.5;
+    let center = (size as f32 - 1.0) * 0.5;
+    let softness = 1.0;
+    render_image(size, size, |x, y| {
+        let dx = x - center;
+        let dy = y - center;
+        let dist = (dx * dx + dy * dy).sqrt() - radius;
+        let fill = fill_alpha(dist, softness);
+        let stroke = stroke_alpha(dist, stroke_width * 0.5, softness);
+        let base = [0.0, 0.0, 0.0, 0.0];
+        let blended = blend(base, apply_alpha(fill_color, fill));
+        blend(blended, apply_alpha(stroke_color, stroke))
+    })
+}
+
+fn render_slider_track(width: u32, height: u32) -> RgbaImage {
+    let radius = height as f32 * 0.5 - 1.0;
+    let half_w = width as f32 * 0.5;
+    let half_h = height as f32 * 0.5;
+    render_image(width, height, |x, y| {
+        let px = x - half_w + 0.5;
+        let py = y - half_h + 0.5;
+        let dist = rounded_rect_distance(px, py, half_w - 0.5, half_h - 0.5, radius);
+        let fill = fill_alpha(dist, 1.5);
+        let stroke = stroke_alpha(dist, 1.5, 1.5);
+        let base = [0.0, 0.0, 0.0, 0.0];
+        let fill_color = [0.82, 0.86, 0.92, 1.0];
+        let stroke_color = [0.62, 0.68, 0.78, 1.0];
+        let blended = blend(base, apply_alpha(fill_color, fill));
+        blend(blended, apply_alpha(stroke_color, stroke))
+    })
+}
+
+fn render_round_rect_asset(
+    width: u32,
+    height: u32,
+    radius: f32,
+    fill: Option<[f32; 4]>,
+    stroke: Option<([f32; 4], f32)>,
+) -> RgbaImage {
+    let half_w = width as f32 * 0.5;
+    let half_h = height as f32 * 0.5;
+    let softness = 1.2;
+    render_image(width, height, |x, y| {
+        let px = x - half_w + 0.5;
+        let py = y - half_h + 0.5;
+        let dist = rounded_rect_distance(px, py, half_w - 0.5, half_h - 0.5, radius);
+        let mut color = [0.0, 0.0, 0.0, 0.0];
+        if let Some(fill_color) = fill {
+            let fill_alpha = fill_alpha(dist, softness);
+            color = blend(color, apply_alpha(fill_color, fill_alpha));
+        }
+        if let Some((stroke_color, stroke_width)) = stroke {
+            let stroke_alpha = stroke_alpha(dist, stroke_width * 0.5, softness);
+            color = blend(color, apply_alpha(stroke_color, stroke_alpha));
+        }
+        color
+    })
+}
+
+fn rounded_rect_distance(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32) -> f32 {
+    let kx = (px.abs() - (half_w - radius)).max(0.0);
+    let ky = (py.abs() - (half_h - radius)).max(0.0);
+    let outside = (kx * kx + ky * ky).sqrt();
+    let inside = (px.abs() - (half_w - radius))
+        .max(py.abs() - (half_h - radius))
+        .min(0.0);
+    outside + inside - radius
+}
+
+#[derive(Clone, Copy)]
+enum CornerVariant {
+    Base,
+    Shadow,
+    Glow,
+}
+
+fn render_corner(size: u32, variant: CornerVariant) -> RgbaImage {
+    let radius = size as f32 - 1.0;
+    let center = size as f32 - 0.5;
+    render_image(size, size, |x, y| {
+        let dx = center - x;
+        let dy = center - y;
+        let dist = (dx * dx + dy * dy).sqrt() - radius;
+        match variant {
+            CornerVariant::Base => {
+                let fill = fill_alpha(dist, 1.0);
+                apply_alpha([1.0, 1.0, 1.0, 1.0], fill)
+            }
+            CornerVariant::Shadow => {
+                if dist <= 0.0 {
+                    [0.0, 0.0, 0.0, 0.0]
+                } else {
+                    let alpha = glow_alpha(dist, 0.0, radius * 0.5);
+                    apply_alpha([0.0, 0.0, 0.0, 0.6], alpha)
+                }
+            }
+            CornerVariant::Glow => {
+                if dist <= 0.0 {
+                    let fill = fill_alpha(-dist, 1.0);
+                    apply_alpha([0.85, 0.95, 1.0, 1.0], fill)
+                } else {
+                    let alpha = glow_alpha(dist, 0.0, radius * 0.4);
+                    apply_alpha([0.55, 0.75, 1.0, 0.8], alpha)
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sdf_ui_assets_have_visible_content() {
+        for asset in generate_ui_sdf_images() {
+            let has_alpha = asset.image.pixels().any(|px| px[3] > 0);
+            assert!(has_alpha, "SDF asset {} is empty", asset.name);
+        }
+    }
+
+    #[test]
+    fn circle_stroke_has_hollow_center() {
+        let asset = generate_ui_sdf_images()
+            .into_iter()
+            .find(|a| a.name == "ui_circle_stroke_20")
+            .expect("circle stroke");
+        let center = asset.image.get_pixel(10, 10);
+        assert!(
+            center[3] < 8,
+            "circle stroke center should be mostly transparent"
+        );
+    }
 }

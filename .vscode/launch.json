@@ -26,6 +26,25 @@
         {
             "type": "lldb",
             "request": "launch",
+            "name": "Debug executable 'render_playground'",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=render_playground",
+                    "--package=render_playground"
+                ],
+                "filter": {
+                    "name": "render_playground",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
             "name": "Debug executable 'eui_test'",
             "cargo": {
                 "args": [

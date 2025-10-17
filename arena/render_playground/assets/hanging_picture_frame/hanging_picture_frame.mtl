@@ -1,0 +1,35 @@
+# Blender 4.5.0 MTL File: 'hanging_picture_frame_02_1k.blend'
+# www.blender.org
+
+newmtl hanging_picture_frame_02
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd hanging_picture_frame_02_diff_1k.jpg
+map_Ns hanging_picture_frame_02_roughness_1k.jpg
+map_refl hanging_picture_frame_02_metallic_1k.exr
+map_Bump -bm 1.000000 hanging_picture_frame_02_nor_gl_1k.exr
+
+newmtl hanging_picture_frame_02_artwork
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd hanging_picture_frame_02_artwork_diff_1k.png
+map_Ns hanging_picture_frame_02_artwork_roughness_1k.png
+map_Bump -bm 1.000000 hanging_picture_frame_02_artwork_nor_gl_1k.png
+
+newmtl hanging_picture_frame_02_glass
+Ns 360.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.800000 0.800000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2

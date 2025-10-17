@@ -9,3 +9,6 @@ wgpu = { version = "27", features = ["wgsl"] }
 winit = "0.30"
 bytemuck = { version = "1.14", features = ["derive"] }
 eui = { path = "../eui" }
+input = { path = "../input" }
+anyhow = "1.0"
+gltf = { version = "1.4", features = ["import", "extras", "names"] }

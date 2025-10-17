@@ -356,7 +356,7 @@ impl State {
 
     fn update(&mut self, rotation: Vec2) {
         let aspect = self.config.width as f32 / self.config.height as f32;
-        let proj = Mat4::perspective_rh_gl(45f32.to_radians(), aspect, 0.1, 100.0);
+        let proj = Mat4::perspective_rh(45f32.to_radians(), aspect, 0.1, 100.0);
         let view = Mat4::look_at_rh(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO, Vec3::Y);
         let model = Mat4::from_rotation_x(rotation.y) * Mat4::from_rotation_y(rotation.x);
         let mvp = proj * view * model;

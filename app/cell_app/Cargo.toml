@@ -19,6 +19,7 @@ bytemuck = { version = "1.24", features = ["derive"] }
 env_logger = "0.10"
 log = "0.4"
 math = { path = "../../math" }
+input = { path = "../../input" }
 pollster = "0.3"
 tobj = { version = "3.2", default-features = false, features = ["async"] }
 wgpu = "27.0.0"

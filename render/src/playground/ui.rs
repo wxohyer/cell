@@ -17,6 +17,7 @@ pub struct UiRenderer {
     glyph_sampler: wgpu::Sampler,
     glyph_texture_size: (u32, u32),
     font_atlas: SharedFontAtlas,
+    surface_format: wgpu::TextureFormat,
 }
 
 impl UiRenderer {
@@ -95,7 +96,13 @@ impl UiRenderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
@@ -173,7 +180,13 @@ impl UiRenderer {
             glyph_sampler,
             glyph_texture_size: (1, 1),
             font_atlas,
+            surface_format,
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
     }
 
     pub fn update_screen_uniform(&self, queue: &wgpu::Queue, width: f32, height: f32) {

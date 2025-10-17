@@ -358,7 +358,22 @@ impl Mat4 {
             .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite())
     }
 
+    pub fn perspective_rh(fovy: f32, aspect: f32, near: f32, far: f32) -> Self {
+        debug_assert!(aspect != 0.0);
+        debug_assert!(far != near);
+        let f = 1.0 / (0.5 * fovy).tan();
+        let nf = 1.0 / (near - far);
+        Self::from_cols(
+            Vec4::new(f / aspect, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, f, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, far * nf, -1.0),
+            Vec4::new(0.0, 0.0, (far * near) * nf, 0.0),
+        )
+    }
+
     pub fn perspective_rh_gl(fovy: f32, aspect: f32, near: f32, far: f32) -> Self {
+        debug_assert!(aspect != 0.0);
+        debug_assert!(far != near);
         let f = 1.0 / (0.5 * fovy).tan();
         let nf = 1.0 / (near - far);
         Self::from_cols(
@@ -436,6 +451,23 @@ mod tests {
     fn mat4_identity_transforms_point() {
         let point = Point3::new(1.0, 2.0, 3.0);
         assert_eq!(Mat4::IDENTITY.transform_point(point), point);
+    }
+
+    #[test]
+    fn perspective_rh_maps_depth_to_0_to_1_range() {
+        let proj = Mat4::perspective_rh(45f32.to_radians(), 16.0 / 9.0, 0.1, 100.0);
+        let near = Vec4::new(0.0, 0.0, -0.1, 1.0);
+        let far = Vec4::new(0.0, 0.0, -100.0, 1.0);
+
+        let near_clip = proj.mul_vec4(near);
+        let far_clip = proj.mul_vec4(far);
+
+        let near_ndc = near_clip / near_clip.w;
+        let far_ndc = far_clip / far_clip.w;
+
+        assert!((0.0..=1.0).contains(&near_ndc.z));
+        assert!((0.0..=1.0).contains(&far_ndc.z));
+        assert!(near_ndc.z < far_ndc.z);
     }
 
     #[test]

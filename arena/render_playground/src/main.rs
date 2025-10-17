@@ -1,14 +1,16 @@
+use std::env;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
-use log::info;
-use math::{UiMesh, Vec2};
+use log::{error, info, warn};
+use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::input::InputState;
-use render::playground::{CameraUniformRaw, PlaygroundRenderer};
+use render::input::{InputFrame, InputManager};
+use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
 use render::scene::Scene;
-use render::scene::camera::CameraUniform as SceneCameraUniform;
+use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
 use wgpu::SurfaceConfiguration;
 use winit::application::ApplicationHandler;
@@ -24,18 +26,21 @@ const ORBIT_DEFAULT_DISTANCE: f32 = 6.0;
 const FREEFLY_MOVE_SPEED: f32 = 5.0;
 const FREEFLY_LOOK_SENSITIVITY: f32 = 1.5;
 
-const UI_PANEL_PADDING: f32 = 18.0;
+const UI_PANEL_PADDING: f32 = 0.0;
 const UI_PANEL_SPACING: f32 = 12.0;
+const INPUT_CONFIG_FILE: &str = "input.ron";
 
 struct PlaygroundApp<'a> {
     window: Option<Arc<Window>>,
     context: Option<RenderContext<'a>>,
     surface_config: Option<SurfaceConfiguration>,
     scene: Scene,
-    input_state: InputState,
+    input: InputManager,
     orbit_controller: OrbitController,
     freefly_controller: FreeFlyController,
     controller_mode: ControllerMode,
+    render_mode: RenderMode,
+    current_model: ModelSelection,
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
@@ -48,15 +53,46 @@ enum ControllerMode {
     FreeFly,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum ModelSelection {
+    Chair,
+    Cube,
+}
+
+impl ModelSelection {
+    fn next(self) -> Self {
+        match self {
+            Self::Chair => Self::Cube,
+            Self::Cube => Self::Chair,
+        }
+    }
+
+    fn asset_path(self) -> &'static str {
+        match self {
+            Self::Chair => "assets/chair/chair.glb",
+            Self::Cube => "assets/cube/cube.glb",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Chair => "中世纪休闲椅",
+            Self::Cube => "立方体",
+        }
+    }
+}
+
 impl<'a> PlaygroundApp<'a> {
     fn new() -> Self {
         let controller_mode = ControllerMode::Orbit;
+        let render_mode = RenderMode::Lit;
+        let current_model = ModelSelection::Chair;
         Self {
             window: None,
             context: None,
             surface_config: None,
             scene: Scene::default(),
-            input_state: InputState::default(),
+            input: Self::create_input_manager(),
             orbit_controller: OrbitController::new(
                 ORBIT_LOOK_SENSITIVITY,
                 ORBIT_ZOOM_SPEED,
@@ -67,16 +103,73 @@ impl<'a> PlaygroundApp<'a> {
                 FREEFLY_LOOK_SENSITIVITY,
             ),
             controller_mode,
-            ui: PlaygroundUi::new(controller_mode),
+            render_mode,
+            current_model,
+            ui: PlaygroundUi::new(controller_mode, render_mode, current_model),
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
         }
     }
 
+    fn create_input_manager() -> InputManager {
+        let mut manager = InputManager::new();
+        let config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(INPUT_CONFIG_FILE);
+        if let Err(err) = manager.load_config_file(&config_path) {
+            warn!("加载输入配置失败（{}）：{err}", config_path.display());
+        }
+        manager
+    }
+
+    fn load_model_with_resources(
+        renderer: &mut PlaygroundRenderer,
+        context: &RenderContext,
+        selection: ModelSelection,
+    ) -> Result<ModelBounds, ()> {
+        let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(selection.asset_path());
+        match renderer.load_gltf(context.device(), context.queue(), &model_path) {
+            Ok(bounds) => Ok(bounds),
+            Err(err) => {
+                warn!("加载模型失败（{}）：{err}", model_path.display());
+                Err(())
+            }
+        }
+    }
+
+    fn load_model(&mut self, selection: ModelSelection) {
+        let load_result =
+            if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
+                Some(Self::load_model_with_resources(renderer, ctx, selection))
+            } else {
+                None
+            };
+
+        if let Some(result) = load_result {
+            match result {
+                Ok(bounds) => self.configure_camera_for_bounds(bounds),
+                Err(()) => return,
+            }
+        }
+        self.current_model = selection;
+        self.ui.set_model(self.current_model);
+    }
+
+    fn apply_render_mode(&mut self) {
+        if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
+            let applied = renderer.set_render_mode(ctx.queue(), self.render_mode);
+            if applied != self.render_mode {
+                self.render_mode = applied;
+                self.ui.set_render_mode(self.render_mode);
+            }
+        } else {
+            self.ui.set_render_mode(self.render_mode);
+        }
+    }
+
     fn init_rendering(&mut self, window: Arc<Window>) {
         let instance = Arc::new(wgpu::Instance::default());
         let surface = instance.create_surface(window.clone()).expect("surface");
+        info!("wgpu surface created");
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -85,9 +178,20 @@ impl<'a> PlaygroundApp<'a> {
         }))
         .expect("adapter");
 
+        let mut device_descriptor = wgpu::DeviceDescriptor::default();
+        device_descriptor.label = Some("render_playground.device");
+        if adapter
+            .features()
+            .contains(wgpu::Features::POLYGON_MODE_LINE)
+        {
+            device_descriptor.required_features |= wgpu::Features::POLYGON_MODE_LINE;
+        } else {
+            warn!("当前适配器不支持线框渲染模式，将自动退回白模显示");
+        }
+
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("device");
+            pollster::block_on(adapter.request_device(&device_descriptor)).expect("device");
+        info!("wgpu device created");
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
@@ -115,16 +219,55 @@ impl<'a> PlaygroundApp<'a> {
         let mut context =
             RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
         context.configure_surface(config.clone());
+        info!("surface configured: {}x{} {:?}", config.width, config.height, config.format);
 
         let surface_format = config.format;
-        let renderer =
-            PlaygroundRenderer::new(context.device(), surface_format, self.ui.font_atlas());
-        renderer.update_viewport(context.queue(), config.width as f32, config.height as f32);
+        let mut renderer = PlaygroundRenderer::new(
+            context.device(),
+            context.queue(),
+            surface_format,
+            config.width,
+            config.height,
+            self.ui.font_atlas(),
+        );
+        renderer.resize(
+            context.device(),
+            context.queue(),
+            config.width,
+            config.height,
+        );
+
+        let mut loaded_bounds =
+            match Self::load_model_with_resources(&mut renderer, &context, self.current_model) {
+                Ok(bounds) => Some(bounds),
+                Err(()) => None,
+            };
+
+        if loaded_bounds.is_none() && self.current_model != ModelSelection::Cube {
+            if let Ok(bounds) =
+                Self::load_model_with_resources(&mut renderer, &context, ModelSelection::Cube)
+            {
+                self.current_model = ModelSelection::Cube;
+                loaded_bounds = Some(bounds);
+            }
+        }
+
+        if let Some(bounds) = loaded_bounds {
+            self.configure_camera_for_bounds(bounds);
+        }
 
         self.context = Some(context);
         self.surface_config = Some(config);
+        if let Some(config) = self.surface_config.as_ref() {
+            if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+                camera.aspect = config.width as f32 / config.height as f32;
+            }
+        }
         self.renderer = Some(renderer);
+        self.apply_render_mode();
+        self.ui.set_model(self.current_model);
         self.window = Some(window);
+        info!("rendering initialized");
     }
 
     fn handle_resize(&mut self, width: u32, height: u32) {
@@ -139,7 +282,10 @@ impl<'a> PlaygroundApp<'a> {
             config.width = width;
             config.height = height;
             ctx.configure_surface(config.clone());
-            renderer.update_viewport(ctx.queue(), width as f32, height as f32);
+            if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+                camera.aspect = width as f32 / height as f32;
+            }
+            renderer.resize(ctx.device(), ctx.queue(), width, height);
         }
     }
 
@@ -162,6 +308,17 @@ impl<'a> PlaygroundApp<'a> {
         self.ui.set_mode(self.controller_mode);
     }
 
+    fn cycle_render_mode(&mut self) {
+        self.render_mode = self.render_mode.next();
+        self.ui.set_render_mode(self.render_mode);
+        self.apply_render_mode();
+    }
+
+    fn cycle_model(&mut self) {
+        let next = self.current_model.next();
+        self.load_model(next);
+    }
+
     fn apply_cursor_icon(&mut self, icon: Option<eui::CursorIcon>) {
         if self.current_cursor_icon == icon {
             return;
@@ -174,6 +331,35 @@ impl<'a> PlaygroundApp<'a> {
             window.set_cursor(mapped);
         }
     }
+
+    fn configure_camera_for_bounds(&mut self, bounds: ModelBounds) {
+        let center = Point3::new(bounds.center[0], bounds.center[1], bounds.center[2]);
+        let radius = bounds.radius.max(0.5);
+        let distance = radius * 2.5;
+
+        if let CameraKind::Perspective(camera) = &mut self.scene.camera {
+            let offset = Vec3::new(distance * 0.6, distance * 0.4, distance * 0.8);
+            camera.position = center + offset;
+            camera.target = center;
+            camera.up = Vec3::Y;
+            camera.near = (radius * 0.05).max(0.01);
+            camera.far = radius * 20.0;
+        }
+
+        self.orbit_controller.focus(center, distance);
+    }
+
+    fn camera_position(&self) -> [f32; 4] {
+        match &self.scene.camera {
+            CameraKind::Perspective(camera) => {
+                [camera.position.x, camera.position.y, camera.position.z, 1.0]
+            }
+            CameraKind::Orthographic(camera) => {
+                [camera.position.x, camera.position.y, camera.position.z, 1.0]
+            }
+            CameraKind::Ui(_) => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
 }
 
 impl<'a> ApplicationHandler for PlaygroundApp<'a> {
@@ -182,11 +368,16 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             return;
         }
 
+        info!("event: resumed");
         let window = event_loop
             .create_window(
-                WindowAttributes::default().with_inner_size(PhysicalSize::new(1280, 720)),
+                WindowAttributes::default()
+                    .with_title("Render Playground")
+                    .with_inner_size(PhysicalSize::new(1280, 720)),
             )
             .expect("window");
+        info!("window created");
+        window.request_redraw();
         let window = Arc::new(window);
 
         self.init_rendering(window);
@@ -205,7 +396,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             }
         }
 
-        self.input_state.update(&event);
+        let _ = self.input.handle_window_event(&event);
 
         match event {
             WindowEvent::CloseRequested => {
@@ -225,14 +416,21 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 };
                 let screen = Vec2::new(width, height);
 
-                self.ui.update_input(&self.input_state);
+                let input_frame = self.input.next_frame();
+                self.ui.apply_input(&input_frame);
                 let ui_frame = self.ui.run_frame(screen);
-                let toggle_requested = self.ui.process_events(&ui_frame);
-                if toggle_requested {
+                let ui_actions = self.ui.process_events(&ui_frame);
+                if ui_actions.toggle_controller {
                     self.toggle_controller();
                 }
+                if ui_actions.toggle_render_mode {
+                    self.cycle_render_mode();
+                }
+                if ui_actions.cycle_model {
+                    self.cycle_model();
+                }
                 let cursor_icon = ui_frame.cursor_icon;
-                let ui_mesh = if toggle_requested {
+                let ui_mesh = if ui_actions.needs_rerender() {
                     self.ui.render(screen)
                 } else {
                     ui_frame.mesh
@@ -242,22 +440,25 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 match self.controller_mode {
                     ControllerMode::Orbit => {
                         self.orbit_controller
-                            .update(&mut self.scene.camera, &self.input_state, dt)
+                            .update(&mut self.scene.camera, &input_frame, dt)
                     }
-                    ControllerMode::FreeFly => self.freefly_controller.update(
-                        &mut self.scene.camera,
-                        &self.input_state,
-                        dt,
-                    ),
+                    ControllerMode::FreeFly => {
+                        self.freefly_controller
+                            .update(&mut self.scene.camera, &input_frame, dt)
+                    }
                 }
+
+                let camera_uniform = SceneCameraUniform::from_camera(&self.scene.camera);
+                let camera_position = self.camera_position();
 
                 if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
                 {
-                    let camera_uniform = SceneCameraUniform::from_camera(&self.scene.camera);
                     renderer.update_camera(
                         ctx.queue(),
                         &CameraUniformRaw {
                             view_proj: camera_uniform.view_proj,
+                            view: camera_uniform.view,
+                            camera_position,
                         },
                     );
                     renderer.update_ui(ctx.device(), ctx.queue(), &ui_mesh);
@@ -296,8 +497,6 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                         frame.present();
                     }
                 }
-
-                self.input_state.end_frame();
             }
             _ => {}
         }
@@ -313,36 +512,82 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
 fn main() {
     env_logger::init();
+    // 仅在 Linux/类 Unix 平台检查显示环境变量；
+    // macOS/Windows 使用 Metal/DX，无需依赖 DISPLAY/WAYLAND_*
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
+    {
+        if env::var_os("DISPLAY").is_none()
+            && env::var_os("WAYLAND_DISPLAY").is_none()
+            && env::var_os("WAYLAND_SOCKET").is_none()
+        {
+            warn!(
+                "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+            );
+            eprintln!(
+                "未检测到图形显示环境变量（DISPLAY、WAYLAND_DISPLAY、WAYLAND_SOCKET），跳过启动渲染游乐场"
+            );
+            return;
+        }
+    }
     let event_loop = EventLoop::new().expect("event loop");
     let mut app = PlaygroundApp::new();
     info!("starting render playground");
-    event_loop.run_app(&mut app).expect("run app");
+    if let Err(err) = event_loop.run_app(&mut app) {
+        error!("渲染游乐场运行失败：{err}");
+    }
 }
 
 struct PlaygroundUi {
     runtime: UiRuntime,
     status_label: WidgetId,
-    toggle_button: WidgetId,
+    controller_button: WidgetId,
+    render_mode_button: WidgetId,
+    model_button: WidgetId,
     current_mode: ControllerMode,
+    current_render_mode: RenderMode,
+    current_model: ModelSelection,
 }
 
 impl PlaygroundUi {
-    fn new(initial_mode: ControllerMode) -> Self {
+    fn new(
+        initial_mode: ControllerMode,
+        initial_render_mode: RenderMode,
+        initial_model: ModelSelection,
+    ) -> Self {
         let mut panel = Panel::new();
+        let style = panel.style_mut();
+        style.background = None;
+        style.border_color = None;
+        style.border_width = 0.0;
+        style.shadow = None;
         panel.set_padding(UI_PANEL_PADDING);
         panel.set_spacing(UI_PANEL_SPACING);
 
         let status_label = panel.push(Label::new(""));
-        let toggle_button = panel.push(Button::new(""));
+        let controller_button = panel.push(Button::new(""));
+        let render_mode_button = panel.push(Button::new(""));
+        let model_button = panel.push(Button::new(""));
 
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
         let mut ui = Self {
             runtime,
             status_label,
-            toggle_button,
+            controller_button,
+            render_mode_button,
+            model_button,
             current_mode: initial_mode,
+            current_render_mode: initial_render_mode,
+            current_model: initial_model,
         };
         ui.set_mode(initial_mode);
+        ui.set_render_mode(initial_render_mode);
+        ui.set_model(initial_model);
         ui
     }
 
@@ -350,29 +595,29 @@ impl PlaygroundUi {
         self.runtime.font_atlas()
     }
 
-    fn update_input(&mut self, input: &InputState) {
-        if let Some((x, y)) = input.cursor_position {
-            self.runtime.pointer_moved(Vec2::new(x, y));
-        } else {
-            self.runtime.pointer_left();
-        }
-        if input.primary_pressed_event {
-            self.runtime.pointer_pressed();
-        }
-        if input.primary_released_event {
-            self.runtime.pointer_released();
-        }
+    fn apply_input(&mut self, input: &InputFrame) {
+        input.ui().apply(&mut self.runtime);
     }
 
     fn run_frame(&mut self, size: Vec2) -> UiFrame {
         self.runtime.update(size)
     }
 
-    fn process_events(&mut self, frame: &UiFrame) -> bool {
-        frame
-            .button_events
-            .iter()
-            .any(|(id, event)| *id == self.toggle_button && matches!(event, ButtonEvent::Clicked))
+    fn process_events(&mut self, frame: &UiFrame) -> UiActions {
+        let mut actions = UiActions::default();
+        for (id, event) in &frame.button_events {
+            if !matches!(event, ButtonEvent::Clicked) {
+                continue;
+            }
+            if *id == self.controller_button {
+                actions.toggle_controller = true;
+            } else if *id == self.render_mode_button {
+                actions.toggle_render_mode = true;
+            } else if *id == self.model_button {
+                actions.cycle_model = true;
+            }
+        }
+        actions
     }
 
     fn render(&mut self, size: Vec2) -> UiMesh {
@@ -382,28 +627,88 @@ impl PlaygroundUi {
     fn set_mode(&mut self, mode: ControllerMode) {
         self.current_mode = mode;
 
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
+        {
+            let scene = self.runtime.scene_mut();
+            let panel = scene.root_mut();
 
-        if let Some(widget) = panel.child_mut(self.status_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let text = match self.current_mode {
-                    ControllerMode::Orbit => "当前控制器：轨道相机",
-                    ControllerMode::FreeFly => "当前控制器：自由飞行",
-                };
-                label.set_text(text);
+            if let Some(widget) = panel.child_mut(self.status_label) {
+                if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                    let text = match self.current_mode {
+                        ControllerMode::Orbit => "当前控制器：轨道相机",
+                        ControllerMode::FreeFly => "当前控制器：自由飞行",
+                    };
+                    label.set_text(text);
+                }
+            }
+
+            if let Some(widget) = panel.child_mut(self.controller_button) {
+                if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                    let label = match self.current_mode {
+                        ControllerMode::Orbit => "切换到自由飞行模式",
+                        ControllerMode::FreeFly => "切换到轨道模式",
+                    };
+                    button.set_label(label);
+                }
             }
         }
 
-        if let Some(widget) = panel.child_mut(self.toggle_button) {
+        self.update_render_mode_button();
+        self.update_model_button();
+    }
+
+    fn set_render_mode(&mut self, mode: RenderMode) {
+        self.current_render_mode = mode;
+        self.update_render_mode_button();
+    }
+
+    fn set_model(&mut self, model: ModelSelection) {
+        self.current_model = model;
+        self.update_model_button();
+    }
+
+    fn update_render_mode_button(&mut self) {
+        let text = match self.current_render_mode {
+            RenderMode::Lit => "渲染模式：光照",
+            RenderMode::Wireframe => "渲染模式：线框",
+            RenderMode::White => "渲染模式：白模",
+        };
+        if let Some(widget) = self
+            .runtime
+            .scene_mut()
+            .root_mut()
+            .child_mut(self.render_mode_button)
+        {
             if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                let label = match self.current_mode {
-                    ControllerMode::Orbit => "切换到自由飞行模式",
-                    ControllerMode::FreeFly => "切换到轨道模式",
-                };
-                button.set_label(label);
+                button.set_label(text);
             }
         }
+    }
+
+    fn update_model_button(&mut self) {
+        let text = format!("当前模型：{}", self.current_model.label());
+        if let Some(widget) = self
+            .runtime
+            .scene_mut()
+            .root_mut()
+            .child_mut(self.model_button)
+        {
+            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                button.set_label(&text);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct UiActions {
+    toggle_controller: bool,
+    toggle_render_mode: bool,
+    cycle_model: bool,
+}
+
+impl UiActions {
+    fn needs_rerender(&self) -> bool {
+        self.toggle_controller || self.toggle_render_mode || self.cycle_model
     }
 }
 

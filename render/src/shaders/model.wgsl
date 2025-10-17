@@ -220,7 +220,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     if ((flags & MATERIAL_TEXTURE_SHEEN_ROUGHNESS) != 0u) {
         let sheen_sample = textureSample(sheen_roughness_texture, base_color_sampler, input.uv);
-        let sheen_tex = if (sheen_sample.a > 0.0) { sheen_sample.a } else { sheen_sample.r };
+        let sheen_tex = select(sheen_sample.r, sheen_sample.a, sheen_sample.a > 0.0);
         sheen_roughness = clamp(sheen_roughness * sheen_tex, 0.0, 1.0);
     }
 
@@ -281,8 +281,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         let spec_strength = pow(max(dot(normal, half_vec), 0.0), shininess);
         let inv_range = point_light.falloff.y;
         let distance_ratio = saturate(distance * inv_range);
-        let smooth = (1.0 - distance_ratio * distance_ratio);
-        let attenuation = smooth * smooth / max(distance * distance + 1.0, 1.0);
+        let smooth_factor = (1.0 - distance_ratio * distance_ratio);
+        let attenuation = smooth_factor * smooth_factor / max(distance * distance + 1.0, 1.0);
         let light_color = point_light.color_intensity.xyz * point_light.color_intensity.w;
         diffuse = diffuse + light_color * diff_strength * attenuation;
         specular = specular + light_color * spec_strength * attenuation;

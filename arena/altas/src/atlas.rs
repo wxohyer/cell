@@ -1,7 +1,9 @@
 #![allow(dead_code)]
 
 use ahash::AHashMap;
-use anyhow::{anyhow, ensure};
+use anyhow::{Context, anyhow, ensure};
+use std::path::Path;
+use std::sync::mpsc;
 
 const MAX_PAGE_DIM: u32 = 8192;
 const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u32;
@@ -17,6 +19,14 @@ pub(crate) struct Rect {
 impl Rect {
     fn new(x: u32, y: u32, w: u32, h: u32) -> Self {
         Self { x, y, w, h }
+    }
+
+    pub(crate) fn origin(&self) -> (u32, u32) {
+        (self.x, self.y)
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
     }
 
     fn area(&self) -> u32 {
@@ -207,7 +217,10 @@ impl TextureAtlas {
             pages: Vec::new(),
             entries: AHashMap::default(),
             format,
-            usage: usage | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: usage
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             max_page_size: page_size,
             mip_level_count,
         };
@@ -298,6 +311,111 @@ impl TextureAtlas {
         } else {
             None
         }
+    }
+
+    /// Dump the given page to disk as a PNG image. Useful for debugging atlas layout.
+    pub fn save_page_png(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        page_index: usize,
+        path: impl AsRef<Path>,
+    ) -> anyhow::Result<()> {
+        let page = self
+            .pages
+            .get(page_index)
+            .ok_or_else(|| anyhow!("page index {page_index} out of bounds"))?;
+
+        ensure!(
+            self.format.block_dimensions() == (1, 1),
+            "save_page_png currently supports only 1x1 block formats"
+        );
+        let bytes_per_pixel = self
+            .format
+            .block_copy_size(None)
+            .context("unable to determine texture block size")?;
+        ensure!(
+            bytes_per_pixel == 4,
+            "save_page_png currently supports 4 byte texels (RGBA8)"
+        );
+        let row_bytes = page.size.0 * bytes_per_pixel;
+        let aligned_row = align_to(row_bytes, COPY_ALIGNMENT);
+        let buffer_size = aligned_row as u64 * page.size.1 as u64;
+
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("atlas-readback"),
+            size: buffer_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("atlas-save-cmd"),
+        });
+
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &page.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(aligned_row),
+                    rows_per_image: Some(page.size.1),
+                },
+            },
+            wgpu::Extent3d {
+                width: page.size.0,
+                height: page.size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        queue.submit([encoder.finish()]);
+
+        let buffer_slice = buffer.slice(..);
+        let (sender, receiver) = mpsc::channel();
+        buffer_slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = sender.send(res);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
+            .ok();
+
+        receiver
+            .recv()
+            .context("failed to receive atlas map_async result")?
+            .context("mapping atlas readback buffer failed")?;
+
+        let data = buffer_slice.get_mapped_range();
+        let mut pixels = vec![0u8; (row_bytes * page.size.1) as usize];
+
+        for row in 0..page.size.1 as usize {
+            let src_offset = row * aligned_row as usize;
+            let dst_offset = row * row_bytes as usize;
+            pixels[dst_offset..dst_offset + row_bytes as usize]
+                .copy_from_slice(&data[src_offset..src_offset + row_bytes as usize]);
+        }
+        drop(data);
+        buffer.unmap();
+
+        image::save_buffer(
+            path,
+            &pixels,
+            page.size.0,
+            page.size.1,
+            image::ExtendedColorType::Rgba8,
+        )
+        .context("failed to save atlas page to png")?;
+
+        Ok(())
     }
 
     fn allocate_rect(
@@ -445,6 +563,29 @@ fn align_to(value: u32, alignment: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::GenericImageView;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn init_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        pollster::block_on(async {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+            let adapter = match instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+            {
+                Ok(adapter) => adapter,
+                Err(_) => return None,
+            };
+
+            match adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+            {
+                Ok(device_and_queue) => Some(device_and_queue),
+                Err(_) => None,
+            }
+        })
+    }
 
     #[test]
     fn rect_allocator_simple() {
@@ -455,5 +596,77 @@ mod tests {
         alloc.free(r1);
         let r3 = alloc.allocate(32, 32).unwrap();
         assert_eq!(r3.w, 32);
+    }
+
+    #[test]
+    fn atlas_insert_and_save_png() {
+        let Some((device, queue)) = init_test_device() else {
+            eprintln!("wgpu adapter unavailable; skipping atlas_insert_and_save_png test");
+            return;
+        };
+
+        let mut atlas = TextureAtlas::new(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureUsages::empty(),
+            (32, 32),
+            1,
+        )
+        .unwrap();
+
+        let expected_a = [
+            [255u8, 0, 0, 255],
+            [0u8, 255, 0, 255],
+            [0u8, 0, 255, 255],
+            [255u8, 255, 255, 255],
+        ];
+        let expected_b = [
+            [255u8, 255, 255, 255],
+            [0u8, 0, 255, 255],
+            [0u8, 255, 0, 255],
+            [255u8, 0, 0, 255],
+        ];
+
+        let img_a: Vec<u8> = expected_a.iter().flatten().copied().collect();
+        let img_b: Vec<u8> = expected_b.iter().flatten().copied().collect();
+
+        let entry_a = atlas
+            .insert_rgba8(&device, &queue, "a", 2, 2, &img_a)
+            .expect("insert image a");
+        let entry_b = atlas
+            .insert_rgba8(&device, &queue, "b", 2, 2, &img_b)
+            .expect("insert image b");
+
+        assert_ne!(entry_a.rect, entry_b.rect);
+
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let output_path = std::env::temp_dir().join(format!("atlas_test_{timestamp}.png"));
+
+        atlas
+            .save_page_png(&device, &queue, 0, &output_path)
+            .expect("save atlas page");
+
+        let img = image::open(&output_path).expect("load saved atlas");
+        assert_eq!(img.dimensions(), (32, 32));
+        let pixels = img.to_rgba8();
+
+        let verify_block = |entry: &AtlasEntry, expected: &[[u8; 4]]| {
+            let mut idx = 0;
+            for y in 0..entry.rect.3 {
+                for x in 0..entry.rect.2 {
+                    let px = pixels.get_pixel(entry.rect.0 + x, entry.rect.1 + y).0;
+                    assert_eq!(px, expected[idx], "pixel mismatch at ({x},{y})");
+                    idx += 1;
+                }
+            }
+        };
+
+        verify_block(&entry_a, &expected_a);
+        verify_block(&entry_b, &expected_b);
+
+        std::fs::remove_file(output_path).ok();
     }
 }

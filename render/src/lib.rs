@@ -16,5 +16,13 @@ pub use scene::camera_controller::{
     CameraController, FirstPersonController, FreeFlyController, OrbitController,
     ThirdPersonController,
 };
+pub use scene::light::{
+    AmbientLight, DirectionalLight, HdrEnvironment, LightUniform, PointLight, SceneLights,
+    SpotLight,
+};
+pub use scene::material::standard::{
+    StandardMaterial, StandardMaterialTextures, StandardMaterialUniform, TextureReference,
+    TextureSlot,
+};
 pub use scene::{Renderable, Scene};
 pub use ui::surface::UiSurface;

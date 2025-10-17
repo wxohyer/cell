@@ -1,5 +1,8 @@
 use std::path::Path;
 
+use crate::scene::material::standard::{
+    StandardMaterial, StandardMaterialUniform, TextureReference, TextureSlot,
+};
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
 use gltf::{buffer::Data as BufferData, image::Data as ImageData};
@@ -31,14 +34,6 @@ impl ModelVertex {
             attributes: &ATTRS,
         }
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct MaterialUniform {
-    base_color_factor: [f32; 4],
-    metallic_roughness_normal: [f32; 4],
-    texture_flags: [u32; 4],
 }
 
 pub struct ModelRenderer {
@@ -206,6 +201,12 @@ struct ModelPrimitive {
     _base_color_texture: Option<GpuTexture>,
     _normal_texture: Option<GpuTexture>,
     _metallic_roughness_texture: Option<GpuTexture>,
+    _clearcoat_texture: Option<GpuTexture>,
+    _clearcoat_roughness_texture: Option<GpuTexture>,
+    _clearcoat_normal_texture: Option<GpuTexture>,
+    _sheen_color_texture: Option<GpuTexture>,
+    _sheen_roughness_texture: Option<GpuTexture>,
+    _transmission_texture: Option<GpuTexture>,
     double_sided: bool,
 }
 
@@ -305,6 +306,28 @@ impl GpuTexture {
             _texture: texture,
             view,
         })
+    }
+}
+
+fn load_material_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    slot: Option<&TextureSlot>,
+    images: &[ImageData],
+) -> Result<Option<GpuTexture>> {
+    let Some(slot) = slot else {
+        return Ok(None);
+    };
+
+    match &slot.reference {
+        TextureReference::GltfImage(index) => {
+            if let Some(image_data) = images.get(*index) {
+                GpuTexture::from_image(device, queue, image_data, slot.srgb).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+        TextureReference::GldfFile(_) => Ok(None),
     }
 }
 
@@ -526,59 +549,51 @@ fn load_primitive(
         Some(buffer)
     };
 
-    let material = primitive.material();
-    let double_sided = material.double_sided();
-    let pbr = material.pbr_metallic_roughness();
-    let factor = pbr.base_color_factor();
-    let metallic_factor = pbr.metallic_factor();
-    let roughness_factor = pbr.roughness_factor();
-    let normal_scale = material.normal_texture().map(|t| t.scale()).unwrap_or(1.0);
+    let gltf_material = primitive.material();
+    let standard_material = StandardMaterial::from_gltf(&gltf_material);
+    let double_sided = standard_material.double_sided;
+    let mut material_uniform = StandardMaterialUniform::from(&standard_material);
 
-    let mut material_uniform = MaterialUniform {
-        base_color_factor: factor,
-        metallic_roughness_normal: [metallic_factor, roughness_factor, normal_scale, 0.0],
-        texture_flags: [0; 4],
-    };
+    let textures = &standard_material.textures;
+    let base_color_texture =
+        load_material_texture(device, queue, textures.base_color.as_ref(), images)?;
+    let normal_texture = load_material_texture(device, queue, textures.normal.as_ref(), images)?;
+    let metallic_roughness_texture =
+        load_material_texture(device, queue, textures.metallic_roughness.as_ref(), images)?;
+    let clearcoat_texture =
+        load_material_texture(device, queue, textures.clearcoat.as_ref(), images)?;
+    let clearcoat_roughness_texture =
+        load_material_texture(device, queue, textures.clearcoat_roughness.as_ref(), images)?;
+    let clearcoat_normal_texture =
+        load_material_texture(device, queue, textures.clearcoat_normal.as_ref(), images)?;
+    let sheen_color_texture =
+        load_material_texture(device, queue, textures.sheen_color.as_ref(), images)?;
+    let sheen_roughness_texture =
+        load_material_texture(device, queue, textures.sheen_roughness.as_ref(), images)?;
+    let transmission_texture =
+        load_material_texture(device, queue, textures.transmission.as_ref(), images)?;
+
+    material_uniform.set_base_color_texture_enabled(base_color_texture.is_some());
+    material_uniform.set_normal_texture_enabled(normal_texture.is_some());
+    material_uniform.set_metallic_roughness_texture_enabled(metallic_roughness_texture.is_some());
+    let occlusion_enabled = textures.occlusion.is_some() && metallic_roughness_texture.is_some();
+    material_uniform.set_occlusion_texture_enabled(occlusion_enabled);
+    if !occlusion_enabled {
+        material_uniform.surface_params[3] = 1.0;
+    }
+    material_uniform.set_emissive_texture_enabled(false);
+    material_uniform.set_clearcoat_texture_enabled(clearcoat_texture.is_some());
+    material_uniform.set_clearcoat_roughness_texture_enabled(clearcoat_roughness_texture.is_some());
+    material_uniform.set_clearcoat_normal_texture_enabled(clearcoat_normal_texture.is_some());
+    material_uniform.set_sheen_color_texture_enabled(sheen_color_texture.is_some());
+    material_uniform.set_sheen_roughness_texture_enabled(sheen_roughness_texture.is_some());
+    material_uniform.set_transmission_texture_enabled(transmission_texture.is_some());
 
     let material_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("render.playground.model_material_buffer"),
         contents: bytemuck::bytes_of(&material_uniform),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-
-    let base_color_texture = pbr
-        .base_color_texture()
-        .map(|info| info.texture().source().index())
-        .and_then(|index| images.get(index))
-        .map(|image_data| GpuTexture::from_image(device, queue, image_data, true))
-        .transpose()?;
-
-    let normal_texture = material
-        .normal_texture()
-        .map(|info| info.texture().source().index())
-        .and_then(|index| images.get(index))
-        .map(|image_data| GpuTexture::from_image(device, queue, image_data, false))
-        .transpose()?;
-
-    let metallic_roughness_texture = pbr
-        .metallic_roughness_texture()
-        .map(|info| info.texture().source().index())
-        .and_then(|index| images.get(index))
-        .map(|image_data| GpuTexture::from_image(device, queue, image_data, false))
-        .transpose()?;
-
-    let mut flags = 0u32;
-    if base_color_texture.is_some() {
-        flags |= 1 << 0;
-    }
-    if normal_texture.is_some() {
-        flags |= 1 << 1;
-    }
-    if metallic_roughness_texture.is_some() {
-        flags |= 1 << 2;
-    }
-    material_uniform.texture_flags[0] = flags;
-    queue.write_buffer(&material_buffer, 0, bytemuck::bytes_of(&material_uniform));
 
     let base_color_view = base_color_texture
         .as_ref()
@@ -592,6 +607,30 @@ fn load_primitive(
         .as_ref()
         .map(|tex| &tex.view)
         .unwrap_or(fallback_metallic_roughness_view);
+    let clearcoat_view = clearcoat_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_texture_view);
+    let clearcoat_roughness_view = clearcoat_roughness_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_metallic_roughness_view);
+    let clearcoat_normal_view = clearcoat_normal_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_normal_view);
+    let sheen_color_view = sheen_color_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_texture_view);
+    let sheen_roughness_view = sheen_roughness_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_metallic_roughness_view);
+    let transmission_view = transmission_texture
+        .as_ref()
+        .map(|tex| &tex.view)
+        .unwrap_or(fallback_texture_view);
 
     let material_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("render.playground.model_material_bind_group"),
@@ -617,6 +656,30 @@ fn load_primitive(
                 binding: 4,
                 resource: wgpu::BindingResource::TextureView(metallic_roughness_view),
             },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(clearcoat_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(clearcoat_roughness_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(clearcoat_normal_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::TextureView(sheen_color_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(sheen_roughness_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(transmission_view),
+            },
         ],
     });
 
@@ -631,6 +694,12 @@ fn load_primitive(
         _base_color_texture: base_color_texture,
         _normal_texture: normal_texture,
         _metallic_roughness_texture: metallic_roughness_texture,
+        _clearcoat_texture: clearcoat_texture,
+        _clearcoat_roughness_texture: clearcoat_roughness_texture,
+        _clearcoat_normal_texture: clearcoat_normal_texture,
+        _sheen_color_texture: sheen_color_texture,
+        _sheen_roughness_texture: sheen_roughness_texture,
+        _transmission_texture: transmission_texture,
         double_sided,
     })
 }

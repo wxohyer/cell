@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use animation::{
-    AnimTarget, Animation, AnimationDatabase, Animator, CubicBezierCurve, LinearCurve,
-};
+use animation::{AnimTarget, Animation, AnimationDatabase, Animator};
 
 #[derive(Debug)]
 struct UiWidget {
@@ -11,12 +9,7 @@ struct UiWidget {
 }
 
 fn main() {
-    let mut database = AnimationDatabase::new();
-    database.register_curve(
-        "ease-out",
-        Arc::new(CubicBezierCurve::new((0.25, 0.1), (0.25, 1.0))),
-    );
-    database.register_curve("linear", Arc::new(LinearCurve));
+    let database = AnimationDatabase::with_builtin_curves();
 
     let ui_state = Arc::new(Mutex::new(UiWidget {
         opacity: 0.0,
@@ -50,8 +43,8 @@ fn main() {
     };
 
     let ease_curve = database
-        .curve("ease-out")
-        .expect("missing ease-out curve in database");
+        .curve("ease_out_cubic")
+        .expect("missing ease_out_cubic curve in database");
     let linear_curve = database.curve("linear").expect("missing linear curve");
 
     let fade_in = Animation::new(0.0f32, 1.0f32, 0.6, ease_curve.clone(), opacity_target);

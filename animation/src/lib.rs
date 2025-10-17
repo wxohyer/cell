@@ -5,8 +5,8 @@ pub mod io;
 pub mod runtime;
 
 pub use core::{
-    AnimationCurve, CubicBezierCurve, CurveSample, Easing, Key, KeyBezier, Lerp, LinearCurve,
-    NowDuration,
+    AnimationCurve, CubicBezierCurve, CurveSample, Easing, FnCurve, Key, KeyBezier, Lerp,
+    LinearCurve, NowDuration,
 };
 pub use database::AnimationDatabase;
 pub use graph::{AddNode, LerpNode, ParamValue};

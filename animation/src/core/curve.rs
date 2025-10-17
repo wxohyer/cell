@@ -109,3 +109,29 @@ impl<'a> CurveSample<'a> {
         self.curve.sample(t)
     }
 }
+
+/// Generic curve backed by a closure.
+pub struct FnCurve<F>
+where
+    F: Fn(f32) -> f32 + Send + Sync + 'static,
+{
+    sampler: F,
+}
+
+impl<F> FnCurve<F>
+where
+    F: Fn(f32) -> f32 + Send + Sync + 'static,
+{
+    pub fn new(sampler: F) -> Self {
+        Self { sampler }
+    }
+}
+
+impl<F> AnimationCurve for FnCurve<F>
+where
+    F: Fn(f32) -> f32 + Send + Sync + 'static,
+{
+    fn sample(&self, t: f32) -> f32 {
+        (self.sampler)(clamp01(t))
+    }
+}

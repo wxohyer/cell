@@ -25,6 +25,13 @@ impl FreeFlyController {
         }
     }
 
+    pub fn sync_from_camera(&mut self, camera: &PerspectiveCamera) {
+        let dir = (camera.target - camera.position).normalize_or_zero();
+        self.yaw = dir.z.atan2(dir.x);
+        self.pitch = dir.y.asin();
+        self.last_cursor = None;
+    }
+
     fn update_perspective(
         &mut self,
         camera: &mut PerspectiveCamera,
@@ -46,17 +53,25 @@ impl FreeFlyController {
             );
         }
 
+        let pitch_cos = self.pitch.cos();
         let forward = Vec3::new(
-            self.yaw.cos() * self.pitch.cos(),
+            self.yaw.cos() * pitch_cos,
             self.pitch.sin(),
-            self.yaw.sin() * self.pitch.cos(),
+            self.yaw.sin() * pitch_cos,
         )
         .normalize_or_zero();
-        let mut right = Vec3::Y.cross(forward).normalize_or_zero();
+
+        let mut right = Vec3::new(-self.yaw.sin(), 0.0, self.yaw.cos());
         if right.length_squared() < 1.0e-6 {
-            right = Vec3::new(1.0, 0.0, 0.0);
+            right = Vec3::X;
+        } else {
+            right = right.normalize_or_zero();
         }
-        let up = right.cross(forward).normalize_or_zero();
+
+        let mut up = right.cross(forward).normalize_or_zero();
+        if up.length_squared() < 1.0e-6 {
+            up = Vec3::Y;
+        }
         let speed = self.move_speed * dt;
 
         let mut position = Vec3::new(camera.position.x, camera.position.y, camera.position.z);

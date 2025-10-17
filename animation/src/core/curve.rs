@@ -1,0 +1,74 @@
+use crate::traits::clamp01;
+
+/// Unified curve sampler returning a normalized value in [0,1] for a given t in [0,1].
+pub trait AnimationCurve: Send + Sync {
+    fn sample(&self, t: f32) -> f32;
+}
+
+/// Linear curve.
+#[derive(Debug, Clone, Copy)]
+pub struct LinearCurve;
+impl AnimationCurve for LinearCurve {
+    #[inline]
+    fn sample(&self, t: f32) -> f32 { clamp01(t) }
+}
+
+/// A cubic-bezier easing curve in unit square, similar to CSS cubic-bezier.
+#[derive(Debug, Clone, Copy)]
+pub struct CubicBezierCurve { pub x1: f32, pub y1: f32, pub x2: f32, pub y2: f32 }
+
+impl CubicBezierCurve {
+    pub fn new(p1: (f32,f32), p2: (f32,f32)) -> Self {
+        Self { x1: p1.0, y1: p1.1, x2: p2.0, y2: p2.1 }
+    }
+
+    #[inline]
+    fn sample_curve_x(&self, t: f32) -> f32 {
+        // Bezier x(t) with p0=0, p1=x1, p2=x2, p3=1
+        let u = 1.0 - t;
+        3.0*u*u*t*self.x1 + 3.0*u*t*t*self.x2 + t*t*t
+    }
+    #[inline]
+    fn sample_curve_y(&self, t: f32) -> f32 {
+        let u = 1.0 - t;
+        3.0*u*u*t*self.y1 + 3.0*u*t*t*self.y2 + t*t*t
+    }
+
+    /// Given x in [0,1], find param t such that curve_x(t) ~= x (Newton + fallback).
+    fn solve_t_for_x(&self, x: f32) -> f32 {
+        let mut t = x; // initial guess
+        // Newton iterations
+        for _ in 0..5 {
+            let u = 1.0 - t;
+            let x_t = 3.0*u*u*t*self.x1 + 3.0*u*t*t*self.x2 + t*t*t;
+            let dx_dt = 3.0*( ( -2.0*u*t + u*u)*self.x1 + ( -t*t + 2.0*u*t)*self.x2 + t*t );
+            let d = dx_dt;
+            if d.abs() < 1e-5 { break; }
+            t -= (x_t - x) / d;
+            if t <= 0.0 || t >= 1.0 { break; }
+        }
+        // Clamp and refine by bisection if out of bounds
+        let mut lo = 0.0f32;
+        let mut hi = 1.0f32;
+        for _ in 0..8 {
+            let mid = 0.5*(lo+hi);
+            let x_mid = self.sample_curve_x(mid);
+            if x_mid < x { lo = mid; } else { hi = mid; }
+        }
+        0.5*(lo+hi).clamp(0.0,1.0)
+    }
+}
+
+impl AnimationCurve for CubicBezierCurve {
+    fn sample(&self, t: f32) -> f32 {
+        let x = clamp01(t);
+        let param = self.solve_t_for_x(x);
+        self.sample_curve_y(param).clamp(0.0, 1.0)
+    }
+}
+
+/// Helper wrapper for dynamic dispatch users.
+pub struct CurveSample<'a> { pub curve: &'a dyn AnimationCurve }
+impl<'a> CurveSample<'a> {
+    #[inline] pub fn sample(&self, t: f32) -> f32 { self.curve.sample(t) }
+}

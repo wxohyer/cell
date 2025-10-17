@@ -1,11 +1,11 @@
-pub mod target;
 pub mod animation;
 pub mod animator;
-pub mod sequence;
 pub mod events;
+pub mod sequence;
+pub mod target;
 
-pub use target::AnimTarget;
 pub use animation::Animation;
-pub use animator::Animator;
-pub use sequence::{AnimationSequence, SequenceNode};
+pub use animator::{Animator, AnyAnim};
 pub use events::{AnimationEvent, Marker};
+pub use sequence::{AnimationSequence, AnyAnimNode, SequenceNode};
+pub use target::AnimTarget;

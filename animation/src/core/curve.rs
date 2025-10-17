@@ -1,4 +1,4 @@
-use crate::traits::clamp01;
+use crate::core::clamp01;
 
 /// Unified curve sampler returning a normalized value in [0,1] for a given t in [0,1].
 pub trait AnimationCurve: Send + Sync {
@@ -10,52 +10,84 @@ pub trait AnimationCurve: Send + Sync {
 pub struct LinearCurve;
 impl AnimationCurve for LinearCurve {
     #[inline]
-    fn sample(&self, t: f32) -> f32 { clamp01(t) }
+    fn sample(&self, t: f32) -> f32 {
+        clamp01(t)
+    }
 }
 
 /// A cubic-bezier easing curve in unit square, similar to CSS cubic-bezier.
 #[derive(Debug, Clone, Copy)]
-pub struct CubicBezierCurve { pub x1: f32, pub y1: f32, pub x2: f32, pub y2: f32 }
+pub struct CubicBezierCurve {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
 
 impl CubicBezierCurve {
-    pub fn new(p1: (f32,f32), p2: (f32,f32)) -> Self {
-        Self { x1: p1.0, y1: p1.1, x2: p2.0, y2: p2.1 }
+    pub fn new(p1: (f32, f32), p2: (f32, f32)) -> Self {
+        Self {
+            x1: p1.0,
+            y1: p1.1,
+            x2: p2.0,
+            y2: p2.1,
+        }
     }
 
     #[inline]
     fn sample_curve_x(&self, t: f32) -> f32 {
         // Bezier x(t) with p0=0, p1=x1, p2=x2, p3=1
         let u = 1.0 - t;
-        3.0*u*u*t*self.x1 + 3.0*u*t*t*self.x2 + t*t*t
+        3.0 * u * u * t * self.x1 + 3.0 * u * t * t * self.x2 + t * t * t
     }
     #[inline]
     fn sample_curve_y(&self, t: f32) -> f32 {
         let u = 1.0 - t;
-        3.0*u*u*t*self.y1 + 3.0*u*t*t*self.y2 + t*t*t
+        3.0 * u * u * t * self.y1 + 3.0 * u * t * t * self.y2 + t * t * t
     }
 
-    /// Given x in [0,1], find param t such that curve_x(t) ~= x (Newton + fallback).
+    #[inline]
+    fn sample_curve_derivative_x(&self, t: f32) -> f32 {
+        let u = 1.0 - t;
+        3.0 * u * u * self.x1 + 6.0 * u * t * (self.x2 - self.x1) + 3.0 * t * t * (1.0 - self.x2)
+    }
+
+    /// Given x in [0,1], find param t such that curve_x(t) ~= x (Newton fallback).
     fn solve_t_for_x(&self, x: f32) -> f32 {
-        let mut t = x; // initial guess
-        // Newton iterations
-        for _ in 0..5 {
-            let u = 1.0 - t;
-            let x_t = 3.0*u*u*t*self.x1 + 3.0*u*t*t*self.x2 + t*t*t;
-            let dx_dt = 3.0*( ( -2.0*u*t + u*u)*self.x1 + ( -t*t + 2.0*u*t)*self.x2 + t*t );
-            let d = dx_dt;
-            if d.abs() < 1e-5 { break; }
-            t -= (x_t - x) / d;
-            if t <= 0.0 || t >= 1.0 { break; }
+        const EPSILON: f32 = 1e-6;
+        let mut t = x;
+
+        for _ in 0..8 {
+            let x_t = self.sample_curve_x(t) - x;
+            if x_t.abs() < EPSILON {
+                return t.clamp(0.0, 1.0);
+            }
+            let derivative = self.sample_curve_derivative_x(t);
+            if derivative.abs() < EPSILON {
+                break;
+            }
+            t -= x_t / derivative;
+            if !(0.0..=1.0).contains(&t) {
+                break;
+            }
         }
-        // Clamp and refine by bisection if out of bounds
+
         let mut lo = 0.0f32;
         let mut hi = 1.0f32;
-        for _ in 0..8 {
-            let mid = 0.5*(lo+hi);
-            let x_mid = self.sample_curve_x(mid);
-            if x_mid < x { lo = mid; } else { hi = mid; }
+        t = t.clamp(0.0, 1.0);
+        for _ in 0..12 {
+            let x_mid = self.sample_curve_x(t);
+            if (x_mid - x).abs() < EPSILON {
+                return t;
+            }
+            if x_mid < x {
+                lo = t;
+            } else {
+                hi = t;
+            }
+            t = 0.5 * (lo + hi);
         }
-        0.5*(lo+hi).clamp(0.0,1.0)
+        t
     }
 }
 
@@ -68,7 +100,12 @@ impl AnimationCurve for CubicBezierCurve {
 }
 
 /// Helper wrapper for dynamic dispatch users.
-pub struct CurveSample<'a> { pub curve: &'a dyn AnimationCurve }
+pub struct CurveSample<'a> {
+    pub curve: &'a dyn AnimationCurve,
+}
 impl<'a> CurveSample<'a> {
-    #[inline] pub fn sample(&self, t: f32) -> f32 { self.curve.sample(t) }
+    #[inline]
+    pub fn sample(&self, t: f32) -> f32 {
+        self.curve.sample(t)
+    }
 }

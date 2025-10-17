@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 /// A lightweight, decoupled binding to a property (UI or any data),
 /// implemented via getter/setter closures.
 pub struct AnimTarget<T> {
@@ -13,6 +11,9 @@ impl<T> AnimTarget<T> {
         G: Fn() -> T + Send + Sync + 'static,
         S: FnMut(T) + Send + 'static,
     {
-        Self { getter: Box::new(getter), setter: Box::new(setter) }
+        Self {
+            getter: Box::new(getter),
+            setter: Box::new(setter),
+        }
     }
 }

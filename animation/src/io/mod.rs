@@ -11,8 +11,10 @@ pub enum IoError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BezierPreset {
     pub name: String,
-    pub x1: f32, pub y1: f32,
-    pub x2: f32, pub y2: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
 }
 
 pub fn load_bezier_presets(json_str: &str) -> Result<Vec<BezierPreset>, IoError> {

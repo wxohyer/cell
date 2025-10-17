@@ -1,4 +1,4 @@
 // Minimal scaffolding for future Blend/State graph; left intentionally lean.
 pub mod nodes;
 
-pub use nodes::{ParamValue, LerpNode, AddNode};
+pub use nodes::{AddNode, LerpNode, ParamValue};

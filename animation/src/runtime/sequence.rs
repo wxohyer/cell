@@ -1,6 +1,6 @@
-use crate::{Animation, AnimTarget};
-use crate::events::AnimationEvent;
-use cell_anim_core::{AnimationCurve, Lerp};
+use super::animation::Animation;
+use super::events::AnimationEvent;
+use crate::core::Lerp;
 
 /// A composable animation node that can run sequentially or in parallel.
 pub enum SequenceNode {
@@ -12,12 +12,17 @@ pub enum SequenceNode {
 impl SequenceNode {
     fn update(&mut self, dt: f32, sink: &mut dyn FnMut(AnimationEvent)) -> bool {
         match self {
-            SequenceNode::Single(n) => { n.update(dt, sink); n.is_finished() }
+            SequenceNode::Single(n) => {
+                n.update(dt, sink);
+                n.is_finished()
+            }
             SequenceNode::Parallel(nodes) => {
                 let mut all_done = true;
                 for n in nodes.iter_mut() {
                     n.update(dt, sink);
-                    if !n.is_finished() { all_done = false; }
+                    if !n.is_finished() {
+                        all_done = false;
+                    }
                 }
                 all_done
             }
@@ -50,11 +55,15 @@ pub struct AnimationSequence {
 }
 
 impl AnimationSequence {
-    pub fn new(root: SequenceNode) -> Self { Self { root } }
+    pub fn new(root: SequenceNode) -> Self {
+        Self { root }
+    }
     pub fn update(&mut self, dt: f32, sink: &mut dyn FnMut(AnimationEvent)) {
         self.root.update(dt, sink);
     }
-    pub fn is_finished(&self) -> bool { self.root.is_finished() }
+    pub fn is_finished(&self) -> bool {
+        self.root.is_finished()
+    }
 }
 
 /// Object-safe node wrapper
@@ -64,6 +73,10 @@ pub trait AnyAnimNode {
 }
 
 impl<T: 'static + Copy + Lerp> AnyAnimNode for Animation<T> {
-    fn update(&mut self, dt: f32, sink: &mut dyn FnMut(AnimationEvent)) { self.update(dt, sink); }
-    fn is_finished(&self) -> bool { self.is_finished() }
+    fn update(&mut self, dt: f32, sink: &mut dyn FnMut(AnimationEvent)) {
+        self.update(dt, sink);
+    }
+    fn is_finished(&self) -> bool {
+        self.is_finished()
+    }
 }

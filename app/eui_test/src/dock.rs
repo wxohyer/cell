@@ -1,17 +1,23 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, DockItem, DockPanel, DockRegion, DockSize, Frame, FrameContainer, HBox,
-    Label, LabelStyle, Panel, TabEvent, TabId, TabView, Text, TextStyle, UiFrame, UiRuntime, VBox,
-    WidgetId,
+    Label, LabelStyle, Panel, SizeBox, TabEvent, TabId, TabView, Text, TextStyle, UiFrame,
+    UiRuntime, VBox, Widget, WidgetId,
 };
 use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Stroke, UiMesh, Vec2};
 use std::collections::HashMap;
 
+const ROOT_PADDING: f32 = 20.0;
+const MIN_DOCK_HEIGHT: f32 = 320.0;
+const MIN_DOCK_WIDTH: f32 = 320.0;
+const SIZE_EPSILON: f32 = 0.5;
+
 pub struct DockTabUi {
     runtime: UiRuntime,
     dock_panel_id: WidgetId,
+    dock_container_id: WidgetId,
     tab_view_id: WidgetId,
     add_tab_button_id: WidgetId,
     cycle_tab_button_id: WidgetId,
@@ -20,7 +26,6 @@ pub struct DockTabUi {
     tab_titles: HashMap<TabId, String>,
     next_tab_index: usize,
     sidebar_visible: bool,
-    last_size: Option<Vec2>,
 }
 
 impl DockTabUi {
@@ -82,7 +87,11 @@ impl DockTabUi {
                 ))),
             Box::new(dock),
         );
-        root.add_child(Box::new(dock_widget));
+        let mut dock_container = SizeBox::new();
+        dock_container.set_padding(Vec2::ZERO);
+        let dock_container_id = dock_container.id();
+        dock_container.set_child(Box::new(dock_widget));
+        root.add_child(Box::new(dock_container));
 
         let scene = eui::UiScene::with_font(root, font);
         let runtime = UiRuntime::new(scene);
@@ -98,7 +107,7 @@ impl DockTabUi {
             tab_titles,
             next_tab_index,
             sidebar_visible: true,
-            last_size: None,
+            dock_container_id,
         };
 
         ui.update_sidebar_button_label();
@@ -115,7 +124,6 @@ impl DockTabUi {
     }
 
     pub fn update(&mut self, size: Vec2) -> UiFrame {
-        self.last_size = Some(size);
         self.runtime.update(size)
     }
 
@@ -152,6 +160,8 @@ impl DockTabUi {
                 }
             }
         }
+
+        ui_changed |= self.ensure_dock_fills_view(size);
 
         if ui_changed {
             self.render(size)
@@ -511,6 +521,54 @@ impl DockTabUi {
             .scene_mut()
             .widget_mut(self.toggle_sidebar_button_id)?;
         widget.as_any_mut().downcast_mut::<Button>()
+    }
+
+    fn ensure_dock_fills_view(&mut self, size: Vec2) -> bool {
+        let Some(bounds) = self
+            .runtime
+            .scene()
+            .widget(self.dock_container_id)
+            .map(|widget| widget.bounds())
+        else {
+            return false;
+        };
+
+        let dock_top = bounds.min.y;
+        let dock_left = bounds.min.x;
+        let current_size = bounds.size();
+
+        let max_height = (size.y - dock_top).max(0.0);
+        let desired_height = (size.y - ROOT_PADDING - dock_top).max(0.0);
+        let min_height = MIN_DOCK_HEIGHT.min(max_height);
+        let target_height = desired_height.min(max_height).max(min_height);
+
+        let max_width = (size.x - dock_left).max(0.0);
+        let desired_width = (size.x - ROOT_PADDING - dock_left).max(0.0);
+        let min_width = MIN_DOCK_WIDTH.min(max_width);
+        let target_width = desired_width.min(max_width).max(min_width);
+
+        let height_changed = (current_size.y - target_height).abs() > SIZE_EPSILON;
+        let width_changed = (current_size.x - target_width).abs() > SIZE_EPSILON;
+
+        if !height_changed && !width_changed {
+            return false;
+        }
+
+        let scene = self.runtime.scene_mut();
+        if let Some(size_box) = scene
+            .widget_mut(self.dock_container_id)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<SizeBox>())
+        {
+            size_box.set_height(Some(target_height));
+            size_box.set_min_height(Some(target_height));
+            size_box.set_max_height(Some(target_height));
+            size_box.set_width(Some(target_width));
+            size_box.set_min_width(Some(target_width));
+            size_box.set_max_width(Some(target_width));
+            return true;
+        }
+
+        false
     }
 }
 

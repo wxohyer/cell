@@ -3,9 +3,9 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, anyhow};
 use image::RgbaImage;
 
-use crate::atlas::{RectAllocator, TextureAtlas};
-use crate::gradient::{self, GradientImage};
-use crate::sdf::{self, SdfImage};
+use super::atlas::{RectAllocator, TextureAtlas};
+use super::gradient::{self, GradientImage};
+use super::sdf::{self, SdfImage};
 
 const OUTPUT_DIR: &str = "assets/ui";
 const ATLAS_FILENAME: &str = "ui_atlas.png";

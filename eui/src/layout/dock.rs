@@ -1,0 +1,969 @@
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+use crate::{
+    layout::container::{ContainerStyle, draw_container_background},
+    renderer::Renderer,
+    widgets::widget::{Widget, WidgetId, WidgetRef},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockRegion {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DockSize {
+    Pixels(f32),
+    Fraction(f32),
+}
+
+impl DockSize {
+    fn resolve(self, available: f32) -> f32 {
+        match self {
+            DockSize::Pixels(px) => px.max(0.0),
+            DockSize::Fraction(frac) => (available * frac.clamp(0.0, 1.0)).max(0.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DockPanelStyle {
+    pub container: ContainerStyle,
+    pub padding: Vec2,
+    pub splitter_size: f32,
+    pub splitter_hit_extend: f32,
+    pub splitter_color: Color32,
+    pub splitter_hover_color: Color32,
+    pub splitter_active_color: Color32,
+}
+
+impl Default for DockPanelStyle {
+    fn default() -> Self {
+        Self {
+            container: ContainerStyle::default(),
+            padding: Vec2::splat(12.0),
+            splitter_size: 6.0,
+            splitter_hit_extend: 4.0,
+            splitter_color: Color32::from_rgba_unmultiplied(255, 255, 255, 25),
+            splitter_hover_color: Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+            splitter_active_color: Color32::from_rgba_unmultiplied(120, 180, 255, 160),
+        }
+    }
+}
+
+pub struct DockItem {
+    widget: WidgetRef,
+    size: DockSize,
+    min_size: f32,
+    max_size: Option<f32>,
+    resizable: bool,
+}
+
+impl DockItem {
+    pub fn new<W: Widget + 'static>(widget: W, size: DockSize) -> Self {
+        Self::with_widget(Box::new(widget), size)
+    }
+
+    pub fn with_widget(widget: WidgetRef, size: DockSize) -> Self {
+        Self {
+            widget,
+            size,
+            min_size: 48.0,
+            max_size: None,
+            resizable: false,
+        }
+    }
+
+    pub fn min_size(mut self, min: f32) -> Self {
+        self.min_size = min.max(0.0);
+        self
+    }
+
+    pub fn max_size(mut self, max: Option<f32>) -> Self {
+        self.max_size = max.map(|value| value.max(0.0));
+        self
+    }
+
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+}
+
+struct DockChild {
+    widget: WidgetRef,
+    size: DockSize,
+    min_size: f32,
+    max_size: Option<f32>,
+    resizable: bool,
+    current: f32,
+}
+
+impl DockChild {
+    fn from_item(item: DockItem) -> Self {
+        Self {
+            widget: item.widget,
+            size: item.size,
+            min_size: item.min_size,
+            max_size: item.max_size,
+            resizable: item.resizable,
+            current: 0.0,
+        }
+    }
+
+    fn widget(&self) -> &dyn Widget {
+        self.widget.as_ref()
+    }
+
+    fn widget_mut(&mut self) -> &mut dyn Widget {
+        self.widget.as_mut()
+    }
+
+    fn id(&self) -> WidgetId {
+        self.widget.id()
+    }
+
+    fn resolve(&mut self, available: f32) -> f32 {
+        let mut target = self.size.resolve(available);
+        if self.resizable {
+            if self.current <= f32::EPSILON {
+                self.current = target.max(self.min_size);
+            }
+            target = self.current;
+        }
+        let mut clamped = target.max(self.min_size).min(available.max(0.0));
+        if let Some(max_size) = self.max_size {
+            clamped = clamped.min(max_size);
+        }
+        if (clamped - self.current).abs() > f32::EPSILON {
+            self.current = clamped;
+        }
+        clamped
+    }
+
+    fn set_current(&mut self, size: f32, available: f32) -> bool {
+        let mut clamped = size.max(self.min_size).min(available.max(0.0));
+        if let Some(max_size) = self.max_size {
+            clamped = clamped.min(max_size);
+        }
+        if (clamped - self.current).abs() > f32::EPSILON {
+            self.current = clamped;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SplitterAxis {
+    Horizontal,
+    Vertical,
+}
+
+struct Splitter {
+    region: DockRegion,
+    axis: SplitterAxis,
+    visual: Rect,
+    hit: Rect,
+}
+
+impl Splitter {
+    fn contains(&self, point: Vec2) -> bool {
+        rect_contains(self.hit, point)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DragState {
+    splitter: usize,
+    grab_offset: f32,
+}
+
+pub struct DockPanel {
+    id: WidgetId,
+    style: DockPanelStyle,
+    bounds: Rect,
+    content_bounds: Rect,
+    top: Option<DockChild>,
+    bottom: Option<DockChild>,
+    left: Option<DockChild>,
+    right: Option<DockChild>,
+    center: Option<WidgetRef>,
+    splitters: Vec<Splitter>,
+    hovered_splitter: Option<usize>,
+    dragging_splitter: Option<usize>,
+    drag_state: Option<DragState>,
+    dirty: bool,
+    in_layout: bool,
+}
+
+impl DockPanel {
+    pub fn new() -> Self {
+        Self::with_style(DockPanelStyle::default())
+    }
+
+    pub fn with_style(style: DockPanelStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            top: None,
+            bottom: None,
+            left: None,
+            right: None,
+            center: None,
+            splitters: Vec::new(),
+            hovered_splitter: None,
+            dragging_splitter: None,
+            drag_state: None,
+            dirty: true,
+            in_layout: false,
+        }
+    }
+
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    pub fn style(&self) -> &DockPanelStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut DockPanelStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn set_top(&mut self, item: DockItem) -> WidgetId {
+        let id = item.widget.id();
+        self.top = Some(DockChild::from_item(item));
+        self.dirty = true;
+        id
+    }
+
+    pub fn set_bottom(&mut self, item: DockItem) -> WidgetId {
+        let id = item.widget.id();
+        self.bottom = Some(DockChild::from_item(item));
+        self.dirty = true;
+        id
+    }
+
+    pub fn set_left(&mut self, item: DockItem) -> WidgetId {
+        let id = item.widget.id();
+        self.left = Some(DockChild::from_item(item));
+        self.dirty = true;
+        id
+    }
+
+    pub fn set_right(&mut self, item: DockItem) -> WidgetId {
+        let id = item.widget.id();
+        self.right = Some(DockChild::from_item(item));
+        self.dirty = true;
+        id
+    }
+
+    pub fn set_center<W: Widget + 'static>(&mut self, widget: W) -> WidgetId {
+        let id = widget.id();
+        self.center = Some(Box::new(widget));
+        self.dirty = true;
+        id
+    }
+
+    pub fn set_center_widget(&mut self, widget: WidgetRef) -> WidgetId {
+        let id = widget.id();
+        self.center = Some(widget);
+        self.dirty = true;
+        id
+    }
+
+    pub fn remove(&mut self, region: DockRegion) -> Option<WidgetRef> {
+        self.dirty = true;
+        match region {
+            DockRegion::Top => self.top.take().map(|child| child.widget),
+            DockRegion::Bottom => self.bottom.take().map(|child| child.widget),
+            DockRegion::Left => self.left.take().map(|child| child.widget),
+            DockRegion::Right => self.right.take().map(|child| child.widget),
+            DockRegion::Center => self.center.take(),
+        }
+    }
+
+    pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        if let Some(child) = self.top.as_mut() {
+            if child.id() == id {
+                return Some(child.widget_mut());
+            }
+        }
+        if let Some(child) = self.bottom.as_mut() {
+            if child.id() == id {
+                return Some(child.widget_mut());
+            }
+        }
+        if let Some(child) = self.left.as_mut() {
+            if child.id() == id {
+                return Some(child.widget_mut());
+            }
+        }
+        if let Some(child) = self.right.as_mut() {
+            if child.id() == id {
+                return Some(child.widget_mut());
+            }
+        }
+        if let Some(child) = self.center.as_mut() {
+            if child.id() == id {
+                return Some(child.as_mut());
+            }
+        }
+        None
+    }
+
+    pub fn top_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.top.as_mut().map(|child| &mut child.widget)
+    }
+
+    pub fn bottom_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.bottom.as_mut().map(|child| &mut child.widget)
+    }
+
+    pub fn left_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.left.as_mut().map(|child| &mut child.widget)
+    }
+
+    pub fn right_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.right.as_mut().map(|child| &mut child.widget)
+    }
+
+    pub fn center_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.center.as_mut()
+    }
+
+    pub fn top(&self) -> Option<&dyn Widget> {
+        self.top.as_ref().map(|child| child.widget())
+    }
+
+    pub fn bottom(&self) -> Option<&dyn Widget> {
+        self.bottom.as_ref().map(|child| child.widget())
+    }
+
+    pub fn left(&self) -> Option<&dyn Widget> {
+        self.left.as_ref().map(|child| child.widget())
+    }
+
+    pub fn right(&self) -> Option<&dyn Widget> {
+        self.right.as_ref().map(|child| child.widget())
+    }
+
+    pub fn center(&self) -> Option<&dyn Widget> {
+        self.center.as_ref().map(|child| child.as_ref())
+    }
+
+    pub fn content_bounds(&self) -> Rect {
+        self.content_bounds
+    }
+
+    pub(crate) fn hit_test_splitter(&self, position: Vec2) -> bool {
+        self.splitters
+            .iter()
+            .any(|splitter| splitter.contains(position))
+    }
+
+    pub fn update_interaction(
+        &mut self,
+        pointer: Option<crate::widgets::widget::PointerState>,
+    ) -> Option<crate::widgets::CursorIcon> {
+        use crate::widgets::CursorIcon;
+
+        let mut cursor = None;
+        if let Some(pointer) = pointer {
+            let hovered = self
+                .splitters
+                .iter()
+                .enumerate()
+                .find(|(_, splitter)| splitter.contains(pointer.position))
+                .map(|(index, _)| index);
+            if hovered != self.hovered_splitter {
+                self.hovered_splitter = hovered;
+                self.dirty = true;
+            }
+
+            if let Some(index) = self.dragging_splitter.or(hovered) {
+                let axis = self.splitters[index].axis;
+                cursor = Some(match axis {
+                    SplitterAxis::Horizontal => CursorIcon::NsResize,
+                    SplitterAxis::Vertical => CursorIcon::EwResize,
+                });
+            }
+
+            if pointer.pressed {
+                if let Some(index) = hovered {
+                    let boundary = self.splitter_boundary(index);
+                    let axis = self.splitters[index].axis;
+                    let grab_offset = match axis {
+                        SplitterAxis::Horizontal => pointer.position.y - boundary,
+                        SplitterAxis::Vertical => pointer.position.x - boundary,
+                    };
+                    self.dragging_splitter = Some(index);
+                    self.drag_state = Some(DragState {
+                        splitter: index,
+                        grab_offset,
+                    });
+                    self.dirty = true;
+                }
+            }
+
+            if let Some(drag) = self.drag_state {
+                let mut updated = false;
+                if let Some(size) = self.compute_drag_target(drag, pointer.position) {
+                    updated = self.apply_splitter_delta(drag.splitter, size);
+                }
+                if pointer.released {
+                    self.dragging_splitter = None;
+                    self.drag_state = None;
+                }
+                if updated {
+                    self.dirty = true;
+                }
+            }
+
+            if pointer.released {
+                if self.dragging_splitter.is_some() || self.drag_state.is_some() {
+                    self.dragging_splitter = None;
+                    self.drag_state = None;
+                    self.dirty = true;
+                }
+            }
+        } else {
+            if self.hovered_splitter.is_some() {
+                self.hovered_splitter = None;
+                self.dirty = true;
+            }
+            if self.dragging_splitter.is_some() || self.drag_state.is_some() {
+                self.dragging_splitter = None;
+                self.drag_state = None;
+                self.dirty = true;
+            }
+        }
+
+        cursor
+    }
+
+    fn compute_drag_target(&self, drag: DragState, position: Vec2) -> Option<f32> {
+        let axis = self.splitters[drag.splitter].axis;
+        let value = match axis {
+            SplitterAxis::Horizontal => position.y - drag.grab_offset,
+            SplitterAxis::Vertical => position.x - drag.grab_offset,
+        };
+        Some(match self.splitters[drag.splitter].region {
+            DockRegion::Top => value - self.bounds.min.y,
+            DockRegion::Bottom => self.bounds.max.y - value,
+            DockRegion::Left => value - self.bounds.min.x,
+            DockRegion::Right => self.bounds.max.x - value,
+            DockRegion::Center => return None,
+        })
+    }
+
+    fn apply_splitter_delta(&mut self, splitter: usize, size: f32) -> bool {
+        let region = self.splitters[splitter].region;
+        let available = match region {
+            DockRegion::Top => self.available_for_top(),
+            DockRegion::Bottom => self.available_for_bottom(),
+            DockRegion::Left => self.available_for_left(),
+            DockRegion::Right => self.available_for_right(),
+            DockRegion::Center => return false,
+        };
+
+        let changed = match region {
+            DockRegion::Top => self
+                .top
+                .as_mut()
+                .map(|child| child.set_current(size, available))
+                .unwrap_or(false),
+            DockRegion::Bottom => self
+                .bottom
+                .as_mut()
+                .map(|child| child.set_current(size, available))
+                .unwrap_or(false),
+            DockRegion::Left => self
+                .left
+                .as_mut()
+                .map(|child| child.set_current(size, available))
+                .unwrap_or(false),
+            DockRegion::Right => self
+                .right
+                .as_mut()
+                .map(|child| child.set_current(size, available))
+                .unwrap_or(false),
+            DockRegion::Center => false,
+        };
+
+        if changed && !self.in_layout {
+            let size = self.bounds.size();
+            self.layout(self.bounds.min, size);
+        }
+
+        changed
+    }
+
+    fn splitter_boundary(&self, index: usize) -> f32 {
+        match self.splitters[index].region {
+            DockRegion::Top => self
+                .top
+                .as_ref()
+                .map(|child| child.widget().bounds().max.y)
+                .unwrap_or(self.bounds.min.y),
+            DockRegion::Bottom => self
+                .bottom
+                .as_ref()
+                .map(|child| child.widget().bounds().min.y)
+                .unwrap_or(self.bounds.max.y),
+            DockRegion::Left => self
+                .left
+                .as_ref()
+                .map(|child| child.widget().bounds().max.x)
+                .unwrap_or(self.bounds.min.x),
+            DockRegion::Right => self
+                .right
+                .as_ref()
+                .map(|child| child.widget().bounds().min.x)
+                .unwrap_or(self.bounds.max.x),
+            DockRegion::Center => 0.0,
+        }
+    }
+
+    fn available_for_top(&self) -> f32 {
+        let mut total = (self.bounds.height() - self.style.padding.y * 2.0).max(0.0);
+        if let Some(child) = &self.bottom {
+            total -= child.current;
+            if child.resizable {
+                total -= self.style.splitter_size;
+            }
+        }
+        if self
+            .top
+            .as_ref()
+            .map(|child| child.resizable)
+            .unwrap_or(false)
+        {
+            total -= self.style.splitter_size;
+        }
+        total.max(0.0)
+    }
+
+    fn available_for_bottom(&self) -> f32 {
+        let mut total = (self.bounds.height() - self.style.padding.y * 2.0).max(0.0);
+        if let Some(child) = &self.top {
+            total -= child.current;
+            if child.resizable {
+                total -= self.style.splitter_size;
+            }
+        }
+        if self
+            .bottom
+            .as_ref()
+            .map(|child| child.resizable)
+            .unwrap_or(false)
+        {
+            total -= self.style.splitter_size;
+        }
+        total.max(0.0)
+    }
+
+    fn available_for_left(&self) -> f32 {
+        let mut total = (self.bounds.width() - self.style.padding.x * 2.0).max(0.0);
+        if let Some(child) = &self.right {
+            total -= child.current;
+            if child.resizable {
+                total -= self.style.splitter_size;
+            }
+        }
+        if self
+            .left
+            .as_ref()
+            .map(|child| child.resizable)
+            .unwrap_or(false)
+        {
+            total -= self.style.splitter_size;
+        }
+        total.max(0.0)
+    }
+
+    fn available_for_right(&self) -> f32 {
+        let mut total = (self.bounds.width() - self.style.padding.x * 2.0).max(0.0);
+        if let Some(child) = &self.left {
+            total -= child.current;
+            if child.resizable {
+                total -= self.style.splitter_size;
+            }
+        }
+        if self
+            .right
+            .as_ref()
+            .map(|child| child.resizable)
+            .unwrap_or(false)
+        {
+            total -= self.style.splitter_size;
+        }
+        total.max(0.0)
+    }
+
+    fn rebuild_splitters(&mut self, splitters: Vec<Splitter>) {
+        if self.splitters.len() != splitters.len()
+            || self.splitters.iter().zip(splitters.iter()).any(|(a, b)| {
+                a.region != b.region || a.visual.min != b.visual.min || a.visual.max != b.visual.max
+            })
+        {
+            self.splitters = splitters;
+            self.dirty = true;
+        } else {
+            self.splitters = splitters;
+        }
+    }
+}
+
+impl Default for DockPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for DockPanel {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let mut width = self.style.padding.x * 2.0;
+        let mut height = self.style.padding.y * 2.0;
+
+        let top_pref = self
+            .top
+            .as_ref()
+            .map(|child| child.widget().preferred_size())
+            .unwrap_or(Vec2::ZERO);
+        let bottom_pref = self
+            .bottom
+            .as_ref()
+            .map(|child| child.widget().preferred_size())
+            .unwrap_or(Vec2::ZERO);
+        let left_pref = self
+            .left
+            .as_ref()
+            .map(|child| child.widget().preferred_size())
+            .unwrap_or(Vec2::ZERO);
+        let right_pref = self
+            .right
+            .as_ref()
+            .map(|child| child.widget().preferred_size())
+            .unwrap_or(Vec2::ZERO);
+        let center_pref = self
+            .center
+            .as_ref()
+            .map(|child| child.preferred_size())
+            .unwrap_or(Vec2::ZERO);
+
+        let horizontal = left_pref.x + right_pref.x + center_pref.x;
+        width = width.max(horizontal + self.style.padding.x * 2.0);
+        width = width
+            .max(top_pref.x + self.style.padding.x * 2.0)
+            .max(bottom_pref.x + self.style.padding.x * 2.0);
+
+        height += top_pref.y + bottom_pref.y + center_pref.y;
+        Vec2::new(width, height)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.in_layout = true;
+        let panel_width = max_size.x.max(0.0);
+        let panel_height = max_size.y.max(0.0);
+        let new_bounds = Rect::from_min_max(
+            origin,
+            Vec2::new(origin.x + panel_width, origin.y + panel_height),
+        );
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        } else {
+            self.bounds = new_bounds;
+        }
+
+        let mut splitters = Vec::new();
+
+        let mut content_min = Vec2::new(
+            origin.x + self.style.padding.x,
+            origin.y + self.style.padding.y,
+        );
+        let mut content_max = Vec2::new(
+            origin.x + panel_width - self.style.padding.x,
+            origin.y + panel_height - self.style.padding.y,
+        );
+
+        if content_max.x < content_min.x {
+            content_max.x = content_min.x;
+        }
+        if content_max.y < content_min.y {
+            content_max.y = content_min.y;
+        }
+
+        if let Some(child) = self.top.as_mut() {
+            let available = (content_max.y - content_min.y).max(0.0);
+            let height = child.resolve(available).min(available);
+            let size = Vec2::new((content_max.x - content_min.x).max(0.0), height);
+            child
+                .widget
+                .layout(Vec2::new(content_min.x, content_min.y), size);
+            let end = (content_min.y + height).min(content_max.y);
+            if child.resizable {
+                let min_y = end;
+                let max_y = (end + self.style.splitter_size).min(content_max.y);
+                let visual = Rect::from_min_max(
+                    Vec2::new(content_min.x, min_y),
+                    Vec2::new(content_max.x, max_y),
+                );
+                let hit = Rect::from_min_max(
+                    Vec2::new(
+                        content_min.x,
+                        (min_y - self.style.splitter_hit_extend).max(origin.y),
+                    ),
+                    Vec2::new(
+                        content_max.x,
+                        (max_y + self.style.splitter_hit_extend).min(origin.y + panel_height),
+                    ),
+                );
+                splitters.push(Splitter {
+                    region: DockRegion::Top,
+                    axis: SplitterAxis::Horizontal,
+                    visual,
+                    hit,
+                });
+                content_min.y = max_y.min(content_max.y);
+            } else {
+                content_min.y = end;
+            }
+        }
+
+        if let Some(child) = self.bottom.as_mut() {
+            let available = (content_max.y - content_min.y).max(0.0);
+            let height = child.resolve(available).min(available);
+            let start = (content_max.y - height).max(content_min.y);
+            let size = Vec2::new((content_max.x - content_min.x).max(0.0), height);
+            child.widget.layout(Vec2::new(content_min.x, start), size);
+            if child.resizable {
+                let min_y = (start - self.style.splitter_size).max(content_min.y);
+                let visual = Rect::from_min_max(
+                    Vec2::new(content_min.x, min_y),
+                    Vec2::new(content_max.x, start),
+                );
+                let hit = Rect::from_min_max(
+                    Vec2::new(
+                        content_min.x,
+                        (min_y - self.style.splitter_hit_extend).max(origin.y),
+                    ),
+                    Vec2::new(
+                        content_max.x,
+                        (start + self.style.splitter_hit_extend).min(origin.y + panel_height),
+                    ),
+                );
+                splitters.push(Splitter {
+                    region: DockRegion::Bottom,
+                    axis: SplitterAxis::Horizontal,
+                    visual,
+                    hit,
+                });
+                content_max.y = min_y.max(content_min.y);
+            } else {
+                content_max.y = start;
+            }
+        }
+
+        if let Some(child) = self.left.as_mut() {
+            let available = (content_max.x - content_min.x).max(0.0);
+            let width = child.resolve(available).min(available);
+            let size = Vec2::new(width, (content_max.y - content_min.y).max(0.0));
+            child
+                .widget
+                .layout(Vec2::new(content_min.x, content_min.y), size);
+            let end = (content_min.x + width).min(content_max.x);
+            if child.resizable {
+                let min_x = end;
+                let max_x = (end + self.style.splitter_size).min(content_max.x);
+                let visual = Rect::from_min_max(
+                    Vec2::new(min_x, content_min.y),
+                    Vec2::new(max_x, content_max.y),
+                );
+                let hit = Rect::from_min_max(
+                    Vec2::new(
+                        (min_x - self.style.splitter_hit_extend).max(origin.x),
+                        content_min.y,
+                    ),
+                    Vec2::new(
+                        (max_x + self.style.splitter_hit_extend).min(origin.x + panel_width),
+                        content_max.y,
+                    ),
+                );
+                splitters.push(Splitter {
+                    region: DockRegion::Left,
+                    axis: SplitterAxis::Vertical,
+                    visual,
+                    hit,
+                });
+                content_min.x = max_x.min(content_max.x);
+            } else {
+                content_min.x = end;
+            }
+        }
+
+        if let Some(child) = self.right.as_mut() {
+            let available = (content_max.x - content_min.x).max(0.0);
+            let width = child.resolve(available).min(available);
+            let start = (content_max.x - width).max(content_min.x);
+            let size = Vec2::new(width, (content_max.y - content_min.y).max(0.0));
+            child.widget.layout(Vec2::new(start, content_min.y), size);
+            if child.resizable {
+                let min_x = (start - self.style.splitter_size).max(content_min.x);
+                let visual = Rect::from_min_max(
+                    Vec2::new(min_x, content_min.y),
+                    Vec2::new(start, content_max.y),
+                );
+                let hit = Rect::from_min_max(
+                    Vec2::new(
+                        (min_x - self.style.splitter_hit_extend).max(origin.x),
+                        content_min.y,
+                    ),
+                    Vec2::new(
+                        (start + self.style.splitter_hit_extend).min(origin.x + panel_width),
+                        content_max.y,
+                    ),
+                );
+                splitters.push(Splitter {
+                    region: DockRegion::Right,
+                    axis: SplitterAxis::Vertical,
+                    visual,
+                    hit,
+                });
+                content_max.x = min_x.max(content_min.x);
+            } else {
+                content_max.x = start;
+            }
+        }
+
+        let new_content = Rect::from_min_max(content_min, content_max);
+        if self.content_bounds.min != new_content.min || self.content_bounds.max != new_content.max
+        {
+            self.content_bounds = new_content;
+            self.dirty = true;
+        } else {
+            self.content_bounds = new_content;
+        }
+        if let Some(center) = self.center.as_mut() {
+            let width = (content_max.x - content_min.x).max(0.0);
+            let height = (content_max.y - content_min.y).max(0.0);
+            center.layout(content_min, Vec2::new(width, height));
+        }
+
+        self.rebuild_splitters(splitters);
+
+        self.in_layout = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        draw_container_background(renderer, self.bounds, &self.style.container);
+
+        if let Some(center) = &self.center {
+            center.render(renderer);
+        }
+        if let Some(child) = &self.left {
+            child.widget().render(renderer);
+        }
+        if let Some(child) = &self.right {
+            child.widget().render(renderer);
+        }
+        if let Some(child) = &self.top {
+            child.widget().render(renderer);
+        }
+        if let Some(child) = &self.bottom {
+            child.widget().render(renderer);
+        }
+
+        for (index, splitter) in self.splitters.iter().enumerate() {
+            let color = if self.dragging_splitter == Some(index) {
+                self.style.splitter_active_color
+            } else if self.hovered_splitter == Some(index) {
+                self.style.splitter_hover_color
+            } else {
+                self.style.splitter_color
+            };
+            renderer.draw_rect(splitter.visual, Some(color), None);
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        self.top
+            .as_ref()
+            .map(|child| child.widget().is_dirty())
+            .unwrap_or(false)
+            || self
+                .bottom
+                .as_ref()
+                .map(|child| child.widget().is_dirty())
+                .unwrap_or(false)
+            || self
+                .left
+                .as_ref()
+                .map(|child| child.widget().is_dirty())
+                .unwrap_or(false)
+            || self
+                .right
+                .as_ref()
+                .map(|child| child.widget().is_dirty())
+                .unwrap_or(false)
+            || self
+                .center
+                .as_ref()
+                .map(|child| child.is_dirty())
+                .unwrap_or(false)
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        if let Some(child) = self.top.as_mut() {
+            child.widget_mut().mark_clean();
+        }
+        if let Some(child) = self.bottom.as_mut() {
+            child.widget_mut().mark_clean();
+        }
+        if let Some(child) = self.left.as_mut() {
+            child.widget_mut().mark_clean();
+        }
+        if let Some(child) = self.right.as_mut() {
+            child.widget_mut().mark_clean();
+        }
+        if let Some(child) = self.center.as_mut() {
+            child.mark_clean();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

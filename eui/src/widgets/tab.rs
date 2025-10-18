@@ -1,0 +1,656 @@
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+use crate::{
+    layout::container::{ContainerStyle, draw_container_background},
+    renderer::{Renderer, StrokeStyle},
+};
+
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, estimate_text_size};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TabId(Uuid);
+
+impl TabId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabEvent {
+    None,
+    Selected(TabId),
+    CloseRequested(TabId),
+}
+
+pub struct TabPage {
+    id: TabId,
+    title: String,
+    closable: bool,
+    content: WidgetRef,
+}
+
+impl TabPage {
+    pub fn new<W: Widget + 'static>(title: impl Into<String>, content: W) -> Self {
+        Self::with_widget(title, Box::new(content))
+    }
+
+    pub fn with_widget(title: impl Into<String>, content: WidgetRef) -> Self {
+        Self {
+            id: TabId::new(),
+            title: title.into(),
+            closable: false,
+            content,
+        }
+    }
+
+    pub fn id(&self) -> TabId {
+        self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = title.into();
+    }
+
+    pub fn set_closable(&mut self, closable: bool) {
+        self.closable = closable;
+    }
+
+    pub fn is_closable(&self) -> bool {
+        self.closable
+    }
+
+    pub fn content(&self) -> &dyn Widget {
+        self.content.as_ref()
+    }
+
+    pub fn content_mut(&mut self) -> &mut dyn Widget {
+        self.content.as_mut()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TabStyle {
+    pub container: ContainerStyle,
+    pub outer_padding: Vec2,
+    pub tab_padding: Vec2,
+    pub tab_spacing: f32,
+    pub bar_background: Color32,
+    pub bar_content_gap: f32,
+    pub font_size: f32,
+    pub tab_min_width: f32,
+    pub tab_bar_height: f32,
+    pub tab_corner_radii: CornerRadii,
+    pub active_tab_color: Color32,
+    pub inactive_tab_color: Color32,
+    pub hover_tab_color: Color32,
+    pub active_text_color: Color32,
+    pub inactive_text_color: Color32,
+    pub hover_text_color: Color32,
+    pub close_button_size: Vec2,
+    pub close_button_padding: f32,
+    pub close_icon_thickness: f32,
+    pub close_icon_color: Color32,
+    pub close_icon_hover_color: Color32,
+    pub close_icon_pressed_color: Color32,
+    pub content_padding: Vec2,
+}
+
+impl Default for TabStyle {
+    fn default() -> Self {
+        Self {
+            container: ContainerStyle::default(),
+            outer_padding: Vec2::splat(12.0),
+            tab_padding: Vec2::new(16.0, 8.0),
+            tab_spacing: 8.0,
+            bar_background: Color32::from_rgb(42, 42, 48),
+            bar_content_gap: 8.0,
+            font_size: 16.0,
+            tab_min_width: 80.0,
+            tab_bar_height: 36.0,
+            tab_corner_radii: CornerRadii::new(8.0, 8.0, 0.0, 0.0),
+            active_tab_color: Color32::from_rgb(58, 130, 247),
+            inactive_tab_color: Color32::from_rgb(64, 64, 72),
+            hover_tab_color: Color32::from_rgb(90, 90, 104),
+            active_text_color: Color32::from_rgb(240, 240, 255),
+            inactive_text_color: Color32::from_rgb(210, 210, 220),
+            hover_text_color: Color32::from_rgb(255, 255, 255),
+            close_button_size: Vec2::new(16.0, 16.0),
+            close_button_padding: 6.0,
+            close_icon_thickness: 2.0,
+            close_icon_color: Color32::from_rgba_unmultiplied(255, 255, 255, 160),
+            close_icon_hover_color: Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+            close_icon_pressed_color: Color32::from_rgba_unmultiplied(200, 200, 220, 240),
+            content_padding: Vec2::new(12.0, 12.0),
+        }
+    }
+}
+
+struct TabLayout {
+    bounds: Rect,
+    text_origin: Vec2,
+    text_max_width: f32,
+    close_rect: Option<Rect>,
+}
+
+pub struct TabView {
+    id: WidgetId,
+    pages: Vec<TabPage>,
+    active: Option<usize>,
+    style: TabStyle,
+    bounds: Rect,
+    tab_bar_bounds: Rect,
+    content_bounds: Rect,
+    layouts: Vec<TabLayout>,
+    hovered_tab: Option<usize>,
+    pressed_tab: Option<usize>,
+    hovered_close: Option<usize>,
+    pressed_close: Option<usize>,
+    dirty: bool,
+}
+
+impl TabView {
+    pub fn new() -> Self {
+        Self::with_style(TabStyle::default())
+    }
+
+    pub fn with_style(style: TabStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            pages: Vec::new(),
+            active: None,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            tab_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            layouts: Vec::new(),
+            hovered_tab: None,
+            pressed_tab: None,
+            hovered_close: None,
+            pressed_close: None,
+            dirty: true,
+        }
+    }
+
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    pub fn style(&self) -> &TabStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut TabStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn push_page(&mut self, page: TabPage) -> TabId {
+        let id = page.id();
+        if self.active.is_none() {
+            self.active = Some(self.pages.len());
+        }
+        self.pages.push(page);
+        self.dirty = true;
+        id
+    }
+
+    pub fn push(&mut self, title: impl Into<String>, content: WidgetRef) -> TabId {
+        self.push_page(TabPage::with_widget(title, content))
+    }
+
+    pub fn push_with_widget<W: Widget + 'static>(
+        &mut self,
+        title: impl Into<String>,
+        content: W,
+    ) -> TabId {
+        self.push_page(TabPage::new(title, content))
+    }
+
+    pub fn pages(&self) -> &[TabPage] {
+        &self.pages
+    }
+
+    pub fn pages_mut(&mut self) -> &mut [TabPage] {
+        self.dirty = true;
+        &mut self.pages
+    }
+
+    pub fn active(&self) -> Option<TabId> {
+        self.active.map(|index| self.pages[index].id())
+    }
+
+    pub fn set_active(&mut self, id: TabId) {
+        if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
+            if self.active != Some(index) {
+                self.active = Some(index);
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn remove(&mut self, id: TabId) -> Option<WidgetRef> {
+        if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
+            let page = self.pages.remove(index);
+            if let Some(active) = self.active {
+                if active == index {
+                    if self.pages.is_empty() {
+                        self.active = None;
+                    } else if index >= self.pages.len() {
+                        self.active = Some(self.pages.len() - 1);
+                    }
+                } else if active > index {
+                    self.active = Some(active - 1);
+                }
+            }
+            if let Some(hovered) = self.hovered_tab {
+                if hovered == index {
+                    self.hovered_tab = None;
+                } else if hovered > index {
+                    self.hovered_tab = Some(hovered - 1);
+                }
+            }
+            if let Some(pressed) = self.pressed_tab {
+                if pressed == index {
+                    self.pressed_tab = None;
+                } else if pressed > index {
+                    self.pressed_tab = Some(pressed - 1);
+                }
+            }
+            if let Some(hovered_close) = self.hovered_close {
+                if hovered_close == index {
+                    self.hovered_close = None;
+                } else if hovered_close > index {
+                    self.hovered_close = Some(hovered_close - 1);
+                }
+            }
+            if let Some(pressed_close) = self.pressed_close {
+                if pressed_close == index {
+                    self.pressed_close = None;
+                } else if pressed_close > index {
+                    self.pressed_close = Some(pressed_close - 1);
+                }
+            }
+            self.layouts.truncate(self.pages.len());
+            self.dirty = true;
+            return Some(page.content);
+        }
+        None
+    }
+
+    pub fn tab_mut(&mut self, id: TabId) -> Option<&mut TabPage> {
+        self.dirty = true;
+        self.pages.iter_mut().find(|page| page.id() == id)
+    }
+
+    pub fn tab_bar_bounds(&self) -> Rect {
+        self.tab_bar_bounds
+    }
+
+    pub fn content_bounds(&self) -> Rect {
+        self.content_bounds
+    }
+
+    pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        for page in &mut self.pages {
+            if page.content.id() == id {
+                return Some(page.content_mut());
+            }
+        }
+        None
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TabEvent {
+        let mut event = TabEvent::None;
+        if let Some(pointer) = interaction.pointer {
+            let hovered_tab = self
+                .layouts
+                .iter()
+                .enumerate()
+                .find(|(_, layout)| rect_contains(layout.bounds, pointer.position))
+                .map(|(index, _)| index);
+            let hovered_close = self.layouts.iter().enumerate().find_map(|(index, layout)| {
+                match layout.close_rect {
+                    Some(rect) if rect_contains(rect, pointer.position) => Some(index),
+                    _ => None,
+                }
+            });
+
+            if hovered_close != self.hovered_close {
+                self.hovered_close = hovered_close;
+                self.dirty = true;
+            }
+            if hovered_tab != self.hovered_tab {
+                self.hovered_tab = hovered_tab;
+                self.dirty = true;
+            }
+
+            if pointer.pressed {
+                if let Some(index) = hovered_close {
+                    self.pressed_close = Some(index);
+                    self.dirty = true;
+                } else if let Some(index) = hovered_tab {
+                    self.pressed_tab = Some(index);
+                    self.dirty = true;
+                }
+            }
+
+            if pointer.released {
+                if let Some(index) = self.pressed_close.take() {
+                    if hovered_close == Some(index) {
+                        event = TabEvent::CloseRequested(self.pages[index].id());
+                    }
+                    self.dirty = true;
+                } else if let Some(index) = self.pressed_tab.take() {
+                    if hovered_tab == Some(index) {
+                        if self.active != Some(index) {
+                            self.active = Some(index);
+                            event = TabEvent::Selected(self.pages[index].id());
+                        }
+                    }
+                    self.dirty = true;
+                }
+            }
+        } else {
+            if self.hovered_tab.is_some() || self.hovered_close.is_some() {
+                self.hovered_tab = None;
+                self.hovered_close = None;
+                self.dirty = true;
+            }
+            if self.pressed_tab.is_some() || self.pressed_close.is_some() {
+                self.pressed_tab = None;
+                self.pressed_close = None;
+                self.dirty = true;
+            }
+        }
+
+        event
+    }
+
+    pub(crate) fn active_page(&self) -> Option<&TabPage> {
+        self.active.map(|index| &self.pages[index])
+    }
+
+    pub(crate) fn active_page_mut(&mut self) -> Option<&mut TabPage> {
+        self.active.map(|index| &mut self.pages[index])
+    }
+}
+
+impl Default for TabView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for TabView {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let mut width = self.style.outer_padding.x * 2.0 + self.style.content_padding.x * 2.0;
+        let mut height = self.style.outer_padding.y * 2.0 + self.style.content_padding.y * 2.0;
+
+        let mut tab_width = self.style.outer_padding.x * 2.0;
+        let mut tab_height = self.style.tab_bar_height;
+        for (index, page) in self.pages.iter().enumerate() {
+            let label_size = estimate_text_size(&page.title, self.style.font_size);
+            tab_height = tab_height
+                .max(label_size.y + self.style.tab_padding.y * 2.0)
+                .max(self.style.tab_bar_height);
+            let close_extra = if page.closable {
+                self.style.close_button_size.x + self.style.close_button_padding
+            } else {
+                0.0
+            };
+            let width_needed = (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
+                .max(self.style.tab_min_width);
+            tab_width += width_needed;
+            if index + 1 < self.pages.len() {
+                tab_width += self.style.tab_spacing;
+            }
+        }
+
+        if !self.pages.is_empty() {
+            height += tab_height + self.style.bar_content_gap;
+        }
+
+        if let Some(page) = self.active_page() {
+            let preferred = page.content().preferred_size();
+            width = width.max(tab_width.max(
+                self.style.outer_padding.x * 2.0 + self.style.content_padding.x * 2.0 + preferred.x,
+            ));
+            height += preferred.y;
+        }
+
+        Vec2::new(width.max(120.0), height.max(tab_height + 60.0))
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let width = max_size.x.max(0.0);
+        let height = max_size.y.max(0.0);
+        let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        } else {
+            self.bounds = new_bounds;
+        }
+
+        let mut layouts = Vec::with_capacity(self.pages.len());
+        let mut cursor_x = origin.x + self.style.outer_padding.x;
+        let bar_min_y = origin.y + self.style.outer_padding.y;
+        let mut bar_height = self.style.tab_bar_height;
+        let mut label_sizes: Vec<Vec2> = Vec::with_capacity(self.pages.len());
+        for page in &self.pages {
+            let label_size = estimate_text_size(&page.title, self.style.font_size);
+            bar_height = bar_height
+                .max(label_size.y + self.style.tab_padding.y * 2.0)
+                .max(self.style.tab_bar_height);
+            label_sizes.push(label_size);
+        }
+        let bar_max_y =
+            (bar_min_y + bar_height).min(origin.y + height - self.style.outer_padding.y);
+        let new_bar_bounds = Rect::from_min_max(
+            Vec2::new(cursor_x, bar_min_y),
+            Vec2::new(origin.x + width - self.style.outer_padding.x, bar_max_y),
+        );
+        if self.tab_bar_bounds.min != new_bar_bounds.min
+            || self.tab_bar_bounds.max != new_bar_bounds.max
+        {
+            self.tab_bar_bounds = new_bar_bounds;
+            self.dirty = true;
+        } else {
+            self.tab_bar_bounds = new_bar_bounds;
+        }
+
+        cursor_x = self.tab_bar_bounds.min.x;
+        for (index, page) in self.pages.iter().enumerate() {
+            let label_size = label_sizes[index];
+            let close_extra = if page.closable {
+                self.style.close_button_size.x + self.style.close_button_padding
+            } else {
+                0.0
+            };
+            let tab_width = (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
+                .max(self.style.tab_min_width);
+            let tab_max_x = (cursor_x + tab_width).min(self.tab_bar_bounds.max.x);
+            let tab_bounds = Rect::from_min_max(
+                Vec2::new(cursor_x, self.tab_bar_bounds.min.y),
+                Vec2::new(tab_max_x, self.tab_bar_bounds.max.y),
+            );
+            let text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
+            let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
+            if page.closable {
+                text_area_max -= self.style.close_button_size.x + self.style.close_button_padding;
+            }
+            let available_width = (text_area_max - text_area_min).max(0.0);
+            let text_origin = Vec2::new(
+                text_area_min + (available_width - label_size.x).max(0.0) * 0.5,
+                tab_bounds.min.y + (bar_height - label_size.y).max(0.0) * 0.5,
+            );
+            let text_max_width = available_width;
+
+            let close_rect = if page.closable {
+                let close_max_x = tab_bounds.max.x - self.style.tab_padding.x;
+                let close_min_x = close_max_x - self.style.close_button_size.x;
+                let close_min_y =
+                    tab_bounds.min.y + (bar_height - self.style.close_button_size.y).max(0.0) * 0.5;
+                let close_max_y = close_min_y + self.style.close_button_size.y;
+                Some(Rect::from_min_max(
+                    Vec2::new(close_min_x, close_min_y),
+                    Vec2::new(close_max_x, close_max_y),
+                ))
+            } else {
+                None
+            };
+
+            layouts.push(TabLayout {
+                bounds: tab_bounds,
+                text_origin,
+                text_max_width,
+                close_rect,
+            });
+            cursor_x = tab_bounds.max.x + self.style.tab_spacing;
+        }
+
+        let layouts_changed = self.layouts.len() != layouts.len()
+            || self.layouts.iter().zip(layouts.iter()).any(|(a, b)| {
+                a.bounds != b.bounds
+                    || a.text_origin != b.text_origin
+                    || a.text_max_width != b.text_max_width
+                    || a.close_rect != b.close_rect
+            });
+        if layouts_changed {
+            self.dirty = true;
+        }
+        self.layouts = layouts;
+
+        let content_min = Vec2::new(
+            origin.x + self.style.outer_padding.x + self.style.content_padding.x,
+            self.tab_bar_bounds.max.y + self.style.bar_content_gap,
+        );
+        let content_max = Vec2::new(
+            origin.x + width - self.style.outer_padding.x - self.style.content_padding.x,
+            origin.y + height - self.style.outer_padding.y - self.style.content_padding.y,
+        );
+        let new_content_bounds = Rect::from_min_max(content_min, content_max);
+        if self.content_bounds.min != new_content_bounds.min
+            || self.content_bounds.max != new_content_bounds.max
+        {
+            self.content_bounds = new_content_bounds;
+            self.dirty = true;
+        } else {
+            self.content_bounds = new_content_bounds;
+        }
+
+        let content_size = Vec2::new(
+            (content_max.x - content_min.x).max(0.0),
+            (content_max.y - content_min.y).max(0.0),
+        );
+
+        for page in &mut self.pages {
+            page.content.layout(content_min, content_size);
+        }
+
+        // Layout may update child content, but only mark dirty when geometry changed.
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        draw_container_background(renderer, self.bounds, &self.style.container);
+
+        renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
+
+        for (index, page) in self.pages.iter().enumerate() {
+            let layout = &self.layouts[index];
+            let mut color = self.style.inactive_tab_color;
+            let mut text_color = self.style.inactive_text_color;
+            if self.active == Some(index) {
+                color = self.style.active_tab_color;
+                text_color = self.style.active_text_color;
+            } else if self.hovered_tab == Some(index) {
+                color = self.style.hover_tab_color;
+                text_color = self.style.hover_text_color;
+            }
+
+            renderer.draw_rounded_rect(
+                layout.bounds,
+                self.style.tab_corner_radii,
+                Some(color),
+                None,
+            );
+
+            renderer.draw_text(
+                layout.text_origin,
+                &page.title,
+                text_color,
+                self.style.font_size,
+                Some(layout.text_max_width),
+            );
+
+            if let Some(close_rect) = layout.close_rect {
+                let mut icon_color = self.style.close_icon_color;
+                if self.pressed_close == Some(index) {
+                    icon_color = self.style.close_icon_pressed_color;
+                } else if self.hovered_close == Some(index) {
+                    icon_color = self.style.close_icon_hover_color;
+                }
+                let stroke = StrokeStyle::new(icon_color, self.style.close_icon_thickness);
+                let min = close_rect.min;
+                let max = close_rect.max;
+                renderer.draw_polyline(&[min, max], stroke, false);
+                renderer.draw_polyline(
+                    &[Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)],
+                    stroke,
+                    false,
+                );
+            }
+        }
+
+        if let Some(page) = self.active_page() {
+            let bounds = self.content_bounds;
+            if bounds.width() > 0.0 && bounds.height() > 0.0 {
+                renderer.push_clip(bounds);
+                page.content().render(renderer);
+                renderer.pop_clip();
+            } else {
+                page.content().render(renderer);
+            }
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        self.pages.iter().any(|page| page.content().is_dirty())
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for page in &mut self.pages {
+            page.content_mut().mark_clean();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

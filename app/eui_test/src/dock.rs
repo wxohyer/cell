@@ -1,8 +1,8 @@
-use crate::{runtime::DemoUi, widget_search::find_widget_mut};
+use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, DockItem, DockPanel, DockRegion, DockSize, Frame, FrameContainer, HBox,
     Label, LabelStyle, Panel, TabEvent, TabId, TabView, Text, TextStyle, UiFrame, UiRuntime, VBox,
-    Widget, WidgetId,
+    WidgetId,
 };
 use input::UiInputFrame;
 use log::info;
@@ -487,8 +487,7 @@ impl DockTabUi {
     }
 
     fn dock_panel_mut(&mut self) -> Option<&mut DockPanel> {
-        let root = self.runtime.scene_mut().root_mut();
-        let widget = find_widget_mut(root as &mut dyn Widget, self.dock_panel_id)?;
+        let widget = self.runtime.scene_mut().widget_mut(self.dock_panel_id)?;
         widget.as_any_mut().downcast_mut::<DockPanel>()
     }
 
@@ -499,18 +498,18 @@ impl DockTabUi {
     }
 
     fn status_label_mut(&mut self) -> Option<&mut Label> {
-        let label_id = self.status_label_id;
-        let dock = self.dock_panel_mut()?;
-        let bottom = dock.bottom_mut()?;
-        let widget = find_widget_mut(bottom.as_mut(), label_id)?;
+        let widget = self
+            .runtime
+            .scene_mut()
+            .widget_mut(self.status_label_id)?;
         widget.as_any_mut().downcast_mut::<Label>()
     }
 
     fn sidebar_button_mut(&mut self) -> Option<&mut Button> {
-        let button_id = self.toggle_sidebar_button_id;
-        let dock = self.dock_panel_mut()?;
-        let top = dock.top_mut()?;
-        let widget = find_widget_mut(top.as_mut(), button_id)?;
+        let widget = self
+            .runtime
+            .scene_mut()
+            .widget_mut(self.toggle_sidebar_button_id)?;
         widget.as_any_mut().downcast_mut::<Button>()
     }
 }

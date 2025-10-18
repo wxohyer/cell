@@ -1,4 +1,4 @@
-use crate::{runtime::DemoUi, widget_search::find_widget_mut};
+use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
     FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
@@ -891,8 +891,7 @@ impl TestUi {
     }
 
     fn widget_mut<T: 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
-        let root = self.runtime.scene_mut().root_mut();
-        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        let widget = self.runtime.scene_mut().widget_mut(id)?;
         widget.as_any_mut().downcast_mut::<T>()
     }
 
@@ -1072,10 +1071,9 @@ impl TestUi {
     #[cfg(test)]
     fn widget_bounds(&mut self, id: WidgetId) -> Option<Rect> {
         self.ensure_widget_visible(id);
-        let root = self.runtime.scene_mut().root_mut();
-        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
-        let mut bounds = widget.bounds();
-        let viewport = root.viewport_rect();
+        let scene = self.runtime.scene_mut();
+        let mut bounds = scene.widget(id)?.bounds();
+        let viewport = scene.root().viewport_rect();
         bounds.min.y = bounds.min.y.max(viewport.min.y);
         bounds.max.y = bounds.max.y.min(viewport.max.y);
         Some(bounds)
@@ -1091,12 +1089,10 @@ impl TestUi {
         let mut needs_relayout = false;
         {
             let scene = self.runtime.scene_mut();
-            let root = scene.root_mut();
-            let Some(bounds) =
-                find_widget_mut(root as &mut dyn Widget, id).map(|widget| widget.bounds())
-            else {
+            let Some(bounds) = scene.widget(id).map(|widget| widget.bounds()) else {
                 return;
             };
+            let root = scene.root_mut();
 
             let viewport = root.viewport_rect();
             let current_offset = root.vertical_scroll_offset();

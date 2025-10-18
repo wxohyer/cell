@@ -114,6 +114,18 @@ impl UiScene {
         self.font.clone()
     }
 
+    /// 根据控件 ID 查找不可变引用。
+    pub fn widget(&self, id: WidgetId) -> Option<&dyn Widget> {
+        let root: &dyn Widget = self.root();
+        find_widget(root, id)
+    }
+
+    /// 根据控件 ID 查找可变引用。
+    pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        let root: &mut dyn Widget = &mut self.root;
+        find_widget_mut(root, id)
+    }
+
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> UiMesh {
         if self
@@ -596,6 +608,276 @@ fn update_widget_interactions(
             cursor_icon,
         );
     }
+}
+
+fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widget> {
+    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
+        if !window.is_open() {
+            return None;
+        }
+        if window.id() == id {
+            return Some(window);
+        }
+        if !window.is_collapsed() {
+            for child in window.content().children() {
+                if let Some(found) = find_widget(child.as_ref(), id) {
+                    return Some(found);
+                }
+            }
+        }
+        return None;
+    }
+
+    if widget.id() == id {
+        return Some(widget);
+    }
+
+    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
+        if !modal.is_visible() {
+            return None;
+        }
+        return find_widget(modal.content().as_ref(), id);
+    }
+
+    if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
+        for child in panel.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
+        if let Some(child) = dock.top() {
+            if let Some(found) = find_widget(child, id) {
+                return Some(found);
+            }
+        }
+        if let Some(child) = dock.bottom() {
+            if let Some(found) = find_widget(child, id) {
+                return Some(found);
+            }
+        }
+        if let Some(child) = dock.left() {
+            if let Some(found) = find_widget(child, id) {
+                return Some(found);
+            }
+        }
+        if let Some(child) = dock.right() {
+            if let Some(found) = find_widget(child, id) {
+                return Some(found);
+            }
+        }
+        if let Some(child) = dock.center() {
+            if let Some(found) = find_widget(child, id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
+        for child in vbox.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
+        for child in hbox.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
+        for child in wrap.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
+        for child in grid.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
+        for child in uniform.children() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
+        if let Some(child) = size_box.child() {
+            if let Some(found) = find_widget(child.as_ref(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
+        return find_widget(container.content().as_ref(), id);
+    }
+
+    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
+        for page in tab_view.pages() {
+            if let Some(found) = find_widget(page.content(), id) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
+        if let Some(child) = canvas.content() {
+            return find_widget(child.as_ref(), id);
+        }
+    }
+
+    None
+}
+
+fn find_widget_mut<'a>(
+    widget: &'a mut dyn Widget,
+    id: WidgetId,
+) -> Option<&'a mut dyn Widget> {
+    if widget.id() == id {
+        return Some(widget);
+    }
+
+    if widget.as_any().is::<Window>() {
+        let window = widget.as_any_mut().downcast_mut::<Window>().unwrap();
+        if !window.is_open() || window.is_collapsed() {
+            return None;
+        }
+        for child in window.content_mut().children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<Modal>() {
+        let modal = widget.as_any_mut().downcast_mut::<Modal>().unwrap();
+        if !modal.is_visible() {
+            return None;
+        }
+        return find_widget_mut(modal.content_mut().as_mut(), id);
+    } else if widget.as_any().is::<Panel>() {
+        let panel = widget.as_any_mut().downcast_mut::<Panel>().unwrap();
+        for child in panel.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<DockPanel>() {
+        let dock = widget.as_any_mut().downcast_mut::<DockPanel>().unwrap();
+        let mut candidates: [Option<*mut dyn Widget>; 5] = [None; 5];
+        if let Some(child) = dock.top_mut() {
+            candidates[0] = Some(child.as_mut() as *mut dyn Widget);
+        }
+        if let Some(child) = dock.bottom_mut() {
+            candidates[1] = Some(child.as_mut() as *mut dyn Widget);
+        }
+        if let Some(child) = dock.left_mut() {
+            candidates[2] = Some(child.as_mut() as *mut dyn Widget);
+        }
+        if let Some(child) = dock.right_mut() {
+            candidates[3] = Some(child.as_mut() as *mut dyn Widget);
+        }
+        if let Some(child) = dock.center_mut() {
+            candidates[4] = Some(child.as_mut() as *mut dyn Widget);
+        }
+
+        for ptr in candidates.into_iter().flatten() {
+            // SAFETY: the pointer is derived from an exclusive borrow to a dock child.
+            let child = unsafe { &mut *ptr };
+            if let Some(found) = find_widget_mut(child, id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<VBox>() {
+        let vbox = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
+        for child in vbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<HBox>() {
+        let hbox = widget.as_any_mut().downcast_mut::<HBox>().unwrap();
+        for child in hbox.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<WrapBox>() {
+        let wrap = widget.as_any_mut().downcast_mut::<WrapBox>().unwrap();
+        for child in wrap.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<GridPanel>() {
+        let grid = widget.as_any_mut().downcast_mut::<GridPanel>().unwrap();
+        for child in grid.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<UniformGridPanel>() {
+        let uniform = widget
+            .as_any_mut()
+            .downcast_mut::<UniformGridPanel>()
+            .unwrap();
+        for child in uniform.children_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<SizeBox>() {
+        let size_box = widget.as_any_mut().downcast_mut::<SizeBox>().unwrap();
+        if let Some(child) = size_box.child_mut() {
+            if let Some(found) = find_widget_mut(child.as_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<FrameContainer>() {
+        let container = widget
+            .as_any_mut()
+            .downcast_mut::<FrameContainer>()
+            .unwrap();
+        return find_widget_mut(container.content_mut().as_mut(), id);
+    } else if widget.as_any().is::<TabView>() {
+        let tab_view = widget.as_any_mut().downcast_mut::<TabView>().unwrap();
+        for page in tab_view.pages_mut() {
+            if let Some(found) = find_widget_mut(page.content_mut(), id) {
+                return Some(found);
+            }
+        }
+        return None;
+    } else if widget.as_any().is::<Canvas>() {
+        let canvas = widget.as_any_mut().downcast_mut::<Canvas>().unwrap();
+        if let Some(child) = canvas.content_mut() {
+            return find_widget_mut(child.as_mut(), id);
+        }
+        return None;
+    }
+
+    None
 }
 
 fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {

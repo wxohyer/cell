@@ -4,6 +4,7 @@ use super::{
     super::camera::{CameraKind, PerspectiveCamera},
     CameraController,
 };
+use input::InputFrame;
 
 /// First person camera controller that constrains movement to the ground plane while allowing vertical adjustments.
 pub struct FirstPersonController {
@@ -33,12 +34,7 @@ impl FirstPersonController {
         }
     }
 
-    fn update_perspective(
-        &mut self,
-        camera: &mut PerspectiveCamera,
-        input: &crate::input::InputFrame,
-        dt: f32,
-    ) {
+    fn update_perspective(&mut self, camera: &mut PerspectiveCamera, input: &InputFrame, dt: f32) {
         self.initialise_orientation(camera);
 
         let yaw_sin = self.yaw.sin();
@@ -94,7 +90,7 @@ impl FirstPersonController {
 }
 
 impl CameraController for FirstPersonController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

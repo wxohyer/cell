@@ -3,7 +3,7 @@ use eui::SharedFontAtlas;
 use math::{Color32, UiMesh, Vec2, Vertex};
 use wgpu::util::DeviceExt;
 
-pub struct UiRenderer {
+pub struct EuiRenderer {
     pipeline: wgpu::RenderPipeline,
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
@@ -20,19 +20,19 @@ pub struct UiRenderer {
     surface_format: wgpu::TextureFormat,
 }
 
-impl UiRenderer {
+impl EuiRenderer {
     pub fn new(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
         font_atlas: SharedFontAtlas,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("render.playground.ui_shader"),
+            label: Some("render.ui.shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/ui.wgsl").into()),
         });
 
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.playground.ui_uniform_layout"),
+            label: Some("render.ui.uniform_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
@@ -46,7 +46,7 @@ impl UiRenderer {
         });
 
         let font_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.playground.ui_font_layout"),
+            label: Some("render.ui.font_layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -68,13 +68,13 @@ impl UiRenderer {
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("render.playground.ui_pipeline_layout"),
+            label: Some("render.ui.pipeline_layout"),
             bind_group_layouts: &[&uniform_layout, &font_layout],
             push_constant_ranges: &[],
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render.playground.ui_pipeline"),
+            label: Some("render.ui.pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -109,14 +109,14 @@ impl UiRenderer {
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("render.playground.ui_uniform_buffer"),
+            label: Some("render.ui.uniform_buffer"),
             size: std::mem::size_of::<ScreenUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("render.playground.ui_uniform_bind_group"),
+            label: Some("render.ui.uniform_bind_group"),
             layout: &uniform_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -125,7 +125,7 @@ impl UiRenderer {
         });
 
         let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("render.playground.ui_glyph_sampler"),
+            label: Some("render.ui.glyph_sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -136,7 +136,7 @@ impl UiRenderer {
         });
 
         let glyph_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("render.playground.ui_glyph_texture"),
+            label: Some("render.ui.glyph_texture"),
             size: wgpu::Extent3d {
                 width: 1,
                 height: 1,
@@ -152,7 +152,7 @@ impl UiRenderer {
         let glyph_texture_view = glyph_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let font_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("render.playground.ui_font_bind_group"),
+            label: Some("render.ui.font_bind_group"),
             layout: &font_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -205,7 +205,7 @@ impl UiRenderer {
         let needs_resize = self.glyph_texture_size != (width, height);
         if needs_resize {
             self.glyph_texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("render.playground.ui_glyph_texture"),
+                label: Some("render.ui.glyph_texture"),
                 size: wgpu::Extent3d {
                     width,
                     height,
@@ -233,7 +233,7 @@ impl UiRenderer {
                         resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
                     },
                 ],
-                label: Some("render.playground.ui_font_bind_group"),
+                label: Some("render.ui.font_bind_group"),
             });
             self.glyph_texture_size = (width, height);
         }
@@ -317,13 +317,13 @@ impl UiRenderer {
         }
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.playground.ui_vertex_buffer"),
+            label: Some("render.ui.vertex_buffer"),
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
 
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.playground.ui_index_buffer"),
+            label: Some("render.ui.index_buffer"),
             contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });

@@ -67,7 +67,8 @@ pub struct TestUi {
 
 impl TestUi {
     pub fn new() -> Self {
-        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let font =
+            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
         let mut panel = Panel::new();
         panel.set_padding(24.0);
         panel.set_spacing(18.0);

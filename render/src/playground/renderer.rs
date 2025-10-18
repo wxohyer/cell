@@ -4,6 +4,7 @@ use math::UiMesh;
 use wgpu::util::DeviceExt;
 
 use crate::scene::light::SceneLights;
+use crate::ui::EuiRenderer;
 
 use super::{
     camera_uniform::CameraUniformRaw,
@@ -11,7 +12,6 @@ use super::{
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
-    ui::UiRenderer,
 };
 
 /// Playground 的主渲染器，负责模型与 UI 的绘制。
@@ -33,7 +33,7 @@ pub struct PlaygroundRenderer {
     depth_texture: DepthTexture,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
-    ui: UiRenderer,
+    ui: EuiRenderer,
     render_mode: RenderMode,
     lights: SceneLights,
     wireframe_supported: bool,
@@ -380,7 +380,7 @@ impl PlaygroundRenderer {
 
         let depth_texture = DepthTexture::new(device, width, height);
 
-        let ui = UiRenderer::new(device, surface_format, font_atlas);
+        let ui = EuiRenderer::new(device, surface_format, font_atlas);
 
         Self {
             camera_buffer,

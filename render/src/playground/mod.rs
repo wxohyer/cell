@@ -4,7 +4,6 @@ mod model;
 mod render_mode;
 mod render_options;
 mod renderer;
-mod ui;
 
 pub use camera_uniform::CameraUniformRaw;
 pub use model::ModelBounds;

@@ -14,6 +14,7 @@ use super::modal::{Modal, ModalEvent};
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
+use super::tab::{TabEvent, TabView};
 use super::text_input::{TextInput, TextInputEvent};
 use super::tree::{TreeView, TreeViewEvent};
 use super::widget::{
@@ -22,7 +23,9 @@ use super::widget::{
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
-use crate::layout::{Canvas, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox};
+use crate::layout::{
+    Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox,
+};
 use crate::renderer::Renderer;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
@@ -61,6 +64,7 @@ pub struct UiFrame {
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
+    pub tab_events: Vec<(WidgetId, TabEvent)>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
 }
@@ -358,6 +362,92 @@ fn update_widget_interactions(
         if event.changed {
             frame.color_picker_events.push((widget_id, event));
         }
+    } else if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
+        if let Some(icon) = dock.update_interaction(pointer) {
+            *cursor_icon = Some(icon);
+        }
+        if let Some(child) = dock.top_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
+        if let Some(child) = dock.bottom_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
+        if let Some(child) = dock.left_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
+        if let Some(child) = dock.right_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
+        if let Some(child) = dock.center_mut() {
+            update_widget_interactions(
+                child.as_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
+    } else if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
+        let event = tab_view.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != TabEvent::None {
+            frame.tab_events.push((widget_id, event));
+        }
+        if let Some(active) = tab_view.active_page_mut() {
+            update_widget_interactions(
+                active.content_mut(),
+                pointer,
+                focused,
+                activate,
+                text_edit,
+                frame,
+                focus_request,
+                cursor_icon,
+            );
+        }
     } else if let Some(list_view) = widget.as_any_mut().downcast_mut::<ListView>() {
         let event = list_view.update_interaction(WidgetInteraction {
             pointer,
@@ -548,6 +638,34 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
         }
     }
 
+    if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
+        if let Some(child) = dock.top() {
+            if widget_exists(child, id) {
+                return true;
+            }
+        }
+        if let Some(child) = dock.bottom() {
+            if widget_exists(child, id) {
+                return true;
+            }
+        }
+        if let Some(child) = dock.left() {
+            if widget_exists(child, id) {
+                return true;
+            }
+        }
+        if let Some(child) = dock.right() {
+            if widget_exists(child, id) {
+                return true;
+            }
+        }
+        if let Some(child) = dock.center() {
+            if widget_exists(child, id) {
+                return true;
+            }
+        }
+    }
+
     if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
         for child in vbox.children() {
             if widget_exists(child.as_ref(), id) {
@@ -598,6 +716,14 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
 
     if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
         return widget_exists(container.content().as_ref(), id);
+    }
+
+    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
+        for page in tab_view.pages() {
+            if widget_exists(page.content(), id) {
+                return true;
+            }
+        }
     }
 
     if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
@@ -841,6 +967,20 @@ where
         return None;
     }
 
+    if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
+        if let Some(child) = dock.child_mut(child_id) {
+            return Some(f(child));
+        }
+        return None;
+    }
+
+    if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
+        if let Some(child) = tab_view.child_mut(child_id) {
+            return Some(f(child));
+        }
+        return None;
+    }
+
     if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
         if !modal.is_visible() {
             return None;
@@ -920,6 +1060,68 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
                 }
             }
         }
+    }
+
+    if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
+        if dock.hit_test_splitter(position) {
+            return Some(vec![dock.id()]);
+        }
+        if let Some(child) = dock.top() {
+            if rect_contains(child.bounds(), position) {
+                if let Some(mut path) = hit_test_path(child, position) {
+                    path.insert(0, dock.id());
+                    return Some(path);
+                }
+            }
+        }
+        if let Some(child) = dock.bottom() {
+            if rect_contains(child.bounds(), position) {
+                if let Some(mut path) = hit_test_path(child, position) {
+                    path.insert(0, dock.id());
+                    return Some(path);
+                }
+            }
+        }
+        if let Some(child) = dock.left() {
+            if rect_contains(child.bounds(), position) {
+                if let Some(mut path) = hit_test_path(child, position) {
+                    path.insert(0, dock.id());
+                    return Some(path);
+                }
+            }
+        }
+        if let Some(child) = dock.right() {
+            if rect_contains(child.bounds(), position) {
+                if let Some(mut path) = hit_test_path(child, position) {
+                    path.insert(0, dock.id());
+                    return Some(path);
+                }
+            }
+        }
+        if let Some(child) = dock.center() {
+            if rect_contains(child.bounds(), position) {
+                if let Some(mut path) = hit_test_path(child, position) {
+                    path.insert(0, dock.id());
+                    return Some(path);
+                }
+            }
+        }
+        return Some(vec![dock.id()]);
+    }
+
+    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
+        if rect_contains(tab_view.tab_bar_bounds(), position) {
+            return Some(vec![tab_view.id()]);
+        }
+        if let Some(page) = tab_view.active_page() {
+            if rect_contains(page.content().bounds(), position) {
+                if let Some(mut path) = hit_test_path(page.content(), position) {
+                    path.insert(0, tab_view.id());
+                    return Some(path);
+                }
+            }
+        }
+        return Some(vec![tab_view.id()]);
     }
 
     if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {

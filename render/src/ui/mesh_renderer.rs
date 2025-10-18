@@ -1,8 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 use eui::SharedFontAtlas;
-use math::{Color32, UiMesh, Vec2, Vertex};
+use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat,
+    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat, PolygonMode,
     RenderPassColorAttachment, RenderPassDescriptor, SurfaceError, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
     util::DeviceExt,
@@ -111,8 +111,26 @@ struct ScreenUniform {
     size: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WireframeUniform {
+    size: [f32; 2],
+    color: [f32; 4],
+}
+
+const WIREFRAME_FILL_COLOR: [f32; 4] = [0.0, 0.5, 1.0, 1.0];
+const WIREFRAME_STROKE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiDebugMode {
+    Normal,
+    Wireframe,
+    Overlay,
+}
+
 pub struct UiMeshRenderer {
-    pipeline: wgpu::RenderPipeline,
+    pipeline_main: wgpu::RenderPipeline,
+    pipeline_wireframe: wgpu::RenderPipeline,
     uniform_buffer: Buffer,
     uniform_bind_group: BindGroup,
     glyph_layout: BindGroupLayout,
@@ -121,10 +139,16 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    wireframe_fill_buffer: Buffer,
+    wireframe_fill_bind_group: BindGroup,
+    wireframe_stroke_buffer: Buffer,
+    wireframe_stroke_bind_group: BindGroup,
     vertex_buffer: Option<Buffer>,
     index_buffer: Option<Buffer>,
+    primitive_ranges: Vec<UiPrimitiveRange>,
     num_indices: u32,
     viewport: (u32, u32),
+    debug_mode: UiDebugMode,
 }
 
 impl UiMeshRenderer {
@@ -182,7 +206,7 @@ impl UiMeshRenderer {
             push_constant_ranges: &[],
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render.ui.pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -208,6 +232,74 @@ impl UiMeshRenderer {
             cache: None,
         });
 
+        let wireframe_supported = ctx
+            .caps()
+            .features
+            .contains(wgpu::Features::POLYGON_MODE_LINE);
+
+        let wireframe_uniform_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("render.ui.wireframe.uniform.layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let wireframe_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.wireframe.shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/ui_wireframe.wgsl").into()),
+        });
+
+        let wireframe_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("render.ui.wireframe.pipeline.layout"),
+                bind_group_layouts: &[&wireframe_uniform_layout],
+                push_constant_ranges: &[],
+            });
+
+        let polygon_mode = if wireframe_supported {
+            PolygonMode::Line
+        } else {
+            PolygonMode::Fill
+        };
+
+        let pipeline_wireframe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.pipeline.wireframe"),
+            layout: Some(&wireframe_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &wireframe_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[GpuVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &wireframe_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                polygon_mode,
+                cull_mode: None,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.ui.uniform.buffer"),
             size: std::mem::size_of::<ScreenUniform>() as u64,
@@ -221,6 +313,38 @@ impl UiMeshRenderer {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let wireframe_fill_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.wireframe.fill.buffer"),
+            size: std::mem::size_of::<WireframeUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let wireframe_stroke_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.wireframe.stroke.buffer"),
+            size: std::mem::size_of::<WireframeUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let wireframe_fill_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.wireframe.fill.bindgroup"),
+            layout: &wireframe_uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wireframe_fill_buffer.as_entire_binding(),
+            }],
+        });
+
+        let wireframe_stroke_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.wireframe.stroke.bindgroup"),
+            layout: &wireframe_uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wireframe_stroke_buffer.as_entire_binding(),
             }],
         });
 
@@ -272,7 +396,8 @@ impl UiMeshRenderer {
             .unwrap_or((1, 1));
 
         let mut renderer = Self {
-            pipeline,
+            pipeline_main,
+            pipeline_wireframe,
             uniform_buffer,
             uniform_bind_group,
             glyph_layout,
@@ -281,10 +406,16 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            wireframe_fill_buffer,
+            wireframe_fill_bind_group,
+            wireframe_stroke_buffer,
+            wireframe_stroke_bind_group,
             vertex_buffer: None,
             index_buffer: None,
+            primitive_ranges: Vec::new(),
             num_indices: 0,
             viewport,
+            debug_mode: UiDebugMode::Normal,
         };
         renderer.update_viewport(ctx, viewport.0, viewport.1);
         renderer
@@ -297,6 +428,17 @@ impl UiMeshRenderer {
         };
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.write_wireframe_uniform(ctx, &self.wireframe_fill_buffer, WIREFRAME_FILL_COLOR);
+        self.write_wireframe_uniform(ctx, &self.wireframe_stroke_buffer, WIREFRAME_STROKE_COLOR);
+    }
+
+    fn write_wireframe_uniform(&self, ctx: &RenderContext, buffer: &Buffer, color: [f32; 4]) {
+        let uniform = WireframeUniform {
+            size: [self.viewport.0 as f32, self.viewport.1 as f32],
+            color,
+        };
+        ctx.queue()
+            .write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
     pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
@@ -371,6 +513,7 @@ impl UiMeshRenderer {
             self.num_indices = 0;
             self.vertex_buffer = None;
             self.index_buffer = None;
+            self.primitive_ranges.clear();
             return;
         }
 
@@ -380,6 +523,7 @@ impl UiMeshRenderer {
         }
 
         let mut indices = mesh.indices.clone();
+        let mut primitive_ranges = mesh.primitive_ranges().to_vec();
         let mut base_index = vertices.len() as u32;
         for glyph in &mesh.glyphs {
             let min = glyph.min;
@@ -406,6 +550,7 @@ impl UiMeshRenderer {
                 ),
             ];
             vertices.extend_from_slice(&quad_vertices);
+            let start = indices.len() as u32;
             indices.extend_from_slice(&[
                 base_index,
                 base_index + 1,
@@ -414,6 +559,11 @@ impl UiMeshRenderer {
                 base_index + 2,
                 base_index + 3,
             ]);
+            primitive_ranges.push(UiPrimitiveRange {
+                kind: UiPrimitiveKind::Fill,
+                index_start: start,
+                index_count: 6,
+            });
             base_index += 4;
         }
 
@@ -433,6 +583,7 @@ impl UiMeshRenderer {
             },
         ));
 
+        self.primitive_ranges = primitive_ranges;
         self.num_indices = indices.len() as u32;
     }
 
@@ -477,18 +628,70 @@ impl UiMeshRenderer {
                 occlusion_query_set: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-            if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
-                pass.set_vertex_buffer(0, vertex.slice(..));
-                pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-                if self.num_indices > 0 {
-                    pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            match self.debug_mode {
+                UiDebugMode::Normal => {
+                    self.draw_main(&mut pass);
+                }
+                UiDebugMode::Wireframe => {
+                    self.draw_wireframe(&mut pass);
+                }
+                UiDebugMode::Overlay => {
+                    self.draw_main(&mut pass);
+                    self.draw_wireframe(&mut pass);
                 }
             }
         }
 
         ctx.queue().submit(Some(encoder.finish()));
+    }
+
+    pub fn set_debug_mode(&mut self, mode: UiDebugMode) {
+        self.debug_mode = mode;
+    }
+
+    pub fn debug_mode(&self) -> UiDebugMode {
+        self.debug_mode
+    }
+
+    fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.num_indices == 0 {
+            return;
+        }
+        if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+            pass.set_pipeline(&self.pipeline_main);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+        }
+    }
+
+    fn draw_wireframe<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.primitive_ranges.is_empty() {
+            return;
+        }
+        if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+            pass.set_pipeline(&self.pipeline_wireframe);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            let mut current_kind: Option<UiPrimitiveKind> = None;
+            for range in &self.primitive_ranges {
+                if current_kind != Some(range.kind) {
+                    match range.kind {
+                        UiPrimitiveKind::Fill => {
+                            pass.set_bind_group(0, &self.wireframe_fill_bind_group, &[]);
+                        }
+                        UiPrimitiveKind::Stroke => {
+                            pass.set_bind_group(0, &self.wireframe_stroke_bind_group, &[]);
+                        }
+                    }
+                    current_kind = Some(range.kind);
+                }
+                let start = range.index_start;
+                let end = range.index_start + range.index_count;
+                pass.draw_indexed(start..end, 0, 0..1);
+            }
+        }
     }
 }

@@ -88,6 +88,26 @@ pub struct GlyphQuad {
     pub clip_max: Vec2,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// UI 几何的三角形类型，用于调试渲染等场景。
+pub enum UiPrimitiveKind {
+    /// 填充面片，通常来源于矩形、圆形等实体区域。
+    Fill,
+    /// 描边面片，来源于描边/轮廓构建的几何。
+    Stroke,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// 描述一段连续索引所对应的几何类型。
+pub struct UiPrimitiveRange {
+    /// 几何类型。
+    pub kind: UiPrimitiveKind,
+    /// 索引缓冲中的起始位置。
+    pub index_start: u32,
+    /// 索引数量（始终为 3 的倍数）。
+    pub index_count: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
@@ -97,11 +117,18 @@ pub struct UiMesh {
     pub indices: Vec<u32>,
     /// 单独收集的字形四边形数据。
     pub glyphs: Vec<GlyphQuad>,
+    /// 将索引缓冲划分成不同语义的区段。
+    pub primitives: Vec<UiPrimitiveRange>,
 }
 
 impl UiMesh {
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty() && self.indices.is_empty() && self.glyphs.is_empty()
+    }
+
+    /// 返回所有已记录的几何区段。
+    pub fn primitive_ranges(&self) -> &[UiPrimitiveRange] {
+        &self.primitives
     }
 
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
@@ -112,6 +139,18 @@ impl UiMesh {
 
     fn push_triangle(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend_from_slice(&[a, b, c]);
+    }
+
+    fn record_range(&mut self, kind: UiPrimitiveKind, start: usize) {
+        let end = self.indices.len();
+        if end <= start {
+            return;
+        }
+        self.primitives.push(UiPrimitiveRange {
+            kind,
+            index_start: start as u32,
+            index_count: (end - start) as u32,
+        });
     }
 }
 
@@ -166,6 +205,7 @@ impl UiMeshBuilder {
                     .vertices
                     .push(Vertex::new(corner, color).with_clip(clip));
             }
+            let start = self.mesh.indices.len();
             self.mesh.indices.extend_from_slice(&[
                 base,
                 base + 1,
@@ -174,6 +214,7 @@ impl UiMeshBuilder {
                 base + 2,
                 base + 3,
             ]);
+            self.mesh.record_range(UiPrimitiveKind::Fill, start);
         }
 
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
@@ -221,9 +262,11 @@ impl UiMeshBuilder {
                 .with_data(data);
             self.mesh.vertices.push(vertex);
         }
+        let start = self.mesh.indices.len();
         self.mesh
             .indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
         self
     }
 
@@ -252,6 +295,15 @@ impl UiMeshBuilder {
         let vertices = self.mesh.vertices.split_off(vertex_start);
         let mut indices = self.mesh.indices.split_off(index_start);
         let glyphs = self.mesh.glyphs.split_off(glyph_start);
+        let primitive_split = {
+            let index_threshold = index_start as u32;
+            self.mesh
+                .primitives
+                .iter()
+                .position(|range| range.index_start >= index_threshold)
+                .unwrap_or(self.mesh.primitives.len())
+        };
+        let mut primitives = self.mesh.primitives.split_off(primitive_split);
 
         let base = vertex_start as u32;
         for index in &mut indices {
@@ -259,10 +311,17 @@ impl UiMeshBuilder {
             *index -= base;
         }
 
+        let index_offset = index_start as u32;
+        for range in &mut primitives {
+            debug_assert!(range.index_start >= index_offset);
+            range.index_start -= index_offset;
+        }
+
         UiMesh {
             vertices,
             indices,
             glyphs,
+            primitives,
         }
     }
 
@@ -273,10 +332,18 @@ impl UiMeshBuilder {
 
         let base = self.mesh.vertices.len() as u32;
         self.mesh.vertices.extend_from_slice(&mesh.vertices);
+        let index_offset = self.mesh.indices.len() as u32;
         self.mesh
             .indices
             .extend(mesh.indices.iter().map(|index| index + base));
         self.mesh.glyphs.extend_from_slice(&mesh.glyphs);
+        self.mesh
+            .primitives
+            .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {
+                kind: range.kind,
+                index_start: range.index_start + index_offset,
+                index_count: range.index_count,
+            }));
     }
 
     pub fn add_rounded_rect(
@@ -472,6 +539,7 @@ impl UiMeshBuilder {
 
         let inner_base = base_index;
         let outer_base = base_index + spread_offset.len() as u32;
+        let start = self.mesh.indices.len();
         for i in 0..spread_offset.len() {
             let next = (i + 1) % spread_offset.len();
             let inner_i = inner_base + i as u32;
@@ -482,6 +550,7 @@ impl UiMeshBuilder {
                 inner_i, inner_next, outer_i, inner_next, outer_next, outer_i,
             ]);
         }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
 
         true
     }
@@ -566,11 +635,13 @@ impl UiMeshBuilder {
                 .vertices
                 .push(Vertex::new(pos, color).with_clip(clip));
         }
+        let start = self.mesh.indices.len();
         for i in 1..(unique_points.len() - 1) {
             self.mesh
                 .indices
                 .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
         }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
     }
 
     fn stroke_polyline(
@@ -600,6 +671,7 @@ impl UiMeshBuilder {
             return;
         }
 
+        let start = self.mesh.indices.len();
         let mut points = normalized;
         let half_width = stroke.width * 0.5;
         let stroke_kind = if closed {
@@ -682,6 +754,7 @@ impl UiMeshBuilder {
                 clip,
             );
         }
+        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
 
     fn stroke_closed_ring(
@@ -712,6 +785,7 @@ impl UiMeshBuilder {
             return;
         }
 
+        let start = self.mesh.indices.len();
         let base = self.mesh.vertices.len() as u32;
         for &pos in &outer {
             self.mesh
@@ -735,6 +809,7 @@ impl UiMeshBuilder {
                 outer_i, outer_next, inner_i, inner_i, outer_next, inner_next,
             ]);
         }
+        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
 }
 

@@ -6,7 +6,7 @@ pub struct Transform2D {
     pub rotation: f32,
     pub scale: Vec2,
 }
-
+/// Methods for 2D transformation
 impl Transform2D {
     pub fn identity() -> Self {
         Self {

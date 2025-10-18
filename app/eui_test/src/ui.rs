@@ -1,3 +1,4 @@
+use crate::runtime::UiExample;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
     FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
@@ -67,7 +68,8 @@ pub struct TestUi {
 
 impl TestUi {
     pub fn new() -> Self {
-        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let font =
+            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
         let mut panel = Panel::new();
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
@@ -467,24 +469,24 @@ impl TestUi {
         ui
     }
 
-    pub fn font_atlas(&self) -> eui::SharedFontAtlas {
+    pub fn shared_font_atlas(&self) -> eui::SharedFontAtlas {
         self.runtime.font_atlas()
     }
 
-    pub fn apply_input(&mut self, input: &UiInputFrame) {
+    pub fn apply_ui_input(&mut self, input: &UiInputFrame) {
         input.apply(&mut self.runtime);
     }
 
-    pub fn update(&mut self, size: Vec2) -> UiFrame {
+    pub fn update_runtime(&mut self, size: Vec2) -> UiFrame {
         self.last_size = Some(size);
         self.runtime.update(size)
     }
 
-    pub fn render(&mut self, size: Vec2) -> math::UiMesh {
+    pub fn render_scene(&mut self, size: Vec2) -> math::UiMesh {
         self.runtime.render(size)
     }
 
-    pub fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
+    pub fn handle_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
         let mut ui_changed = false;
 
         for (id, event) in &frame.button_events {
@@ -882,7 +884,7 @@ impl TestUi {
         ui_changed |= self.apply_context_menu_visibility();
 
         if ui_changed {
-            self.render(size)
+            self.render_scene(size)
         } else {
             frame.mesh
         }
@@ -1121,6 +1123,24 @@ impl TestUi {
     #[cfg(test)]
     fn runtime_mut(&mut self) -> &mut UiRuntime {
         &mut self.runtime
+    }
+}
+
+impl UiExample for TestUi {
+    fn font_atlas(&self) -> eui::SharedFontAtlas {
+        self.shared_font_atlas()
+    }
+
+    fn apply_input(&mut self, input: &UiInputFrame) {
+        self.apply_ui_input(input);
+    }
+
+    fn update(&mut self, size: Vec2) -> UiFrame {
+        self.update_runtime(size)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
+        self.handle_frame(frame, size)
     }
 }
 

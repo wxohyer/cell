@@ -4,6 +4,7 @@ use super::{
     super::camera::{CameraKind, PerspectiveCamera},
     CameraController,
 };
+use input::InputFrame;
 
 /// Simple free-flying camera controller using WASD + QE style movement.
 pub struct FreeFlyController {
@@ -32,12 +33,7 @@ impl FreeFlyController {
         self.last_cursor = None;
     }
 
-    fn update_perspective(
-        &mut self,
-        camera: &mut PerspectiveCamera,
-        input: &crate::input::InputFrame,
-        dt: f32,
-    ) {
+    fn update_perspective(&mut self, camera: &mut PerspectiveCamera, input: &InputFrame, dt: f32) {
         if self.last_cursor.is_none() {
             let dir = (camera.target - camera.position).normalize_or_zero();
             self.yaw = dir.z.atan2(dir.x);
@@ -108,7 +104,7 @@ impl FreeFlyController {
 }
 
 impl CameraController for FreeFlyController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

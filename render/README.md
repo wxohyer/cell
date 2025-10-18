@@ -1,0 +1,51 @@
+# Render 模块说明
+
+本模块封装了 Cell 引擎的公共渲染能力，围绕 **渲染管线抽象**、**场景描述**、**交互输入** 三个方面组织代码：
+
+- `core`：提供 `RenderContext`、设备能力探测等底层设施，封装 `wgpu` 的初始化与资源管理。
+- `graph`：定义渲染图与渲染节点接口，便于以数据驱动的方式组合多个渲染 Pass。
+- `scene`：聚合相机、灯光、材质与可渲染对象，实现对渲染世界的高层描述。
+- `playground`：内置调试用的 Playground 渲染器，负责加载 glTF 模型并渲染 UI 叠层。
+- `ui`、`transform` 等模块则提供辅助功能，例如 UI 绘制与矩阵变换工具。
+
+## 设计思路
+
+1. **模块职责清晰**：`mod.rs` 只负责子模块组织，具体结构体放在独立文件中，便于理解与维护。
+2. **数据驱动渲染**：通过 `graph::RenderGraph` 将渲染流程拆分为节点，每个节点专注于自己的渲染任务。
+3. **实时交互**：渲染器直接依赖独立的 `input` crate，统一处理输入配置与帧数据，避免重复导出。
+4. **GPU 资源封装**：`core` 与 `playground` 中对 `wgpu` 资源的封装均有详细注释，帮助定位资源生命周期。
+
+## 使用指引
+
+1. 在上层应用中初始化 `RenderContext`，并创建 `RenderGraph` 添加自定义渲染节点。
+2. 使用 `scene::Scene` 组织相机与渲染对象，可选地结合 `scene::camera_controller` 中的控制器更新相机。
+3. 如需快速验证模型渲染效果，可直接实例化 `playground::PlaygroundRenderer`，调用 `load_gltf` 加载模型后在每帧调用 `render`。
+4. 输入系统通过 `input` crate 提供，直接 `use input::{InputManager, InputFrame}` 即可获取输入状态。
+
+## 示例
+
+```rust
+use input::InputManager;
+use render::{RenderContext, RenderGraph};
+use render::playground::PlaygroundRenderer;
+
+let mut input = InputManager::new();
+let mut context = RenderContext::new(window, surface_config)?;
+let mut graph = RenderGraph::new();
+let mut playground = PlaygroundRenderer::new(
+    context.device(),
+    context.queue(),
+    context.surface_format(),
+    width,
+    height,
+    font_atlas,
+);
+
+// 添加自定义渲染节点
+// graph.add_node(MyCustomPass::new());
+
+// 每帧更新
+playground.render(&mut encoder, surface_view);
+```
+
+更多细节可参考源码中的中文注释以及 `arena/render_playground` 示例应用。

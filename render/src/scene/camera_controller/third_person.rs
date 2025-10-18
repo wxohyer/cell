@@ -4,6 +4,7 @@ use super::{
     super::camera::{CameraKind, PerspectiveCamera},
     CameraController,
 };
+use input::InputFrame;
 
 /// Third person controller following a focus point with configurable orbit distance.
 pub struct ThirdPersonController {
@@ -46,12 +47,7 @@ impl ThirdPersonController {
         }
     }
 
-    fn update_perspective(
-        &mut self,
-        camera: &mut PerspectiveCamera,
-        input: &crate::input::InputFrame,
-        dt: f32,
-    ) {
+    fn update_perspective(&mut self, camera: &mut PerspectiveCamera, input: &InputFrame, dt: f32) {
         self.initialise_state(camera);
         let mut focus = self.focus.unwrap_or(camera.target);
 
@@ -104,7 +100,7 @@ impl ThirdPersonController {
 }
 
 impl CameraController for ThirdPersonController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

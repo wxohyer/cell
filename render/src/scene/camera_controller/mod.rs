@@ -9,8 +9,9 @@ pub use orbit::OrbitController;
 pub use third_person::ThirdPersonController;
 
 use super::camera::CameraKind;
+use input::InputFrame;
 
 /// Abstraction over camera input behaviours.
 pub trait CameraController: Send {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32);
+    fn update(&mut self, camera: &mut CameraKind, input: &InputFrame, dt: f32);
 }

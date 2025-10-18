@@ -1,3 +1,4 @@
+use crate::{runtime::DemoUi, widget_search::find_widget_mut};
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
     FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
@@ -67,7 +68,8 @@ pub struct TestUi {
 
 impl TestUi {
     pub fn new() -> Self {
-        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let font =
+            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
         let mut panel = Panel::new();
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
@@ -1132,102 +1134,6 @@ fn layout_colored_label(text: &str, color: Color32) -> Label {
     Label::with_style(text, style)
 }
 
-fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
-    if widget.id() == id {
-        return Some(widget);
-    }
-
-    if widget.as_any().is::<Window>() {
-        let window = widget.as_any_mut().downcast_mut::<Window>().unwrap();
-        if window.is_open() && !window.is_collapsed() {
-            for child in window.content_mut().children_mut() {
-                if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                    return Some(found);
-                }
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<Modal>() {
-        let modal = widget.as_any_mut().downcast_mut::<Modal>().unwrap();
-        if modal.is_visible() {
-            if let Some(found) = find_widget_mut(modal.content_mut().as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<Panel>() {
-        let panel = widget.as_any_mut().downcast_mut::<Panel>().unwrap();
-        for child in panel.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<VBox>() {
-        let vbox = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
-        for child in vbox.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<HBox>() {
-        let hbox = widget.as_any_mut().downcast_mut::<HBox>().unwrap();
-        for child in hbox.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<WrapBox>() {
-        let wrap = widget.as_any_mut().downcast_mut::<WrapBox>().unwrap();
-        for child in wrap.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<FrameContainer>() {
-        let frame = widget
-            .as_any_mut()
-            .downcast_mut::<FrameContainer>()
-            .unwrap();
-        if let Some(found) = find_widget_mut(frame.content_mut().as_mut(), id) {
-            return Some(found);
-        }
-        return None;
-    } else if widget.as_any().is::<GridPanel>() {
-        let grid = widget.as_any_mut().downcast_mut::<GridPanel>().unwrap();
-        for child in grid.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<UniformGridPanel>() {
-        let uniform = widget
-            .as_any_mut()
-            .downcast_mut::<UniformGridPanel>()
-            .unwrap();
-        for child in uniform.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<SizeBox>() {
-        let size_box = widget.as_any_mut().downcast_mut::<SizeBox>().unwrap();
-        if let Some(child) = size_box.child_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    }
-
-    None
-}
-
 fn layout_body_label(text: &str) -> Label {
     layout_colored_label(text, Color32::from_rgb(72, 83, 104))
 }
@@ -1453,6 +1359,28 @@ impl Widget for FramePreview {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+impl DemoUi for TestUi {
+    fn init() -> Self {
+        TestUi::new()
+    }
+
+    fn font_atlas(&self) -> eui::SharedFontAtlas {
+        TestUi::font_atlas(self)
+    }
+
+    fn apply_input(&mut self, input: &UiInputFrame) {
+        TestUi::apply_input(self, input);
+    }
+
+    fn update(&mut self, size: Vec2) -> UiFrame {
+        TestUi::update(self, size)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
+        TestUi::process_frame(self, frame, size)
     }
 }
 

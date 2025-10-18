@@ -1,0 +1,494 @@
+use bytemuck::{Pod, Zeroable};
+use eui::SharedFontAtlas;
+use math::{Color32, UiMesh, Vec2, Vertex};
+use wgpu::{
+    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat,
+    RenderPassColorAttachment, RenderPassDescriptor, SurfaceError, Texture, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+    util::DeviceExt,
+};
+
+use crate::core::context::RenderContext;
+
+/// GPU side vertex representation for UI rendering.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuVertex {
+    position: [f32; 2],
+    color: [f32; 4],
+    uv: [f32; 2],
+    mode: f32,
+    clip_min: [f32; 2],
+    clip_max: [f32; 2],
+    data: [f32; 4],
+}
+
+impl GpuVertex {
+    fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32,
+                },
+                wgpu::VertexAttribute {
+                    offset: 36,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 44,
+                    shader_location: 5,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 52,
+                    shader_location: 6,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+
+    fn from_geometry(vertex: Vertex) -> Self {
+        let [r, g, b, a] = vertex.color.to_rgba();
+        Self {
+            position: [vertex.pos.x, vertex.pos.y],
+            color: [
+                r as f32 / 255.0,
+                g as f32 / 255.0,
+                b as f32 / 255.0,
+                a as f32 / 255.0,
+            ],
+            uv: [vertex.uv.x, vertex.uv.y],
+            mode: vertex.mode,
+            clip_min: [vertex.clip_min.x, vertex.clip_min.y],
+            clip_max: [vertex.clip_max.x, vertex.clip_max.y],
+            data: vertex.data,
+        }
+    }
+
+    fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
+        let [r, g, b, a] = color.to_rgba();
+        Self {
+            position: [pos.x, pos.y],
+            color: [
+                r as f32 / 255.0,
+                g as f32 / 255.0,
+                b as f32 / 255.0,
+                a as f32 / 255.0,
+            ],
+            uv: [uv.x, uv.y],
+            mode: 1.0,
+            clip_min: [clip_min.x, clip_min.y],
+            clip_max: [clip_max.x, clip_max.y],
+            data: [0.0; 4],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct ScreenUniform {
+    size: [f32; 2],
+}
+
+pub struct UiMeshRenderer {
+    pipeline: wgpu::RenderPipeline,
+    uniform_buffer: Buffer,
+    uniform_bind_group: BindGroup,
+    glyph_layout: BindGroupLayout,
+    glyph_bind_group: BindGroup,
+    glyph_sampler: wgpu::Sampler,
+    glyph_texture: Texture,
+    glyph_view: TextureView,
+    glyph_size: (u32, u32),
+    vertex_buffer: Option<Buffer>,
+    index_buffer: Option<Buffer>,
+    num_indices: u32,
+    viewport: (u32, u32),
+}
+
+impl UiMeshRenderer {
+    pub fn new(ctx: &RenderContext) -> Self {
+        let device = ctx.device();
+        let format = ctx
+            .surface_config()
+            .map(|config| config.format)
+            .expect("UiMeshRenderer requires a configured surface");
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/ui.wgsl").into()),
+        });
+
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.uniform.layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.glyph.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render.ui.pipeline.layout"),
+            bind_group_layouts: &[&uniform_layout, &glyph_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[GpuVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.uniform.buffer"),
+            size: std::mem::size_of::<ScreenUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.uniform.bindgroup"),
+            layout: &uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.glyph.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let glyph_texture = device.create_texture(&TextureDescriptor {
+            label: Some("render.ui.glyph.texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let glyph_view = glyph_texture.create_view(&TextureViewDescriptor::default());
+        let glyph_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.glyph.bindgroup"),
+            layout: &glyph_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&glyph_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&glyph_sampler),
+                },
+            ],
+        });
+
+        let viewport = ctx
+            .surface_config()
+            .map(|config| (config.width, config.height))
+            .unwrap_or((1, 1));
+
+        let mut renderer = Self {
+            pipeline,
+            uniform_buffer,
+            uniform_bind_group,
+            glyph_layout,
+            glyph_bind_group,
+            glyph_sampler,
+            glyph_texture,
+            glyph_view,
+            glyph_size: (1, 1),
+            vertex_buffer: None,
+            index_buffer: None,
+            num_indices: 0,
+            viewport,
+        };
+        renderer.update_viewport(ctx, viewport.0, viewport.1);
+        renderer
+    }
+
+    pub fn update_viewport(&mut self, ctx: &RenderContext, width: u32, height: u32) {
+        self.viewport = (width.max(1), height.max(1));
+        let uniform = ScreenUniform {
+            size: [self.viewport.0 as f32, self.viewport.1 as f32],
+        };
+        ctx.queue()
+            .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
+        let mut atlas_ref = atlas.borrow_mut();
+        let (width, height) = atlas_ref.texture_dimensions();
+        let needs_resize = self.glyph_size != (width, height);
+        let dirty = needs_resize || atlas_ref.take_dirty();
+
+        if needs_resize {
+            self.glyph_texture = ctx.device().create_texture(&TextureDescriptor {
+                label: Some("render.ui.glyph.texture"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.glyph_view = self
+                .glyph_texture
+                .create_view(&TextureViewDescriptor::default());
+            self.glyph_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.glyph.bindgroup"),
+                layout: &self.glyph_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&self.glyph_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
+                    },
+                ],
+            });
+            self.glyph_size = (width, height);
+        }
+
+        if dirty {
+            let data = atlas_ref.texture_data();
+            if !data.is_empty() {
+                ctx.queue().write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.glyph_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width: width.max(1),
+                        height: height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
+        if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
+            self.num_indices = 0;
+            self.vertex_buffer = None;
+            self.index_buffer = None;
+            return;
+        }
+
+        let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
+        for vertex in &mesh.vertices {
+            vertices.push(GpuVertex::from_geometry(*vertex));
+        }
+
+        let mut indices = mesh.indices.clone();
+        let mut base_index = vertices.len() as u32;
+        for glyph in &mesh.glyphs {
+            let min = glyph.min;
+            let max = glyph.max;
+            let color = glyph.color;
+            let clip_min = glyph.clip_min;
+            let clip_max = glyph.clip_max;
+            let quad_vertices = [
+                GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
+                GpuVertex::textured(
+                    Vec2::new(max.x, min.y),
+                    color,
+                    Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+                    clip_min,
+                    clip_max,
+                ),
+                GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
+                GpuVertex::textured(
+                    Vec2::new(min.x, max.y),
+                    color,
+                    Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+                    clip_min,
+                    clip_max,
+                ),
+            ];
+            vertices.extend_from_slice(&quad_vertices);
+            indices.extend_from_slice(&[
+                base_index,
+                base_index + 1,
+                base_index + 2,
+                base_index,
+                base_index + 2,
+                base_index + 3,
+            ]);
+            base_index += 4;
+        }
+
+        self.vertex_buffer = Some(ctx.device().create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.vertex.buffer"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
+
+        self.index_buffer = Some(ctx.device().create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.index.buffer"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            },
+        ));
+
+        self.num_indices = indices.len() as u32;
+    }
+
+    pub fn render_to_surface(
+        &self,
+        ctx: &RenderContext,
+        clear_color: Color,
+    ) -> Result<(), SurfaceError> {
+        let surface = ctx
+            .surface()
+            .expect("UiMeshRenderer requires an active surface");
+        let output = surface.get_current_texture()?;
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_to_view(ctx, &view, clear_color);
+        output.present();
+        Ok(())
+    }
+
+    pub fn render_to_view(&self, ctx: &RenderContext, view: &TextureView, clear_color: Color) {
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("render.ui.encoder"),
+            });
+
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("render.ui.pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+                pass.set_vertex_buffer(0, vertex.slice(..));
+                pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+                if self.num_indices > 0 {
+                    pass.draw_indexed(0..self.num_indices, 0, 0..1);
+                }
+            }
+        }
+
+        ctx.queue().submit(Some(encoder.finish()));
+    }
+}

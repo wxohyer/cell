@@ -29,4 +29,5 @@ pub use input::{
     ActionId, ActionKind, ActionValue, BindingConfig, InputActionSnapshot, InputConfig,
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
+pub use ui::mesh_renderer::UiMeshRenderer;
 pub use ui::surface::UiSurface;

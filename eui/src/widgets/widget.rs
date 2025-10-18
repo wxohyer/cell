@@ -1,7 +1,10 @@
 use std::any::Any;
+use std::sync::{Mutex, OnceLock};
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
+
+use crate::font::FontAtlas;
 
 /// UI 组件统一使用的 ID 类型
 pub type WidgetId = Uuid;
@@ -167,24 +170,18 @@ pub struct TextEditState {
 
 /// 估算文本尺寸：用于布局阶段的粗略计算
 pub fn estimate_text_size(text: &str, font_size: f32) -> Vec2 {
-    let advance = font_size * 0.6;
-    let line_height = font_size * 1.2;
-
-    let mut max_width: f32 = 0.0;
-    let mut current_width: f32 = 0.0;
-    let mut lines = 1;
-
-    for ch in text.chars() {
-        if ch == '\n' {
-            max_width = max_width.max(current_width);
-            current_width = 0.0;
-            lines += 1;
-        } else {
-            current_width += advance;
-        }
+    if text.is_empty() {
+        return Vec2::new(0.0, 0.0);
     }
 
-    max_width = max_width.max(current_width);
-    let height = lines as f32 * line_height;
-    Vec2::new(max_width, height)
+    static FONT_ATLAS: OnceLock<Mutex<FontAtlas>> = OnceLock::new();
+    let atlas = FONT_ATLAS.get_or_init(|| Mutex::new(FontAtlas::default()));
+
+    let mut atlas = atlas
+        .lock()
+        .expect("font atlas mutex poisoned while measuring text");
+    let layout = atlas.layout_text(text, font_size, Vec2::new(0.0, 0.0), None);
+    let size = layout.bounds.size();
+
+    Vec2::new(size.x, size.y)
 }

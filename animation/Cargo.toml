@@ -8,3 +8,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 math = { path = "../math" }
+
+[[bin]]
+name = "animation_app"
+path = "examples/animation_app.rs"

@@ -3,15 +3,17 @@ use std::{
     time::Instant,
 };
 
-use animation::{AnimTarget, Animation, AnimationDatabase, AnimationEvent, Animator, Easing};
-use bytemuck::{Pod, Zeroable};
+use animation::{AnimTarget, Animation, AnimationDatabase, AnimationEvent, Animator};
+use eui::widgets::button::ButtonVisual;
 use eui::{
-    Button, ButtonEvent, Label, Panel, ProgressBar, ProgressBarStyle, SharedFontAtlas, UiFrame,
-    UiRuntime, WidgetId,
+    Button, ButtonEvent, ButtonStyle, CornerRadii, CursorIcon, Label, LabelStyle, Panel,
+    PanelStyle, ProgressBar, ProgressBarStyle, Shadow, SharedFontAtlas, SizeBox, Text, TextStyle,
+    UiFrame, UiRuntime, Widget, WidgetId, WrapBox,
 };
 use input::{InputFrame, InputManager, UiInputFrame};
-use math::{Color32, Hsva, UiMesh, Vec2, Vertex};
-use wgpu::{SurfaceTargetUnsafe, TexelCopyBufferLayout, TexelCopyTextureInfo, util::DeviceExt};
+use math::{Color32, Hsva, UiMesh, Vec2};
+use render::{UiRenderHost, UiRenderHostError};
+use wgpu::SurfaceError;
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
@@ -19,25 +21,20 @@ use winit::{
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
 
-const EASING_PRESETS: &[(&str, &str)] = &[
-    ("线性 Linear", "linear"),
-    ("Ease", "ease"),
-    ("Ease In Quad", "ease_in_quad"),
-    ("Ease Out Cubic", "ease_out_cubic"),
-    ("Ease InOut Quint", "ease_in_out_quint"),
-    ("Ease Out Back", "ease_out_back"),
-    ("Ease Out Bounce", "ease_out_bounce"),
-    ("Ease InOut Elastic", "ease_in_out_elastic"),
-];
-const ANIMATION_DURATION: f32 = 1.2;
+const CLEAR_COLOR: wgpu::Color = wgpu::Color {
+    r: 0.07,
+    g: 0.09,
+    b: 0.16,
+    a: 1.0,
+};
 
 fn main() {
     env_logger::init();
 
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let window_attributes = WindowAttributes::default()
-        .with_title("UI Animation Showcase")
-        .with_inner_size(PhysicalSize::new(960, 600));
+        .with_title("Animation Material Lab")
+        .with_inner_size(PhysicalSize::new(1180, 720));
     #[allow(deprecated)]
     let window = Arc::new(
         event_loop
@@ -45,7 +42,8 @@ fn main() {
             .expect("failed to create window"),
     );
 
-    let mut app = pollster::block_on(AnimationApp::new(window.clone()));
+    let mut app = pollster::block_on(AnimationApp::new(window.clone()))
+        .expect("failed to initialize animation app");
 
     #[allow(deprecated)]
     event_loop
@@ -63,8 +61,11 @@ fn main() {
                             WindowEvent::RedrawRequested => {
                                 if let Err(err) = app.render() {
                                     match err {
-                                        wgpu::SurfaceError::Lost => app.resize(app.current_size()),
-                                        wgpu::SurfaceError::OutOfMemory => target.exit(),
+                                        SurfaceError::Lost => app.resize(app.current_size()),
+                                        SurfaceError::OutOfMemory => target.exit(),
+                                        SurfaceError::Timeout => {
+                                            log::warn!("surface timeout during redraw")
+                                        }
                                         other => log::error!("render error: {other:?}"),
                                     }
                                 }
@@ -83,9 +84,320 @@ fn main() {
         .expect("event loop exited with error");
 }
 
-#[derive(Default)]
-struct AnimatedShared {
-    progress: f32,
+struct AnimationApp {
+    window: Arc<Window>,
+    render_host: UiRenderHost,
+    ui: DemoUi,
+    input: InputManager,
+    last_input: InputFrame,
+    current_cursor_icon: Option<CursorIcon>,
+    animator: Animator,
+    cards: Vec<CardState>,
+    database: AnimationDatabase,
+    last_frame: Instant,
+}
+
+impl AnimationApp {
+    async fn new(window: Arc<Window>) -> Result<Self, UiRenderHostError> {
+        let ui = DemoUi::new(CARD_DEFINITIONS);
+        let font_atlas = ui.font_atlas();
+        let mut render_host = UiRenderHost::new(window.clone(), font_atlas.clone()).await?;
+
+        let mut cards = Vec::with_capacity(CARD_DEFINITIONS.len());
+        for definition in CARD_DEFINITIONS {
+            cards.push(CardState {
+                definition,
+                shared: Arc::new(Mutex::new(CardShared { progress: 0.0 })),
+                play_state: PlayState::Idle,
+                next_direction: Direction::Forward,
+                current_direction: Direction::Forward,
+            });
+        }
+
+        let mut app = Self {
+            window,
+            render_host,
+            ui,
+            input: InputManager::new(),
+            last_input: InputFrame::default(),
+            current_cursor_icon: None,
+            animator: Animator::new(),
+            cards,
+            database: AnimationDatabase::with_builtin_curves(),
+            last_frame: Instant::now(),
+        };
+
+        for index in 0..app.cards.len() {
+            if app.cards[index].definition.auto_start {
+                app.start_card(index, true, false);
+            }
+        }
+        app.sync_cards_to_ui();
+
+        Ok(app)
+    }
+
+    fn handle_window_event(&mut self, event: &WindowEvent) -> bool {
+        self.input.handle_window_event(event);
+        false
+    }
+
+    fn current_size(&self) -> PhysicalSize<u32> {
+        self.render_host.size()
+    }
+
+    fn resize(&mut self, new_size: PhysicalSize<u32>) {
+        if new_size.width == 0 || new_size.height == 0 {
+            return;
+        }
+        self.render_host.resize(new_size);
+    }
+
+    fn advance(&mut self) {
+        let now = Instant::now();
+        let dt = (now - self.last_frame).as_secs_f32();
+        self.last_frame = now;
+
+        let frame = self.input.next_frame();
+        self.last_input = frame;
+        self.ui.apply_input(self.last_input.ui());
+
+        let size = self.render_host.size();
+        let screen = Vec2::new(size.width as f32, size.height as f32);
+        let frame = self.ui.run_frame(screen);
+        let actions = self.ui.process_events(&frame);
+        for index in actions.triggered_cards {
+            self.start_card(index, true, true);
+        }
+        self.update_cards(dt);
+        self.sync_cards_to_ui();
+
+        let mesh = self.ui.render(screen);
+        self.render_host.upload(&mesh);
+        self.apply_cursor_icon(frame.cursor_icon);
+    }
+
+    fn update_cards(&mut self, dt: f32) {
+        self.animator.update(dt);
+        let events: Vec<_> = self.animator.events.drain(..).collect();
+        for event in events {
+            if let Some(rest) = event.name.strip_prefix("card_") {
+                if let Some((index_str, phase)) = rest.split_once('_') {
+                    if let Ok(index) = index_str.parse::<usize>() {
+                        match phase {
+                            "start" => self.on_card_start(index),
+                            "end" => self.on_card_end(index),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sync_cards_to_ui(&mut self) {
+        for (index, card) in self.cards.iter().enumerate() {
+            let progress = card
+                .shared
+                .lock()
+                .map(|state| state.progress)
+                .unwrap_or_default()
+                .clamp(0.0, 1.0);
+            self.ui
+                .set_card_progress(index, progress, card.definition.accent);
+
+            let label = match card.play_state {
+                PlayState::Idle => "播放",
+                PlayState::Playing => {
+                    if card.definition.loop_restart {
+                        "循环中"
+                    } else {
+                        "播放中"
+                    }
+                }
+                PlayState::Finished => "重播",
+            };
+            self.ui.set_card_button_label(index, label);
+
+            let visual = match card.play_state {
+                PlayState::Idle => CardVisualState::Idle,
+                PlayState::Playing => CardVisualState::Playing,
+                PlayState::Finished => CardVisualState::Finished,
+            };
+            self.ui.set_card_visual(
+                index,
+                visual,
+                card.definition.accent,
+                card.definition.loop_restart,
+            );
+        }
+    }
+
+    fn start_card(&mut self, index: usize, reset_cycle: bool, from_user: bool) {
+        if index >= self.cards.len() {
+            return;
+        }
+
+        let (
+            curve_key,
+            duration,
+            accent,
+            title,
+            subtitle,
+            looping,
+            direction,
+            getter_state,
+            setter_state,
+        ) = {
+            let card = &mut self.cards[index];
+            if reset_cycle {
+                card.next_direction = Direction::Forward;
+            }
+            let direction = card.next_direction;
+            if let Ok(mut shared) = card.shared.lock() {
+                shared.progress = direction.start_value();
+            }
+            card.play_state = PlayState::Playing;
+            card.current_direction = direction;
+            if card.definition.ping_pong {
+                card.next_direction = card.next_direction.toggled();
+            } else {
+                card.next_direction = Direction::Forward;
+            }
+            (
+                card.definition.curve_key,
+                card.definition.duration,
+                card.definition.accent,
+                card.definition.title,
+                card.definition.subtitle,
+                card.definition.loop_restart,
+                direction,
+                Arc::clone(&card.shared),
+                Arc::clone(&card.shared),
+            )
+        };
+
+        let curve = self
+            .database
+            .curve(curve_key)
+            .unwrap_or_else(|| panic!("missing curve for {curve_key}"));
+
+        let target = AnimTarget::new(
+            move || {
+                getter_state
+                    .lock()
+                    .map(|s| s.progress)
+                    .unwrap_or(direction.start_value())
+            },
+            move |value: f32| {
+                if let Ok(mut state) = setter_state.lock() {
+                    state.progress = value.clamp(0.0, 1.0);
+                }
+            },
+        );
+
+        let mut animation = Animation::new(
+            direction.start_value(),
+            direction.end_value(),
+            duration,
+            curve,
+            target,
+        );
+        animation.on_start = Some(AnimationEvent {
+            name: format!("card_{index}_start"),
+            payload: None,
+        });
+        animation.on_end = Some(AnimationEvent {
+            name: format!("card_{index}_end"),
+            payload: None,
+        });
+        self.animator.add_anim(animation);
+
+        self.ui
+            .set_card_visual(index, CardVisualState::Playing, accent, looping);
+        if looping {
+            self.ui.set_card_button_label(index, "循环中");
+        } else {
+            self.ui.set_card_button_label(index, "播放中");
+        }
+
+        if from_user {
+            self.ui
+                .set_status(&format!("准备播放：{title} · {subtitle}"));
+            self.ui.set_active_card(Some((title, subtitle)));
+        }
+    }
+
+    fn on_card_start(&mut self, index: usize) {
+        if let Some(card) = self.cards.get(index) {
+            let title = card.definition.title;
+            let subtitle = card.definition.subtitle;
+            self.ui.set_status(&format!("播放中：{title} · {subtitle}"));
+            self.ui.set_active_card(Some((title, subtitle)));
+        }
+    }
+
+    fn on_card_end(&mut self, index: usize) {
+        if index >= self.cards.len() {
+            return;
+        }
+
+        let (looping, accent, title, subtitle, finished_direction) = {
+            let card = &mut self.cards[index];
+            if !card.definition.loop_restart {
+                card.play_state = PlayState::Finished;
+            }
+            let end_direction = card.current_direction;
+            if let Ok(mut shared) = card.shared.lock() {
+                shared.progress = end_direction.end_value();
+            }
+            (
+                card.definition.loop_restart,
+                card.definition.accent,
+                card.definition.title,
+                card.definition.subtitle,
+                end_direction,
+            )
+        };
+
+        if looping {
+            self.ui
+                .set_status(&format!("循环播放：{title} · {subtitle}"));
+            self.ui
+                .set_card_visual(index, CardVisualState::Playing, accent, true);
+            self.ui.set_card_button_label(index, "循环中");
+            self.start_card(index, false, false);
+        } else {
+            self.ui
+                .set_status(&format!("播放完成：{title} · {subtitle}"));
+            self.ui
+                .set_card_visual(index, CardVisualState::Finished, accent, false);
+            self.ui.set_card_button_label(index, "重播");
+        }
+    }
+
+    fn render(&mut self) -> Result<(), SurfaceError> {
+        self.render_host.render(CLEAR_COLOR)
+    }
+
+    fn apply_cursor_icon(&mut self, icon: Option<CursorIcon>) {
+        if self.current_cursor_icon == icon {
+            return;
+        }
+        self.current_cursor_icon = icon;
+        let mapped = icon
+            .map(map_cursor_icon)
+            .unwrap_or(WinitCursorIcon::Default);
+        self.window.set_cursor(mapped);
+    }
+}
+
+struct CardState {
+    definition: &'static CardDefinition,
+    shared: Arc<Mutex<CardShared>>,
+    play_state: PlayState,
+    next_direction: Direction,
+    current_direction: Direction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,781 +413,151 @@ impl Default for PlayState {
     }
 }
 
-struct AnimationApp {
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    size: PhysicalSize<u32>,
-    pipeline: wgpu::RenderPipeline,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    num_indices: u32,
-    uniform_buffer: wgpu::Buffer,
-    uniform_bind_group: wgpu::BindGroup,
-    font_bind_group_layout: wgpu::BindGroupLayout,
-    font_bind_group: wgpu::BindGroup,
-    glyph_texture: wgpu::Texture,
-    glyph_texture_view: wgpu::TextureView,
-    glyph_sampler: wgpu::Sampler,
-    glyph_texture_size: (u32, u32),
-    ui: AnimationUi,
-    input: InputManager,
-    last_input: InputFrame,
-    current_cursor_icon: Option<eui::CursorIcon>,
-    animator: Animator,
-    shared: Arc<Mutex<AnimatedShared>>,
-    easing_index: usize,
-    database: AnimationDatabase,
-    play_state: PlayState,
-    last_frame: Instant,
+#[derive(Clone, Copy)]
+struct CardShared {
+    progress: f32,
 }
 
-impl AnimationApp {
-    async fn new(window: Arc<Window>) -> Self {
-        let size = window.inner_size();
+#[derive(Clone, Copy, Debug)]
+enum Direction {
+    Forward,
+    Backward,
+}
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
-        let surface_target = unsafe {
-            SurfaceTargetUnsafe::from_window(window.as_ref())
-                .expect("failed to create surface target")
-        };
-        let surface = unsafe { instance.create_surface_unsafe(surface_target) }
-            .expect("failed to create surface");
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-            .expect("failed to request adapter");
-        let device_descriptor = wgpu::DeviceDescriptor {
-            label: Some("animation ui device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
-            ..Default::default()
-        };
-        let (device, queue) = adapter
-            .request_device(&device_descriptor)
-            .await
-            .expect("failed to request device");
-
-        let surface_caps = surface.get_capabilities(&adapter);
-        let format = surface_caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(surface_caps.formats[0]);
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: size.width.max(1),
-            height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: surface_caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
-
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("animation ui shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("ui_shader.wgsl").into()),
-        });
-
-        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("screen uniform layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-
-        let font_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("glyph bind group layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        multisampled: false,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("animation ui pipeline layout"),
-            bind_group_layouts: &[&uniform_layout, &font_layout],
-            push_constant_ranges: &[],
-        });
-
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("animation ui pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[GpuVertex::desc()],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("screen uniform buffer"),
-            size: std::mem::size_of::<ScreenUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &uniform_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-            label: Some("screen uniform bind group"),
-        });
-
-        let empty_vertex = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ui vertices"),
-            size: 4,
-            usage: wgpu::BufferUsages::VERTEX,
-            mapped_at_creation: false,
-        });
-        let empty_index = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ui indices"),
-            size: 4,
-            usage: wgpu::BufferUsages::INDEX,
-            mapped_at_creation: false,
-        });
-
-        let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("glyph sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let ui = AnimationUi::new(EASING_PRESETS[0].0);
-        let font_atlas = ui.font_atlas();
-        let (atlas_width, atlas_height) = {
-            let atlas = font_atlas.borrow();
-            atlas.texture_dimensions()
-        };
-        let glyph_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("glyph atlas"),
-            size: wgpu::Extent3d {
-                width: atlas_width.max(1),
-                height: atlas_height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let glyph_texture_view = glyph_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let font_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &font_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&glyph_texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&glyph_sampler),
-                },
-            ],
-            label: Some("glyph bind group"),
-        });
-
-        let mut database = AnimationDatabase::with_builtin_curves();
-        // Ensure presets exist even if the internal set changes.
-        for &(_, key) in EASING_PRESETS {
-            let key_string = key.to_string();
-            database.register_curve_if_absent(key_string, || {
-                let easing = match key {
-                    "linear" => Easing::Linear,
-                    "ease" => Easing::Ease,
-                    "ease_in_quad" => Easing::QuadIn,
-                    "ease_out_cubic" => Easing::CubicOut,
-                    "ease_in_out_quint" => Easing::QuintInOut,
-                    "ease_out_back" => Easing::BackOut,
-                    "ease_out_bounce" => Easing::BounceOut,
-                    "ease_in_out_elastic" => Easing::ElasticInOut,
-                    _ => Easing::Ease,
-                };
-                easing.curve()
-            });
-        }
-
-        let app = Self {
-            window,
-            surface,
-            device,
-            queue,
-            config,
-            size,
-            pipeline,
-            vertex_buffer: empty_vertex,
-            index_buffer: empty_index,
-            num_indices: 0,
-            uniform_buffer,
-            uniform_bind_group,
-            font_bind_group_layout: font_layout,
-            font_bind_group,
-            glyph_texture,
-            glyph_texture_view,
-            glyph_sampler,
-            glyph_texture_size: (atlas_width, atlas_height),
-            ui,
-            input: InputManager::new(),
-            last_input: InputFrame::default(),
-            current_cursor_icon: None,
-            animator: Animator::new(),
-            shared: Arc::new(Mutex::new(AnimatedShared::default())),
-            easing_index: 0,
-            database,
-            play_state: PlayState::Idle,
-            last_frame: Instant::now(),
-        };
-
-        app.update_uniforms();
-        app
-    }
-
-    fn handle_window_event(&mut self, event: &WindowEvent) -> bool {
-        self.input.handle_window_event(event);
-        false
-    }
-
-    fn current_size(&self) -> PhysicalSize<u32> {
-        self.size
-    }
-
-    fn resize(&mut self, new_size: PhysicalSize<u32>) {
-        if new_size.width == 0 || new_size.height == 0 {
-            return;
-        }
-        self.size = new_size;
-        self.config.width = new_size.width;
-        self.config.height = new_size.height;
-        self.surface.configure(&self.device, &self.config);
-        self.update_uniforms();
-    }
-
-    fn update_uniforms(&self) {
-        let uniform = ScreenUniform {
-            size: [self.size.width as f32, self.size.height as f32],
-        };
-        self.queue
-            .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
-    }
-
-    fn advance(&mut self) {
-        let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32();
-        self.last_frame = now;
-
-        let frame = self.input.next_frame();
-        self.last_input = frame;
-        self.update_ui(dt);
-    }
-
-    fn update_ui(&mut self, dt: f32) {
-        self.ui.apply_input(self.last_input.ui());
-        let screen = Vec2::new(self.size.width as f32, self.size.height as f32);
-        let frame = self.ui.run_frame(screen);
-        let actions = self.ui.process_events(&frame);
-        self.handle_ui_actions(actions);
-
-        self.update_animation(dt);
-        let progress_color = self.sync_animation_to_ui();
-
-        if matches!(self.play_state, PlayState::Playing) {
-            self.ui.set_status_background(Some(progress_color));
-        } else if matches!(self.play_state, PlayState::Finished) {
-            self.ui
-                .set_status_background(Some(Color32::from_rgb(54, 88, 122)));
-        } else {
-            self.ui.set_status_background(None);
-        }
-
-        let mesh = self.ui.render(screen);
-        self.ensure_font_texture();
-        self.upload_mesh(mesh);
-        self.apply_cursor_icon(frame.cursor_icon);
-    }
-
-    fn handle_ui_actions(&mut self, actions: UiActions) {
-        if actions.cycle_easing {
-            self.cycle_easing();
-        }
-        if actions.start_animation {
-            self.start_animation();
+impl Direction {
+    fn toggled(self) -> Self {
+        match self {
+            Direction::Forward => Direction::Backward,
+            Direction::Backward => Direction::Forward,
         }
     }
 
-    fn current_easing(&self) -> (&'static str, &'static str) {
-        EASING_PRESETS[self.easing_index]
-    }
-
-    fn cycle_easing(&mut self) {
-        self.easing_index = (self.easing_index + 1) % EASING_PRESETS.len();
-        let (label, _) = self.current_easing();
-        self.ui.set_easing(label);
-        self.reset_animation_state();
-    }
-
-    fn reset_animation_state(&mut self) {
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.progress = 0.0;
-        }
-        self.play_state = PlayState::Idle;
-        self.animator = Animator::new();
-        let _ = self.ui.set_progress(0.0);
-        self.ui.set_status("点击“播放动画”启动缓动演示");
-        self.ui.set_status_background(None);
-        self.ui.set_play_button_label("播放动画");
-    }
-
-    fn start_animation(&mut self) {
-        self.animator = Animator::new();
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.progress = 0.0;
-        }
-
-        let (_, key) = self.current_easing();
-        let curve = self
-            .database
-            .curve(key)
-            .unwrap_or_else(|| panic!("missing curve for {key}"));
-
-        let getter_state = Arc::clone(&self.shared);
-        let setter_state = Arc::clone(&self.shared);
-        let target = AnimTarget::new(
-            move || getter_state.lock().map(|s| s.progress).unwrap_or(0.0),
-            move |value: f32| {
-                if let Ok(mut s) = setter_state.lock() {
-                    s.progress = value.clamp(0.0, 1.0);
-                }
-            },
-        );
-
-        let mut animation = Animation::new(0.0f32, 1.0f32, ANIMATION_DURATION, curve, target);
-        animation.on_start = Some(AnimationEvent {
-            name: "animation_start".into(),
-            payload: None,
-        });
-        animation.on_end = Some(AnimationEvent {
-            name: "animation_end".into(),
-            payload: None,
-        });
-        self.animator.add_anim(animation);
-
-        self.play_state = PlayState::Playing;
-        self.ui.set_play_button_label("重新播放");
-    }
-
-    fn update_animation(&mut self, dt: f32) {
-        self.animator.update(dt);
-        if !self.animator.events.is_empty() {
-            for event in self.animator.events.drain(..) {
-                match event.name.as_str() {
-                    "animation_start" => {
-                        self.play_state = PlayState::Playing;
-                    }
-                    "animation_end" => {
-                        if let Ok(mut shared) = self.shared.lock() {
-                            shared.progress = 1.0;
-                        }
-                        self.play_state = PlayState::Finished;
-                    }
-                    _ => {}
-                }
-            }
+    fn start_value(self) -> f32 {
+        match self {
+            Direction::Forward => 0.0,
+            Direction::Backward => 1.0,
         }
     }
 
-    fn sync_animation_to_ui(&mut self) -> Color32 {
-        let progress = self
-            .shared
-            .lock()
-            .map(|s| s.progress)
-            .unwrap_or_default()
-            .clamp(0.0, 1.0);
-        let color = self.ui.set_progress(progress);
-
-        match self.play_state {
-            PlayState::Idle => {
-                self.ui.set_status("点击“播放动画”启动缓动演示");
-                self.ui.set_status_background(None);
-            }
-            PlayState::Playing => {
-                let (label, _) = self.current_easing();
-                self.ui.set_status(&format!(
-                    "播放中：{label} · {:>3}%",
-                    (progress * 100.0).round()
-                ))
-            }
-            PlayState::Finished => {
-                self.ui.set_status("播放完成，点击“重新播放”可再次观看");
-            }
+    fn end_value(self) -> f32 {
+        match self {
+            Direction::Forward => 1.0,
+            Direction::Backward => 0.0,
         }
-
-        color
-    }
-
-    fn ensure_font_texture(&mut self) {
-        let font_atlas = self.ui.font_atlas();
-        let mut atlas = font_atlas.borrow_mut();
-        let (width, height) = atlas.texture_dimensions();
-        if width == 0 || height == 0 {
-            return;
-        }
-
-        let needs_resize = self.glyph_texture_size != (width, height);
-        if needs_resize {
-            self.glyph_texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("glyph atlas"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            self.glyph_texture_view = self
-                .glyph_texture
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            self.font_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &self.font_bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&self.glyph_texture_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
-                    },
-                ],
-                label: Some("glyph bind group"),
-            });
-            self.glyph_texture_size = (width, height);
-        }
-
-        if needs_resize || atlas.take_dirty() {
-            let data = atlas.texture_data();
-            if !data.is_empty() {
-                self.queue.write_texture(
-                    TexelCopyTextureInfo {
-                        texture: &self.glyph_texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    data,
-                    TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(width),
-                        rows_per_image: Some(height),
-                    },
-                    wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-        }
-    }
-
-    fn upload_mesh(&mut self, mesh: UiMesh) {
-        let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
-        for vertex in mesh.vertices {
-            vertices.push(GpuVertex::from_geometry(vertex));
-        }
-
-        let mut indices = mesh.indices;
-        let mut base_index = vertices.len() as u32;
-        for glyph in mesh.glyphs {
-            let min = glyph.min;
-            let max = glyph.max;
-            let color = glyph.color;
-            let clip_min = glyph.clip_min;
-            let clip_max = glyph.clip_max;
-            let quad_vertices = [
-                GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(max.x, min.y),
-                    color,
-                    Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
-                    clip_min,
-                    clip_max,
-                ),
-                GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(min.x, max.y),
-                    color,
-                    Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
-                    clip_min,
-                    clip_max,
-                ),
-            ];
-            vertices.extend_from_slice(&quad_vertices);
-            indices.extend_from_slice(&[
-                base_index,
-                base_index + 1,
-                base_index + 2,
-                base_index,
-                base_index + 2,
-                base_index + 3,
-            ]);
-            base_index += 4;
-        }
-
-        if vertices.is_empty() {
-            self.num_indices = 0;
-            return;
-        }
-
-        self.vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ui vertices"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-
-        self.index_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("ui indices"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-
-        self.num_indices = indices.len() as u32;
-    }
-
-    fn apply_cursor_icon(&mut self, icon: Option<eui::CursorIcon>) {
-        if self.current_cursor_icon == icon {
-            return;
-        }
-        self.current_cursor_icon = icon;
-        let mapped = icon
-            .map(map_cursor_icon)
-            .unwrap_or(WinitCursorIcon::Default);
-        self.window.set_cursor(mapped);
-    }
-
-    fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        let output = self.surface.get_current_texture()?;
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("animation ui encoder"),
-            });
-
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("animation ui pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.08,
-                            g: 0.08,
-                            b: 0.1,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            pass.set_bind_group(1, &self.font_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            if self.num_indices > 0 {
-                pass.draw_indexed(0..self.num_indices, 0, 0..1);
-            }
-        }
-
-        self.queue.submit(Some(encoder.finish()));
-        output.present();
-        Ok(())
     }
 }
 
-struct AnimationUi {
+struct DemoUi {
     runtime: UiRuntime,
-    easing_label: WidgetId,
-    progress_bar: WidgetId,
-    progress_label: WidgetId,
+    cards: Vec<CardUi>,
     status_label: WidgetId,
-    play_button: WidgetId,
-    easing_button: WidgetId,
-    preview_label: WidgetId,
+    active_label: WidgetId,
+    font_atlas: SharedFontAtlas,
 }
 
-impl AnimationUi {
-    fn new(initial_easing: &str) -> Self {
-        let mut panel = Panel::new();
-        panel.set_padding(24.0);
-        panel.set_spacing(16.0);
+impl DemoUi {
+    fn new(definitions: &'static [CardDefinition]) -> Self {
+        let mut root_style = PanelStyle::default();
+        root_style.background = Some(Color32::from_rgb(16, 18, 30));
+        root_style.border_color = None;
+        root_style.corner_radii = CornerRadii::same(0.0);
+        root_style.shadow = None;
 
-        let title_label = panel.push(Label::new("UI 动画演示"));
-        let easing_label = panel.push(Label::new(""));
-        let progress_bar = panel.push(ProgressBar::with_style(
-            0.0,
-            1.0,
-            ProgressBarStyle {
-                preferred_size: Vec2::new(420.0, 28.0),
-                show_value: false,
-                background: Color32::from_rgb(30, 32, 38),
-                fill_color: Color32::from_rgb(90, 160, 250),
-                border_color: Some(Color32::from_rgb(70, 72, 86)),
-                border_width: 1.0,
-                text_color: Color32::white(),
-                font_size: 16.0,
-            },
+        let mut root = Panel::with_style(root_style);
+        root.set_padding(32.0);
+        root.set_spacing(28.0);
+
+        let mut title_style = TextStyle::default();
+        title_style.font_size = 36.0;
+        title_style.color = Color32::from_rgb(230, 236, 255);
+        root.push(Text::new("UI 动画素材实验室", title_style));
+
+        let mut subtitle_style = LabelStyle::default();
+        subtitle_style.background = None;
+        subtitle_style.text_color = Color32::from_rgb(180, 190, 212);
+        subtitle_style.font_size = 18.0;
+        subtitle_style.padding = Vec2::new(0.0, 4.0);
+        root.push(Label::with_style(
+            "探索缓动曲线与时间特效，点击卡片即可触发动画。",
+            subtitle_style,
         ));
-        let progress_label = panel.push(Label::new("进度：0%"));
-        let play_button = panel.push(Button::new("播放动画"));
-        let easing_button = panel.push(Button::new("切换缓动"));
-        let status_label = panel.push(Label::new("点击“播放动画”启动缓动演示"));
-        let preview_label = panel.push(Label::new("动画预览"));
 
-        let runtime = UiRuntime::new(eui::UiScene::new(panel));
-        let mut ui = Self {
+        let mut nav = WrapBox::new();
+        nav.set_padding(Vec2::new(0.0, 0.0));
+        nav.set_spacing(Vec2::new(12.0, 12.0));
+        for category in CATEGORY_ORDER {
+            let mut nav_style = LabelStyle::default();
+            nav_style.font_size = 15.0;
+            nav_style.padding = Vec2::new(14.0, 6.0);
+            nav_style.corner_radii = CornerRadii::same(18.0);
+            nav_style.text_color = Color32::from_rgb(220, 228, 255);
+            let accent = category.accent_hint();
+            nav_style.background = Some(blend_with_accent(
+                Color32::from_rgb(28, 30, 44),
+                accent,
+                0.4,
+            ));
+            nav_style.border_color = Some(accent.with_alpha(120));
+            nav_style.border_width = 1.0;
+            nav.push(Label::with_style(category.nav_label(), nav_style));
+        }
+        root.add_child(Box::new(nav));
+
+        let mut status_style = LabelStyle::default();
+        status_style.background = Some(Color32::from_rgb(26, 28, 46));
+        status_style.text_color = Color32::from_rgb(206, 212, 234);
+        status_style.font_size = 16.0;
+        status_style.padding = Vec2::new(12.0, 10.0);
+        status_style.corner_radii = CornerRadii::same(12.0);
+        let status_label = root.push(Label::with_style(
+            "点击卡片播放动画，或欣赏下方循环示例。",
+            status_style,
+        ));
+
+        let mut active_style = LabelStyle::default();
+        active_style.background = None;
+        active_style.text_color = Color32::from_rgb(188, 198, 224);
+        active_style.font_size = 16.0;
+        active_style.padding = Vec2::new(0.0, 0.0);
+        let active_label = root.push(Label::with_style("当前动画：<未选择>", active_style));
+
+        let mut cards = Vec::new();
+        for category in CATEGORY_ORDER {
+            let mut section_style = TextStyle::default();
+            section_style.font_size = 24.0;
+            section_style.color = Color32::from_rgb(215, 224, 250);
+            root.push(Text::new(category.section_title(), section_style));
+
+            let mut wrap = WrapBox::new();
+            wrap.set_padding(Vec2::new(4.0, 4.0));
+            wrap.set_spacing(Vec2::new(20.0, 20.0));
+
+            for (index, definition) in definitions.iter().enumerate() {
+                if definition.category != category {
+                    continue;
+                }
+                let (card_widget, card_ui) = Self::make_card(index, definition);
+                wrap.add_child(card_widget);
+                cards.push(card_ui);
+            }
+
+            root.add_child(Box::new(wrap));
+        }
+
+        let runtime = UiRuntime::new(eui::UiScene::new(root));
+        let font_atlas = runtime.font_atlas();
+
+        Self {
             runtime,
-            easing_label,
-            progress_bar,
-            progress_label,
+            cards,
             status_label,
-            play_button,
-            easing_button,
-            preview_label,
-        };
-
-        ui.configure_initial_styles(title_label, preview_label);
-        ui.set_easing(initial_easing);
-        let _ = ui.set_progress(0.0);
-        ui
-    }
-
-    fn configure_initial_styles(&mut self, title_label: WidgetId, preview_label: WidgetId) {
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
-
-        if let Some(widget) = panel.child_mut(title_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 28.0;
-                style.text_color = Color32::from_rgb(224, 228, 255);
-                style.background = None;
-            }
-        }
-
-        if let Some(widget) = panel.child_mut(self.easing_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 18.0;
-                style.text_color = Color32::from_rgb(180, 188, 220);
-            }
-        }
-
-        if let Some(widget) = panel.child_mut(self.progress_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 18.0;
-                style.text_color = Color32::from_rgb(208, 214, 236);
-            }
-        }
-
-        if let Some(widget) = panel.child_mut(self.status_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 17.0;
-                style.text_color = Color32::from_rgb(215, 220, 245);
-                style.background = Some(Color32::from_rgb(36, 38, 46));
-                style.padding = Vec2::new(10.0, 8.0);
-            }
-        }
-
-        if let Some(widget) = panel.child_mut(preview_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.min_size = Some(Vec2::new(420.0, 90.0));
-                style.background = Some(Color32::from_rgb(34, 36, 45));
-                style.text_color = Color32::from_rgb(222, 226, 246);
-                style.font_size = 18.0;
-                style.padding = Vec2::new(12.0, 12.0);
-            }
+            active_label,
+            font_atlas,
         }
     }
 
     fn font_atlas(&self) -> SharedFontAtlas {
-        self.runtime.font_atlas()
+        self.font_atlas.clone()
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {
@@ -890,230 +572,497 @@ impl AnimationUi {
         self.runtime.render(size)
     }
 
-    fn process_events(&mut self, frame: &UiFrame) -> UiActions {
-        let mut actions = UiActions::default();
+    fn process_events(&mut self, frame: &UiFrame) -> DemoActions {
+        let mut actions = DemoActions::default();
         for (id, event) in &frame.button_events {
             if !matches!(event, ButtonEvent::Clicked) {
                 continue;
             }
-            if *id == self.play_button {
-                actions.start_animation = true;
-            } else if *id == self.easing_button {
-                actions.cycle_easing = true;
+            if let Some(card) = self.cards.iter().find(|card| card.play_button == *id) {
+                actions.triggered_cards.push(card.index);
             }
         }
         actions
     }
 
-    fn set_easing(&mut self, label: &str) {
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.easing_label)
-        {
-            if let Some(label_widget) = widget.as_any_mut().downcast_mut::<Label>() {
-                label_widget.set_text(format!("当前缓动：{label}"));
-            }
+    fn set_card_progress(&mut self, index: usize, progress: f32, accent: Color32) {
+        if let Some(card) = self.cards.get(index) {
+            self.with_widget_mut(card.progress_bar, |widget| {
+                if let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>() {
+                    bar.set_value(progress);
+                }
+            });
+            self.with_widget_mut(card.progress_label, |widget| {
+                if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!("进度 {:>3}%", (progress * 100.0).round()));
+                    let style = label.style_mut();
+                    style.text_color = accent;
+                }
+            });
         }
     }
 
-    fn set_play_button_label(&mut self, text: &str) {
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.play_button)
-        {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_label(text);
-            }
+    fn set_card_button_label(&mut self, index: usize, text: &str) {
+        if let Some(card) = self.cards.get(index) {
+            self.with_widget_mut(card.play_button, |widget| {
+                if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                    if button.label() != text {
+                        button.set_label(text);
+                    }
+                }
+            });
+        }
+    }
+
+    fn set_card_visual(
+        &mut self,
+        index: usize,
+        state: CardVisualState,
+        accent: Color32,
+        looping: bool,
+    ) {
+        if let Some(card) = self.cards.get(index) {
+            self.with_widget_mut(card.panel_id, |widget| {
+                if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+                    let style = panel.style_mut();
+                    let base_bg = Color32::from_rgb(28, 30, 46);
+                    let idle_border = Color32::from_rgb(48, 52, 70);
+                    match state {
+                        CardVisualState::Idle => {
+                            style.background = Some(base_bg);
+                            style.border_color = Some(idle_border);
+                            style.border_width = 1.0;
+                            style.shadow = Some(card_shadow(110));
+                        }
+                        CardVisualState::Playing => {
+                            let weight = if looping { 0.36 } else { 0.28 };
+                            style.background = Some(blend_with_accent(base_bg, accent, weight));
+                            style.border_color = Some(accent.with_alpha(210));
+                            style.border_width = 2.0;
+                            style.shadow = Some(card_shadow(150));
+                        }
+                        CardVisualState::Finished => {
+                            style.background = Some(blend_with_accent(base_bg, accent, 0.18));
+                            style.border_color = Some(accent.with_alpha(170));
+                            style.border_width = 1.5;
+                            style.shadow = Some(card_shadow(130));
+                        }
+                    }
+                }
+            });
         }
     }
 
     fn set_status(&mut self, text: &str) {
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.status_label)
-        {
+        self.with_widget_mut(self.status_label, |widget| {
             if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(text);
+                label.set_text(text.to_string());
             }
-        }
+        });
     }
 
-    fn set_status_background(&mut self, color: Option<Color32>) {
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.status_label)
-        {
+    fn set_active_card(&mut self, info: Option<(&'static str, &'static str)>) {
+        let message = if let Some((title, subtitle)) = info {
+            format!("当前动画：{title} · {subtitle}")
+        } else {
+            "当前动画：<未选择>".to_string()
+        };
+        self.with_widget_mut(self.active_label, |widget| {
             if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.background = color.or(Some(Color32::from_rgb(36, 38, 46)));
+                label.set_text(message.clone());
             }
-        }
+        });
     }
 
-    fn set_progress(&mut self, value: f32) -> Color32 {
-        let value = value.clamp(0.0, 1.0);
-        let hue = (0.58 - value * 0.38).clamp(0.0, 1.0);
-        let color = Color32::from(Hsva::new(hue, 0.75, 0.95, 1.0));
+    fn with_widget_mut<F>(&mut self, id: WidgetId, mut f: F)
+    where
+        F: FnMut(&mut dyn Widget),
+    {
+        let root = self.runtime.scene_mut().root_mut();
+        visit_widget_mut(root as &mut dyn Widget, id, &mut f);
+    }
 
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
+    fn make_card(index: usize, definition: &CardDefinition) -> (Box<dyn Widget>, CardUi) {
+        let mut panel_style = PanelStyle::default();
+        panel_style.background = Some(Color32::from_rgb(28, 30, 46));
+        panel_style.border_color = Some(Color32::from_rgb(48, 52, 70));
+        panel_style.corner_radii = CornerRadii::same(20.0);
+        panel_style.shadow = Some(card_shadow(120));
+        panel_style.border_width = 1.0;
 
-        if let Some(widget) = panel.child_mut(self.progress_bar) {
-            if let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>() {
-                bar.set_value(value);
-                let style = bar.style_mut();
-                style.fill_color = color;
-            }
-        }
+        let mut panel = Panel::with_style(panel_style);
+        panel.set_padding(22.0);
+        panel.set_spacing(14.0);
 
-        if let Some(widget) = panel.child_mut(self.progress_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("进度：{:>3}%", (value * 100.0).round()));
-            }
-        }
+        let mut badge_style = LabelStyle::default();
+        badge_style.padding = Vec2::new(12.0, 4.0);
+        badge_style.background = Some(blend_with_accent(
+            Color32::from_rgb(30, 32, 44),
+            definition.accent,
+            0.4,
+        ));
+        badge_style.text_color = definition.accent;
+        badge_style.font_size = 15.0;
+        badge_style.corner_radii = CornerRadii::same(14.0);
+        badge_style.border_color = Some(definition.accent.with_alpha(140));
+        badge_style.border_width = 1.0;
+        panel.push(Label::with_style(definition.subtitle, badge_style));
 
-        if let Some(widget) = panel.child_mut(self.preview_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let rgba = color.to_rgba();
-                let brightness =
-                    (rgba[0] as f32 * 0.2126 + rgba[1] as f32 * 0.7152 + rgba[2] as f32 * 0.0722)
-                        / 255.0;
-                let text_color = if brightness > 0.6 {
-                    Color32::from_rgb(24, 24, 28)
-                } else {
-                    Color32::from_rgb(240, 242, 248)
-                };
-                let style = label.style_mut();
-                style.background = Some(color);
-                style.text_color = text_color;
-                label.set_text(format!("动画预览 · 位置偏移 {:.0}px", value * 320.0));
-            }
-        }
+        let mut title_style = TextStyle::default();
+        title_style.font_size = 24.0;
+        title_style.color = Color32::from_rgb(226, 232, 255);
+        panel.push(Text::new(definition.title, title_style));
 
-        color
+        let mut desc_style = LabelStyle::default();
+        desc_style.background = None;
+        desc_style.text_color = Color32::from_rgb(182, 192, 216);
+        desc_style.font_size = 15.5;
+        desc_style.padding = Vec2::new(0.0, 0.0);
+        panel.push(Label::with_style(definition.description, desc_style));
+
+        let mut progress_style = ProgressBarStyle::default();
+        progress_style.background = Color32::from_rgb(36, 38, 52);
+        progress_style.fill_color = definition.accent;
+        progress_style.border_color = Some(Color32::from_rgb(48, 50, 64));
+        progress_style.border_width = 1.0;
+        progress_style.show_value = false;
+        progress_style.preferred_size = Vec2::new(220.0, 12.0);
+        let progress_bar = panel.push(ProgressBar::with_style(0.0, 1.0, progress_style));
+
+        let mut progress_label_style = LabelStyle::default();
+        progress_label_style.background = None;
+        progress_label_style.text_color = definition.accent;
+        progress_label_style.font_size = 15.0;
+        progress_label_style.padding = Vec2::new(0.0, 0.0);
+        let progress_label = panel.push(Label::with_style("进度   0%", progress_label_style));
+
+        let button_style = accent_button_style(definition.accent);
+        let play_button = panel.push(Button::new("播放").with_style(button_style));
+
+        let panel_id = panel.id();
+
+        let mut card_box = SizeBox::new();
+        card_box.set_padding(Vec2::splat(0.0));
+        card_box.set_min_width(Some(260.0));
+        card_box.set_max_width(Some(260.0));
+        card_box.set_min_height(Some(220.0));
+        card_box.set_child(Box::new(panel));
+
+        let card_ui = CardUi {
+            index,
+            panel_id,
+            play_button,
+            progress_bar,
+            progress_label,
+            accent: definition.accent,
+        };
+
+        (Box::new(card_box), card_ui)
     }
 }
 
 #[derive(Default)]
-struct UiActions {
-    start_animation: bool,
-    cycle_easing: bool,
+struct DemoActions {
+    triggered_cards: Vec<usize>,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
-    position: [f32; 2],
-    color: [f32; 4],
-    uv: [f32; 2],
-    mode: f32,
-    clip_min: [f32; 2],
-    clip_max: [f32; 2],
-    data: [f32; 4],
+struct CardUi {
+    index: usize,
+    panel_id: WidgetId,
+    play_button: WidgetId,
+    progress_bar: WidgetId,
+    progress_label: WidgetId,
+    accent: Color32,
 }
 
-impl GpuVertex {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 8,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: 24,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 32,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32,
-                },
-                wgpu::VertexAttribute {
-                    offset: 36,
-                    shader_location: 4,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 44,
-                    shader_location: 5,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 52,
-                    shader_location: 6,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
+#[derive(Clone, Copy)]
+enum CardVisualState {
+    Idle,
+    Playing,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Category {
+    Linear,
+    Easing,
+    TimeFx,
+}
+
+impl Category {
+    fn section_title(self) -> &'static str {
+        match self {
+            Category::Linear => "线性时间 · Linear Time",
+            Category::Easing => "缓动函数 · Easing Curves",
+            Category::TimeFx => "循环与特效 · Loop & Time Effects",
         }
     }
 
-    fn from_geometry(vertex: Vertex) -> Self {
-        let [r, g, b, a] = vertex.color.to_rgba();
-        Self {
-            position: [vertex.pos.x, vertex.pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
-            uv: [vertex.uv.x, vertex.uv.y],
-            mode: vertex.mode,
-            clip_min: [vertex.clip_min.x, vertex.clip_min.y],
-            clip_max: [vertex.clip_max.x, vertex.clip_max.y],
-            data: vertex.data,
+    fn nav_label(self) -> &'static str {
+        match self {
+            Category::Linear => "TIME",
+            Category::Easing => "CURVES",
+            Category::TimeFx => "EFFECTS",
         }
     }
 
-    fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
-        let [r, g, b, a] = color.to_rgba();
-        Self {
-            position: [pos.x, pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
-            uv: [uv.x, uv.y],
-            mode: 1.0,
-            clip_min: [clip_min.x, clip_min.y],
-            clip_max: [clip_max.x, clip_max.y],
-            data: [0.0; 4],
+    fn accent_hint(self) -> Color32 {
+        match self {
+            Category::Linear => Color32::from_rgb(110, 168, 255),
+            Category::Easing => Color32::from_rgb(172, 142, 255),
+            Category::TimeFx => Color32::from_rgb(255, 188, 140),
         }
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct ScreenUniform {
-    size: [f32; 2],
+const CATEGORY_ORDER: [Category; 3] = [Category::Linear, Category::Easing, Category::TimeFx];
+
+#[derive(Clone, Copy)]
+struct CardDefinition {
+    category: Category,
+    title: &'static str,
+    subtitle: &'static str,
+    description: &'static str,
+    curve_key: &'static str,
+    accent: Color32,
+    duration: f32,
+    auto_start: bool,
+    loop_restart: bool,
+    ping_pong: bool,
 }
 
-fn map_cursor_icon(icon: eui::CursorIcon) -> WinitCursorIcon {
+const CARD_DEFINITIONS: &[CardDefinition] = &[
+    CardDefinition {
+        category: Category::Linear,
+        title: "线性时间轴",
+        subtitle: "Linear Time",
+        description: "匀速推进的基础曲线，用于和其它缓动做对照。",
+        curve_key: "linear",
+        accent: Color32::from_rgb(96, 164, 255),
+        duration: 1.2,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "柔和起落",
+        subtitle: "Ease In Out Sine",
+        description: "平滑的正弦缓动，适合背景元素的轻微运动。",
+        curve_key: "ease_in_out_sine",
+        accent: Color32::from_rgb(120, 208, 255),
+        duration: 1.3,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "加速离场",
+        subtitle: "Ease Out Cubic",
+        description: "快速脱离起点，末段逐渐放缓，常用于面板收起。",
+        curve_key: "ease_out_cubic",
+        accent: Color32::from_rgb(142, 180, 255),
+        duration: 1.1,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "顺滑进出",
+        subtitle: "Ease In Out Quint",
+        description: "两端极致的缓入缓出，营造沉稳而高阶的过渡。",
+        curve_key: "ease_in_out_quint",
+        accent: Color32::from_rgb(200, 152, 255),
+        duration: 1.35,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "俏皮回弹",
+        subtitle: "Ease Out Back",
+        description: "略微越界后回落，赋予按钮与标签充满活力的张力。",
+        curve_key: "ease_out_back",
+        accent: Color32::from_rgb(255, 184, 138),
+        duration: 1.25,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "弹跳落地",
+        subtitle: "Ease Out Bounce",
+        description: "多次回弹的落地效果，强调重量与动感。",
+        curve_key: "ease_out_bounce",
+        accent: Color32::from_rgb(255, 150, 180),
+        duration: 1.5,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::Easing,
+        title: "弹性拉伸",
+        subtitle: "Ease In Out Elastic",
+        description: "富有张力的弹性曲线，适合焦点元素的显隐。",
+        curve_key: "ease_in_out_elastic",
+        accent: Color32::from_rgb(132, 240, 210),
+        duration: 1.8,
+        auto_start: false,
+        loop_restart: false,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::TimeFx,
+        title: "简洁循环",
+        subtitle: "Loop (Ease In Out)",
+        description: "双向往返的节奏，可为导航指示器注入持续生命力。",
+        curve_key: "ease_in_out",
+        accent: Color32::from_rgb(252, 188, 132),
+        duration: 2.4,
+        auto_start: true,
+        loop_restart: true,
+        ping_pong: true,
+    },
+    CardDefinition {
+        category: Category::TimeFx,
+        title: "Ping-Pong 摆动",
+        subtitle: "Ping Pong Loop",
+        description: "来回摇摆的呼吸感，适合强调悬浮提示与提醒。",
+        curve_key: "ease_in_out_quart",
+        accent: Color32::from_rgb(255, 164, 200),
+        duration: 2.2,
+        auto_start: true,
+        loop_restart: true,
+        ping_pong: true,
+    },
+    CardDefinition {
+        category: Category::TimeFx,
+        title: "时间位移",
+        subtitle: "Time Displace",
+        description: "缩短周期的循环，让同一元素呈现错位节奏。",
+        curve_key: "ease_out_cubic",
+        accent: Color32::from_rgb(160, 204, 255),
+        duration: 0.9,
+        auto_start: true,
+        loop_restart: true,
+        ping_pong: false,
+    },
+    CardDefinition {
+        category: Category::TimeFx,
+        title: "扭曲时间",
+        subtitle: "Warped Timeline",
+        description: "以弹性曲线持续循环，营造富有韵律的高光动画。",
+        curve_key: "ease_in_out_elastic",
+        accent: Color32::from_rgb(120, 242, 200),
+        duration: 2.8,
+        auto_start: true,
+        loop_restart: true,
+        ping_pong: false,
+    },
+];
+
+fn visit_widget_mut(
+    widget: &mut dyn Widget,
+    target: WidgetId,
+    f: &mut dyn FnMut(&mut dyn Widget),
+) -> bool {
+    if widget.id() == target {
+        f(widget);
+        return true;
+    }
+
+    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+        for child in panel.children_mut() {
+            if visit_widget_mut(child.as_mut(), target, f) {
+                return true;
+            }
+        }
+    }
+    if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
+        for child in wrap.children_mut() {
+            if visit_widget_mut(child.as_mut(), target, f) {
+                return true;
+            }
+        }
+    }
+    if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(child) = size_box.child_mut() {
+            if visit_widget_mut(child.as_mut(), target, f) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn blend_with_accent(base: Color32, accent: Color32, amount: f32) -> Color32 {
+    let mut hsv = Hsva::from(base);
+    let accent_hsv = Hsva::from(accent);
+    let amount = amount.clamp(0.0, 1.0);
+    hsv.h = accent_hsv.h;
+    hsv.s = hsv.s * (1.0 - amount) + accent_hsv.s * amount;
+    hsv.v = hsv.v * (1.0 - amount) + accent_hsv.v * amount;
+    hsv.a = 1.0;
+    Color32::from(hsv)
+}
+
+fn card_shadow(strength: u8) -> Shadow {
+    eui::Shadow {
+        offset: Vec2::new(0.0, 18.0),
+        spread: 0.0,
+        blur: 44.0,
+        color: Color32::from_rgba_unmultiplied(12, 16, 30, strength),
+    }
+}
+
+fn accent_button_style(accent: Color32) -> ButtonStyle {
+    let base = Color32::from_rgb(34, 38, 60);
+    let mut style = ButtonStyle::default();
+    style.normal = ButtonVisual::new(
+        blend_with_accent(base, accent, 0.55),
+        Color32::white(),
+        Some(accent.with_alpha(90)),
+    );
+    style.hover = ButtonVisual::new(
+        blend_with_accent(base, accent, 0.65),
+        Color32::white(),
+        Some(accent.with_alpha(120)),
+    );
+    style.focus = ButtonVisual::new(
+        blend_with_accent(base, accent, 0.7),
+        Color32::white(),
+        Some(accent.with_alpha(140)),
+    );
+    style.pressed = ButtonVisual::new(
+        blend_with_accent(base, accent, 0.78),
+        Color32::white(),
+        Some(accent.with_alpha(160)),
+    );
+    style.disabled = ButtonVisual::new(
+        Color32::from_rgb(70, 76, 92),
+        Color32::from_rgb(168, 176, 192),
+        Some(Color32::from_rgb(80, 86, 100)),
+    );
+    style.padding = Vec2::new(18.0, 10.0);
+    style.font_size = 16.0;
+    style.min_size = Vec2::new(0.0, 38.0);
+    style.corner_radii = CornerRadii::same(14.0);
+    style.border_width = 0.0;
+    style.shadow = None;
+    style
+}
+
+fn map_cursor_icon(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
-        eui::CursorIcon::Default => WinitCursorIcon::Default,
-        eui::CursorIcon::EwResize => WinitCursorIcon::EwResize,
-        eui::CursorIcon::NsResize => WinitCursorIcon::NsResize,
-        eui::CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
-        eui::CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
+        CursorIcon::Default => WinitCursorIcon::Default,
+        CursorIcon::EwResize => WinitCursorIcon::EwResize,
+        CursorIcon::NsResize => WinitCursorIcon::NsResize,
+        CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
+        CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
     }
 }

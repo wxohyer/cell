@@ -30,3 +30,4 @@ pub use input::{
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
 pub use ui::surface::UiSurface;
+pub use ui::{UiRenderHost, UiRenderHostError};

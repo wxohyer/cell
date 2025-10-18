@@ -7,6 +7,7 @@ edition = "2024"
 render = { path = "../../render" }
 math = { path = "../../math" }
 eui = { path = "../../eui" }
+input = { path = "../../input" }
 wgpu = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }

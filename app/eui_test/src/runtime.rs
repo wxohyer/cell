@@ -2,7 +2,7 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::UiMeshRenderer;
+use render::{UiDebugMode, UiMeshRenderer};
 use std::sync::Arc;
 use wgpu::{Color, SurfaceError};
 use winit::{
@@ -30,6 +30,11 @@ pub trait DemoUi {
 
     /// 根据响应数据生成绘制网格。
     fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
+
+    /// 当前 UI 选择的调试渲染模式。
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        UiDebugMode::Normal
+    }
 }
 
 /// 运行一个基于 [`DemoUi`] 的窗口化示例。
@@ -155,8 +160,8 @@ impl<'a, U: DemoUi> State<'a, U> {
         let atlas = self.ui.font_atlas();
         self.ui_renderer
             .update_font_atlas(&self.bootstrap.context, &atlas);
-        self.ui_renderer
-            .upload_mesh(&self.bootstrap.context, &mesh);
+        self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
+        self.ui_renderer.set_debug_mode(self.ui.ui_debug_mode());
         self.apply_cursor_icon(cursor_icon);
     }
 

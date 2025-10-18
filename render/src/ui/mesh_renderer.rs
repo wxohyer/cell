@@ -115,11 +115,23 @@ struct ScreenUniform {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct WireframeUniform {
     size: [f32; 2],
+    _padding: [f32; 2],
     color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WireframeOverlayUniform {
+    size_line: [f32; 4],
+    line_color: [f32; 4],
+    fill_color: [f32; 4],
 }
 
 const WIREFRAME_FILL_COLOR: [f32; 4] = [0.0, 0.5, 1.0, 1.0];
 const WIREFRAME_STROKE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const OVERLAY_FILL_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+const OVERLAY_LINE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.85];
+const OVERLAY_LINE_WIDTH: f32 = 0.02;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiDebugMode {
@@ -131,6 +143,7 @@ pub enum UiDebugMode {
 pub struct UiMeshRenderer {
     pipeline_main: wgpu::RenderPipeline,
     pipeline_wireframe: wgpu::RenderPipeline,
+    pipeline_wireframe_overlay: wgpu::RenderPipeline,
     uniform_buffer: Buffer,
     uniform_bind_group: BindGroup,
     glyph_layout: BindGroupLayout,
@@ -143,12 +156,15 @@ pub struct UiMeshRenderer {
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
     wireframe_stroke_bind_group: BindGroup,
+    wireframe_overlay_buffer: Buffer,
+    wireframe_overlay_bind_group: BindGroup,
     vertex_buffer: Option<Buffer>,
     index_buffer: Option<Buffer>,
     primitive_ranges: Vec<UiPrimitiveRange>,
     num_indices: u32,
     viewport: (u32, u32),
     debug_mode: UiDebugMode,
+    wireframe_supported: bool,
 }
 
 impl UiMeshRenderer {
@@ -300,6 +316,62 @@ impl UiMeshRenderer {
             cache: None,
         });
 
+        let overlay_uniform_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("render.ui.wireframe.overlay.uniform.layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.wireframe.overlay.shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("../shaders/ui_wireframe_overlay.wgsl").into(),
+            ),
+        });
+
+        let overlay_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("render.ui.wireframe.overlay.pipeline.layout"),
+                bind_group_layouts: &[&overlay_uniform_layout],
+                push_constant_ranges: &[],
+            });
+
+        let pipeline_wireframe_overlay =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("render.ui.pipeline.wireframe.overlay"),
+                layout: Some(&overlay_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &overlay_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[GpuVertex::desc()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &overlay_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.ui.uniform.buffer"),
             size: std::mem::size_of::<ScreenUniform>() as u64,
@@ -345,6 +417,22 @@ impl UiMeshRenderer {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: wireframe_stroke_buffer.as_entire_binding(),
+            }],
+        });
+
+        let wireframe_overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.wireframe.overlay.buffer"),
+            size: std::mem::size_of::<WireframeOverlayUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let wireframe_overlay_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.wireframe.overlay.bindgroup"),
+            layout: &overlay_uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wireframe_overlay_buffer.as_entire_binding(),
             }],
         });
 
@@ -398,6 +486,7 @@ impl UiMeshRenderer {
         let mut renderer = Self {
             pipeline_main,
             pipeline_wireframe,
+            pipeline_wireframe_overlay,
             uniform_buffer,
             uniform_bind_group,
             glyph_layout,
@@ -410,12 +499,15 @@ impl UiMeshRenderer {
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
             wireframe_stroke_bind_group,
+            wireframe_overlay_buffer,
+            wireframe_overlay_bind_group,
             vertex_buffer: None,
             index_buffer: None,
             primitive_ranges: Vec::new(),
             num_indices: 0,
             viewport,
             debug_mode: UiDebugMode::Normal,
+            wireframe_supported,
         };
         renderer.update_viewport(ctx, viewport.0, viewport.1);
         renderer
@@ -430,15 +522,35 @@ impl UiMeshRenderer {
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
         self.write_wireframe_uniform(ctx, &self.wireframe_fill_buffer, WIREFRAME_FILL_COLOR);
         self.write_wireframe_uniform(ctx, &self.wireframe_stroke_buffer, WIREFRAME_STROKE_COLOR);
+        self.write_wireframe_overlay_uniform(ctx);
     }
 
     fn write_wireframe_uniform(&self, ctx: &RenderContext, buffer: &Buffer, color: [f32; 4]) {
         let uniform = WireframeUniform {
             size: [self.viewport.0 as f32, self.viewport.1 as f32],
+            _padding: [0.0; 2],
             color,
         };
         ctx.queue()
             .write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    fn write_wireframe_overlay_uniform(&self, ctx: &RenderContext) {
+        let uniform = WireframeOverlayUniform {
+            size_line: [
+                self.viewport.0 as f32,
+                self.viewport.1 as f32,
+                OVERLAY_LINE_WIDTH,
+                0.0,
+            ],
+            line_color: OVERLAY_LINE_COLOR,
+            fill_color: OVERLAY_FILL_COLOR,
+        };
+        ctx.queue().write_buffer(
+            &self.wireframe_overlay_buffer,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
     }
 
     pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
@@ -637,7 +749,11 @@ impl UiMeshRenderer {
                 }
                 UiDebugMode::Overlay => {
                     self.draw_main(&mut pass);
-                    self.draw_wireframe(&mut pass);
+                    if self.wireframe_supported {
+                        self.draw_wireframe(&mut pass);
+                    } else {
+                        self.draw_wireframe_overlay(&mut pass);
+                    }
                 }
             }
         }
@@ -692,6 +808,19 @@ impl UiMeshRenderer {
                 let end = range.index_start + range.index_count;
                 pass.draw_indexed(start..end, 0, 0..1);
             }
+        }
+    }
+
+    fn draw_wireframe_overlay<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.num_indices == 0 {
+            return;
+        }
+        if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+            pass.set_pipeline(&self.pipeline_wireframe_overlay);
+            pass.set_bind_group(0, &self.wireframe_overlay_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..self.num_indices, 0, 0..1);
         }
     }
 }

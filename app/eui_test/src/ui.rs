@@ -10,7 +10,14 @@ use eui::{
 use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
+use render::UiDebugMode;
 use std::collections::HashMap;
+
+const UI_RENDER_PIPELINE_OPTIONS: [(UiDebugMode, &str); 3] = [
+    (UiDebugMode::Normal, "标准填充"),
+    (UiDebugMode::Wireframe, "线框调试"),
+    (UiDebugMode::Overlay, "填充 + 线框"),
+];
 
 /// 测试界面：封装控件树与交互逻辑，模拟 UE5 UMG 式的保留模式 UI。
 pub struct TestUi {
@@ -41,6 +48,9 @@ pub struct TestUi {
     segmented_status_label_id: WidgetId,
     segmented_labels: Vec<String>,
     segmented_selected: Option<usize>,
+    render_mode_segmented_id: WidgetId,
+    render_mode_status_label_id: WidgetId,
+    render_mode_selected: UiDebugMode,
     color_picker_id: WidgetId,
     color_picker_status_label_id: WidgetId,
     color_picker_color: Color32,
@@ -153,6 +163,14 @@ impl TestUi {
             .collect::<Vec<_>>();
         let segmented_id = panel.push(SegmentedControl::new(segmented_options));
         let segmented_status_label_id = panel.push(Label::new("分段控件：当前选择 <未初始化>"));
+
+        panel.push(Label::new("渲染调试：切换 UI 渲染管线模式"));
+        let render_mode_segmented =
+            SegmentedControl::new(UI_RENDER_PIPELINE_OPTIONS.iter().map(|(_, label)| *label));
+        let render_mode_segmented_id = panel.push(render_mode_segmented);
+        let initial_render_label = Self::render_mode_label(UiDebugMode::Normal);
+        let render_mode_status_label_id =
+            panel.push(Label::new(format!("UI 渲染模式：{initial_render_label}")));
 
         panel.push(Label::new("颜色选择器：调整自定义主题颜色"));
         let mut color_picker = ColorPicker::new();
@@ -427,6 +445,9 @@ impl TestUi {
             segmented_status_label_id,
             segmented_labels,
             segmented_selected: None,
+            render_mode_segmented_id,
+            render_mode_status_label_id,
+            render_mode_selected: UiDebugMode::Normal,
             color_picker_id,
             color_picker_status_label_id,
             color_picker_color,
@@ -460,6 +481,7 @@ impl TestUi {
         ui.update_checkbox_status_label();
         ui.segmented_selected = Some(0);
         ui.update_segmented_status_label();
+        ui.update_render_mode_status_label();
         ui.update_color_picker_status_label();
         ui.update_window_label(None);
         ui.update_list_status_label();
@@ -812,6 +834,17 @@ impl TestUi {
                         }
                     }
                 }
+            } else if *id == self.render_mode_segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    if let Some(mode) = Self::render_mode_from_index(*index) {
+                        if self.render_mode_selected != mode {
+                            self.render_mode_selected = mode;
+                            ui_changed |= self.update_render_mode_status_label();
+                            let label = Self::render_mode_label(mode);
+                            info!("UI render mode changed: {label}");
+                        }
+                    }
+                }
             }
         }
 
@@ -943,6 +976,26 @@ impl TestUi {
             "分段控件：当前未选择".to_string()
         };
         self.set_label_text(self.segmented_status_label_id, message)
+    }
+
+    fn update_render_mode_status_label(&mut self) -> bool {
+        let label = Self::render_mode_label(self.render_mode_selected);
+        self.set_label_text(
+            self.render_mode_status_label_id,
+            format!("UI 渲染模式：{label}"),
+        )
+    }
+
+    fn render_mode_from_index(index: usize) -> Option<UiDebugMode> {
+        UI_RENDER_PIPELINE_OPTIONS.get(index).map(|(mode, _)| *mode)
+    }
+
+    fn render_mode_label(mode: UiDebugMode) -> &'static str {
+        UI_RENDER_PIPELINE_OPTIONS
+            .iter()
+            .find(|(candidate, _)| *candidate == mode)
+            .map(|(_, label)| *label)
+            .unwrap_or("标准填充")
     }
 
     fn update_color_picker_status_label(&mut self) -> bool {
@@ -1377,6 +1430,10 @@ impl DemoUi for TestUi {
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
         TestUi::process_frame(self, frame, size)
+    }
+
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        self.render_mode_selected
     }
 }
 

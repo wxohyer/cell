@@ -48,8 +48,18 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         .await
         .map_err(|_| BootstrapError::RequestAdapter)?;
 
+    let adapter_features = adapter.features();
+    let mut required_features = wgpu::Features::empty();
+    if adapter_features.contains(wgpu::Features::POLYGON_MODE_LINE) {
+        required_features |= wgpu::Features::POLYGON_MODE_LINE;
+    }
+
+    let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+
     let mut device_descriptor = DeviceDescriptor::default();
     device_descriptor.label = Some("render.bootstrap.device");
+    device_descriptor.required_features = required_features;
+    device_descriptor.required_limits = required_limits;
 
     let (device, queue) = adapter
         .request_device(&device_descriptor)

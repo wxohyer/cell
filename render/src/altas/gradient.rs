@@ -168,7 +168,9 @@ pub async fn generate_gradients() -> anyhow::Result<()> {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gradient-compute"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("../shaders/gradient.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!(
+                "../shaders/gradient.wgsl"
+            ))),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -1,18 +1,24 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, DockItem, DockPanel, DockRegion, DockSize, Frame, FrameContainer, HBox,
-    Label, LabelStyle, Panel, SizeBox, TabEvent, TabId, TabView, Text, TextStyle, UiFrame,
-    UiRuntime, VBox, Widget, WidgetId,
+    Label, LabelStyle, Panel, SegmentedControl, SegmentedEvent, SizeBox, TabEvent, TabId, TabView,
+    Text, TextStyle, UiFrame, UiRuntime, VBox, Widget, WidgetId,
 };
 use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Stroke, UiMesh, Vec2};
+use render::UiDebugMode;
 use std::collections::HashMap;
 
 const ROOT_PADDING: f32 = 20.0;
 const MIN_DOCK_HEIGHT: f32 = 320.0;
 const MIN_DOCK_WIDTH: f32 = 320.0;
 const SIZE_EPSILON: f32 = 0.5;
+const UI_RENDER_PIPELINE_OPTIONS: [(UiDebugMode, &str); 3] = [
+    (UiDebugMode::Normal, "标准填充"),
+    (UiDebugMode::Wireframe, "线框调试"),
+    (UiDebugMode::Overlay, "填充 + 线框"),
+];
 
 pub struct DockTabUi {
     runtime: UiRuntime,
@@ -23,6 +29,9 @@ pub struct DockTabUi {
     cycle_tab_button_id: WidgetId,
     toggle_sidebar_button_id: WidgetId,
     status_label_id: WidgetId,
+    render_mode_segmented_id: WidgetId,
+    render_mode_status_label_id: WidgetId,
+    render_mode_selected: UiDebugMode,
     tab_titles: HashMap<TabId, String>,
     next_tab_index: usize,
     sidebar_visible: bool,
@@ -70,7 +79,8 @@ impl DockTabUi {
         dock.set_top(top_item);
 
         dock.set_left(Self::build_sidebar_item());
-        let (bottom_item, status_label_id) = Self::build_bottom_panel();
+        let (bottom_item, status_label_id, render_mode_segmented_id, render_mode_status_label_id) =
+            Self::build_bottom_panel();
         dock.set_bottom(bottom_item);
 
         let (tab_view, tab_titles, next_tab_index) = Self::build_tab_view();
@@ -104,6 +114,9 @@ impl DockTabUi {
             cycle_tab_button_id,
             toggle_sidebar_button_id,
             status_label_id,
+            render_mode_segmented_id,
+            render_mode_status_label_id,
+            render_mode_selected: UiDebugMode::Normal,
             tab_titles,
             next_tab_index,
             sidebar_visible: true,
@@ -112,6 +125,7 @@ impl DockTabUi {
 
         ui.update_sidebar_button_label();
         let _ = ui.update_status_label("准备就绪");
+        ui.update_render_mode_status_label();
         ui
     }
 
@@ -157,6 +171,21 @@ impl DockTabUi {
                         ui_changed |= self.close_tab(*tab_id);
                     }
                     TabEvent::None => {}
+                }
+            }
+        }
+
+        for (id, event) in &frame.segmented_events {
+            if *id == self.render_mode_segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    if let Some(mode) = Self::render_mode_from_index(*index) {
+                        if self.render_mode_selected != mode {
+                            self.render_mode_selected = mode;
+                            ui_changed |= self.update_render_mode_status_label();
+                            let label = Self::render_mode_label(mode);
+                            info!("UI render mode changed: {label}");
+                        }
+                    }
                 }
             }
         }
@@ -340,7 +369,7 @@ impl DockTabUi {
         .resizable(true)
     }
 
-    fn build_bottom_panel() -> (DockItem, WidgetId) {
+    fn build_bottom_panel() -> (DockItem, WidgetId, WidgetId, WidgetId) {
         let mut container = VBox::new();
         container.set_padding(Vec2::new(16.0, 14.0));
         container.set_spacing(8.0);
@@ -356,6 +385,17 @@ impl DockTabUi {
         status_style.border_width = 0.0;
         let status_label_id =
             container.push(Label::with_style("Dock 状态：准备就绪", status_style));
+
+        container.push(Label::new("渲染调试：切换 UI 渲染管线模式"));
+        let render_mode_segmented =
+            SegmentedControl::new(UI_RENDER_PIPELINE_OPTIONS.iter().map(|(_, label)| *label));
+        let render_mode_segmented_id = container.push(render_mode_segmented);
+        let initial_label = UI_RENDER_PIPELINE_OPTIONS
+            .first()
+            .map(|(_, label)| *label)
+            .unwrap_or("标准填充");
+        let render_mode_status_label_id =
+            container.push(Label::new(format!("UI 渲染模式：{initial_label}")));
 
         let frame = Frame::none()
             .with_fill(Some(Color32::from_rgb(26, 36, 54)))
@@ -373,6 +413,8 @@ impl DockTabUi {
             .min_size(120.0)
             .resizable(true),
             status_label_id,
+            render_mode_segmented_id,
+            render_mode_status_label_id,
         )
     }
 
@@ -465,13 +507,7 @@ impl DockTabUi {
 
     fn update_status_label(&mut self, message: impl Into<String>) -> bool {
         let text = format!("Dock 状态：{}", message.into());
-        if let Some(label) = self.status_label_mut() {
-            if label.text() != text {
-                label.set_text(text);
-                return true;
-            }
-        }
-        false
+        self.set_label_text(self.status_label_id, text)
     }
 
     fn update_sidebar_button_label(&mut self) -> bool {
@@ -487,6 +523,42 @@ impl DockTabUi {
             }
         }
         false
+    }
+
+    fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
+        let new_text = text.into();
+        if let Some(label) = self
+            .runtime
+            .scene_mut()
+            .widget_mut(id)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Label>())
+        {
+            if label.text() != new_text {
+                label.set_text(new_text);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn update_render_mode_status_label(&mut self) -> bool {
+        let label = Self::render_mode_label(self.render_mode_selected);
+        self.set_label_text(
+            self.render_mode_status_label_id,
+            format!("UI 渲染模式：{label}"),
+        )
+    }
+
+    fn render_mode_from_index(index: usize) -> Option<UiDebugMode> {
+        UI_RENDER_PIPELINE_OPTIONS.get(index).map(|(mode, _)| *mode)
+    }
+
+    fn render_mode_label(mode: UiDebugMode) -> &'static str {
+        UI_RENDER_PIPELINE_OPTIONS
+            .iter()
+            .find(|(candidate, _)| *candidate == mode)
+            .map(|(_, label)| *label)
+            .unwrap_or("标准填充")
     }
 
     fn tab_title(&self, id: TabId) -> String {
@@ -505,14 +577,6 @@ impl DockTabUi {
         let dock = self.dock_panel_mut()?;
         let center = dock.center_mut()?;
         center.as_mut().as_any_mut().downcast_mut::<TabView>()
-    }
-
-    fn status_label_mut(&mut self) -> Option<&mut Label> {
-        let widget = self
-            .runtime
-            .scene_mut()
-            .widget_mut(self.status_label_id)?;
-        widget.as_any_mut().downcast_mut::<Label>()
     }
 
     fn sidebar_button_mut(&mut self) -> Option<&mut Button> {
@@ -591,5 +655,9 @@ impl DemoUi for DockTabUi {
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {
         DockTabUi::process_frame(self, frame, size)
+    }
+
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        self.render_mode_selected
     }
 }

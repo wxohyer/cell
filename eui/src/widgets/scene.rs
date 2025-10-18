@@ -744,10 +744,7 @@ fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widge
     None
 }
 
-fn find_widget_mut<'a>(
-    widget: &'a mut dyn Widget,
-    id: WidgetId,
-) -> Option<&'a mut dyn Widget> {
+fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
     if widget.id() == id {
         return Some(widget);
     }

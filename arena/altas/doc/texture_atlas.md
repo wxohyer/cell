@@ -1,6 +1,6 @@
 # Texture Atlas Design
 
-> **迁移说明**：文档中描述的纹理图集实现已经迁移至 `render` 模块的 [`render::assets::atlas`](../../../render/src/assets/atlas.rs)。`altas` 模块仅保留针对这些 API 的回归测试。
+> **迁移说明**：文档中描述的纹理图集实现已经迁移至 `render` 模块的 [`render::altas::atlas`](../../../render/src/altas/atlas.rs)。`altas` 模块仅保留针对这些 API 的回归测试。
 
 ## 目标
 

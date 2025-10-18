@@ -1,6 +1,6 @@
 //! Render crate: shared rendering abstractions for Cell engine.
 
-pub mod assets;
+pub mod altas;
 pub mod core;
 pub mod graph;
 pub mod playground;

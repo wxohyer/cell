@@ -224,7 +224,7 @@ pub async fn generate_sdfs() -> anyhow::Result<()> {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sdf-compute"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("sdf.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("../shaders/sdf.wgsl"))),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

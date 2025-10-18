@@ -4,11 +4,11 @@
 mod tests {
     use std::fs;
 
-    use render::assets;
+    use render::altas;
 
     #[test]
     fn ui_gradient_catalog_is_populated() {
-        let gradients = assets::generate_ui_gradient_images();
+        let gradients = altas::generate_ui_gradient_images();
         assert!(!gradients.is_empty(), "expected gradients to be generated");
         for gradient in gradients {
             assert!(gradient.image.width() > 0 && gradient.image.height() > 0);
@@ -23,7 +23,7 @@ mod tests {
         }
         fs::create_dir_all(&tmp_dir).unwrap();
 
-        let result = pollster::block_on(assets::generate_ui_assets_into(&tmp_dir)).unwrap();
+        let result = pollster::block_on(altas::generate_ui_assets_into(&tmp_dir)).unwrap();
         assert!(result.asset_count > 0, "expected assets to be generated");
         assert!(result.atlas_path.exists(), "atlas output should exist");
 

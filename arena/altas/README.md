@@ -1,6 +1,6 @@
 # Altas 功能测试
 
-`altas` 模块现在仅保留针对 UI 素材生成流程的功能性测试。实际的渐变、SDF 以及 UI 图集生成逻辑已经迁移到 `render` 模块中的 [`render::assets`](../../render/src/assets/)。
+`altas` 模块现在仅保留针对 UI 素材生成流程的功能性测试。实际的渐变、SDF 以及 UI 图集生成逻辑已经迁移到 `render` 模块中的 [`render::altas`](../../render/src/altas/)。
 
 运行测试：
 

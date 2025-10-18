@@ -56,12 +56,12 @@ fn default_output_dir() -> PathBuf {
 
 async fn run(output_override: Option<PathBuf>) -> Result<()> {
     info!("Generating gradient textures into render/assets/gradients ...");
-    render::assets::generate_gradients()
+    render::altas::generate_gradients()
         .await
         .context("failed to generate gradients")?;
 
     info!("Generating SDF textures into render/assets/sdfs ...");
-    render::assets::generate_sdfs()
+    render::altas::generate_sdfs()
         .await
         .context("failed to generate SDF textures")?;
 
@@ -71,7 +71,7 @@ async fn run(output_override: Option<PathBuf>) -> Result<()> {
         "Generating UI atlas assets into {} ...",
         output_dir.display()
     );
-    let result = render::assets::generate_ui_assets_into(&output_dir)
+    let result = render::altas::generate_ui_assets_into(&output_dir)
         .await
         .context("failed to generate UI assets")?;
 

@@ -147,7 +147,7 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let aspect = resolution.x / resolution.y;
     p.x *= aspect;
 
-    let sdf = decode_shape_sdf(p);
+    let center_sdf = decode_shape_sdf(p);
 
     let min_dim = min(resolution.x, resolution.y);
     let pixel_scale = 0.5 * min_dim;
@@ -162,10 +162,39 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     let glow_max = params.stroke_glow.z;
     let edge_softness = params.stroke_glow.w;
 
-    let distance_px = sdf * pixel_scale;
-    let fill_mask = compute_fill(distance_px, edge_softness);
-    let stroke_mask = compute_stroke(distance_px, stroke_thickness, edge_softness);
-    let glow_mask = compute_glow(distance_px, glow_min, glow_max);
+    let pixel_size = vec2<f32>(1.0 / resolution.x, 1.0 / resolution.y);
+    let offsets = array<vec2<f32>, 4>(
+        vec2<f32>(-0.25, -0.25),
+        vec2<f32>(0.25, -0.25),
+        vec2<f32>(-0.25, 0.25),
+        vec2<f32>(0.25, 0.25),
+    );
+
+    var fill_accum = 0.0;
+    var stroke_accum = 0.0;
+    var glow_accum = 0.0;
+
+    var i = 0u;
+    loop {
+        if (i >= 4u) {
+            break;
+        }
+        let offset = offsets[i];
+        let sample_uv = uv + offset * pixel_size;
+        var sample_p = sample_uv * 2.0 - vec2<f32>(1.0, 1.0);
+        sample_p.x *= aspect;
+        let sample_distance_px = decode_shape_sdf(sample_p) * pixel_scale;
+        fill_accum += compute_fill(sample_distance_px, edge_softness);
+        stroke_accum += compute_stroke(sample_distance_px, stroke_thickness, edge_softness);
+        glow_accum += compute_glow(sample_distance_px, glow_min, glow_max);
+        i += 1u;
+    }
+
+    let sample_norm = 1.0 / 4.0;
+    let fill_mask = fill_accum * sample_norm;
+    let stroke_mask = stroke_accum * sample_norm;
+    let glow_mask = glow_accum * sample_norm;
+    let distance_px = center_sdf * pixel_scale;
     let sdf_encoded = encode_sdf(distance_px, glow_max - glow_min + 2.0 * edge_softness);
 
     textureStore(

@@ -177,7 +177,7 @@ impl RectAllocator {
 pub struct AtlasPage {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
-    pub allocator: RectAllocator,
+    pub(crate) allocator: RectAllocator,
     pub size: (u32, u32),
     pub mip_level_count: u32,
 }

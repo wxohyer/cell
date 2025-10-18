@@ -1,17 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-/// Generic key with time/value; T is value type (e.g., f32, Vec2, ...).
+/// 通用关键帧，保存时间点与值；`T` 可以是任意可插值的类型。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Key<T> {
-    pub t: f32, // seconds
+    pub t: f32, // 秒
     pub v: T,
 }
 
-/// Cubic Bezier keyframe with left/right handles (relative to key).
+/// 带贝塞尔控制柄的关键帧，记录左右手柄相对偏移。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KeyBezier<T> {
     pub t: f32,
     pub v: T,
-    pub in_handle: (f32, f32), // (dx, dy) in local key space
+    pub in_handle: (f32, f32), // 局部空间内的 (dx, dy)
     pub out_handle: (f32, f32),
 }

@@ -1,3 +1,5 @@
+//! 动画模块入口，统一导出核心能力（曲线、运行时、图节点等）。
+
 pub mod core;
 pub mod database;
 pub mod graph;

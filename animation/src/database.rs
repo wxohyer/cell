@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::core::{AnimationCurve, Easing};
 
-/// In-memory storage for reusable animation assets such as easing curves.
+/// 内存中的曲线资产库，方便在运行时复用预设的缓动曲线。
 #[derive(Default)]
 pub struct AnimationDatabase {
     curves: HashMap<String, Arc<dyn AnimationCurve>>,
@@ -22,6 +22,7 @@ impl AnimationDatabase {
         db
     }
 
+    /// 注册一条命名曲线，如果名称已存在将返回旧值。
     pub fn register_curve<S: Into<String>>(
         &mut self,
         name: S,
@@ -30,6 +31,7 @@ impl AnimationDatabase {
         self.curves.insert(name.into(), curve)
     }
 
+    /// 若曲线不存在则通过工厂闭包创建，返回是否成功插入。
     pub fn register_curve_if_absent<S, F>(&mut self, name: S, factory: F) -> bool
     where
         S: Into<String>,
@@ -45,6 +47,7 @@ impl AnimationDatabase {
         }
     }
 
+    /// 使用枚举 `Easing` 便捷注册曲线。
     pub fn register_easing<S: Into<String>>(
         &mut self,
         name: S,
@@ -53,6 +56,7 @@ impl AnimationDatabase {
         self.register_curve(name, easing.curve())
     }
 
+    /// 导入内置曲线集合，兼容 CSS 缓动名称。
     pub fn register_builtin_curves(&mut self) {
         for (name, easing) in BUILTIN_CURVES {
             let easing = *easing;
@@ -60,10 +64,12 @@ impl AnimationDatabase {
         }
     }
 
+    /// 按名称获取曲线的共享指针。
     pub fn curve(&self, name: &str) -> Option<Arc<dyn AnimationCurve>> {
         self.curves.get(name).cloned()
     }
 
+    /// 返回所有已注册曲线的名称迭代器。
     pub fn curve_names(&self) -> impl Iterator<Item = &String> {
         self.curves.keys()
     }

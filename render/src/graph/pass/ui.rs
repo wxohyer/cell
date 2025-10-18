@@ -12,7 +12,7 @@ impl UiPass {
 }
 
 impl RenderPassNode for UiPass {
-    fn run(&mut self, ctx: &mut RenderContext, _scene: &Scene, ui: &UiSurface) {
-        ui.render(ctx);
+    fn run(&mut self, ctx: &mut RenderContext, _scene: &Scene, ui: &mut UiSurface) {
+        let _ = ui.render(ctx);
     }
 }

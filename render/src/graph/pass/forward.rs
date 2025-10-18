@@ -15,7 +15,7 @@ impl ForwardPass {
 }
 
 impl RenderPassNode for ForwardPass {
-    fn run(&mut self, _ctx: &mut RenderContext, _scene: &Scene, _ui: &UiSurface) {
+    fn run(&mut self, _ctx: &mut RenderContext, _scene: &Scene, _ui: &mut UiSurface) {
         // TODO: implement 3D drawing.
     }
 }

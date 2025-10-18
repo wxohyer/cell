@@ -23,7 +23,7 @@ impl RenderGraph {
     }
 
     /// 执行渲染流程，依次调用所有节点。
-    pub fn execute(&mut self, ctx: &mut RenderContext, scene: &Scene, ui: &UiSurface) {
+    pub fn execute(&mut self, ctx: &mut RenderContext, scene: &Scene, ui: &mut UiSurface) {
         for node in self.nodes.iter_mut() {
             node.run(ctx, scene, ui);
         }
@@ -32,5 +32,5 @@ impl RenderGraph {
 
 /// 渲染节点接口，定义实际的绘制逻辑。
 pub trait RenderPassNode: Send {
-    fn run(&mut self, ctx: &mut RenderContext, scene: &Scene, ui: &UiSurface);
+    fn run(&mut self, ctx: &mut RenderContext, scene: &Scene, ui: &mut UiSurface);
 }

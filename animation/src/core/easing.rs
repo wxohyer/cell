@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::core::{AnimationCurve, CubicBezierCurve, FnCurve, LinearCurve, clamp01};
 
-/// A rich set of easing presets inspired by common tween libraries.
+/// 内置大量常用缓动预设，兼容 CSS/动画库的命名与行为。
 #[derive(Debug, Clone, Copy)]
 pub enum Easing {
     Linear,
@@ -46,7 +46,7 @@ pub enum Easing {
 }
 
 impl Easing {
-    /// Optional cubic-bezier control points when the easing is representable as such.
+    /// 若该缓动可表示为三次贝塞尔，返回对应控制点，便于导出。
     pub fn control_points(self) -> Option<(f32, f32, f32, f32)> {
         use Easing::*;
         match self {
@@ -60,7 +60,7 @@ impl Easing {
         }
     }
 
-    /// Sample the easing curve at `t` in [0,1].
+    /// 在 `t∈[0,1]` 处采样缓动结果。
     pub fn sample(self, t: f32) -> f32 {
         use Easing::*;
         let t = clamp01(t);
@@ -202,7 +202,7 @@ impl Easing {
         }
     }
 
-    /// Create a shareable curve implementation for this easing.
+    /// 生成可共享的曲线实现，通常用于注册到 `AnimationDatabase`。
     pub fn curve(self) -> Arc<dyn AnimationCurve> {
         use Easing::*;
         match self {

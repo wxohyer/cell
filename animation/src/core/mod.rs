@@ -1,3 +1,5 @@
+//! 动画基础能力：曲线、关键帧、插值与时间工具的集合。
+
 pub mod curve;
 pub mod easing;
 pub mod key;

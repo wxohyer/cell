@@ -1,3 +1,5 @@
+//! 动画运行时组件的入口，包含动画实例、序列、事件与目标绑定。
+
 pub mod animation;
 pub mod animator;
 pub mod events;

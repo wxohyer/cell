@@ -1,11 +1,11 @@
 use crate::core::clamp01;
 
-/// Unified curve sampler returning a normalized value in [0,1] for a given t in [0,1].
+/// 统一的曲线采样接口，将归一化时间 `t∈[0,1]` 映射为 `[0,1]` 输出值。
 pub trait AnimationCurve: Send + Sync {
     fn sample(&self, t: f32) -> f32;
 }
 
-/// Linear curve.
+/// 线性曲线，直接返回经过 clamp 的 `t`。
 #[derive(Debug, Clone, Copy)]
 pub struct LinearCurve;
 impl AnimationCurve for LinearCurve {
@@ -15,7 +15,7 @@ impl AnimationCurve for LinearCurve {
     }
 }
 
-/// A cubic-bezier easing curve in unit square, similar to CSS cubic-bezier.
+/// 定义单位方格内的三次贝塞尔曲线，与 CSS `cubic-bezier` 行为一致。
 #[derive(Debug, Clone, Copy)]
 pub struct CubicBezierCurve {
     pub x1: f32,
@@ -99,7 +99,7 @@ impl AnimationCurve for CubicBezierCurve {
     }
 }
 
-/// Helper wrapper for dynamic dispatch users.
+/// 帮助结构，允许以引用形式对任意曲线进行动态采样。
 pub struct CurveSample<'a> {
     pub curve: &'a dyn AnimationCurve,
 }
@@ -110,7 +110,7 @@ impl<'a> CurveSample<'a> {
     }
 }
 
-/// Generic curve backed by a closure.
+/// 使用闭包实现的通用曲线，便于快速构建自定义采样逻辑。
 pub struct FnCurve<F>
 where
     F: Fn(f32) -> f32 + Send + Sync + 'static,

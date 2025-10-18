@@ -256,6 +256,6 @@ impl FontAtlas {
 
 impl Default for FontAtlas {
     fn default() -> Self {
-        Self::from_bytes(include_bytes!("../assets/simsun.ttf"))
+        Self::from_bytes(include_bytes!("../assets/fonts/simsun.ttf"))
     }
 }

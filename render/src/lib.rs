@@ -2,7 +2,6 @@
 
 pub mod core;
 pub mod graph;
-pub mod input;
 pub mod playground;
 pub mod scene;
 pub mod transform;
@@ -10,7 +9,7 @@ pub mod ui;
 
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
-pub use playground::{CameraUniformRaw, PlaygroundRenderer};
+pub use playground::{CameraUniformRaw, PlaygroundRenderer, RenderMode};
 pub use scene::camera::{CameraKind, PerspectiveCamera, UiCamera};
 pub use scene::camera_controller::{
     CameraController, FirstPersonController, FreeFlyController, OrbitController,
@@ -25,4 +24,9 @@ pub use scene::material::standard::{
     TextureSlot,
 };
 pub use scene::{Renderable, Scene};
+
+pub use input::{
+    ActionId, ActionKind, ActionValue, BindingConfig, InputActionSnapshot, InputConfig,
+    InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
+};
 pub use ui::surface::UiSurface;

@@ -1,10 +1,10 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
+use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::input::{InputFrame, InputManager};
 use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};

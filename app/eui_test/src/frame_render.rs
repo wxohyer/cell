@@ -1,7 +1,7 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Frame, FrameContainer, FrameNineSlice, Margin, Panel, SegmentedControl,
-    SegmentedEvent, SizeBox, UiFrame, UiRuntime, VBox, Widget, WidgetId,
+    SegmentedEvent, SizeBox, Style, UiFrame, UiRuntime, VBox, Widget, WidgetId,
 };
 use image::{Rgba, RgbaImage};
 use input::UiInputFrame;
@@ -404,6 +404,7 @@ fn build_nine_slice_image() -> NineSliceImage {
         .get("ui_gradient_edge_shadow")
         .expect("missing ui_gradient_edge_shadow asset");
 
+    let visuals = Style::default().visuals.window;
     let corner_span = corner_base.width();
     let outer_margin = corner_glow
         .width()
@@ -416,7 +417,10 @@ fn build_nine_slice_image() -> NineSliceImage {
     let height = expand_extent * 2 + center_span;
     let mut image = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
 
-    let fill_color = Rgba([48, 64, 104, 255]);
+    let fill = visuals
+        .fill
+        .unwrap_or_else(|| Color32::from_rgb(36, 44, 62));
+    let fill_color = color32_to_rgba(fill);
     let fill_rgb = [fill_color[0], fill_color[1], fill_color[2]];
     let left = outer_margin;
     let right = width - outer_margin;
@@ -454,16 +458,66 @@ fn build_nine_slice_image() -> NineSliceImage {
         shadow: edge_shadow,
     };
     let edge_colors = EdgeColors {
-        highlight: [184, 218, 255],
-        glow: [72, 124, 232],
-        shadow: [14, 20, 36],
+        highlight: [206, 228, 255],
+        glow: [82, 132, 232],
+        shadow: [12, 16, 28],
     };
 
-    const EDGE_STRIP_THICKNESS: i32 = 14;
+    let (stroke_width, stroke_color) = visuals
+        .stroke
+        .map(|stroke| {
+            let width = stroke.width.max(1.0).round() as i32;
+            let color = color32_to_rgba(stroke.color);
+            (width, color)
+        })
+        .unwrap_or((0, Rgba([0, 0, 0, 0])));
+
+    let inner_left = left + corner_span;
+    let inner_right = right - corner_span;
+    let inner_top = top + corner_span;
+    let inner_bottom = bottom - corner_span;
+
+    if stroke_width > 0 && stroke_color[3] > 0 {
+        paint_horizontal_stroke(
+            &mut image,
+            inner_left..inner_right,
+            inner_top as i32,
+            stroke_width,
+            stroke_color,
+        );
+        paint_horizontal_stroke(
+            &mut image,
+            inner_left..inner_right,
+            inner_bottom as i32,
+            stroke_width,
+            stroke_color,
+        );
+        paint_vertical_stroke(
+            &mut image,
+            inner_top..inner_bottom,
+            inner_left as i32,
+            stroke_width,
+            stroke_color,
+        );
+        paint_vertical_stroke(
+            &mut image,
+            inner_top..inner_bottom,
+            inner_right as i32,
+            stroke_width,
+            stroke_color,
+        );
+    }
+
+    const EDGE_STRIP_THICKNESS: i32 = 10;
+    let top_center = inner_top as i32 - EDGE_STRIP_THICKNESS / 2;
+    let bottom_center = inner_bottom as i32 + EDGE_STRIP_THICKNESS / 2;
+    let left_center = inner_left as i32 - EDGE_STRIP_THICKNESS / 2;
+    let right_center = inner_right as i32 + EDGE_STRIP_THICKNESS / 2;
+
     paint_horizontal_edge(
         &mut image,
-        left..right,
-        top as i32,
+        inner_left..inner_right,
+        top_center,
         EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
@@ -471,8 +525,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     );
     paint_horizontal_edge(
         &mut image,
-        left..right,
-        bottom as i32,
+        inner_left..inner_right,
+        bottom_center,
         EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
@@ -480,8 +534,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     );
     paint_vertical_edge(
         &mut image,
-        top..bottom,
-        left as i32,
+        inner_top..inner_bottom,
+        left_center,
         EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
@@ -489,8 +543,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     );
     paint_vertical_edge(
         &mut image,
-        top..bottom,
-        right as i32,
+        inner_top..inner_bottom,
+        right_center,
         EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
@@ -571,10 +625,6 @@ fn build_nine_slice_image() -> NineSliceImage {
         );
     }
 
-    let inner_left = left + corner_span;
-    let inner_right = right - corner_span;
-    let inner_top = top + corner_span;
-    let inner_bottom = bottom - corner_span;
     let u_splits = [
         0.0,
         inner_left as f32 / width as f32,
@@ -614,6 +664,11 @@ struct CornerPlacement {
     flip_y: bool,
 }
 
+fn color32_to_rgba(color: Color32) -> Rgba<u8> {
+    let [r, g, b, a] = color.to_rgba();
+    Rgba([r, g, b, a])
+}
+
 fn fill_rect(image: &mut RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32, color: Rgba<u8>) {
     for y in y0..y1 {
         for x in x0..x1 {
@@ -646,6 +701,50 @@ fn blend_pixel(dst: &mut Rgba<u8>, src: Rgba<u8>) {
 
 fn rgba_with_alpha(rgb: [u8; 3], alpha: u8) -> Rgba<u8> {
     Rgba([rgb[0], rgb[1], rgb[2], alpha])
+}
+
+fn paint_horizontal_stroke(
+    image: &mut RgbaImage,
+    x_range: std::ops::Range<u32>,
+    center_y: i32,
+    width: i32,
+    color: Rgba<u8>,
+) {
+    if width <= 0 || color[3] == 0 {
+        return;
+    }
+    let offset = -(width / 2);
+    for row in 0..width {
+        let dest_y = center_y + offset + row;
+        if dest_y < 0 || dest_y >= image.height() as i32 {
+            continue;
+        }
+        for x in x_range.clone() {
+            blend_pixel(image.get_pixel_mut(x, dest_y as u32), color);
+        }
+    }
+}
+
+fn paint_vertical_stroke(
+    image: &mut RgbaImage,
+    y_range: std::ops::Range<u32>,
+    center_x: i32,
+    width: i32,
+    color: Rgba<u8>,
+) {
+    if width <= 0 || color[3] == 0 {
+        return;
+    }
+    let offset = -(width / 2);
+    for col in 0..width {
+        let dest_x = center_x + offset + col;
+        if dest_x < 0 || dest_x >= image.width() as i32 {
+            continue;
+        }
+        for y in y_range.clone() {
+            blend_pixel(image.get_pixel_mut(dest_x as u32, y), color);
+        }
+    }
 }
 
 fn paint_horizontal_edge(

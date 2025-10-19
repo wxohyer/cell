@@ -409,10 +409,11 @@ fn build_nine_slice_image() -> NineSliceImage {
         .width()
         .max(corner_shadow.width())
         .saturating_sub(corner_span);
+    let expand_extent = outer_margin + corner_span;
     let center_span = 160u32;
 
-    let width = outer_margin * 2 + corner_span * 2 + center_span;
-    let height = outer_margin * 2 + corner_span * 2 + center_span;
+    let width = expand_extent * 2 + center_span;
+    let height = expand_extent * 2 + center_span;
     let mut image = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
 
     let fill_color = Rgba([48, 64, 104, 255]);
@@ -458,11 +459,12 @@ fn build_nine_slice_image() -> NineSliceImage {
         shadow: [14, 20, 36],
     };
 
-    let edge_thickness = soft_line.height() as i32;
+    const EDGE_STRIP_THICKNESS: i32 = 14;
     paint_horizontal_edge(
         &mut image,
         left..right,
-        top as i32 - edge_thickness / 2,
+        top as i32,
+        EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
         false,
@@ -470,7 +472,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     paint_horizontal_edge(
         &mut image,
         left..right,
-        bottom as i32 - edge_thickness / 2,
+        bottom as i32,
+        EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
         true,
@@ -478,7 +481,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     paint_vertical_edge(
         &mut image,
         top..bottom,
-        left as i32 - edge_thickness / 2,
+        left as i32,
+        EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
         false,
@@ -486,7 +490,8 @@ fn build_nine_slice_image() -> NineSliceImage {
     paint_vertical_edge(
         &mut image,
         top..bottom,
-        right as i32 - edge_thickness / 2,
+        right as i32,
+        EDGE_STRIP_THICKNESS,
         &gradients,
         &edge_colors,
         true,
@@ -566,22 +571,26 @@ fn build_nine_slice_image() -> NineSliceImage {
         );
     }
 
+    let inner_left = left + corner_span;
+    let inner_right = right - corner_span;
+    let inner_top = top + corner_span;
+    let inner_bottom = bottom - corner_span;
     let u_splits = [
         0.0,
-        (left + corner_span) as f32 / width as f32,
-        (right - corner_span) as f32 / width as f32,
+        inner_left as f32 / width as f32,
+        inner_right as f32 / width as f32,
         1.0,
     ];
     let v_splits = [
         0.0,
-        (top + corner_span) as f32 / height as f32,
-        (bottom - corner_span) as f32 / height as f32,
+        inner_top as f32 / height as f32,
+        inner_bottom as f32 / height as f32,
         1.0,
     ];
 
     NineSliceImage {
         image,
-        expand: Margin::same(outer_margin as f32),
+        expand: Margin::same(expand_extent as f32),
         u_splits,
         v_splits,
     }
@@ -642,22 +651,21 @@ fn rgba_with_alpha(rgb: [u8; 3], alpha: u8) -> Rgba<u8> {
 fn paint_horizontal_edge(
     image: &mut RgbaImage,
     x_range: std::ops::Range<u32>,
-    y_start: i32,
+    center_y: i32,
+    thickness: i32,
     gradients: &EdgeGradients,
     colors: &EdgeColors,
     flip: bool,
 ) {
-    let edge_height = gradients.soft.height() as i32;
-    for row in 0..edge_height {
-        let dest_y = y_start + row;
+    let gradient_height = gradients.soft.height() as i32;
+    let steps = thickness.clamp(1, gradient_height);
+    let start_y = center_y - steps / 2;
+    for row in 0..steps {
+        let dest_y = start_y + row;
         if dest_y < 0 || dest_y >= image.height() as i32 {
             continue;
         }
-        let src_row = if flip {
-            (edge_height - 1 - row) as u32
-        } else {
-            row as u32
-        };
+        let src_row = sample_gradient_row(row, steps, gradients.soft.height(), flip);
         let highlight = gradients
             .soft
             .get_pixel(gradients.soft.width() / 2, src_row)[3];
@@ -682,22 +690,21 @@ fn paint_horizontal_edge(
 fn paint_vertical_edge(
     image: &mut RgbaImage,
     y_range: std::ops::Range<u32>,
-    x_start: i32,
+    center_x: i32,
+    thickness: i32,
     gradients: &EdgeGradients,
     colors: &EdgeColors,
     flip: bool,
 ) {
-    let edge_width = gradients.soft.height() as i32;
-    for col in 0..edge_width {
-        let dest_x = x_start + col;
+    let gradient_width = gradients.soft.height() as i32;
+    let steps = thickness.clamp(1, gradient_width);
+    let start_x = center_x - steps / 2;
+    for col in 0..steps {
+        let dest_x = start_x + col;
         if dest_x < 0 || dest_x >= image.width() as i32 {
             continue;
         }
-        let src_row = if flip {
-            (edge_width - 1 - col) as u32
-        } else {
-            col as u32
-        };
+        let src_row = sample_gradient_row(col, steps, gradients.soft.height(), flip);
         let highlight = gradients
             .soft
             .get_pixel(gradients.soft.width() / 2, src_row)[3];
@@ -717,6 +724,20 @@ fn paint_vertical_edge(
             blend_pixel(pixel, highlight_px);
         }
     }
+}
+
+fn sample_gradient_row(index: i32, steps: i32, height: u32, flip: bool) -> u32 {
+    if height == 0 {
+        return 0;
+    }
+    if steps <= 1 {
+        return if flip { height - 1 } else { 0 };
+    }
+    let max_index = height - 1;
+    let t = index as f32 / (steps - 1) as f32;
+    let position = if flip { 1.0 - t } else { t };
+    let sample = position * max_index as f32;
+    sample.round().clamp(0.0, max_index as f32) as u32
 }
 
 fn blit_corner(

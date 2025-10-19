@@ -1323,21 +1323,7 @@ impl Widget for FramePreview {
             .stroke()
             .map(|stroke| stroke.width)
             .unwrap_or(0.0);
-        let stroke_style = self.frame.stroke().and_then(|stroke| {
-            if stroke.width > 0.0 {
-                Some(StrokeStyle::new(stroke.color, stroke.width))
-            } else {
-                None
-            }
-        });
-
-        renderer.draw_rounded_rect_with_shadow(
-            fill_rect,
-            rounding,
-            self.frame.fill(),
-            stroke_style,
-            Some(self.frame.shadow()),
-        );
+        renderer.draw_frame(&self.frame, fill_rect);
 
         renderer.draw_rect(
             self.bounds,

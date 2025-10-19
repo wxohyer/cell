@@ -179,13 +179,6 @@ impl<'a> Renderer<'a> {
                     );
                 }
                 self.draw_nine_patch(rect, descriptor, frame);
-                if let Some(stroke) = frame
-                    .stroke()
-                    .filter(|stroke| stroke.width > f32::EPSILON)
-                    .map(|stroke| StrokeStyle::new(stroke.color, stroke.width))
-                {
-                    self.draw_rounded_rect(rect, frame.rounding(), None, Some(stroke));
-                }
                 return;
             }
         }

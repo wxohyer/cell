@@ -1,6 +1,8 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
-use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
+use eui::{
+    Button, ButtonEvent, Label, Panel, SharedFontAtlas, SharedUiAtlas, UiFrame, UiRuntime, WidgetId,
+};
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
@@ -267,6 +269,7 @@ impl<'a> PlaygroundApp<'a> {
             config.width,
             config.height,
             self.ui.font_atlas(),
+            self.ui.ui_atlas(),
         );
         renderer.resize(
             context.device(),
@@ -653,6 +656,10 @@ impl PlaygroundUi {
 
     fn font_atlas(&self) -> SharedFontAtlas {
         self.runtime.font_atlas()
+    }
+
+    fn ui_atlas(&self) -> SharedUiAtlas {
+        self.runtime.ui_atlas()
     }
 
     fn apply_input(&mut self, input: &InputFrame) {

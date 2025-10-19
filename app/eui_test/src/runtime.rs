@@ -22,6 +22,9 @@ pub trait DemoUi {
     /// 访问 UI 使用的共享字体图集。
     fn font_atlas(&self) -> eui::SharedFontAtlas;
 
+    /// 访问 UI 使用的共享纹理图集。
+    fn ui_atlas(&self) -> eui::SharedUiAtlas;
+
     /// 将输入帧应用到 UI。
     fn apply_input(&mut self, input: &UiInputFrame);
 
@@ -115,6 +118,8 @@ impl<'a, U: DemoUi> State<'a, U> {
         let ui = U::init();
         let atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &atlas);
+        let ui_atlas = ui.ui_atlas();
+        ui_renderer.update_ui_atlas(&bootstrap.context, &ui_atlas);
 
         let size = PhysicalSize::new(bootstrap.config.width, bootstrap.config.height);
         let mut state = Self {
@@ -160,6 +165,9 @@ impl<'a, U: DemoUi> State<'a, U> {
         let atlas = self.ui.font_atlas();
         self.ui_renderer
             .update_font_atlas(&self.bootstrap.context, &atlas);
+        let ui_atlas = self.ui.ui_atlas();
+        self.ui_renderer
+            .update_ui_atlas(&self.bootstrap.context, &ui_atlas);
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.ui_renderer.set_debug_mode(self.ui.ui_debug_mode());
         self.apply_cursor_icon(cursor_icon);

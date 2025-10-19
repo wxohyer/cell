@@ -133,6 +133,10 @@ impl DockTabUi {
         self.runtime.font_atlas()
     }
 
+    pub fn ui_atlas(&self) -> eui::SharedUiAtlas {
+        self.runtime.ui_atlas()
+    }
+
     pub fn apply_input(&mut self, input: &UiInputFrame) {
         input.apply(&mut self.runtime);
     }
@@ -643,6 +647,10 @@ impl DemoUi for DockTabUi {
 
     fn font_atlas(&self) -> eui::SharedFontAtlas {
         DockTabUi::font_atlas(self)
+    }
+
+    fn ui_atlas(&self) -> eui::SharedUiAtlas {
+        DockTabUi::ui_atlas(self)
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {

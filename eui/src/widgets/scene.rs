@@ -22,6 +22,7 @@ use super::widget::{
     UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction,
 };
 use super::window::{Window, WindowEvent};
+use crate::atlas::SharedUiAtlas;
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::layout::{
     Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox,
@@ -32,6 +33,7 @@ use crate::renderer::Renderer;
 pub struct UiScene {
     root: Panel,
     font: SharedFontAtlas,
+    atlas: SharedUiAtlas,
     focused: Option<WidgetId>,
     cached_mesh: UiMesh,
     dirty: bool,
@@ -81,19 +83,33 @@ pub struct UiEventRecord {
 impl UiScene {
     /// 使用默认字体创建场景
     pub fn new(root: Panel) -> Self {
-        Self::with_shared_font(root, FontAtlas::default_shared())
+        Self::with_shared_assets(
+            root,
+            FontAtlas::default_shared(),
+            crate::atlas::UiAtlas::default_shared(),
+        )
     }
 
     /// 传入独立字体实例创建场景
     pub fn with_font(root: Panel, font: FontAtlas) -> Self {
-        Self::with_shared_font(root, Rc::new(RefCell::new(font)))
+        Self::with_shared_assets(
+            root,
+            Rc::new(RefCell::new(font)),
+            crate::atlas::UiAtlas::default_shared(),
+        )
     }
 
     /// 传入共享字体（常用于多场景共用）
     pub fn with_shared_font(root: Panel, font: SharedFontAtlas) -> Self {
+        Self::with_shared_assets(root, font, crate::atlas::UiAtlas::default_shared())
+    }
+
+    /// 传入共享字体与 UI 纹理图集资源。
+    pub fn with_shared_assets(root: Panel, font: SharedFontAtlas, atlas: SharedUiAtlas) -> Self {
         Self {
             root,
             font,
+            atlas,
             focused: None,
             cached_mesh: UiMesh::default(),
             dirty: true,
@@ -112,6 +128,11 @@ impl UiScene {
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
         self.font.clone()
+    }
+
+    /// 返回 UI 纹理图集共享句柄。
+    pub fn ui_atlas(&self) -> SharedUiAtlas {
+        self.atlas.clone()
     }
 
     /// 根据控件 ID 查找不可变引用。
@@ -239,7 +260,8 @@ impl UiScene {
             return self.cached_mesh.clone();
         }
 
-        let mut renderer = Renderer::new(&mut font);
+        let mut atlas = self.atlas.borrow_mut();
+        let mut renderer = Renderer::new(&mut font, &mut atlas);
         self.root.render(&mut renderer);
         let mesh = renderer.into_mesh();
         self.root.mark_clean();

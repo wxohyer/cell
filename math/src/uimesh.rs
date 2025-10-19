@@ -270,6 +270,32 @@ impl UiMeshBuilder {
         self
     }
 
+    pub fn add_textured_quad_with_clip(
+        &mut self,
+        corners: [(Vec2, Vec2); 4],
+        color: Color32,
+        mode: f32,
+        data: [f32; 4],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let base = self.mesh.vertices.len() as u32;
+        for (position, uv) in &corners {
+            let vertex = Vertex::new(*position, color)
+                .with_clip(clip)
+                .with_uv(*uv)
+                .with_mode(mode)
+                .with_data(data);
+            self.mesh.vertices.push(vertex);
+        }
+
+        let start = self.mesh.indices.len();
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.mesh.vertices.len()
     }

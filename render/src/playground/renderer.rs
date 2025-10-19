@@ -1,5 +1,5 @@
 use bytemuck::bytes_of;
-use eui::SharedFontAtlas;
+use eui::{SharedFontAtlas, SharedUiAtlas};
 use math::UiMesh;
 use wgpu::util::DeviceExt;
 
@@ -49,6 +49,7 @@ impl PlaygroundRenderer {
         width: u32,
         height: u32,
         font_atlas: SharedFontAtlas,
+        ui_atlas: SharedUiAtlas,
     ) -> Self {
         let camera_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -380,7 +381,7 @@ impl PlaygroundRenderer {
 
         let depth_texture = DepthTexture::new(device, width, height);
 
-        let ui = UiRenderer::new(device, surface_format, font_atlas);
+        let ui = UiRenderer::new(device, surface_format, font_atlas, ui_atlas);
 
         Self {
             camera_buffer,
@@ -422,6 +423,7 @@ impl PlaygroundRenderer {
     /// 上传 UI 网格数据，准备渲染。
     pub fn update_ui(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &UiMesh) {
         self.ui.ensure_font_texture(device, queue);
+        self.ui.ensure_ui_texture(device, queue);
         self.ui.upload_mesh(device, mesh);
     }
 

@@ -12,6 +12,8 @@
 //!
 //! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
 
+/// UI 纹理图集与内置贴图管理。
+pub mod atlas;
 /// 字体资源与字形缓存。
 pub mod font;
 /// 框架元素（边距、阴影）与视觉容器。
@@ -29,6 +31,8 @@ pub mod style;
 /// 各种交互控件与复合组件。
 pub mod widgets;
 
+/// UI 纹理图集共享句柄。
+pub use atlas::{SharedUiAtlas, UiAssetId};
 /// 字体资源相关的核心类型。
 pub use font::{FontAtlas, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。

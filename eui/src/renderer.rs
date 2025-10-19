@@ -2,7 +2,8 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
-use crate::frame::Shadow;
+use crate::atlas::{AtlasRegion, UiAssetId, UiAtlas};
+use crate::frame::{Frame, NinePatchDescriptor, Shadow};
 
 use crate::font::{FontAtlas, TextLayout};
 
@@ -23,6 +24,7 @@ impl StrokeStyle {
 pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
+    atlas: &'a mut UiAtlas,
     clip_stack: Vec<Rect>,
 }
 
@@ -33,11 +35,14 @@ pub struct RenderCapture {
     glyph_start: usize,
 }
 
+const MODE_UI_TEXTURE: f32 = 5.0;
+
 impl<'a> Renderer<'a> {
-    pub fn new(font: &'a mut FontAtlas) -> Self {
+    pub fn new(font: &'a mut FontAtlas, atlas: &'a mut UiAtlas) -> Self {
         Self {
             builder: UiMeshBuilder::new(),
             font,
+            atlas,
             clip_stack: Vec::new(),
         }
     }
@@ -143,6 +148,60 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+    }
+
+    /// Draws a frame using either the legacy fill/stroke pipeline or the nine-patch renderer.
+    pub fn draw_frame(&mut self, frame: &Frame, rect: Rect) {
+        if let Some(descriptor) = frame.nine_patch() {
+            let shadow = frame.shadow();
+            if shadow.color.a() > 0
+                && (shadow.blur > 0.0
+                    || shadow.spread.abs() > f32::EPSILON
+                    || shadow.offset.length_squared() > f32::EPSILON)
+            {
+                let rounded = RoundedRect::new(rect, frame.rounding());
+                self.builder.add_rounded_rect_shadow(
+                    rounded,
+                    8,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.blur,
+                    shadow.color,
+                );
+            }
+            self.draw_nine_patch(rect, descriptor, frame);
+            if let Some(stroke) = frame
+                .stroke()
+                .filter(|stroke| stroke.width > f32::EPSILON)
+                .map(|stroke| StrokeStyle::new(stroke.color, stroke.width))
+            {
+                self.draw_rounded_rect(rect, frame.rounding(), None, Some(stroke));
+            }
+        } else {
+            let stroke = frame
+                .stroke()
+                .filter(|stroke| stroke.width > f32::EPSILON)
+                .map(|stroke| StrokeStyle::new(stroke.color, stroke.width));
+            let shadow = frame.shadow();
+            let shadow = if shadow.color.a() > 0
+                && (shadow.blur > 0.0
+                    || shadow.spread.abs() > f32::EPSILON
+                    || shadow.offset.length_squared() > f32::EPSILON)
+            {
+                Some(shadow)
+            } else {
+                None
+            };
+            if frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
+                self.draw_rounded_rect_with_shadow(
+                    rect,
+                    frame.rounding(),
+                    frame.fill(),
+                    stroke,
+                    shadow,
+                );
+            }
+        }
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边
@@ -291,6 +350,191 @@ impl<'a> Renderer<'a> {
             Vec2::splat(1.0),
         );
     }
+
+    /// Draw a textured quad using the shared UI atlas.
+    pub fn draw_sprite(&mut self, rect: Rect, asset: UiAssetId, tint: Color32) {
+        let region = self.atlas.ensure_asset(asset);
+        self.draw_textured_region(rect, &region, tint, false, false);
+    }
+
+    fn draw_nine_patch(&mut self, rect: Rect, descriptor: &NinePatchDescriptor, frame: &Frame) {
+        let width = rect.width().max(0.0);
+        let height = rect.height().max(0.0);
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return;
+        }
+
+        let mut left = descriptor.border.left.max(0.0);
+        let mut right = descriptor.border.right.max(0.0);
+        let mut top = descriptor.border.top.max(0.0);
+        let mut bottom = descriptor.border.bottom.max(0.0);
+
+        if left + right > width {
+            let scale = width / (left + right);
+            left *= scale;
+            right *= scale;
+        }
+        if top + bottom > height {
+            let scale = height / (top + bottom);
+            top *= scale;
+            bottom *= scale;
+        }
+
+        let inner_rect = Rect::from_min_max(
+            Vec2::new(rect.min.x + left, rect.min.y + bottom),
+            Vec2::new(rect.max.x - right, rect.max.y - top),
+        );
+        if inner_rect.width() > f32::EPSILON && inner_rect.height() > f32::EPSILON {
+            if let Some(color) = descriptor.center_fill.or(frame.fill()) {
+                self.draw_rect(inner_rect, Some(color), None);
+            }
+        }
+
+        let corner_region = self.atlas.ensure_asset(descriptor.corner_asset);
+        let edge_h_region = self.atlas.ensure_asset(descriptor.edge_horizontal_asset);
+        let edge_v_region = self.atlas.ensure_asset(descriptor.edge_vertical_asset);
+
+        let corners = [
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x, rect.min.y),
+                    Vec2::new(rect.min.x + left, rect.min.y + bottom),
+                ),
+                descriptor.corner_tints[0],
+                false,
+                false,
+            ),
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.max.x - right, rect.min.y),
+                    Vec2::new(rect.max.x, rect.min.y + bottom),
+                ),
+                descriptor.corner_tints[1],
+                true,
+                false,
+            ),
+            (
+                Rect::from_min_max(Vec2::new(rect.max.x - right, rect.max.y - top), rect.max),
+                descriptor.corner_tints[2],
+                true,
+                true,
+            ),
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x, rect.max.y - top),
+                    Vec2::new(rect.min.x + left, rect.max.y),
+                ),
+                descriptor.corner_tints[3],
+                false,
+                true,
+            ),
+        ];
+
+        for (corner_rect, tint, flip_x, flip_y) in corners {
+            if tint.a() == 0 {
+                continue;
+            }
+            if corner_rect.width() <= f32::EPSILON || corner_rect.height() <= f32::EPSILON {
+                continue;
+            }
+            self.draw_textured_region(corner_rect, &corner_region, tint, flip_x, flip_y);
+        }
+
+        let edges = [
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x + left, rect.min.y),
+                    Vec2::new(rect.max.x - right, rect.min.y + bottom),
+                ),
+                descriptor.edge_tints[0],
+                &edge_h_region,
+                false,
+                false,
+            ),
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.max.x - right, rect.min.y + bottom),
+                    Vec2::new(rect.max.x, rect.max.y - top),
+                ),
+                descriptor.edge_tints[1],
+                &edge_v_region,
+                false,
+                false,
+            ),
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x + left, rect.max.y - top),
+                    Vec2::new(rect.max.x - right, rect.max.y),
+                ),
+                descriptor.edge_tints[2],
+                &edge_h_region,
+                false,
+                true,
+            ),
+            (
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x, rect.min.y + bottom),
+                    Vec2::new(rect.min.x + left, rect.max.y - top),
+                ),
+                descriptor.edge_tints[3],
+                &edge_v_region,
+                true,
+                false,
+            ),
+        ];
+
+        for (edge_rect, tint, region, flip_x, flip_y) in edges {
+            if tint.a() == 0 {
+                continue;
+            }
+            if edge_rect.width() <= f32::EPSILON || edge_rect.height() <= f32::EPSILON {
+                continue;
+            }
+            self.draw_textured_region(edge_rect, region, tint, flip_x, flip_y);
+        }
+    }
+
+    fn draw_textured_region(
+        &mut self,
+        rect: Rect,
+        region: &AtlasRegion,
+        tint: Color32,
+        flip_x: bool,
+        flip_y: bool,
+    ) {
+        if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+            return;
+        }
+        let clip = self.current_clip();
+        let mut uv_min = region.uv.min;
+        let mut uv_max = region.uv.max;
+        if flip_x {
+            std::mem::swap(&mut uv_min.x, &mut uv_max.x);
+        }
+        if flip_y {
+            std::mem::swap(&mut uv_min.y, &mut uv_max.y);
+        }
+        let corners = [
+            (
+                Vec2::new(rect.min.x, rect.min.y),
+                Vec2::new(uv_min.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.min.y),
+                Vec2::new(uv_max.x, uv_min.y),
+            ),
+            (
+                Vec2::new(rect.max.x, rect.max.y),
+                Vec2::new(uv_max.x, uv_max.y),
+            ),
+            (
+                Vec2::new(rect.min.x, rect.max.y),
+                Vec2::new(uv_min.x, uv_max.y),
+            ),
+        ];
+        self.builder
+            .add_textured_quad_with_clip(corners, tint, MODE_UI_TEXTURE, [0.0; 4], clip);
+    }
 }
 
 fn intersect_rect(a: Rect, b: Rect) -> Rect {
@@ -318,6 +562,7 @@ fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atlas::UiAtlas;
     use crate::font::FontAtlas;
     use crate::frame::Shadow;
     use math::{Color32, Rect, Vec2};
@@ -325,7 +570,8 @@ mod tests {
     #[test]
     fn draw_text_empty_returns_zero_rect() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut atlas = UiAtlas::new();
+        let mut r = Renderer::new(&mut font, &mut atlas);
         let origin = Vec2::new(10.0, 10.0);
         let layout = r.draw_text(origin, "", math::Color32::white(), 12.0, None);
         assert_eq!(layout.bounds.min, origin);
@@ -335,7 +581,8 @@ mod tests {
     #[test]
     fn draw_rect_and_text_produces_mesh_vertices() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut atlas = UiAtlas::new();
+        let mut r = Renderer::new(&mut font, &mut atlas);
         r.draw_rect(
             math::Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)),
             Some(math::Color32::white()),
@@ -355,7 +602,8 @@ mod tests {
     #[test]
     fn draw_rounded_rect_with_shadow_generates_geometry() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut atlas = UiAtlas::new();
+        let mut r = Renderer::new(&mut font, &mut atlas);
         r.draw_rounded_rect_with_shadow(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 80.0)),
             12.0,
@@ -380,7 +628,8 @@ mod tests {
     #[test]
     fn capture_and_replay_mesh() {
         let mut font = FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font);
+        let mut atlas = UiAtlas::new();
+        let mut renderer = Renderer::new(&mut font, &mut atlas);
         let capture = renderer.begin_capture();
         renderer.draw_rect(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
@@ -395,5 +644,19 @@ mod tests {
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.vertices.len(), captured.vertices.len());
         assert_eq!(mesh.indices.len(), captured.indices.len());
+    }
+
+    #[test]
+    fn draw_frame_uses_nine_patch_assets() {
+        let mut font = FontAtlas::default();
+        let mut atlas = UiAtlas::new();
+        let mut renderer = Renderer::new(&mut font, &mut atlas);
+        let frame = Frame::none().with_nine_patch(NinePatchDescriptor::elevated());
+        renderer.draw_frame(
+            &frame,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 80.0)),
+        );
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.vertices.is_empty());
     }
 }

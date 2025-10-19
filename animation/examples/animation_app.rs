@@ -9,7 +9,7 @@ use eui::layout::PanelStyle;
 use eui::widgets::button::ButtonVisual;
 use eui::{
     Button, ButtonEvent, ButtonStyle, HBox, Label, Panel, ProgressBar, ProgressBarStyle,
-    SharedFontAtlas, UiFrame, UiRuntime, UiScene, WidgetId,
+    SharedFontAtlas, SharedUiAtlas, UiFrame, UiRuntime, UiScene, WidgetId,
 };
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{Color32, CornerRadii, Hsva, UiMesh, Vec2};
@@ -222,6 +222,8 @@ impl<'a> AnimationApp<'a> {
         let mut ui = AnimationUi::new(PRESETS, DEFAULT_PRESET_INDEX);
         let font_atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &font_atlas);
+        let ui_atlas = ui.ui_atlas();
+        ui_renderer.update_ui_atlas(&bootstrap.context, &ui_atlas);
         ui_renderer.update_viewport(
             &bootstrap.context,
             bootstrap.config.width,
@@ -330,6 +332,9 @@ impl<'a> AnimationApp<'a> {
         let font_atlas = self.ui.font_atlas();
         self.ui_renderer
             .update_font_atlas(&self.bootstrap.context, &font_atlas);
+        let ui_atlas = self.ui.ui_atlas();
+        self.ui_renderer
+            .update_ui_atlas(&self.bootstrap.context, &ui_atlas);
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.apply_cursor_icon(frame.cursor_icon);
     }
@@ -579,6 +584,10 @@ impl AnimationUi {
 
     fn font_atlas(&self) -> SharedFontAtlas {
         self.runtime.font_atlas()
+    }
+
+    fn ui_atlas(&self) -> SharedUiAtlas {
+        self.runtime.ui_atlas()
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {

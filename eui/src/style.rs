@@ -1,6 +1,6 @@
 use math::{Color32, CornerRadii, Stroke, Vec2};
 
-use crate::frame::{Margin, Shadow};
+use crate::frame::{Margin, NinePatchDescriptor, Shadow};
 
 /// Shared style information for building consistent UI frames.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,7 @@ impl Default for Visuals {
                 )),
                 rounding: CornerRadii::same(6.0),
                 shadow: Shadow::NONE,
+                nine_patch: None,
             },
             window: FrameVisuals {
                 fill: Some(Color32::from_rgb(30, 34, 42)),
@@ -75,12 +76,14 @@ impl Default for Visuals {
                     blur: 18.0,
                     color: Color32::from_rgba_unmultiplied(0, 0, 0, 160),
                 },
+                nine_patch: Some(NinePatchDescriptor::elevated()),
             },
             canvas: FrameVisuals {
                 fill: Some(Color32::from_rgb(20, 22, 26)),
                 stroke: None,
                 rounding: CornerRadii::same(4.0),
                 shadow: Shadow::NONE,
+                nine_patch: None,
             },
         }
     }
@@ -93,6 +96,7 @@ pub struct FrameVisuals {
     pub stroke: Option<Stroke>,
     pub rounding: CornerRadii,
     pub shadow: Shadow,
+    pub nine_patch: Option<NinePatchDescriptor>,
 }
 
 impl FrameVisuals {
@@ -102,6 +106,7 @@ impl FrameVisuals {
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
+            nine_patch: None,
         }
     }
 }

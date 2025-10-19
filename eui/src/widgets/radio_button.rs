@@ -2,6 +2,7 @@ use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::atlas::UiAssetId;
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 单选按钮事件：仅当进入选中状态时触发
@@ -271,26 +272,49 @@ impl Widget for RadioButton {
             self.style.normal
         };
 
-        renderer.draw_circle(
-            self.circle_center,
-            self.style.circle_radius,
-            Some(visual.background),
-            Some(StrokeStyle::new(
-                visual.border_color,
-                self.style.border_width,
-            )),
-        );
+        if let Some(sprite) = self.style.sprite {
+            renderer.draw_circle(
+                self.circle_center,
+                self.style.circle_radius,
+                Some(visual.background),
+                None,
+            );
+            let outer_rect = Rect::from_center_size(
+                self.circle_center,
+                Vec2::splat(self.style.circle_radius * 2.0),
+            );
+            renderer.draw_sprite(outer_rect, sprite.outer, visual.border_color);
+            if self.selected {
+                let inner_radius = (self.style.circle_radius - self.style.dot_inset)
+                    .clamp(0.0, self.style.circle_radius);
+                if inner_radius > f32::EPSILON {
+                    let inner_rect =
+                        Rect::from_center_size(self.circle_center, Vec2::splat(inner_radius * 2.0));
+                    renderer.draw_sprite(inner_rect, sprite.inner, visual.dot_color);
+                }
+            }
+        } else {
+            renderer.draw_circle(
+                self.circle_center,
+                self.style.circle_radius,
+                Some(visual.background),
+                Some(StrokeStyle::new(
+                    visual.border_color,
+                    self.style.border_width,
+                )),
+            );
 
-        if self.selected {
-            let inner_radius = (self.style.circle_radius - self.style.dot_inset)
-                .clamp(0.0, self.style.circle_radius);
-            if inner_radius > 0.0 {
-                renderer.draw_circle(
-                    self.circle_center,
-                    inner_radius,
-                    Some(visual.dot_color),
-                    None,
-                );
+            if self.selected {
+                let inner_radius = (self.style.circle_radius - self.style.dot_inset)
+                    .clamp(0.0, self.style.circle_radius);
+                if inner_radius > 0.0 {
+                    renderer.draw_circle(
+                        self.circle_center,
+                        inner_radius,
+                        Some(visual.dot_color),
+                        None,
+                    );
+                }
             }
         }
 
@@ -347,6 +371,22 @@ impl RadioVisual {
     }
 }
 
+/// 纹理化渲染所需的贴图配置。
+#[derive(Clone, Copy, Debug)]
+pub struct RadioSpriteSet {
+    pub outer: UiAssetId,
+    pub inner: UiAssetId,
+}
+
+impl Default for RadioSpriteSet {
+    fn default() -> Self {
+        Self {
+            outer: UiAssetId::RadioOuter,
+            inner: UiAssetId::RadioInner,
+        }
+    }
+}
+
 /// 单选按钮样式配置
 #[derive(Clone, Copy, Debug)]
 pub struct RadioButtonStyle {
@@ -362,6 +402,7 @@ pub struct RadioButtonStyle {
     pub circle_radius: f32,
     pub dot_inset: f32,
     pub min_size: Vec2,
+    pub sprite: Option<RadioSpriteSet>,
 }
 
 impl Default for RadioButtonStyle {
@@ -410,7 +451,15 @@ impl Default for RadioButtonStyle {
             circle_radius: 10.0,
             dot_inset: 4.0,
             min_size: Vec2::new(80.0, 28.0),
+            sprite: None,
         }
+    }
+}
+
+impl RadioButtonStyle {
+    pub fn with_textured(mut self) -> Self {
+        self.sprite = Some(RadioSpriteSet::default());
+        self
     }
 }
 

@@ -39,6 +39,7 @@ let mut playground = PlaygroundRenderer::new(
     width,
     height,
     font_atlas,
+    ui_atlas,
 );
 
 // 添加自定义渲染节点

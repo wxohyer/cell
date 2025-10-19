@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use eui::SharedFontAtlas;
+use eui::{SharedFontAtlas, SharedUiAtlas};
 use math::{Color32, UiMesh, Vec2, Vertex};
 use wgpu::util::DeviceExt;
 
@@ -16,7 +16,14 @@ pub struct UiRenderer {
     glyph_texture_view: wgpu::TextureView,
     glyph_sampler: wgpu::Sampler,
     glyph_texture_size: (u32, u32),
+    ui_bind_group_layout: wgpu::BindGroupLayout,
+    ui_bind_group: wgpu::BindGroup,
+    ui_texture: wgpu::Texture,
+    ui_texture_view: wgpu::TextureView,
+    ui_sampler: wgpu::Sampler,
+    ui_texture_size: (u32, u32),
     font_atlas: SharedFontAtlas,
+    ui_atlas: SharedUiAtlas,
     surface_format: wgpu::TextureFormat,
 }
 
@@ -25,6 +32,7 @@ impl UiRenderer {
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
         font_atlas: SharedFontAtlas,
+        ui_atlas: SharedUiAtlas,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("render.playground.ui_shader"),
@@ -67,9 +75,31 @@ impl UiRenderer {
             ],
         });
 
+        let ui_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.playground.ui_texture_layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.playground.ui_pipeline_layout"),
-            bind_group_layouts: &[&uniform_layout, &font_layout],
+            bind_group_layouts: &[&uniform_layout, &font_layout, &ui_layout],
             push_constant_ranges: &[],
         });
 
@@ -166,6 +196,48 @@ impl UiRenderer {
             ],
         });
 
+        let ui_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.playground.ui_texture_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let ui_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.playground.ui_texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let ui_texture_view = ui_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let ui_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.playground.ui_texture_bind_group"),
+            layout: &ui_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&ui_texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&ui_sampler),
+                },
+            ],
+        });
+
         Self {
             pipeline,
             vertex_buffer: None,
@@ -179,7 +251,14 @@ impl UiRenderer {
             glyph_texture_view,
             glyph_sampler,
             glyph_texture_size: (1, 1),
+            ui_bind_group_layout: ui_layout,
+            ui_bind_group,
+            ui_texture,
+            ui_texture_view,
+            ui_sampler,
+            ui_texture_size: (1, 1),
             font_atlas,
+            ui_atlas,
             surface_format,
         }
     }
@@ -264,6 +343,75 @@ impl UiRenderer {
         }
     }
 
+    pub fn ensure_ui_texture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut atlas = self.ui_atlas.borrow_mut();
+        let (width, height) = atlas.texture_dimensions();
+        let needs_resize = self.ui_texture_size != (width, height);
+        let dirty = needs_resize || atlas.take_dirty();
+
+        if needs_resize {
+            let tex_width = width.max(1);
+            let tex_height = height.max(1);
+            self.ui_texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.playground.ui_texture"),
+                size: wgpu::Extent3d {
+                    width: tex_width,
+                    height: tex_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.ui_texture_view = self
+                .ui_texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            self.ui_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.playground.ui_texture_bind_group"),
+                layout: &self.ui_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&self.ui_texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.ui_sampler),
+                    },
+                ],
+            });
+            self.ui_texture_size = (width, height);
+        }
+
+        if dirty {
+            let data = atlas.texture_data();
+            if width > 0 && height > 0 && !data.is_empty() {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfoBase {
+                        texture: &self.ui_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width: width.max(1),
+                        height: height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
     pub fn upload_mesh(&mut self, device: &wgpu::Device, mesh: &UiMesh) {
         let mut vertices =
             Vec::with_capacity(mesh.vertices.len().saturating_add(mesh.glyphs.len() * 4));
@@ -337,6 +485,7 @@ impl UiRenderer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.uniform_bind_group, &[]);
         pass.set_bind_group(1, &self.font_bind_group, &[]);
+        pass.set_bind_group(2, &self.ui_bind_group, &[]);
 
         if self.num_indices == 0 {
             return;

@@ -495,6 +495,10 @@ impl TestUi {
         self.runtime.font_atlas()
     }
 
+    pub fn ui_atlas(&self) -> eui::SharedUiAtlas {
+        self.runtime.ui_atlas()
+    }
+
     pub fn apply_input(&mut self, input: &UiInputFrame) {
         input.apply(&mut self.runtime);
     }
@@ -1418,6 +1422,10 @@ impl DemoUi for TestUi {
 
     fn font_atlas(&self) -> eui::SharedFontAtlas {
         TestUi::font_atlas(self)
+    }
+
+    fn ui_atlas(&self) -> eui::SharedUiAtlas {
+        TestUi::ui_atlas(self)
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {

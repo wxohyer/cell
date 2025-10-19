@@ -1,5 +1,7 @@
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
+use crate::atlas::UiAssetId;
+
 use crate::style::{FrameVisuals, Style};
 
 /// Defines extra space and visuals around some content.
@@ -33,6 +35,48 @@ pub struct Frame {
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
+    nine_patch: Option<NinePatchDescriptor>,
+}
+
+/// Describes how to render a frame using a nine-patch texture layout.
+///
+/// Corner tint order follows `[BottomLeft, BottomRight, TopRight, TopLeft]`.
+/// Edge tints follow `[Bottom, Right, Top, Left]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NinePatchDescriptor {
+    pub border: Margin,
+    pub corner_asset: UiAssetId,
+    pub edge_horizontal_asset: UiAssetId,
+    pub edge_vertical_asset: UiAssetId,
+    pub corner_tints: [Color32; 4],
+    pub edge_tints: [Color32; 4],
+    pub center_fill: Option<Color32>,
+}
+
+impl NinePatchDescriptor {
+    /// Creates a high-contrast, anti-aliased frame descriptor using built-in assets.
+    pub fn elevated() -> Self {
+        let border = Margin::same(18.0);
+        Self {
+            border,
+            corner_asset: UiAssetId::FrameCorner,
+            edge_horizontal_asset: UiAssetId::FrameEdgeHorizontal,
+            edge_vertical_asset: UiAssetId::FrameEdgeVertical,
+            corner_tints: [
+                Color32::from_rgba_unmultiplied(32, 34, 46, 200),
+                Color32::from_rgba_unmultiplied(32, 34, 46, 200),
+                Color32::from_rgba_unmultiplied(210, 220, 250, 220),
+                Color32::from_rgba_unmultiplied(210, 220, 250, 220),
+            ],
+            edge_tints: [
+                Color32::from_rgba_unmultiplied(24, 26, 38, 220),
+                Color32::from_rgba_unmultiplied(28, 30, 42, 200),
+                Color32::from_rgba_unmultiplied(220, 230, 255, 210),
+                Color32::from_rgba_unmultiplied(205, 214, 244, 200),
+            ],
+            center_fill: Some(Color32::from_rgb(30, 34, 48)),
+        }
+    }
 }
 
 impl Frame {
@@ -45,6 +89,7 @@ impl Frame {
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
+            nine_patch: None,
         }
     }
 
@@ -83,6 +128,7 @@ impl Frame {
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
+            nine_patch: visuals.nine_patch,
         }
     }
 
@@ -122,6 +168,12 @@ impl Frame {
         self
     }
 
+    /// Configure the nine-patch descriptor used for rendering the frame background.
+    pub fn with_nine_patch(mut self, nine_patch: impl Into<Option<NinePatchDescriptor>>) -> Self {
+        self.nine_patch = nine_patch.into();
+        self
+    }
+
     /// Multiply every stored color by the given opacity.
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
@@ -135,6 +187,17 @@ impl Frame {
             });
         }
         self.shadow.color = multiply_color_alpha(self.shadow.color, alpha);
+        if let Some(nine_patch) = self.nine_patch.as_mut() {
+            for tint in &mut nine_patch.corner_tints {
+                *tint = multiply_color_alpha(*tint, alpha);
+            }
+            for tint in &mut nine_patch.edge_tints {
+                *tint = multiply_color_alpha(*tint, alpha);
+            }
+            if let Some(fill) = nine_patch.center_fill {
+                nine_patch.center_fill = Some(multiply_color_alpha(fill, alpha));
+            }
+        }
         self
     }
 
@@ -166,6 +229,11 @@ impl Frame {
     /// Access the configured shadow.
     pub const fn shadow(&self) -> Shadow {
         self.shadow
+    }
+
+    /// Access the configured nine-patch descriptor, if any.
+    pub fn nine_patch(&self) -> Option<&NinePatchDescriptor> {
+        self.nine_patch.as_ref()
     }
 
     fn stroke_margin(&self) -> Margin {

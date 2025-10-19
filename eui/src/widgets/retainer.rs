@@ -212,7 +212,7 @@ impl Widget for RetainerPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::font::FontAtlas;
+    use crate::{atlas::UiAtlas, font::FontAtlas};
 
     use math::Color32;
     use std::rc::Rc;

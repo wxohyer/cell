@@ -162,22 +162,6 @@ impl<'a> Renderer<'a> {
     pub fn draw_frame(&mut self, frame: &Frame, rect: Rect) {
         if self.nine_patch_enabled {
             if let Some(descriptor) = frame.nine_patch() {
-                let shadow = frame.shadow();
-                if shadow.color.a() > 0
-                    && (shadow.blur > 0.0
-                        || shadow.spread.abs() > f32::EPSILON
-                        || shadow.offset.length_squared() > f32::EPSILON)
-                {
-                    let rounded = RoundedRect::new(rect, frame.rounding());
-                    self.builder.add_rounded_rect_shadow(
-                        rounded,
-                        8,
-                        shadow.offset,
-                        shadow.spread,
-                        shadow.blur,
-                        shadow.color,
-                    );
-                }
                 self.draw_nine_patch(rect, descriptor, frame);
                 return;
             }
@@ -560,5 +544,6 @@ mod tests {
         );
         let mesh = renderer.into_mesh();
         assert!(!mesh.vertices.is_empty());
+        assert_eq!(mesh.indices.len(), 18 * 3);
     }
 }

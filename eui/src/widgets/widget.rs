@@ -1,10 +1,11 @@
 use std::any::Any;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+
+use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle};
+use fontdue::{Font, FontSettings};
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
-
-use crate::font::FontAtlas;
 
 /// UI 组件统一使用的 ID 类型
 pub type WidgetId = Uuid;
@@ -174,14 +175,55 @@ pub fn estimate_text_size(text: &str, font_size: f32) -> Vec2 {
         return Vec2::new(0.0, 0.0);
     }
 
-    static FONT_ATLAS: OnceLock<Mutex<FontAtlas>> = OnceLock::new();
-    let atlas = FONT_ATLAS.get_or_init(|| Mutex::new(FontAtlas::default()));
+    static FONT: OnceLock<Font> = OnceLock::new();
+    let font = FONT.get_or_init(|| {
+        Font::from_bytes(
+            &include_bytes!("../../assets/fonts/simsun.ttf")[..],
+            FontSettings::default(),
+        )
+        .expect("failed to load default UI font")
+    });
 
-    let mut atlas = atlas
-        .lock()
-        .expect("font atlas mutex poisoned while measuring text");
-    let layout = atlas.layout_text(text, font_size, Vec2::new(0.0, 0.0), None);
-    let size = layout.bounds.size();
+    let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
+    layout.reset(&LayoutSettings {
+        ..Default::default()
+    });
+    layout.append(
+        &[font],
+        &TextStyle {
+            text,
+            px: font_size,
+            font_index: 0,
+            user_data: 0,
+        },
+    );
 
-    Vec2::new(size.x, size.y)
+    let mut min = Vec2::new(f32::MAX, f32::MAX);
+    let mut max = Vec2::new(f32::MIN, f32::MIN);
+    let mut has_glyph = false;
+
+    for glyph in layout.glyphs() {
+        if glyph.width == 0 || glyph.height == 0 {
+            continue;
+        }
+
+        let metrics = font.metrics_indexed(glyph.key.glyph_index, glyph.key.px);
+        let x = glyph.x + metrics.xmin as f32;
+        let y = glyph.y + metrics.ymin as f32;
+        let width = metrics.width as f32;
+        let height = metrics.height as f32;
+
+        min.x = min.x.min(x);
+        min.y = min.y.min(y);
+        max.x = max.x.max(x + width);
+        max.y = max.y.max(y + height);
+
+        has_glyph = true;
+    }
+
+    if !has_glyph {
+        return Vec2::new(0.0, 0.0);
+    }
+
+    Vec2::new(max.x - min.x, max.y - min.y)
 }

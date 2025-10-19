@@ -25,9 +25,12 @@ struct NineSliceImage {
 pub struct FrameRenderUi {
     runtime: UiRuntime,
     mode_segmented_id: WidgetId,
+    render_mode_segmented_id: WidgetId,
     preview_id: WidgetId,
     status_label_id: WidgetId,
+    render_status_label_id: WidgetId,
     current_mode: FramePreviewMode,
+    current_render_mode: UiDebugMode,
     normal_frame: Frame,
     textured_frame: Frame,
     none_frame: Frame,
@@ -66,6 +69,16 @@ impl FrameRenderUi {
 
         let status_label_id = root.push(eui::Label::new("当前模式：常规渲染"));
 
+        let mut render_segmented =
+            SegmentedControl::new(["常规渲染", "线框渲染", "常规+线框渲染"]);
+        if let Some(segment) = render_segmented.segments().get(0) {
+            render_segmented.set_selected(segment.id);
+        }
+        let render_mode_segmented_id = root.push(render_segmented);
+
+        let render_status_label_id =
+            root.push(eui::Label::new("渲染管线：常规渲染 (标准填充)"));
+
         let mut preview_content = VBox::new();
         preview_content.set_spacing(12.0);
         let mut heading_style = eui::LabelStyle::default();
@@ -103,9 +116,12 @@ impl FrameRenderUi {
         let mut ui = Self {
             runtime: UiRuntime::new(scene),
             mode_segmented_id,
+            render_mode_segmented_id,
             preview_id,
             status_label_id,
+            render_status_label_id,
             current_mode: FramePreviewMode::Solid,
+            current_render_mode: UiDebugMode::Normal,
             normal_frame,
             textured_frame,
             none_frame,
@@ -113,6 +129,7 @@ impl FrameRenderUi {
         };
 
         ui.apply_mode();
+        ui.apply_render_mode_label();
         ui
     }
 
@@ -159,6 +176,41 @@ impl FrameRenderUi {
         }
         false
     }
+
+    fn render_mode_label(mode: UiDebugMode) -> &'static str {
+        match mode {
+            UiDebugMode::Normal => "常规渲染 (标准填充)",
+            UiDebugMode::Wireframe => "线框渲染 (Wireframe)",
+            UiDebugMode::Overlay => "常规+线框渲染 (Overlay)",
+        }
+    }
+
+    fn apply_render_mode_label(&mut self) {
+        let mode = self.current_render_mode;
+        if let Some(label_widget) = self.widget_mut::<eui::Label>(self.render_status_label_id) {
+            let label = format!("渲染管线：{}", Self::render_mode_label(mode));
+            if label_widget.text() != label {
+                label_widget.set_text(label);
+            }
+        }
+    }
+
+    fn update_render_mode_from_index(&mut self, index: usize) -> bool {
+        let mode = match index {
+            0 => UiDebugMode::Normal,
+            1 => UiDebugMode::Wireframe,
+            2 => UiDebugMode::Overlay,
+            _ => return false,
+        };
+
+        if self.current_render_mode != mode {
+            self.current_render_mode = mode;
+            self.apply_render_mode_label();
+            return true;
+        }
+
+        false
+    }
 }
 
 impl DemoUi for FrameRenderUi {
@@ -185,6 +237,10 @@ impl DemoUi for FrameRenderUi {
                 if let SegmentedEvent::SelectionChanged { index, .. } = event {
                     changed |= self.update_mode_from_index(*index);
                 }
+            } else if *id == self.render_mode_segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    changed |= self.update_render_mode_from_index(*index);
+                }
             }
         }
 
@@ -196,7 +252,7 @@ impl DemoUi for FrameRenderUi {
     }
 
     fn ui_debug_mode(&self) -> UiDebugMode {
-        UiDebugMode::Normal
+        self.current_render_mode
     }
 
     fn setup_renderer(&mut self, renderer: &mut UiMeshRenderer, ctx: &RenderContext) {

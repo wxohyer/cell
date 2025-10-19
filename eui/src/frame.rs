@@ -2,6 +2,55 @@ use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
 use crate::style::{FrameVisuals, Style};
 
+/// Rendering strategy used by a [`Frame`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FrameRenderMode {
+    /// Traditional solid fill + optional stroke rendering.
+    Solid,
+    /// Texture based rendering using a nine-slice quad layout.
+    NineSlice(FrameNineSlice),
+}
+
+impl Default for FrameRenderMode {
+    fn default() -> Self {
+        Self::Solid
+    }
+}
+
+/// Parameters describing a nine-slice textured frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameNineSlice {
+    /// Index of the atlas page storing the texture.
+    pub texture_page: u32,
+    /// Horizontal UV coordinates for the four columns of the nine-slice grid.
+    pub u_coords: [f32; 4],
+    /// Vertical UV coordinates for the four rows of the nine-slice grid.
+    pub v_coords: [f32; 4],
+    /// Additional space around the frame's fill rect covered by the texture.
+    pub expand: Margin,
+    /// Tint color applied to the sampled texture.
+    pub tint: Color32,
+}
+
+impl FrameNineSlice {
+    /// Construct a new nine-slice descriptor.
+    pub const fn new(
+        texture_page: u32,
+        u_coords: [f32; 4],
+        v_coords: [f32; 4],
+        expand: Margin,
+        tint: Color32,
+    ) -> Self {
+        Self {
+            texture_page,
+            u_coords,
+            v_coords,
+            expand,
+            tint,
+        }
+    }
+}
+
 /// Defines extra space and visuals around some content.
 ///
 /// ```text
@@ -33,6 +82,7 @@ pub struct Frame {
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
+    render_mode: FrameRenderMode,
 }
 
 impl Frame {
@@ -45,6 +95,7 @@ impl Frame {
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
+            render_mode: FrameRenderMode::Solid,
         }
     }
 
@@ -83,6 +134,7 @@ impl Frame {
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
+            render_mode: FrameRenderMode::Solid,
         }
     }
 
@@ -122,6 +174,18 @@ impl Frame {
         self
     }
 
+    /// Switch the frame to use the provided nine-slice rendering parameters.
+    pub fn with_nine_slice(mut self, slice: FrameNineSlice) -> Self {
+        self.render_mode = FrameRenderMode::NineSlice(slice);
+        self
+    }
+
+    /// Replace the render mode.
+    pub fn with_render_mode(mut self, mode: FrameRenderMode) -> Self {
+        self.render_mode = mode;
+        self
+    }
+
     /// Multiply every stored color by the given opacity.
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
@@ -135,6 +199,10 @@ impl Frame {
             });
         }
         self.shadow.color = multiply_color_alpha(self.shadow.color, alpha);
+        if let FrameRenderMode::NineSlice(mut slice) = self.render_mode {
+            slice.tint = multiply_color_alpha(slice.tint, alpha);
+            self.render_mode = FrameRenderMode::NineSlice(slice);
+        }
         self
     }
 
@@ -166,6 +234,11 @@ impl Frame {
     /// Access the configured shadow.
     pub const fn shadow(&self) -> Shadow {
         self.shadow
+    }
+
+    /// Rendering mode used by this frame.
+    pub const fn render_mode(&self) -> FrameRenderMode {
+        self.render_mode
     }
 
     fn stroke_margin(&self) -> Margin {

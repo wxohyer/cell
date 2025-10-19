@@ -2,7 +2,7 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
-use crate::frame::Shadow;
+use crate::frame::{FrameNineSlice, Shadow};
 
 use crate::font::{FontAtlas, TextLayout};
 
@@ -254,6 +254,45 @@ impl<'a> Renderer<'a> {
             data,
             clip,
         );
+    }
+
+    /// Draw a nine-slice textured frame using a 4x4 grid (9 quads / 18 triangles).
+    pub fn draw_frame_nine_slice(&mut self, fill_rect: Rect, slice: FrameNineSlice) {
+        const MODE_UI_TEXTURE: f32 = 5.0;
+        let outer_rect = slice.expand.expand_rect(fill_rect);
+        let xs = [
+            outer_rect.min.x,
+            fill_rect.min.x,
+            fill_rect.max.x,
+            outer_rect.max.x,
+        ];
+        let ys = [
+            outer_rect.min.y,
+            fill_rect.min.y,
+            fill_rect.max.y,
+            outer_rect.max.y,
+        ];
+        let clip = self.current_clip();
+
+        for row in 0..3 {
+            for col in 0..3 {
+                let quad = Rect::from_min_max(
+                    Vec2::new(xs[col], ys[row]),
+                    Vec2::new(xs[col + 1], ys[row + 1]),
+                );
+                let uv_min = Vec2::new(slice.u_coords[col], slice.v_coords[row]);
+                let uv_max = Vec2::new(slice.u_coords[col + 1], slice.v_coords[row + 1]);
+                self.builder.add_quad_with_attributes(
+                    quad,
+                    slice.tint,
+                    uv_min,
+                    uv_max,
+                    MODE_UI_TEXTURE,
+                    [slice.texture_page as f32, 0.0, 0.0, 0.0],
+                    clip,
+                );
+            }
+        }
     }
 
     pub fn draw_color_picker_palette(&mut self, rect: Rect, hue: f32, alpha: f32) {

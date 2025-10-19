@@ -152,6 +152,10 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    ui_sampler: wgpu::Sampler,
+    ui_texture: Texture,
+    ui_view: TextureView,
+    ui_size: (u32, u32),
     wireframe_fill_buffer: Buffer,
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
@@ -209,6 +213,22 @@ impl UiMeshRenderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
@@ -447,6 +467,17 @@ impl UiMeshRenderer {
             ..Default::default()
         });
 
+        let ui_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.texture.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
         let glyph_texture = device.create_texture(&TextureDescriptor {
             label: Some("render.ui.glyph.texture"),
             size: wgpu::Extent3d {
@@ -463,6 +494,22 @@ impl UiMeshRenderer {
         });
 
         let glyph_view = glyph_texture.create_view(&TextureViewDescriptor::default());
+        let ui_texture = device.create_texture(&TextureDescriptor {
+            label: Some("render.ui.texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let ui_view = ui_texture.create_view(&TextureViewDescriptor::default());
         let glyph_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.glyph.bindgroup"),
             layout: &glyph_layout,
@@ -474,6 +521,14 @@ impl UiMeshRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&glyph_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&ui_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&ui_sampler),
                 },
             ],
         });
@@ -495,6 +550,10 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            ui_sampler,
+            ui_texture,
+            ui_view,
+            ui_size: (1, 1),
             wireframe_fill_buffer,
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
@@ -511,6 +570,31 @@ impl UiMeshRenderer {
         };
         renderer.update_viewport(ctx, viewport.0, viewport.1);
         renderer
+    }
+
+    fn rebuild_texture_bind_group(&mut self, device: &wgpu::Device) {
+        self.glyph_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.glyph.bindgroup"),
+            layout: &self.glyph_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.glyph_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&self.ui_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.ui_sampler),
+                },
+            ],
+        });
     }
 
     pub fn update_viewport(&mut self, ctx: &RenderContext, width: u32, height: u32) {
@@ -577,21 +661,8 @@ impl UiMeshRenderer {
             self.glyph_view = self
                 .glyph_texture
                 .create_view(&TextureViewDescriptor::default());
-            self.glyph_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("render.ui.glyph.bindgroup"),
-                layout: &self.glyph_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&self.glyph_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
-                    },
-                ],
-            });
             self.glyph_size = (width, height);
+            self.rebuild_texture_bind_group(ctx.device());
         }
 
         if dirty {
@@ -617,6 +688,56 @@ impl UiMeshRenderer {
                     },
                 );
             }
+        }
+    }
+
+    pub fn update_ui_atlas(&mut self, ctx: &RenderContext, width: u32, height: u32, data: &[u8]) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let needs_resize = self.ui_size != (width, height);
+        if needs_resize {
+            self.ui_texture = ctx.device().create_texture(&TextureDescriptor {
+                label: Some("render.ui.texture"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.ui_view = self
+                .ui_texture
+                .create_view(&TextureViewDescriptor::default());
+            self.ui_size = (width, height);
+            self.rebuild_texture_bind_group(ctx.device());
+        }
+
+        if !data.is_empty() {
+            ctx.queue().write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.ui_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+            );
         }
     }
 

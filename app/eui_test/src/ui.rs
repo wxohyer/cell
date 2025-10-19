@@ -1287,13 +1287,20 @@ impl Widget for FramePreview {
             }
         });
 
-        renderer.draw_rounded_rect_with_shadow(
-            fill_rect,
-            rounding,
-            self.frame.fill(),
-            stroke_style,
-            Some(self.frame.shadow()),
-        );
+        match self.frame.render_mode() {
+            eui::FrameRenderMode::Solid => {
+                renderer.draw_rounded_rect_with_shadow(
+                    fill_rect,
+                    rounding,
+                    self.frame.fill(),
+                    stroke_style,
+                    Some(self.frame.shadow()),
+                );
+            }
+            eui::FrameRenderMode::NineSlice(slice) => {
+                renderer.draw_frame_nine_slice(fill_rect, slice);
+            }
+        }
 
         renderer.draw_rect(
             self.bounds,

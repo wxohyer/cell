@@ -1,3 +1,4 @@
+use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
     FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
@@ -9,7 +10,14 @@ use eui::{
 use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
+use render::UiDebugMode;
 use std::collections::HashMap;
+
+const UI_RENDER_PIPELINE_OPTIONS: [(UiDebugMode, &str); 3] = [
+    (UiDebugMode::Normal, "标准填充"),
+    (UiDebugMode::Wireframe, "线框调试"),
+    (UiDebugMode::Overlay, "填充 + 线框"),
+];
 
 /// 测试界面：封装控件树与交互逻辑，模拟 UE5 UMG 式的保留模式 UI。
 pub struct TestUi {
@@ -40,6 +48,9 @@ pub struct TestUi {
     segmented_status_label_id: WidgetId,
     segmented_labels: Vec<String>,
     segmented_selected: Option<usize>,
+    render_mode_segmented_id: WidgetId,
+    render_mode_status_label_id: WidgetId,
+    render_mode_selected: UiDebugMode,
     color_picker_id: WidgetId,
     color_picker_status_label_id: WidgetId,
     color_picker_color: Color32,
@@ -67,7 +78,8 @@ pub struct TestUi {
 
 impl TestUi {
     pub fn new() -> Self {
-        let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/simsun.ttf"));
+        let font =
+            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
         let mut panel = Panel::new();
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
@@ -151,6 +163,14 @@ impl TestUi {
             .collect::<Vec<_>>();
         let segmented_id = panel.push(SegmentedControl::new(segmented_options));
         let segmented_status_label_id = panel.push(Label::new("分段控件：当前选择 <未初始化>"));
+
+        panel.push(Label::new("渲染调试：切换 UI 渲染管线模式"));
+        let render_mode_segmented =
+            SegmentedControl::new(UI_RENDER_PIPELINE_OPTIONS.iter().map(|(_, label)| *label));
+        let render_mode_segmented_id = panel.push(render_mode_segmented);
+        let initial_render_label = Self::render_mode_label(UiDebugMode::Normal);
+        let render_mode_status_label_id =
+            panel.push(Label::new(format!("UI 渲染模式：{initial_render_label}")));
 
         panel.push(Label::new("颜色选择器：调整自定义主题颜色"));
         let mut color_picker = ColorPicker::new();
@@ -425,6 +445,9 @@ impl TestUi {
             segmented_status_label_id,
             segmented_labels,
             segmented_selected: None,
+            render_mode_segmented_id,
+            render_mode_status_label_id,
+            render_mode_selected: UiDebugMode::Normal,
             color_picker_id,
             color_picker_status_label_id,
             color_picker_color,
@@ -458,6 +481,7 @@ impl TestUi {
         ui.update_checkbox_status_label();
         ui.segmented_selected = Some(0);
         ui.update_segmented_status_label();
+        ui.update_render_mode_status_label();
         ui.update_color_picker_status_label();
         ui.update_window_label(None);
         ui.update_list_status_label();
@@ -810,6 +834,17 @@ impl TestUi {
                         }
                     }
                 }
+            } else if *id == self.render_mode_segmented_id {
+                if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                    if let Some(mode) = Self::render_mode_from_index(*index) {
+                        if self.render_mode_selected != mode {
+                            self.render_mode_selected = mode;
+                            ui_changed |= self.update_render_mode_status_label();
+                            let label = Self::render_mode_label(mode);
+                            info!("UI render mode changed: {label}");
+                        }
+                    }
+                }
             }
         }
 
@@ -889,8 +924,7 @@ impl TestUi {
     }
 
     fn widget_mut<T: 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
-        let root = self.runtime.scene_mut().root_mut();
-        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
+        let widget = self.runtime.scene_mut().widget_mut(id)?;
         widget.as_any_mut().downcast_mut::<T>()
     }
 
@@ -942,6 +976,26 @@ impl TestUi {
             "分段控件：当前未选择".to_string()
         };
         self.set_label_text(self.segmented_status_label_id, message)
+    }
+
+    fn update_render_mode_status_label(&mut self) -> bool {
+        let label = Self::render_mode_label(self.render_mode_selected);
+        self.set_label_text(
+            self.render_mode_status_label_id,
+            format!("UI 渲染模式：{label}"),
+        )
+    }
+
+    fn render_mode_from_index(index: usize) -> Option<UiDebugMode> {
+        UI_RENDER_PIPELINE_OPTIONS.get(index).map(|(mode, _)| *mode)
+    }
+
+    fn render_mode_label(mode: UiDebugMode) -> &'static str {
+        UI_RENDER_PIPELINE_OPTIONS
+            .iter()
+            .find(|(candidate, _)| *candidate == mode)
+            .map(|(_, label)| *label)
+            .unwrap_or("标准填充")
     }
 
     fn update_color_picker_status_label(&mut self) -> bool {
@@ -1070,10 +1124,9 @@ impl TestUi {
     #[cfg(test)]
     fn widget_bounds(&mut self, id: WidgetId) -> Option<Rect> {
         self.ensure_widget_visible(id);
-        let root = self.runtime.scene_mut().root_mut();
-        let widget = find_widget_mut(root as &mut dyn Widget, id)?;
-        let mut bounds = widget.bounds();
-        let viewport = root.viewport_rect();
+        let scene = self.runtime.scene_mut();
+        let mut bounds = scene.widget(id)?.bounds();
+        let viewport = scene.root().viewport_rect();
         bounds.min.y = bounds.min.y.max(viewport.min.y);
         bounds.max.y = bounds.max.y.min(viewport.max.y);
         Some(bounds)
@@ -1089,12 +1142,10 @@ impl TestUi {
         let mut needs_relayout = false;
         {
             let scene = self.runtime.scene_mut();
-            let root = scene.root_mut();
-            let Some(bounds) =
-                find_widget_mut(root as &mut dyn Widget, id).map(|widget| widget.bounds())
-            else {
+            let Some(bounds) = scene.widget(id).map(|widget| widget.bounds()) else {
                 return;
             };
+            let root = scene.root_mut();
 
             let viewport = root.viewport_rect();
             let current_offset = root.vertical_scroll_offset();
@@ -1130,102 +1181,6 @@ fn layout_colored_label(text: &str, color: Color32) -> Label {
     style.background = None;
     style.border_width = 0.0;
     Label::with_style(text, style)
-}
-
-fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
-    if widget.id() == id {
-        return Some(widget);
-    }
-
-    if widget.as_any().is::<Window>() {
-        let window = widget.as_any_mut().downcast_mut::<Window>().unwrap();
-        if window.is_open() && !window.is_collapsed() {
-            for child in window.content_mut().children_mut() {
-                if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                    return Some(found);
-                }
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<Modal>() {
-        let modal = widget.as_any_mut().downcast_mut::<Modal>().unwrap();
-        if modal.is_visible() {
-            if let Some(found) = find_widget_mut(modal.content_mut().as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<Panel>() {
-        let panel = widget.as_any_mut().downcast_mut::<Panel>().unwrap();
-        for child in panel.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<VBox>() {
-        let vbox = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
-        for child in vbox.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<HBox>() {
-        let hbox = widget.as_any_mut().downcast_mut::<HBox>().unwrap();
-        for child in hbox.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<WrapBox>() {
-        let wrap = widget.as_any_mut().downcast_mut::<WrapBox>().unwrap();
-        for child in wrap.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<FrameContainer>() {
-        let frame = widget
-            .as_any_mut()
-            .downcast_mut::<FrameContainer>()
-            .unwrap();
-        if let Some(found) = find_widget_mut(frame.content_mut().as_mut(), id) {
-            return Some(found);
-        }
-        return None;
-    } else if widget.as_any().is::<GridPanel>() {
-        let grid = widget.as_any_mut().downcast_mut::<GridPanel>().unwrap();
-        for child in grid.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<UniformGridPanel>() {
-        let uniform = widget
-            .as_any_mut()
-            .downcast_mut::<UniformGridPanel>()
-            .unwrap();
-        for child in uniform.children_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    } else if widget.as_any().is::<SizeBox>() {
-        let size_box = widget.as_any_mut().downcast_mut::<SizeBox>().unwrap();
-        if let Some(child) = size_box.child_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    }
-
-    None
 }
 
 fn layout_body_label(text: &str) -> Label {
@@ -1453,6 +1408,32 @@ impl Widget for FramePreview {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+impl DemoUi for TestUi {
+    fn init() -> Self {
+        TestUi::new()
+    }
+
+    fn font_atlas(&self) -> eui::SharedFontAtlas {
+        TestUi::font_atlas(self)
+    }
+
+    fn apply_input(&mut self, input: &UiInputFrame) {
+        TestUi::apply_input(self, input);
+    }
+
+    fn update(&mut self, size: Vec2) -> UiFrame {
+        TestUi::update(self, size)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> math::UiMesh {
+        TestUi::process_frame(self, frame, size)
+    }
+
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        self.render_mode_selected
     }
 }
 

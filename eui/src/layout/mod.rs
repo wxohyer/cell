@@ -1,5 +1,6 @@
 pub mod canvas;
 pub mod container;
+pub mod dock;
 pub mod grid;
 pub mod hbox;
 pub mod linear;
@@ -11,6 +12,7 @@ pub mod wrap_box;
 
 pub use canvas::{Canvas, CanvasTransform};
 pub use container::ContainerStyle;
+pub use dock::{DockItem, DockPanel, DockPanelStyle, DockRegion, DockSize};
 pub use grid::{GridChildren, GridChildrenMut, GridPanel};
 pub use hbox::HBox;
 pub use panel::{Panel, PanelStyle};

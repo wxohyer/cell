@@ -1,0 +1,27 @@
+# Arena 演练场总览
+
+> 演练场（arena）用于收集在正式接入主程序之前的技术原型、渲染实验与工具链验证，方便快速试错与知识沉淀。
+
+## 目录结构
+
+| 目录 | 说明 | 主要入口 | 补充文档 |
+| --- | --- | --- | --- |
+| `altas/` | UI 素材生成流程的功能回归测试，验证 `render` 模块中的资产导出能力。 | `cargo test -p altas` | [Altas 功能测试说明](altas/README.md) |
+| `console/` | 图形化 Console 之前的 CLI 原型，验证命令体系、日志与交互循环。 | `cargo run -p console` | [Console 设计文档](console/README.md) |
+| `render_demo/` | 最小化渲染示例，保持渲染环境与依赖配置的可编译状态。 | `cargo run -p render_demo` | [渲染 Demo 备注](render_demo/README.md) |
+| `render_playground/` | 基于 `render` 模块的交互式渲染沙盒，可加载 GLTF 模型并切换控制模式。 | `cargo run -p render_playground` | [渲染沙盒指南](render_playground/README.md) |
+| `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run -p sdf` | [SDF 实验说明](sdf/README.md) |
+
+## 迭代建议
+
+- **保持文档同步**：每个子目录的 README 聚焦当前原型的目标、运行方式与已知限制；如有重要更新请即时补充。
+- **最小可运行**：原型代码可随时运行验证，必要时在 README 中写明依赖前置条件或资源下载方式。
+- **复用素材**：`altas` 与 `sdf` 生成的资源放在 `assets/` 下，其他原型可直接复用，避免重复生成。
+
+## 如何贡献
+
+1. 在对应子目录中完成实验或工具的实现。
+2. 更新子目录 README，说明用途、运行方法、关键设计以及后续迭代方向。
+3. 若新增子目录，请在本文档的目录结构表中补充条目，确保导航一致。
+
+以上约定帮助我们快速定位某个实验的背景、运行方式与后续计划，保持演练场的可维护性。

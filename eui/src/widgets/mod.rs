@@ -15,6 +15,7 @@ pub mod scene;
 pub mod scroll_view;
 pub mod segmented;
 pub mod slider;
+pub mod tab;
 pub mod text;
 pub mod text_input;
 pub mod tree;
@@ -22,8 +23,8 @@ pub mod widget;
 pub mod window;
 
 pub use crate::layout::{
-    Canvas, CanvasTransform, ContainerStyle, GridPanel, HBox, Panel, PanelStyle, SizeBox,
-    UniformGridPanel, VBox, WrapBox,
+    Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
+    DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
 pub use button::{Button, ButtonEvent, ButtonStyle};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
@@ -44,6 +45,7 @@ pub use segmented::{
     SegmentedStyle,
 };
 pub use slider::{Slider, SliderResponse, SliderStyle};
+pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};

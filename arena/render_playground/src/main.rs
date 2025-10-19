@@ -1,18 +1,15 @@
-use std::env;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
+use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
+use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::input::{InputFrame, InputManager};
 use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
-use wgpu::SurfaceConfiguration;
+use wgpu::{CreateSurfaceError, RequestDeviceError, SurfaceConfiguration};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -82,6 +79,27 @@ impl ModelSelection {
         }
     }
 }
+
+#[derive(Debug)]
+enum InitError {
+    CreateSurface(CreateSurfaceError),
+    RequestAdapter,
+    RequestDevice(RequestDeviceError),
+    SurfaceCapabilities(&'static str),
+}
+
+impl fmt::Display for InitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CreateSurface(err) => write!(f, "无法创建渲染表面: {err}"),
+            Self::RequestAdapter => write!(f, "未找到兼容的图形适配器"),
+            Self::RequestDevice(err) => write!(f, "创建图形设备失败: {err}"),
+            Self::SurfaceCapabilities(reason) => write!(f, "图形表面能力不足: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for InitError {}
 
 impl<'a> PlaygroundApp<'a> {
     fn new() -> Self {
@@ -168,9 +186,11 @@ impl<'a> PlaygroundApp<'a> {
         }
     }
 
-    fn init_rendering(&mut self, window: Arc<Window>) {
+    fn init_rendering(&mut self, window: Arc<Window>) -> Result<(), InitError> {
         let instance = Arc::new(wgpu::Instance::default());
-        let surface = instance.create_surface(window.clone()).expect("surface");
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(InitError::CreateSurface)?;
         info!("wgpu surface created");
 
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -178,7 +198,7 @@ impl<'a> PlaygroundApp<'a> {
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
         }))
-        .expect("adapter");
+        .map_err(|_| InitError::RequestAdapter)?;
 
         let mut device_descriptor = wgpu::DeviceDescriptor::default();
         device_descriptor.label = Some("render_playground.device");
@@ -191,8 +211,8 @@ impl<'a> PlaygroundApp<'a> {
             warn!("当前适配器不支持线框渲染模式，将自动退回白模显示");
         }
 
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&device_descriptor)).expect("device");
+        let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor))
+            .map_err(InitError::RequestDevice)?;
         info!("wgpu device created");
 
         let device = Arc::new(device);
@@ -205,15 +225,28 @@ impl<'a> PlaygroundApp<'a> {
             .iter()
             .copied()
             .find(|f| f.is_srgb())
-            .unwrap_or(surface_caps.formats[0]);
+            .or_else(|| surface_caps.formats.first().copied())
+            .ok_or(InitError::SurfaceCapabilities("缺少可用的颜色格式"))?;
+        let present_mode = surface_caps
+            .present_modes
+            .iter()
+            .copied()
+            .find(|mode| *mode == wgpu::PresentMode::Fifo)
+            .or_else(|| surface_caps.present_modes.first().copied())
+            .ok_or(InitError::SurfaceCapabilities("缺少可用的呈现模式"))?;
+        let alpha_mode = surface_caps
+            .alpha_modes
+            .first()
+            .copied()
+            .ok_or(InitError::SurfaceCapabilities("缺少可用的透明度模式"))?;
 
         let config = SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: surface_caps.alpha_modes[0],
+            present_mode,
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -273,6 +306,7 @@ impl<'a> PlaygroundApp<'a> {
         self.ui.set_model(self.current_model);
         self.window = Some(window);
         info!("rendering initialized");
+        Ok(())
     }
 
     fn handle_resize(&mut self, width: u32, height: u32) {
@@ -398,8 +432,16 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
         window.request_redraw();
         let window = Arc::new(window);
 
-        self.init_rendering(window);
-        self.last_frame = Instant::now();
+        match self.init_rendering(window) {
+            Ok(()) => {
+                self.last_frame = Instant::now();
+            }
+            Err(err) => {
+                error!("初始化渲染失败: {err}");
+                eprintln!("初始化渲染失败: {err}");
+                event_loop.exit();
+            }
+        }
     }
 
     fn window_event(

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-wgpu = "0.19"
+wgpu = { version = "27", features = ["wgsl"] }
 winit = { workspace = true }
 pollster = "0.3"
 bytemuck = { version = "1.15", features = ["derive"] }
@@ -13,3 +13,4 @@ env_logger = "0.11"
 eui = { path = "../../eui" }
 math = { path = "../../math" }
 input = { path = "../../input" }
+render = { path = "../../render" }

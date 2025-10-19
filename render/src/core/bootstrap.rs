@@ -1,0 +1,128 @@
+use std::sync::Arc;
+
+use wgpu::{
+    DeviceDescriptor, Instance, InstanceDescriptor, PresentMode, RequestAdapterOptions,
+    SurfaceConfiguration, TextureFormat, TextureUsages,
+};
+use winit::{dpi::PhysicalSize, window::Window};
+
+use super::context::RenderContext;
+
+/// Describes the initialized rendering context and surface configuration.
+pub struct RenderBootstrap<'a> {
+    pub context: RenderContext<'a>,
+    pub config: SurfaceConfiguration,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BootstrapError {
+    #[error("无法为当前窗口创建渲染表面: {0}")]
+    CreateSurface(wgpu::CreateSurfaceError),
+    #[error("未找到兼容的图形适配器")]
+    RequestAdapter,
+    #[error("创建图形设备失败: {0}")]
+    RequestDevice(wgpu::RequestDeviceError),
+    #[error("渲染表面不支持任何可用的格式")]
+    SurfaceFormat,
+    #[error("渲染表面不支持任何可用的呈现模式")]
+    SurfacePresentMode,
+    #[error("渲染表面不支持任何可用的透明度模式")]
+    SurfaceAlphaMode,
+}
+
+/// Initialize the render context and configure the surface for the given window.
+pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, BootstrapError> {
+    let instance = Arc::new(Instance::new(&InstanceDescriptor::default()));
+    let size = window.inner_size();
+
+    let surface = instance
+        .create_surface(window)
+        .map_err(BootstrapError::CreateSurface)?;
+
+    let adapter = instance
+        .request_adapter(&RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        })
+        .await
+        .map_err(|_| BootstrapError::RequestAdapter)?;
+
+    let adapter_features = adapter.features();
+    let mut required_features = wgpu::Features::empty();
+    if adapter_features.contains(wgpu::Features::POLYGON_MODE_LINE) {
+        required_features |= wgpu::Features::POLYGON_MODE_LINE;
+    }
+
+    let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+
+    let mut device_descriptor = DeviceDescriptor::default();
+    device_descriptor.label = Some("render.bootstrap.device");
+    device_descriptor.required_features = required_features;
+    device_descriptor.required_limits = required_limits;
+
+    let (device, queue) = adapter
+        .request_device(&device_descriptor)
+        .await
+        .map_err(BootstrapError::RequestDevice)?;
+
+    let device = Arc::new(device);
+    let queue = Arc::new(queue);
+
+    let surface_caps = surface.get_capabilities(&adapter);
+    let format = surface_caps
+        .formats
+        .iter()
+        .copied()
+        .find(TextureFormat::is_srgb)
+        .or_else(|| surface_caps.formats.first().copied())
+        .ok_or(BootstrapError::SurfaceFormat)?;
+
+    let present_mode = surface_caps
+        .present_modes
+        .iter()
+        .copied()
+        .find(|mode| *mode == PresentMode::Fifo)
+        .or_else(|| surface_caps.present_modes.first().copied())
+        .ok_or(BootstrapError::SurfacePresentMode)?;
+
+    let alpha_mode = surface_caps
+        .alpha_modes
+        .first()
+        .copied()
+        .ok_or(BootstrapError::SurfaceAlphaMode)?;
+
+    let config = SurfaceConfiguration {
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: size.width.max(1),
+        height: size.height.max(1),
+        present_mode,
+        alpha_mode,
+        view_formats: vec![],
+        desired_maximum_frame_latency: 2,
+    };
+
+    surface.configure(&device, &config);
+
+    let context = RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
+
+    Ok(RenderBootstrap { context, config })
+}
+
+/// Helper to update the surface configuration for a resized window.
+pub fn resize_surface(
+    bootstrap: &mut RenderBootstrap<'_>,
+    new_size: PhysicalSize<u32>,
+) -> Option<SurfaceConfiguration> {
+    if new_size.width == 0 || new_size.height == 0 {
+        return None;
+    }
+
+    let mut config = bootstrap.config.clone();
+    config.width = new_size.width.max(1);
+    config.height = new_size.height.max(1);
+    bootstrap.context.configure_surface(config.clone());
+    bootstrap.config = config.clone();
+    Some(config)
+}

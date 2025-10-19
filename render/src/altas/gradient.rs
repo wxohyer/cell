@@ -11,7 +11,7 @@ use image::{ImageBuffer, Rgba, RgbaImage};
 use wgpu::util::DeviceExt;
 
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
-/// 输出目录相对于 `arena/altas` 包的路径，可根据需要调整。
+/// 输出目录相对于 `render` 包的路径，可根据需要调整。
 const OUTPUT_DIR: &str = "assets/gradients";
 const MAX_STOPS: usize = 8;
 const GRADIENT_UNIFORM_SIZE: usize = 416;
@@ -168,7 +168,9 @@ pub async fn generate_gradients() -> anyhow::Result<()> {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gradient-compute"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("gradient.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!(
+                "../shaders/gradient.wgsl"
+            ))),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -548,7 +550,7 @@ fn write_image(name: &str, image: &image::RgbaImage) -> anyhow::Result<()> {
 }
 
 fn resolve_output_dir(raw: &str) -> anyhow::Result<PathBuf> {
-    // 基础目录为当前 crate（arena/altas）所在位置。
+    // 基础目录为当前 crate（render）所在位置。
     let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let target_path = Path::new(raw);
     if target_path.is_absolute() {

@@ -4,6 +4,7 @@ use super::{
     super::camera::{CameraKind, PerspectiveCamera},
     CameraController,
 };
+use input::InputFrame;
 
 /// Orbit camera controller rotating around a pivot point.
 pub struct OrbitController {
@@ -67,12 +68,7 @@ impl OrbitController {
         }
     }
 
-    fn update_perspective(
-        &mut self,
-        camera: &mut PerspectiveCamera,
-        input: &crate::input::InputFrame,
-        dt: f32,
-    ) {
+    fn update_perspective(&mut self, camera: &mut PerspectiveCamera, input: &InputFrame, dt: f32) {
         self.initialise_state(camera);
         let pivot = self.pivot.unwrap_or(camera.target);
 
@@ -114,7 +110,7 @@ impl OrbitController {
 }
 
 impl CameraController for OrbitController {
-    fn update(&mut self, camera: &mut CameraKind, input: &crate::input::InputFrame, dt: f32) {
+    fn update(&mut self, camera: &mut CameraKind, input: &InputFrame, dt: f32) {
         match camera {
             CameraKind::Perspective(cam) => self.update_perspective(cam, input, dt),
             CameraKind::Orthographic(_) | CameraKind::Ui(_) => {}

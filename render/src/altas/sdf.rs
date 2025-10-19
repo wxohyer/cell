@@ -224,7 +224,7 @@ pub async fn generate_sdfs() -> anyhow::Result<()> {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sdf-compute"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("sdf.wgsl"))),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("../shaders/sdf.wgsl"))),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -542,28 +542,49 @@ fn cpu_render_sdf(spec: &SdfShapeSpec) -> anyhow::Result<RgbaImage> {
     let mut image = image::RgbaImage::new(width, height);
     let min_dim = width.min(height) as f32;
     let pixel_scale = 0.5 * min_dim;
+    let sample_count = SUPERSAMPLE_OFFSETS.len() as f32;
+    let aspect = width as f32 / height as f32;
 
     for y in 0..height {
         for x in 0..width {
-            let uv = [
-                (x as f32 + 0.5) / width as f32,
-                (y as f32 + 0.5) / height as f32,
-            ];
-
-            let mut p = [uv[0] * 2.0 - 1.0, uv[1] * 2.0 - 1.0];
-            let aspect = width as f32 / height as f32;
-            p[0] *= aspect;
-
-            let sdf = cpu_decode_shape_sdf(&spec, p);
             let mut stroke_thickness = spec.stroke_thickness;
             if spec.stroke_relative {
                 stroke_thickness *= min_dim;
             }
 
-            let distance_px = sdf * pixel_scale;
-            let fill = cpu_compute_fill(distance_px, spec.edge_softness);
-            let stroke = cpu_compute_stroke(distance_px, stroke_thickness, spec.edge_softness);
-            let glow = cpu_compute_glow(distance_px, spec.glow_min, spec.glow_max);
+            let mut fill_accum = 0.0;
+            let mut stroke_accum = 0.0;
+            let mut glow_accum = 0.0;
+
+            for &(ox, oy) in SUPERSAMPLE_OFFSETS {
+                let uv = [
+                    (x as f32 + 0.5 + ox) / width as f32,
+                    (y as f32 + 0.5 + oy) / height as f32,
+                ];
+
+                let mut p = [uv[0] * 2.0 - 1.0, uv[1] * 2.0 - 1.0];
+                p[0] *= aspect;
+
+                let sdf = cpu_decode_shape_sdf(&spec, p);
+                let distance_px = sdf * pixel_scale;
+                fill_accum += cpu_compute_fill(distance_px, spec.edge_softness);
+                stroke_accum +=
+                    cpu_compute_stroke(distance_px, stroke_thickness, spec.edge_softness);
+                glow_accum += cpu_compute_glow(distance_px, spec.glow_min, spec.glow_max);
+            }
+
+            let fill = fill_accum / sample_count;
+            let stroke = stroke_accum / sample_count;
+            let glow = glow_accum / sample_count;
+
+            let center_uv = [
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            ];
+            let mut center_p = [center_uv[0] * 2.0 - 1.0, center_uv[1] * 2.0 - 1.0];
+            center_p[0] *= aspect;
+            let center_sdf = cpu_decode_shape_sdf(&spec, center_p);
+            let distance_px = center_sdf * pixel_scale;
             let encoded = cpu_encode_sdf(
                 distance_px,
                 spec.glow_max - spec.glow_min + 2.0 * spec.edge_softness,
@@ -698,14 +719,28 @@ fn color_to_pixel(color: [f32; 4]) -> [u8; 4] {
     ]
 }
 
+const SUPERSAMPLE_OFFSETS: &[(f32, f32)] =
+    &[(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)];
+
 fn render_image<F>(width: u32, height: u32, mut sample: F) -> RgbaImage
 where
     F: FnMut(f32, f32) -> [f32; 4],
 {
+    let sample_count = SUPERSAMPLE_OFFSETS.len() as f32;
     ImageBuffer::from_fn(width, height, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
-        Rgba(color_to_pixel(sample(px, py)))
+        let cx = x as f32 + 0.5;
+        let cy = y as f32 + 0.5;
+        let mut accum = [0.0; 4];
+        for &(ox, oy) in SUPERSAMPLE_OFFSETS {
+            let color = sample(cx + ox, cy + oy);
+            for i in 0..4 {
+                accum[i] += color[i];
+            }
+        }
+        for channel in &mut accum {
+            *channel /= sample_count;
+        }
+        Rgba(color_to_pixel(accum))
     })
 }
 
@@ -910,7 +945,7 @@ fn rounded_rect_distance(px: f32, py: f32, half_w: f32, half_h: f32, radius: f32
     outside + inside - radius
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum CornerVariant {
     Base,
     Shadow,
@@ -919,8 +954,18 @@ enum CornerVariant {
 
 fn render_corner(size: u32, variant: CornerVariant) -> RgbaImage {
     let radius = size as f32 - 1.0;
-    let center = size as f32 - 0.5;
-    render_image(size, size, |x, y| {
+    let (margin_px, glow_outer) = match variant {
+        CornerVariant::Base => (0.0, 0.0),
+        CornerVariant::Shadow => (radius * 0.5 + 2.0, radius * 0.5),
+        CornerVariant::Glow => (radius * 0.4 + 2.0, radius * 0.4),
+    };
+
+    let margin_px = margin_px.max(0.0).ceil();
+    let expanded = size + margin_px as u32;
+    let margin_offset = margin_px;
+    let center = size as f32 - 0.5 + margin_offset;
+
+    render_image(expanded, expanded, |x, y| {
         let dx = center - x;
         let dy = center - y;
         let dist = (dx * dx + dy * dy).sqrt() - radius;
@@ -933,7 +978,7 @@ fn render_corner(size: u32, variant: CornerVariant) -> RgbaImage {
                 if dist <= 0.0 {
                     [0.0, 0.0, 0.0, 0.0]
                 } else {
-                    let alpha = glow_alpha(dist, 0.0, radius * 0.5);
+                    let alpha = glow_alpha(dist, 0.0, glow_outer);
                     apply_alpha([0.0, 0.0, 0.0, 0.6], alpha)
                 }
             }
@@ -942,7 +987,7 @@ fn render_corner(size: u32, variant: CornerVariant) -> RgbaImage {
                     let fill = fill_alpha(-dist, 1.0);
                     apply_alpha([0.85, 0.95, 1.0, 1.0], fill)
                 } else {
-                    let alpha = glow_alpha(dist, 0.0, radius * 0.4);
+                    let alpha = glow_alpha(dist, 0.0, glow_outer);
                     apply_alpha([0.55, 0.75, 1.0, 0.8], alpha)
                 }
             }
@@ -972,6 +1017,63 @@ mod tests {
         assert!(
             center[3] < 8,
             "circle stroke center should be mostly transparent"
+        );
+    }
+
+    #[test]
+    fn corner_effects_fade_before_edges() {
+        for variant in [CornerVariant::Shadow, CornerVariant::Glow] {
+            let image = render_corner(64, variant);
+            for x in 0..image.width() {
+                assert_eq!(
+                    image.get_pixel(x, 0)[3],
+                    0,
+                    "top edge alpha should be zero for {:?}",
+                    variant
+                );
+            }
+            for y in 0..image.height() {
+                assert_eq!(
+                    image.get_pixel(0, y)[3],
+                    0,
+                    "left edge alpha should be zero for {:?}",
+                    variant
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supersampling_blends_step_edges() {
+        let image = render_image(1, 1, |x, _| {
+            if x < 0.5 {
+                [0.0, 0.0, 0.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0, 0.0]
+            }
+        });
+        let alpha = image.get_pixel(0, 0)[3];
+        assert!(
+            (126..=129).contains(&alpha),
+            "expected blended alpha around 128, got {}",
+            alpha
+        );
+    }
+
+    #[test]
+    fn sdf_circle_fill_has_partial_edge_alpha() {
+        let spec = SDF_SHAPES
+            .iter()
+            .find(|shape| shape.name == "sdf_circle_fill")
+            .expect("circle fill spec");
+        let image = cpu_render_sdf(spec).expect("cpu render");
+        let x = ((spec.resolution.0 as f32) * 0.86).round() as u32;
+        let y = spec.resolution.1 / 2;
+        let fill_alpha = image.get_pixel(x, y)[0];
+        assert!(
+            (8..=247).contains(&fill_alpha),
+            "expected anti-aliased edge alpha, got {}",
+            fill_alpha
         );
     }
 }

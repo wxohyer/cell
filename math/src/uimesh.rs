@@ -270,6 +270,29 @@ impl UiMeshBuilder {
         self
     }
 
+    pub fn add_custom_geometry(
+        &mut self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        kind: UiPrimitiveKind,
+    ) -> &mut Self {
+        if vertices.is_empty() || indices.is_empty() {
+            return self;
+        }
+
+        debug_assert!(indices.len() % 3 == 0, "indices must form triangles");
+
+        let base = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.extend_from_slice(vertices);
+
+        let start = self.mesh.indices.len();
+        self.mesh
+            .indices
+            .extend(indices.iter().map(|index| index + base));
+        self.mesh.record_range(kind, start);
+        self
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.mesh.vertices.len()
     }

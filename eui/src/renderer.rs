@@ -1,8 +1,9 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder,
+    UiPrimitiveKind, Vec2, Vertex,
 };
 
-use crate::frame::Shadow;
+use crate::frame::{FrameNinePatch, Shadow};
 
 use crate::font::{FontAtlas, TextLayout};
 
@@ -18,6 +19,8 @@ impl StrokeStyle {
         Self { color, width }
     }
 }
+
+const MODE_UI_ATLAS_TEXTURE: f32 = 5.0;
 
 /// 渲染器：收集所有 UI 几何并构建最终 Mesh
 pub struct Renderer<'a> {
@@ -143,6 +146,73 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+    }
+
+    pub fn draw_nine_patch(&mut self, fill_rect: Rect, patch: &FrameNinePatch) {
+        let outer_rect = patch.overdraw.expand_rect(fill_rect);
+        if outer_rect.max.x <= outer_rect.min.x || outer_rect.max.y <= outer_rect.min.y {
+            return;
+        }
+
+        let clip = self.current_clip();
+        let xs = [
+            outer_rect.min.x,
+            fill_rect.min.x,
+            fill_rect.max.x,
+            outer_rect.max.x,
+        ];
+        let ys = [
+            outer_rect.min.y,
+            fill_rect.min.y,
+            fill_rect.max.y,
+            outer_rect.max.y,
+        ];
+
+        let uv_min = Vec2::new(patch.uv[0], patch.uv[1]);
+        let uv_max = Vec2::new(patch.uv[2], patch.uv[3]);
+        let u_range = uv_max.x - uv_min.x;
+        let v_range = uv_max.y - uv_min.y;
+        if u_range <= f32::EPSILON || v_range <= f32::EPSILON {
+            return;
+        }
+
+        let texture_width = patch.texture_size.x.max(f32::EPSILON);
+        let texture_height = patch.texture_size.y.max(f32::EPSILON);
+        let u_inner_min = uv_min.x + u_range * (patch.border.left / texture_width);
+        let u_inner_max = uv_max.x - u_range * (patch.border.right / texture_width);
+        let v_inner_min = uv_min.y + v_range * (patch.border.top / texture_height);
+        let v_inner_max = uv_max.y - v_range * (patch.border.bottom / texture_height);
+        if u_inner_min >= u_inner_max || v_inner_min >= v_inner_max {
+            return;
+        }
+
+        let us = [uv_min.x, u_inner_min, u_inner_max, uv_max.x];
+        let vs = [uv_min.y, v_inner_min, v_inner_max, uv_max.y];
+
+        let mut vertices = Vec::with_capacity(16);
+        for (iy, y) in ys.iter().enumerate() {
+            for (ix, x) in xs.iter().enumerate() {
+                let vertex = Vertex::new(Vec2::new(*x, *y), patch.tint)
+                    .with_clip(clip)
+                    .with_uv(Vec2::new(us[ix], vs[iy]))
+                    .with_mode(MODE_UI_ATLAS_TEXTURE);
+                vertices.push(vertex);
+            }
+        }
+
+        let mut indices = Vec::with_capacity(54);
+        for iy in 0..3 {
+            for ix in 0..3 {
+                let tl = (iy * 4 + ix) as u32;
+                let tr = tl + 1;
+                let bl = tl + 4;
+                let br = bl + 1;
+                indices.extend_from_slice(&[tl, bl, br, tl, br, tr]);
+            }
+        }
+
+        self.builder
+            .add_custom_geometry(&vertices, &indices, UiPrimitiveKind::Fill);
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边

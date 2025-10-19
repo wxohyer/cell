@@ -2,7 +2,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::Frame,
+    frame::{Frame, FrameRenderMode},
     renderer::{Renderer, StrokeStyle},
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -107,30 +107,37 @@ impl Widget for FrameContainer {
 
     fn render(&self, renderer: &mut Renderer) {
         let fill_rect = self.frame.fill_rect(self.content_rect);
-        let stroke = self
-            .frame
-            .stroke()
-            .filter(|stroke| stroke.width > f32::EPSILON);
-        let stroke = stroke.map(|stroke| StrokeStyle::new(stroke.color, stroke.width));
-        let shadow = self.frame.shadow();
-        let shadow = if shadow.color.a() > 0
-            && (shadow.blur > 0.0
-                || shadow.spread.abs() > f32::EPSILON
-                || shadow.offset.length_squared() > f32::EPSILON)
-        {
-            Some(shadow)
-        } else {
-            None
-        };
+        match self.frame.render_mode() {
+            FrameRenderMode::Standard => {
+                let stroke = self
+                    .frame
+                    .stroke()
+                    .filter(|stroke| stroke.width > f32::EPSILON);
+                let stroke = stroke.map(|stroke| StrokeStyle::new(stroke.color, stroke.width));
+                let shadow = self.frame.shadow();
+                let shadow = if shadow.color.a() > 0
+                    && (shadow.blur > 0.0
+                        || shadow.spread.abs() > f32::EPSILON
+                        || shadow.offset.length_squared() > f32::EPSILON)
+                {
+                    Some(shadow)
+                } else {
+                    None
+                };
 
-        if self.frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                fill_rect,
-                self.frame.rounding(),
-                self.frame.fill(),
-                stroke,
-                shadow,
-            );
+                if self.frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
+                    renderer.draw_rounded_rect_with_shadow(
+                        fill_rect,
+                        self.frame.rounding(),
+                        self.frame.fill(),
+                        stroke,
+                        shadow,
+                    );
+                }
+            }
+            FrameRenderMode::NinePatch(patch) => {
+                renderer.draw_nine_patch(fill_rect, &patch);
+            }
         }
 
         self.content.render(renderer);

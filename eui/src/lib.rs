@@ -32,7 +32,7 @@ pub mod widgets;
 /// 字体资源相关的核心类型。
 pub use font::{FontAtlas, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。
-pub use frame::{Frame, Margin, Shadow};
+pub use frame::{Frame, FrameNinePatch, FrameRenderMode, Margin, Shadow};
 /// 渲染器与描边样式。
 pub use renderer::{Renderer, StrokeStyle};
 /// UI 运行时入口。

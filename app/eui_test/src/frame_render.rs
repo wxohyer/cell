@@ -1,13 +1,20 @@
 use crate::runtime::DemoUi;
 use eui::{
-    Frame, FrameContainer, FrameNineSlice, Margin, Panel, SegmentedControl, SegmentedEvent,
-    SizeBox, UiFrame, UiRuntime, VBox, Widget, WidgetId,
+    Button, ButtonEvent, Frame, FrameContainer, FrameNineSlice, Margin, Panel, SegmentedControl,
+    SegmentedEvent, SizeBox, UiFrame, UiRuntime, VBox, Widget, WidgetId,
 };
+use image::{Rgba, RgbaImage};
 use input::UiInputFrame;
 use math::{Color32, UiMesh, Vec2};
-use render::altas::TextureAtlas;
+use render::altas::{TextureAtlas, generate_ui_gradient_images, generate_ui_sdf_images};
 use render::core::context::RenderContext;
 use render::{UiDebugMode, UiMeshRenderer};
+use std::collections::HashMap;
+use std::env;
+use std::path::PathBuf;
+
+const ATLAS_SIZE: (u32, u32) = (512, 512);
+const ATLAS_EXPORT_FILENAME: &str = "frame_ui_atlas.png";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FramePreviewMode {
@@ -17,9 +24,10 @@ enum FramePreviewMode {
 }
 
 struct NineSliceImage {
-    pixels: Vec<u8>,
-    size: (u32, u32),
-    glow: f32,
+    image: RgbaImage,
+    expand: Margin,
+    u_splits: [f32; 4],
+    v_splits: [f32; 4],
 }
 
 pub struct FrameRenderUi {
@@ -29,6 +37,8 @@ pub struct FrameRenderUi {
     preview_id: WidgetId,
     status_label_id: WidgetId,
     render_status_label_id: WidgetId,
+    save_button_id: WidgetId,
+    save_status_label_id: WidgetId,
     current_mode: FramePreviewMode,
     current_render_mode: UiDebugMode,
     normal_frame: Frame,
@@ -69,15 +79,17 @@ impl FrameRenderUi {
 
         let status_label_id = root.push(eui::Label::new("当前模式：常规渲染"));
 
-        let mut render_segmented =
-            SegmentedControl::new(["常规渲染", "线框渲染", "常规+线框渲染"]);
+        let mut render_segmented = SegmentedControl::new(["常规渲染", "线框渲染", "常规+线框渲染"]);
         if let Some(segment) = render_segmented.segments().get(0) {
             render_segmented.set_selected(segment.id);
         }
         let render_mode_segmented_id = root.push(render_segmented);
 
-        let render_status_label_id =
-            root.push(eui::Label::new("渲染管线：常规渲染 (标准填充)"));
+        let render_status_label_id = root.push(eui::Label::new("渲染管线：常规渲染 (标准填充)"));
+
+        root.push(eui::Label::new("图集工具：导出当前九宫格贴图用于校准"));
+        let save_button_id = root.push(Button::new("保存 UI 图集 PNG"));
+        let save_status_label_id = root.push(eui::Label::new("尚未保存图集"));
 
         let mut preview_content = VBox::new();
         preview_content.set_spacing(12.0);
@@ -120,6 +132,8 @@ impl FrameRenderUi {
             preview_id,
             status_label_id,
             render_status_label_id,
+            save_button_id,
+            save_status_label_id,
             current_mode: FramePreviewMode::Solid,
             current_render_mode: UiDebugMode::Normal,
             normal_frame,
@@ -195,6 +209,24 @@ impl FrameRenderUi {
         }
     }
 
+    fn update_save_status_label(&mut self, text: &str) {
+        if let Some(label_widget) = self.widget_mut::<eui::Label>(self.save_status_label_id) {
+            if label_widget.text() != text {
+                label_widget.set_text(text);
+            }
+        }
+    }
+
+    fn save_current_atlas(&self) -> Result<PathBuf, String> {
+        let output_dir = env::current_dir().map_err(|err| format!("获取当前目录失败：{err}"))?;
+        let path = output_dir.join(ATLAS_EXPORT_FILENAME);
+        self.slice_image
+            .image
+            .save(&path)
+            .map_err(|err| format!("保存图集失败：{err}"))?;
+        Ok(path)
+    }
+
     fn update_render_mode_from_index(&mut self, index: usize) -> bool {
         let mode = match index {
             0 => UiDebugMode::Normal,
@@ -244,6 +276,17 @@ impl DemoUi for FrameRenderUi {
             }
         }
 
+        for (id, event) in &frame.button_events {
+            if *id == self.save_button_id && matches!(event, ButtonEvent::Clicked) {
+                let message = match self.save_current_atlas() {
+                    Ok(path) => format!("图集已保存：{}", path.display()),
+                    Err(err) => err,
+                };
+                self.update_save_status_label(&message);
+                changed = true;
+            }
+        }
+
         if changed {
             self.runtime.render(size)
         } else {
@@ -256,7 +299,6 @@ impl DemoUi for FrameRenderUi {
     }
 
     fn setup_renderer(&mut self, renderer: &mut UiMeshRenderer, ctx: &RenderContext) {
-        const ATLAS_SIZE: (u32, u32) = (128, 128);
         let mut atlas = TextureAtlas::new(
             ctx.device(),
             wgpu::TextureFormat::Rgba8Unorm,
@@ -266,52 +308,58 @@ impl DemoUi for FrameRenderUi {
         )
         .expect("failed to create texture atlas");
 
+        let image = &self.slice_image.image;
         let entry = atlas
             .insert_rgba8(
                 ctx.device(),
                 ctx.queue(),
                 "frame_preview",
-                self.slice_image.size.0,
-                self.slice_image.size.1,
-                &self.slice_image.pixels,
+                image.width(),
+                image.height(),
+                image.as_raw(),
             )
             .expect("failed to insert frame texture into atlas");
 
         let page = &atlas.pages[entry.page as usize];
         let (atlas_width, atlas_height) = page.size;
         let mut atlas_pixels = vec![0u8; (atlas_width * atlas_height * 4) as usize];
-        for y in 0..self.slice_image.size.1 {
-            for x in 0..self.slice_image.size.0 {
-                let src = ((y * self.slice_image.size.0 + x) * 4) as usize;
-                let dst = (((entry.rect.1 + y) * atlas_width + (entry.rect.0 + x)) * 4) as usize;
-                atlas_pixels[dst..dst + 4].copy_from_slice(&self.slice_image.pixels[src..src + 4]);
-            }
+        let rect = entry.rect;
+        let row_bytes = image.width() as usize * 4;
+        let raw = image.as_raw();
+        for row in 0..image.height() as usize {
+            let src_offset = row * row_bytes;
+            let dst_offset =
+                (((rect.1 as usize + row) * atlas_width as usize + rect.0 as usize) * 4) as usize;
+            atlas_pixels[dst_offset..dst_offset + row_bytes]
+                .copy_from_slice(&raw[src_offset..src_offset + row_bytes]);
         }
 
         renderer.update_ui_atlas(ctx, atlas_width, atlas_height, &atlas_pixels);
-
-        let glow = self.slice_image.glow;
-        let rect_x = entry.rect.0 as f32;
-        let rect_y = entry.rect.1 as f32;
-        let rect_w = entry.rect.2 as f32;
-        let rect_h = entry.rect.3 as f32;
-        let atlas_w = atlas_width as f32;
-        let atlas_h = atlas_height as f32;
 
         let u0 = entry.uv[0];
         let v0 = entry.uv[1];
         let u3 = entry.uv[2];
         let v3 = entry.uv[3];
-        let u1 = (rect_x + glow) / atlas_w;
-        let u2 = (rect_x + rect_w - glow) / atlas_w;
-        let v1 = (rect_y + glow) / atlas_h;
-        let v2 = (rect_y + rect_h - glow) / atlas_h;
+        let [s0, s1, s2, s3] = self.slice_image.u_splits;
+        let [t0, t1, t2, t3] = self.slice_image.v_splits;
+        let u_coords = [
+            lerp(u0, u3, s0),
+            lerp(u0, u3, s1),
+            lerp(u0, u3, s2),
+            lerp(u0, u3, s3),
+        ];
+        let v_coords = [
+            lerp(v0, v3, t0),
+            lerp(v0, v3, t1),
+            lerp(v0, v3, t2),
+            lerp(v0, v3, t3),
+        ];
 
         let slice = FrameNineSlice::new(
             entry.page,
-            [u0, u1, u2, u3],
-            [v0, v1, v2, v3],
-            Margin::same(glow),
+            u_coords,
+            v_coords,
+            self.slice_image.expand,
             Color32::from_rgba_unmultiplied(255, 255, 255, 255),
         );
 
@@ -327,56 +375,384 @@ impl DemoUi for FrameRenderUi {
 }
 
 fn build_nine_slice_image() -> NineSliceImage {
-    const PATCH_SIZE: u32 = 96;
-    const GLOW: f32 = 16.0;
+    let sdf_images = generate_ui_sdf_images()
+        .into_iter()
+        .map(|image| (image.name, image.image))
+        .collect::<HashMap<_, _>>();
+    let gradient_images = generate_ui_gradient_images()
+        .into_iter()
+        .map(|image| (image.name, image.image))
+        .collect::<HashMap<_, _>>();
 
-    let mut pixels = vec![0u8; (PATCH_SIZE * PATCH_SIZE * 4) as usize];
+    let corner_base = sdf_images
+        .get("ui_corner_64")
+        .expect("missing ui_corner_64 asset");
+    let corner_glow = sdf_images
+        .get("ui_corner_glow_64")
+        .expect("missing ui_corner_glow_64 asset");
+    let corner_shadow = sdf_images
+        .get("ui_corner_shadow_64")
+        .expect("missing ui_corner_shadow_64 asset");
 
-    let inner_min = GLOW;
-    let inner_max = PATCH_SIZE as f32 - GLOW;
+    let soft_line = gradient_images
+        .get("ui_gradient_soft_line")
+        .expect("missing ui_gradient_soft_line asset");
+    let edge_glow = gradient_images
+        .get("ui_gradient_edge_glow")
+        .expect("missing ui_gradient_edge_glow asset");
+    let edge_shadow = gradient_images
+        .get("ui_gradient_edge_shadow")
+        .expect("missing ui_gradient_edge_shadow asset");
 
-    for y in 0..PATCH_SIZE {
-        for x in 0..PATCH_SIZE {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            let dx = if fx < inner_min {
-                inner_min - fx
-            } else if fx > inner_max {
-                fx - inner_max
-            } else {
-                0.0
-            };
-            let dy = if fy < inner_min {
-                inner_min - fy
-            } else if fy > inner_max {
-                fy - inner_max
-            } else {
-                0.0
-            };
-            let dist = dx.max(dy);
-            let glow_t = (dist / GLOW).clamp(0.0, 1.0);
-            let glow_strength = 1.0 - glow_t;
+    let corner_span = corner_base.width();
+    let outer_margin = corner_glow
+        .width()
+        .max(corner_shadow.width())
+        .saturating_sub(corner_span);
+    let center_span = 160u32;
 
-            let base_r = 58.0 + 40.0 * glow_strength;
-            let base_g = 82.0 + 54.0 * glow_strength;
-            let base_b = 132.0 + 70.0 * glow_strength;
-            let alpha = if dist <= 0.0 {
-                240.0
-            } else {
-                200.0 * glow_strength.powf(1.4)
-            };
+    let width = outer_margin * 2 + corner_span * 2 + center_span;
+    let height = outer_margin * 2 + corner_span * 2 + center_span;
+    let mut image = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
 
-            let idx = ((y * PATCH_SIZE + x) * 4) as usize;
-            pixels[idx] = base_r.clamp(0.0, 255.0) as u8;
-            pixels[idx + 1] = base_g.clamp(0.0, 255.0) as u8;
-            pixels[idx + 2] = base_b.clamp(0.0, 255.0) as u8;
-            pixels[idx + 3] = alpha.clamp(0.0, 255.0) as u8;
-        }
+    let fill_color = Rgba([48, 64, 104, 255]);
+    let fill_rgb = [fill_color[0], fill_color[1], fill_color[2]];
+    let left = outer_margin;
+    let right = width - outer_margin;
+    let top = outer_margin;
+    let bottom = height - outer_margin;
+
+    fill_rect(
+        &mut image,
+        left + corner_span,
+        top,
+        right - corner_span,
+        bottom,
+        fill_color,
+    );
+    fill_rect(
+        &mut image,
+        left,
+        top + corner_span,
+        left + corner_span,
+        bottom - corner_span,
+        fill_color,
+    );
+    fill_rect(
+        &mut image,
+        right - corner_span,
+        top + corner_span,
+        right,
+        bottom - corner_span,
+        fill_color,
+    );
+
+    let gradients = EdgeGradients {
+        soft: soft_line,
+        glow: edge_glow,
+        shadow: edge_shadow,
+    };
+    let edge_colors = EdgeColors {
+        highlight: [184, 218, 255],
+        glow: [72, 124, 232],
+        shadow: [14, 20, 36],
+    };
+
+    let edge_thickness = soft_line.height() as i32;
+    paint_horizontal_edge(
+        &mut image,
+        left..right,
+        top as i32 - edge_thickness / 2,
+        &gradients,
+        &edge_colors,
+        false,
+    );
+    paint_horizontal_edge(
+        &mut image,
+        left..right,
+        bottom as i32 - edge_thickness / 2,
+        &gradients,
+        &edge_colors,
+        true,
+    );
+    paint_vertical_edge(
+        &mut image,
+        top..bottom,
+        left as i32 - edge_thickness / 2,
+        &gradients,
+        &edge_colors,
+        false,
+    );
+    paint_vertical_edge(
+        &mut image,
+        top..bottom,
+        right as i32 - edge_thickness / 2,
+        &gradients,
+        &edge_colors,
+        true,
+    );
+
+    let shadow_color = [10, 15, 28];
+    let glow_color = [82, 132, 240];
+
+    let corner_positions = [
+        CornerPlacement {
+            dest: (
+                left as i32 + corner_span as i32 - corner_shadow.width() as i32,
+                top as i32 + corner_span as i32 - corner_shadow.height() as i32,
+            ),
+            flip_x: false,
+            flip_y: false,
+        },
+        CornerPlacement {
+            dest: (
+                right as i32 - corner_span as i32,
+                top as i32 + corner_span as i32 - corner_shadow.height() as i32,
+            ),
+            flip_x: true,
+            flip_y: false,
+        },
+        CornerPlacement {
+            dest: (
+                left as i32 + corner_span as i32 - corner_shadow.width() as i32,
+                bottom as i32 - corner_span as i32,
+            ),
+            flip_x: false,
+            flip_y: true,
+        },
+        CornerPlacement {
+            dest: (
+                right as i32 - corner_span as i32,
+                bottom as i32 - corner_span as i32,
+            ),
+            flip_x: true,
+            flip_y: true,
+        },
+    ];
+
+    for placement in &corner_positions {
+        blit_corner(
+            &mut image,
+            corner_shadow,
+            placement.dest,
+            placement.flip_x,
+            placement.flip_y,
+            Some(shadow_color),
+            0.85,
+        );
+        blit_corner(
+            &mut image,
+            corner_glow,
+            (
+                placement.dest.0 + (corner_shadow.width() as i32 - corner_glow.width() as i32),
+                placement.dest.1 + (corner_shadow.height() as i32 - corner_glow.height() as i32),
+            ),
+            placement.flip_x,
+            placement.flip_y,
+            Some(glow_color),
+            1.0,
+        );
+        blit_corner(
+            &mut image,
+            corner_base,
+            (
+                placement.dest.0 + (corner_shadow.width() as i32 - corner_base.width() as i32),
+                placement.dest.1 + (corner_shadow.height() as i32 - corner_base.height() as i32),
+            ),
+            placement.flip_x,
+            placement.flip_y,
+            Some(fill_rgb),
+            1.0,
+        );
     }
+
+    let u_splits = [
+        0.0,
+        (left + corner_span) as f32 / width as f32,
+        (right - corner_span) as f32 / width as f32,
+        1.0,
+    ];
+    let v_splits = [
+        0.0,
+        (top + corner_span) as f32 / height as f32,
+        (bottom - corner_span) as f32 / height as f32,
+        1.0,
+    ];
 
     NineSliceImage {
-        pixels,
-        size: (PATCH_SIZE, PATCH_SIZE),
-        glow: GLOW,
+        image,
+        expand: Margin::same(outer_margin as f32),
+        u_splits,
+        v_splits,
     }
+}
+
+struct EdgeGradients<'a> {
+    soft: &'a RgbaImage,
+    glow: &'a RgbaImage,
+    shadow: &'a RgbaImage,
+}
+
+struct EdgeColors {
+    highlight: [u8; 3],
+    glow: [u8; 3],
+    shadow: [u8; 3],
+}
+
+struct CornerPlacement {
+    dest: (i32, i32),
+    flip_x: bool,
+    flip_y: bool,
+}
+
+fn fill_rect(image: &mut RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32, color: Rgba<u8>) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            *image.get_pixel_mut(x, y) = color;
+        }
+    }
+}
+
+fn blend_pixel(dst: &mut Rgba<u8>, src: Rgba<u8>) {
+    let src_a = src[3] as f32 / 255.0;
+    if src_a <= f32::EPSILON {
+        return;
+    }
+    let dst_a = dst[3] as f32 / 255.0;
+    let out_a = src_a + dst_a * (1.0 - src_a);
+    let mut result = [0u8; 4];
+    for i in 0..3 {
+        let src_c = src[i] as f32 / 255.0;
+        let dst_c = dst[i] as f32 / 255.0;
+        let out_c = if out_a <= f32::EPSILON {
+            0.0
+        } else {
+            (src_c * src_a + dst_c * dst_a * (1.0 - src_a)) / out_a
+        };
+        result[i] = (out_c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    }
+    result[3] = (out_a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    *dst = Rgba(result);
+}
+
+fn rgba_with_alpha(rgb: [u8; 3], alpha: u8) -> Rgba<u8> {
+    Rgba([rgb[0], rgb[1], rgb[2], alpha])
+}
+
+fn paint_horizontal_edge(
+    image: &mut RgbaImage,
+    x_range: std::ops::Range<u32>,
+    y_start: i32,
+    gradients: &EdgeGradients,
+    colors: &EdgeColors,
+    flip: bool,
+) {
+    let edge_height = gradients.soft.height() as i32;
+    for row in 0..edge_height {
+        let dest_y = y_start + row;
+        if dest_y < 0 || dest_y >= image.height() as i32 {
+            continue;
+        }
+        let src_row = if flip {
+            (edge_height - 1 - row) as u32
+        } else {
+            row as u32
+        };
+        let highlight = gradients
+            .soft
+            .get_pixel(gradients.soft.width() / 2, src_row)[3];
+        let glow = gradients
+            .glow
+            .get_pixel(gradients.glow.width() / 2, src_row)[3];
+        let shadow = gradients
+            .shadow
+            .get_pixel(gradients.shadow.width() / 2, src_row)[3];
+        let highlight_px = rgba_with_alpha(colors.highlight, highlight);
+        let glow_px = rgba_with_alpha(colors.glow, glow);
+        let shadow_px = rgba_with_alpha(colors.shadow, shadow);
+        for x in x_range.clone() {
+            let pixel = image.get_pixel_mut(x, dest_y as u32);
+            blend_pixel(pixel, shadow_px);
+            blend_pixel(pixel, glow_px);
+            blend_pixel(pixel, highlight_px);
+        }
+    }
+}
+
+fn paint_vertical_edge(
+    image: &mut RgbaImage,
+    y_range: std::ops::Range<u32>,
+    x_start: i32,
+    gradients: &EdgeGradients,
+    colors: &EdgeColors,
+    flip: bool,
+) {
+    let edge_width = gradients.soft.height() as i32;
+    for col in 0..edge_width {
+        let dest_x = x_start + col;
+        if dest_x < 0 || dest_x >= image.width() as i32 {
+            continue;
+        }
+        let src_row = if flip {
+            (edge_width - 1 - col) as u32
+        } else {
+            col as u32
+        };
+        let highlight = gradients
+            .soft
+            .get_pixel(gradients.soft.width() / 2, src_row)[3];
+        let glow = gradients
+            .glow
+            .get_pixel(gradients.glow.width() / 2, src_row)[3];
+        let shadow = gradients
+            .shadow
+            .get_pixel(gradients.shadow.width() / 2, src_row)[3];
+        let highlight_px = rgba_with_alpha(colors.highlight, highlight);
+        let glow_px = rgba_with_alpha(colors.glow, glow);
+        let shadow_px = rgba_with_alpha(colors.shadow, shadow);
+        for y in y_range.clone() {
+            let pixel = image.get_pixel_mut(dest_x as u32, y);
+            blend_pixel(pixel, shadow_px);
+            blend_pixel(pixel, glow_px);
+            blend_pixel(pixel, highlight_px);
+        }
+    }
+}
+
+fn blit_corner(
+    target: &mut RgbaImage,
+    source: &RgbaImage,
+    dest: (i32, i32),
+    flip_x: bool,
+    flip_y: bool,
+    tint: Option<[u8; 3]>,
+    alpha_scale: f32,
+) {
+    for y in 0..source.height() {
+        for x in 0..source.width() {
+            let sx = if flip_x { source.width() - 1 - x } else { x };
+            let sy = if flip_y { source.height() - 1 - y } else { y };
+            let mut sample = *source.get_pixel(sx, sy);
+            let alpha = (sample[3] as f32 * alpha_scale).clamp(0.0, 255.0) as u8;
+            if alpha == 0 {
+                continue;
+            }
+            let color = if let Some(rgb) = tint {
+                rgba_with_alpha(rgb, alpha)
+            } else {
+                sample[3] = alpha;
+                sample
+            };
+            let dx = dest.0 + x as i32;
+            let dy = dest.1 + y as i32;
+            if dx < 0 || dy < 0 || dx >= target.width() as i32 || dy >= target.height() as i32 {
+                continue;
+            }
+            blend_pixel(target.get_pixel_mut(dx as u32, dy as u32), color);
+        }
+    }
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }

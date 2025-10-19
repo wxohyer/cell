@@ -33,6 +33,24 @@ pub struct Frame {
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
+    render_mode: FrameRenderMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameNinePatch {
+    pub page: u32,
+    pub uv_min: Vec2,
+    pub uv_max: Vec2,
+    pub image_size: Vec2,
+    pub border: Margin,
+    pub padding: Margin,
+    pub color: Color32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FrameRenderMode {
+    Solid,
+    NineSlice(FrameNinePatch),
 }
 
 impl Frame {
@@ -45,6 +63,7 @@ impl Frame {
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
+            render_mode: FrameRenderMode::Solid,
         }
     }
 
@@ -83,6 +102,7 @@ impl Frame {
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
+            render_mode: FrameRenderMode::Solid,
         }
     }
 
@@ -122,6 +142,17 @@ impl Frame {
         self
     }
 
+    /// Replace the rendering mode used when drawing the frame background.
+    pub fn with_render_mode(mut self, mode: FrameRenderMode) -> Self {
+        self.render_mode = mode;
+        self
+    }
+
+    /// Set the rendering mode in place.
+    pub fn set_render_mode(&mut self, mode: FrameRenderMode) {
+        self.render_mode = mode;
+    }
+
     /// Multiply every stored color by the given opacity.
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
@@ -135,6 +166,9 @@ impl Frame {
             });
         }
         self.shadow.color = multiply_color_alpha(self.shadow.color, alpha);
+        if let FrameRenderMode::NineSlice(ref mut patch) = self.render_mode {
+            patch.color = multiply_color_alpha(patch.color, alpha);
+        }
         self
     }
 
@@ -166,6 +200,11 @@ impl Frame {
     /// Access the configured shadow.
     pub const fn shadow(&self) -> Shadow {
         self.shadow
+    }
+
+    /// Access the configured render mode for this frame.
+    pub const fn render_mode(&self) -> FrameRenderMode {
+        self.render_mode
     }
 
     fn stroke_margin(&self) -> Margin {

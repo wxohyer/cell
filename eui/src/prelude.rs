@@ -4,7 +4,7 @@
 //! 该模块按照功能分区整理：基础框架与样式、运行时驱动以及控件集合，
 //! 既保持结构清晰，也利于阅读和查找。
 
-pub use crate::frame::{Frame, Margin, Shadow};
+pub use crate::frame::{Frame, FrameNinePatch, FrameRenderMode, Margin, Shadow};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{FrameVisuals, Spacing as FrameSpacing, Style};

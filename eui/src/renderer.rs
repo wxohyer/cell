@@ -2,7 +2,7 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
-use crate::frame::Shadow;
+use crate::frame::{FrameNinePatch, Shadow};
 
 use crate::font::{FontAtlas, TextLayout};
 
@@ -143,6 +143,116 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+    }
+
+    /// Draw a nine-slice textured frame using a 4x4 vertex grid.
+    pub fn draw_nine_slice_frame(&mut self, rect: Rect, patch: FrameNinePatch) {
+        let clip = self.current_clip();
+
+        if patch.image_size.x <= f32::EPSILON || patch.image_size.y <= f32::EPSILON {
+            return;
+        }
+
+        let expanded = Rect::from_min_max(
+            Vec2::new(
+                rect.min.x - patch.padding.left,
+                rect.min.y - patch.padding.top,
+            ),
+            Vec2::new(
+                rect.max.x + patch.padding.right,
+                rect.max.y + patch.padding.bottom,
+            ),
+        );
+
+        let mut x1 = rect.min.x + patch.border.left;
+        let mut x2 = rect.max.x - patch.border.right;
+        if x1 > rect.max.x {
+            x1 = rect.max.x;
+        }
+        if x2 < rect.min.x {
+            x2 = rect.min.x;
+        }
+        if x2 < x1 {
+            x2 = x1;
+        }
+
+        let mut y1 = rect.min.y + patch.border.top;
+        let mut y2 = rect.max.y - patch.border.bottom;
+        if y1 > rect.max.y {
+            y1 = rect.max.y;
+        }
+        if y2 < rect.min.y {
+            y2 = rect.min.y;
+        }
+        if y2 < y1 {
+            y2 = y1;
+        }
+
+        let xs = [expanded.min.x, x1, x2, expanded.max.x];
+        let ys = [expanded.min.y, y1, y2, expanded.max.y];
+
+        let inv_width = 1.0 / patch.image_size.x.max(f32::EPSILON);
+        let inv_height = 1.0 / patch.image_size.y.max(f32::EPSILON);
+        let uv_width = patch.uv_max.x - patch.uv_min.x;
+        let uv_height = patch.uv_max.y - patch.uv_min.y;
+
+        let left_ratio = ((patch.padding.left + patch.border.left) * inv_width).clamp(0.0, 1.0);
+        let right_ratio = ((patch.padding.right + patch.border.right) * inv_width).clamp(0.0, 1.0);
+        let top_ratio = ((patch.padding.top + patch.border.top) * inv_height).clamp(0.0, 1.0);
+        let bottom_ratio =
+            ((patch.padding.bottom + patch.border.bottom) * inv_height).clamp(0.0, 1.0);
+
+        let mut u1 = patch.uv_min.x + uv_width * left_ratio;
+        let mut u2 = patch.uv_max.x - uv_width * right_ratio;
+        if u1 > patch.uv_max.x {
+            u1 = patch.uv_max.x;
+        }
+        if u2 < patch.uv_min.x {
+            u2 = patch.uv_min.x;
+        }
+        if u2 < u1 {
+            u2 = u1;
+        }
+
+        let mut v1 = patch.uv_min.y + uv_height * top_ratio;
+        let mut v2 = patch.uv_max.y - uv_height * bottom_ratio;
+        if v1 > patch.uv_max.y {
+            v1 = patch.uv_max.y;
+        }
+        if v2 < patch.uv_min.y {
+            v2 = patch.uv_min.y;
+        }
+        if v2 < v1 {
+            v2 = v1;
+        }
+
+        let us = [patch.uv_min.x, u1, u2, patch.uv_max.x];
+        let vs = [patch.uv_min.y, v1, v2, patch.uv_max.y];
+
+        let mode = 5.0;
+        let data = [patch.page as f32, 0.0, 0.0, 0.0];
+
+        for y in 0..3 {
+            for x in 0..3 {
+                let min = Vec2::new(xs[x], ys[y]);
+                let max = Vec2::new(xs[x + 1], ys[y + 1]);
+                if max.x <= min.x || max.y <= min.y {
+                    continue;
+                }
+                let rect = Rect::from_min_max(min, max);
+                let uv_min = Vec2::new(us[x], vs[y]);
+                let uv_max = Vec2::new(us[x + 1], vs[y + 1]);
+                self.builder.add_quad_with_attributes(
+                    rect,
+                    patch.color,
+                    uv_min,
+                    uv_max,
+                    mode,
+                    data,
+                    clip,
+                );
+            }
+        }
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边

@@ -152,6 +152,11 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    ui_atlas_layout: BindGroupLayout,
+    ui_atlas_sampler: wgpu::Sampler,
+    ui_atlas_view: TextureView,
+    ui_atlas_bind_group: BindGroup,
+    _fallback_ui_texture: Texture,
     wireframe_fill_buffer: Buffer,
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
@@ -216,9 +221,78 @@ impl UiMeshRenderer {
             ],
         });
 
+        let ui_atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.atlas.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let ui_atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.atlas.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let fallback_ui_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.ui.atlas.fallback"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        ctx.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &fallback_ui_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255, 255, 255, 0],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let fallback_ui_view =
+            fallback_ui_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.pipeline.layout"),
-            bind_group_layouts: &[&uniform_layout, &glyph_layout],
+            bind_group_layouts: &[&uniform_layout, &glyph_layout, &ui_atlas_layout],
             push_constant_ranges: &[],
         });
 
@@ -478,6 +552,21 @@ impl UiMeshRenderer {
             ],
         });
 
+        let ui_atlas_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.atlas.bindgroup"),
+            layout: &ui_atlas_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&fallback_ui_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&ui_atlas_sampler),
+                },
+            ],
+        });
+
         let viewport = ctx
             .surface_config()
             .map(|config| (config.width, config.height))
@@ -495,6 +584,11 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            ui_atlas_layout,
+            ui_atlas_sampler,
+            ui_atlas_view: fallback_ui_view,
+            ui_atlas_bind_group,
+            _fallback_ui_texture: fallback_ui_texture,
             wireframe_fill_buffer,
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
@@ -618,6 +712,24 @@ impl UiMeshRenderer {
                 );
             }
         }
+    }
+
+    pub fn set_ui_atlas_texture(&mut self, ctx: &RenderContext, view: TextureView) {
+        self.ui_atlas_view = view;
+        self.ui_atlas_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.atlas.bindgroup"),
+            layout: &self.ui_atlas_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.ui_atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.ui_atlas_sampler),
+                },
+            ],
+        });
     }
 
     pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
@@ -777,6 +889,7 @@ impl UiMeshRenderer {
             pass.set_pipeline(&self.pipeline_main);
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.ui_atlas_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..self.num_indices, 0, 0..1);

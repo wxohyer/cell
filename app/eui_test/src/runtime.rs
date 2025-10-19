@@ -2,6 +2,7 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
+use render::core::context::RenderContext;
 use render::{UiDebugMode, UiMeshRenderer};
 use std::sync::Arc;
 use wgpu::{Color, SurfaceError};
@@ -35,6 +36,9 @@ pub trait DemoUi {
     fn ui_debug_mode(&self) -> UiDebugMode {
         UiDebugMode::Normal
     }
+
+    /// 渲染器与上下文初始化完成后调用，便于加载附加资源。
+    fn on_renderer_ready(&mut self, _ctx: &RenderContext, _renderer: &mut UiMeshRenderer) {}
 }
 
 /// 运行一个基于 [`DemoUi`] 的窗口化示例。
@@ -112,7 +116,8 @@ impl<'a, U: DemoUi> State<'a, U> {
             bootstrap.config.height,
         );
 
-        let ui = U::init();
+        let mut ui = U::init();
+        ui.on_renderer_ready(&bootstrap.context, &mut ui_renderer);
         let atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &atlas);
 

@@ -1,11 +1,11 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
-    FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
-    MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton, RadioButtonEvent, Renderer,
-    SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle, Style, Text, TextInput,
-    TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
-    WidgetId, Window, WrapBox,
+    FrameContainer, GridPanel, HBox, Image, ImageSource, ImageStyle, Label, LabelStyle, ListItem,
+    ListItemId, ListView, MenuItem, MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton,
+    RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
+    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime,
+    UniformGridPanel, VBox, Widget, WidgetId, Window, WrapBox,
 };
 use input::UiInputFrame;
 use log::info;
@@ -179,6 +179,34 @@ impl TestUi {
         let color_picker_id = panel.push(color_picker);
         let color_picker_status_label_id =
             panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
+
+        panel.push(Label::new("Image 控件：展示贴图与裁剪示例"));
+        let mut checker_pixels = Vec::with_capacity(16 * 16 * 4);
+        for y in 0..16 {
+            for x in 0..16 {
+                let band = ((x / 4) + (y / 4)) % 2 == 0;
+                let color = if band {
+                    [180u8, 120, 255, 255]
+                } else {
+                    [40u8, 160, 220, 255]
+                };
+                checker_pixels.extend_from_slice(&color);
+            }
+        }
+        let checker_image = ImageSource::from_rgba_unmultiplied(16, 16, checker_pixels);
+        let mut image_style = ImageStyle::default();
+        image_style.padding = Vec2::splat(4.0);
+        image_style.background = Some(Color32::from_rgb(30, 34, 42));
+        image_style.border_color = Some(Color32::from_rgba_unmultiplied(255, 255, 255, 35));
+        image_style.border_width = 1.0;
+        let mut full_image = Image::with_style(checker_image.clone(), image_style);
+        full_image.set_desired_size(Some(Vec2::new(96.0, 96.0)));
+        panel.push(full_image);
+
+        let mut cropped = Image::new(checker_image);
+        cropped.set_uv(Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.5));
+        cropped.set_desired_size(Some(Vec2::new(48.0, 48.0)));
+        panel.push(cropped);
 
         panel.push(Label::new("列表控件：展示常用资产类型"));
         let list_status_label_id = panel.push(Label::new("列表控件：当前未选择；悬停 <无>"));

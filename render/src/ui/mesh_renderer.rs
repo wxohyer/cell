@@ -1,12 +1,17 @@
 use bytemuck::{Pod, Zeroable};
 use eui::SharedFontAtlas;
-use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
+use math::{
+    Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, UiTexture, UiTextureFormat, Vec2, Vertex,
+};
+use std::num::NonZeroU32;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat, PolygonMode,
     RenderPassColorAttachment, RenderPassDescriptor, SurfaceError, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
     util::DeviceExt,
 };
+
+const MAX_UI_TEXTURES: usize = 8;
 
 use crate::core::context::RenderContext;
 
@@ -105,6 +110,12 @@ impl GpuVertex {
     }
 }
 
+struct UiTextureSlot {
+    texture: Texture,
+    view: TextureView,
+    size: (u32, u32),
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ScreenUniform {
@@ -152,6 +163,8 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    ui_textures: Vec<UiTextureSlot>,
+    ui_texture_count: usize,
     wireframe_fill_buffer: Buffer,
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
@@ -212,6 +225,16 @@ impl UiMeshRenderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: NonZeroU32::new(MAX_UI_TEXTURES as u32),
                 },
             ],
         });
@@ -463,6 +486,30 @@ impl UiMeshRenderer {
         });
 
         let glyph_view = glyph_texture.create_view(&TextureViewDescriptor::default());
+        let mut ui_textures = Vec::with_capacity(MAX_UI_TEXTURES);
+        for _ in 0..MAX_UI_TEXTURES {
+            let texture = device.create_texture(&TextureDescriptor {
+                label: Some("render.ui.texture.slot"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&TextureViewDescriptor::default());
+            ui_textures.push(UiTextureSlot {
+                texture,
+                view,
+                size: (1, 1),
+            });
+        }
+        let texture_views: Vec<&TextureView> = ui_textures.iter().map(|slot| &slot.view).collect();
         let glyph_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.glyph.bindgroup"),
             layout: &glyph_layout,
@@ -474,6 +521,10 @@ impl UiMeshRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&glyph_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureViewArray(&texture_views),
                 },
             ],
         });
@@ -495,6 +546,8 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            ui_textures,
+            ui_texture_count: 0,
             wireframe_fill_buffer,
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
@@ -553,6 +606,133 @@ impl UiMeshRenderer {
         );
     }
 
+    fn rebuild_texture_bind_group(&mut self, device: &wgpu::Device) {
+        let texture_views: Vec<&TextureView> =
+            self.ui_textures.iter().map(|slot| &slot.view).collect();
+        self.glyph_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.glyph.bindgroup"),
+            layout: &self.glyph_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.glyph_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureViewArray(&texture_views),
+                },
+            ],
+        });
+    }
+
+    fn update_ui_textures(&mut self, ctx: &RenderContext, textures: &[UiTexture]) {
+        let limit = textures.len().min(MAX_UI_TEXTURES);
+        for (slot, texture) in self.ui_textures.iter_mut().take(limit).zip(textures.iter()) {
+            let desired_size = (texture.width.max(1), texture.height.max(1));
+            if slot.size != desired_size {
+                slot.texture = ctx.device().create_texture(&TextureDescriptor {
+                    label: Some("render.ui.texture.slot"),
+                    size: wgpu::Extent3d {
+                        width: desired_size.0,
+                        height: desired_size.1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                slot.view = slot.texture.create_view(&TextureViewDescriptor::default());
+                slot.size = desired_size;
+            }
+
+            match texture.format {
+                UiTextureFormat::Rgba8 => {
+                    let data = texture.data.as_ref();
+                    if !data.is_empty() {
+                        ctx.queue().write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &slot.texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            data,
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(desired_size.0 * 4),
+                                rows_per_image: Some(desired_size.1),
+                            },
+                            wgpu::Extent3d {
+                                width: desired_size.0,
+                                height: desired_size.1,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        let zero = [0u8, 0, 0, 0];
+        for slot in self.ui_textures.iter_mut().skip(limit) {
+            if slot.size != (1, 1) {
+                slot.texture = ctx.device().create_texture(&TextureDescriptor {
+                    label: Some("render.ui.texture.slot"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                slot.view = slot.texture.create_view(&TextureViewDescriptor::default());
+                slot.size = (1, 1);
+            }
+            ctx.queue().write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &slot.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &zero,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
+        if textures.len() > MAX_UI_TEXTURES {
+            log::warn!(
+                "ui mesh requested {} textures but only {} are supported; extra textures will be ignored",
+                textures.len(),
+                MAX_UI_TEXTURES
+            );
+        }
+
+        self.ui_texture_count = limit;
+        self.rebuild_texture_bind_group(ctx.device());
+    }
+
     pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
@@ -577,20 +757,7 @@ impl UiMeshRenderer {
             self.glyph_view = self
                 .glyph_texture
                 .create_view(&TextureViewDescriptor::default());
-            self.glyph_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("render.ui.glyph.bindgroup"),
-                layout: &self.glyph_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&self.glyph_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.glyph_sampler),
-                    },
-                ],
-            });
+            self.rebuild_texture_bind_group(ctx.device());
             self.glyph_size = (width, height);
         }
 
@@ -626,8 +793,11 @@ impl UiMeshRenderer {
             self.vertex_buffer = None;
             self.index_buffer = None;
             self.primitive_ranges.clear();
+            self.update_ui_textures(ctx, &[]);
             return;
         }
+
+        self.update_ui_textures(ctx, &mesh.textures);
 
         let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
         for vertex in &mesh.vertices {

@@ -33,8 +33,8 @@ pub mod widgets;
 pub use font::{FontAtlas, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{Frame, Margin, Shadow};
-/// 渲染器与描边样式。
-pub use renderer::{Renderer, StrokeStyle};
+/// 渲染器、贴图源与描边样式。
+pub use renderer::{ImageSource, Renderer, StrokeStyle};
 /// UI 运行时入口。
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
@@ -44,16 +44,16 @@ pub use widgets::{
     Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
     CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
     ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, DockItem,
-    DockPanel, DockPanelStyle, DockRegion, DockSize, FrameContainer, GridPanel, HBox, Label,
-    LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
-    Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
-    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
-    SizeBox, Slider, SliderResponse, SliderStyle, TabEvent, TabId, TabPage, TabStyle, TabView,
-    Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle, TreeNode,
-    TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
-    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
-    WindowStyle, WrapBox,
+    DockPanel, DockPanelStyle, DockRegion, DockSize, FrameContainer, GridPanel, HBox, Image,
+    ImageStyle, Label, LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle,
+    MenuItem, MenuItemId, Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar,
+    ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel,
+    RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
+    SegmentedEvent, SegmentedStyle, SizeBox, Slider, SliderResponse, SliderStyle, TabEvent, TabId,
+    TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle,
+    TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput,
+    UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window,
+    WindowEvent, WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

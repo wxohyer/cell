@@ -1,6 +1,11 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder,
+    UiTexture, UiTextureFormat, Vec2,
 };
+use uuid::Uuid;
 
 use crate::frame::Shadow;
 
@@ -19,11 +24,87 @@ impl StrokeStyle {
     }
 }
 
+/// 表示可用于 UI 绘制的 RGBA 贴图资源。
+#[derive(Clone, Debug)]
+pub struct ImageSource {
+    id: Uuid,
+    format: UiTextureFormat,
+    width: u32,
+    height: u32,
+    pixels: Arc<[u8]>,
+}
+
+impl ImageSource {
+    /// 使用 RGBA 未预乘数据创建贴图资源。
+    pub fn from_rgba_unmultiplied(width: u32, height: u32, data: impl Into<Vec<u8>>) -> Self {
+        let pixels = data.into();
+        assert_eq!(
+            pixels.len(),
+            (width as usize) * (height as usize) * 4,
+            "image data length must be width * height * 4",
+        );
+        Self {
+            id: Uuid::new_v4(),
+            format: UiTextureFormat::Rgba8,
+            width,
+            height,
+            pixels: Arc::<[u8]>::from(pixels),
+        }
+    }
+
+    /// 使用共享像素数据创建贴图资源。
+    pub fn from_rgba_arc(width: u32, height: u32, pixels: Arc<[u8]>) -> Self {
+        assert_eq!(
+            pixels.len(),
+            (width as usize) * (height as usize) * 4,
+            "image data length must be width * height * 4",
+        );
+        Self {
+            id: Uuid::new_v4(),
+            format: UiTextureFormat::Rgba8,
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// 返回唯一标识。
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// 返回像素尺寸。
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// 返回贴图格式。
+    pub fn format(&self) -> UiTextureFormat {
+        self.format
+    }
+
+    /// 返回共享像素数据。
+    pub fn pixels(&self) -> Arc<[u8]> {
+        self.pixels.clone()
+    }
+
+    fn to_ui_texture(&self) -> UiTexture {
+        UiTexture {
+            id: self.id.as_u128(),
+            format: self.format,
+            width: self.width,
+            height: self.height,
+            data: self.pixels.clone(),
+        }
+    }
+}
+
 /// 渲染器：收集所有 UI 几何并构建最终 Mesh
 pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
     clip_stack: Vec<Rect>,
+    texture_lookup: HashMap<u128, usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +112,7 @@ pub struct RenderCapture {
     vertex_start: usize,
     index_start: usize,
     glyph_start: usize,
+    texture_len: usize,
 }
 
 impl<'a> Renderer<'a> {
@@ -39,6 +121,7 @@ impl<'a> Renderer<'a> {
             builder: UiMeshBuilder::new(),
             font,
             clip_stack: Vec::new(),
+            texture_lookup: HashMap::new(),
         }
     }
 
@@ -47,19 +130,24 @@ impl<'a> Renderer<'a> {
             vertex_start: self.builder.vertex_count(),
             index_start: self.builder.index_count(),
             glyph_start: self.builder.glyph_count(),
+            texture_len: self.builder.texture_count(),
         }
     }
 
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        self.builder.split_since(
+        let mesh = self.builder.split_since(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
-        )
+            capture.texture_len,
+        );
+        self.rebuild_texture_lookup();
+        mesh
     }
 
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
         self.builder.append_mesh(mesh);
+        self.rebuild_texture_lookup();
     }
 
     /// 绘制矩形，可选填充与描边
@@ -169,6 +257,30 @@ impl<'a> Renderer<'a> {
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
+    pub fn draw_image(
+        &mut self,
+        rect: Rect,
+        image: &ImageSource,
+        uv_min: Vec2,
+        uv_max: Vec2,
+        tint: Color32,
+    ) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let texture_index = self.ensure_texture(image);
+        let clip = self.current_clip();
+        self.builder.add_quad_with_attributes(
+            rect,
+            tint,
+            uv_min,
+            uv_max,
+            5.0,
+            [texture_index as f32, 0.0, 0.0, 0.0],
+            clip,
+        );
+    }
+
     pub fn layout_text(
         &mut self,
         text: &str,
@@ -234,6 +346,26 @@ impl<'a> Renderer<'a> {
 
     fn current_clip(&self) -> Option<Rect> {
         self.clip_stack.last().copied()
+    }
+
+    fn rebuild_texture_lookup(&mut self) {
+        self.texture_lookup.clear();
+        for (index, texture) in self.builder.textures().iter().enumerate() {
+            self.texture_lookup.insert(texture.id, index);
+        }
+    }
+
+    fn ensure_texture(&mut self, image: &ImageSource) -> usize {
+        let key = image.id().as_u128();
+        if let Some(&index) = self.texture_lookup.get(&key) {
+            return index;
+        }
+
+        let texture = image.to_ui_texture();
+        let id = texture.id;
+        let index = self.builder.push_texture(texture);
+        self.texture_lookup.insert(id, index);
+        index
     }
 
     fn push_gradient_quad(
@@ -378,6 +510,27 @@ mod tests {
     }
 
     #[test]
+    fn draw_image_registers_texture() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font);
+        let mut pixels = Vec::with_capacity(16);
+        for _ in 0..4 {
+            pixels.extend_from_slice(&[255u8, 0, 0, 255]);
+        }
+        let image = ImageSource::from_rgba_unmultiplied(2, 2, pixels);
+        renderer.draw_image(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(16.0, 16.0)),
+            &image,
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+            Color32::white(),
+        );
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.textures.len(), 1);
+        assert_eq!(mesh.vertices.len(), 4);
+    }
+
+    #[test]
     fn capture_and_replay_mesh() {
         let mut font = FontAtlas::default();
         let mut renderer = Renderer::new(&mut font);
@@ -387,13 +540,27 @@ mod tests {
             Some(Color32::white()),
             None,
         );
+        let mut texture_pixels = Vec::with_capacity(16);
+        for _ in 0..4 {
+            texture_pixels.extend_from_slice(&[0u8, 255, 0, 255]);
+        }
+        let image = ImageSource::from_rgba_unmultiplied(2, 2, texture_pixels);
+        renderer.draw_image(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 8.0)),
+            &image,
+            Vec2::ZERO,
+            Vec2::splat(1.0),
+            Color32::white(),
+        );
         let captured = renderer.end_capture(capture);
         assert!(!captured.vertices.is_empty());
         assert!(!captured.indices.is_empty());
+        assert_eq!(captured.textures.len(), 1);
 
         renderer.draw_mesh(&captured);
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.vertices.len(), captured.vertices.len());
         assert_eq!(mesh.indices.len(), captured.indices.len());
+        assert_eq!(mesh.textures.len(), captured.textures.len());
     }
 }

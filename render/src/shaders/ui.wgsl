@@ -1,3 +1,5 @@
+const MAX_UI_TEXTURES: i32 = 8;
+
 struct ScreenUniform {
     size: vec2<f32>,
 };
@@ -10,6 +12,9 @@ var glyph_texture: texture_2d<f32>;
 
 @group(1) @binding(1)
 var glyph_sampler: sampler;
+
+@group(1) @binding(2)
+var ui_textures: binding_array<texture_2d<f32>>;
 
 struct VSIn {
     @location(0) position: vec2<f32>,
@@ -80,6 +85,14 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
     ) {
         discard;
+    }
+
+    if (input.mode > 4.5) {
+        let index = clamp(i32(round(input.data.x)), 0, MAX_UI_TEXTURES - 1);
+        let sampled = textureSample(ui_textures[index], glyph_sampler, input.uv);
+        let rgb = sampled.rgb * input.color.rgb;
+        let alpha = sampled.a * input.color.a;
+        return vec4<f32>(rgb, alpha);
     }
 
     if (input.mode > 3.5) {

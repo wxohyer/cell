@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::f32::consts::PI;
 #[cfg(test)]
 use std::path::Path as StdPath;
+use std::sync::Arc;
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
@@ -108,6 +110,27 @@ pub struct UiPrimitiveRange {
     pub index_count: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// UI 使用的贴图格式，目前仅支持 RGBA8。
+pub enum UiTextureFormat {
+    Rgba8,
+}
+
+#[derive(Clone, Debug)]
+/// UI 网格引用的贴图资源。
+pub struct UiTexture {
+    /// 唯一标识，用于合并重复贴图。
+    pub id: u128,
+    /// 贴图格式。
+    pub format: UiTextureFormat,
+    /// 像素宽度。
+    pub width: u32,
+    /// 像素高度。
+    pub height: u32,
+    /// 原始像素数据。
+    pub data: Arc<[u8]>,
+}
+
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
@@ -119,6 +142,8 @@ pub struct UiMesh {
     pub glyphs: Vec<GlyphQuad>,
     /// 将索引缓冲划分成不同语义的区段。
     pub primitives: Vec<UiPrimitiveRange>,
+    /// 本帧引用的贴图集合。
+    pub textures: Vec<UiTexture>,
 }
 
 impl UiMesh {
@@ -174,6 +199,19 @@ impl UiMeshBuilder {
             mesh: UiMesh::default(),
             tessellation_tolerance: 0.25,
         }
+    }
+
+    pub fn push_texture(&mut self, texture: UiTexture) -> usize {
+        self.mesh.textures.push(texture);
+        self.mesh.textures.len() - 1
+    }
+
+    pub fn texture_count(&self) -> usize {
+        self.mesh.textures.len()
+    }
+
+    pub fn textures(&self) -> &[UiTexture] {
+        &self.mesh.textures
     }
 
     pub fn with_tolerance(mut self, tolerance: f32) -> Self {
@@ -287,6 +325,7 @@ impl UiMeshBuilder {
         vertex_start: usize,
         index_start: usize,
         glyph_start: usize,
+        texture_len: usize,
     ) -> UiMesh {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(index_start <= self.mesh.indices.len());
@@ -317,11 +356,50 @@ impl UiMeshBuilder {
             range.index_start -= index_offset;
         }
 
+        let mut used_textures = Vec::new();
+        for vertex in &vertices {
+            if uses_texture(vertex.mode) {
+                let index = vertex.data[0].round() as usize;
+                if !used_textures.contains(&index) {
+                    used_textures.push(index);
+                }
+            }
+        }
+        used_textures.sort_unstable();
+        used_textures.dedup();
+
+        let mut texture_lookup = HashMap::new();
+        let mut textures = Vec::with_capacity(used_textures.len());
+        for old_index in used_textures {
+            if let Some(texture) = self.mesh.textures.get(old_index).cloned() {
+                let mapped = textures.len();
+                texture_lookup.insert(old_index, mapped);
+                textures.push(texture);
+            }
+        }
+
+        let mut vertices = vertices;
+        for vertex in &mut vertices {
+            if uses_texture(vertex.mode) {
+                let old_index = vertex.data[0].round() as usize;
+                if let Some(&mapped) = texture_lookup.get(&old_index) {
+                    vertex.data[0] = mapped as f32;
+                } else {
+                    vertex.data[0] = 0.0;
+                }
+            }
+        }
+
+        if self.mesh.textures.len() > texture_len {
+            self.mesh.textures.truncate(texture_len);
+        }
+
         UiMesh {
             vertices,
             indices,
             glyphs,
             primitives,
+            textures,
         }
     }
 
@@ -330,8 +408,31 @@ impl UiMeshBuilder {
             return;
         }
 
+        let mut texture_map = Vec::with_capacity(mesh.textures.len());
+        for texture in &mesh.textures {
+            let mapped_index = self
+                .mesh
+                .textures
+                .iter()
+                .position(|existing| existing.id == texture.id)
+                .unwrap_or_else(|| {
+                    self.mesh.textures.push(texture.clone());
+                    self.mesh.textures.len() - 1
+                });
+            texture_map.push(mapped_index);
+        }
+
         let base = self.mesh.vertices.len() as u32;
-        self.mesh.vertices.extend_from_slice(&mesh.vertices);
+        for vertex in &mesh.vertices {
+            let mut vertex = *vertex;
+            if uses_texture(vertex.mode) {
+                let old_index = vertex.data[0].round() as usize;
+                if let Some(&mapped) = texture_map.get(old_index) {
+                    vertex.data[0] = mapped as f32;
+                }
+            }
+            self.mesh.vertices.push(vertex);
+        }
         let index_offset = self.mesh.indices.len() as u32;
         self.mesh
             .indices
@@ -811,6 +912,12 @@ impl UiMeshBuilder {
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
+}
+
+const TEXTURE_MODE_THRESHOLD: f32 = 4.5;
+
+fn uses_texture(mode: f32) -> bool {
+    mode > TEXTURE_MODE_THRESHOLD
 }
 
 fn offset_polygon(points: &[Vec2], offset: f32) -> Vec<Vec2> {

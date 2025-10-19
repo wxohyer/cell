@@ -31,10 +31,13 @@ pub struct DockTabUi {
     status_label_id: WidgetId,
     render_mode_segmented_id: WidgetId,
     render_mode_status_label_id: WidgetId,
+    frame_render_toggle_button_id: WidgetId,
+    frame_render_status_label_id: WidgetId,
     render_mode_selected: UiDebugMode,
     tab_titles: HashMap<TabId, String>,
     next_tab_index: usize,
     sidebar_visible: bool,
+    nine_patch_enabled: bool,
 }
 
 impl DockTabUi {
@@ -79,8 +82,14 @@ impl DockTabUi {
         dock.set_top(top_item);
 
         dock.set_left(Self::build_sidebar_item());
-        let (bottom_item, status_label_id, render_mode_segmented_id, render_mode_status_label_id) =
-            Self::build_bottom_panel();
+        let (
+            bottom_item,
+            status_label_id,
+            render_mode_segmented_id,
+            render_mode_status_label_id,
+            frame_render_toggle_button_id,
+            frame_render_status_label_id,
+        ) = Self::build_bottom_panel();
         dock.set_bottom(bottom_item);
 
         let (tab_view, tab_titles, next_tab_index) = Self::build_tab_view();
@@ -116,16 +125,22 @@ impl DockTabUi {
             status_label_id,
             render_mode_segmented_id,
             render_mode_status_label_id,
+            frame_render_toggle_button_id,
+            frame_render_status_label_id,
             render_mode_selected: UiDebugMode::Normal,
             tab_titles,
             next_tab_index,
             sidebar_visible: true,
             dock_container_id,
+            nine_patch_enabled: true,
         };
 
         ui.update_sidebar_button_label();
         let _ = ui.update_status_label("准备就绪");
         ui.update_render_mode_status_label();
+        ui.runtime.set_nine_patch_enabled(ui.nine_patch_enabled);
+        ui.update_frame_render_status_label();
+        ui.update_frame_render_button_label();
         ui
     }
 
@@ -160,6 +175,20 @@ impl DockTabUi {
             } else if *id == self.toggle_sidebar_button_id && matches!(event, ButtonEvent::Clicked)
             {
                 ui_changed |= self.toggle_sidebar();
+            } else if *id == self.frame_render_toggle_button_id
+                && matches!(event, ButtonEvent::Clicked)
+            {
+                self.nine_patch_enabled = !self.nine_patch_enabled;
+                self.runtime.set_nine_patch_enabled(self.nine_patch_enabled);
+                ui_changed = true;
+                ui_changed |= self.update_frame_render_status_label();
+                ui_changed |= self.update_frame_render_button_label();
+                let mode = if self.nine_patch_enabled {
+                    "九宫格渲染"
+                } else {
+                    "常规渲染"
+                };
+                info!("Dock frame render mode toggled to {mode}");
             }
         }
 
@@ -373,7 +402,7 @@ impl DockTabUi {
         .resizable(true)
     }
 
-    fn build_bottom_panel() -> (DockItem, WidgetId, WidgetId, WidgetId) {
+    fn build_bottom_panel() -> (DockItem, WidgetId, WidgetId, WidgetId, WidgetId, WidgetId) {
         let mut container = VBox::new();
         container.set_padding(Vec2::new(16.0, 14.0));
         container.set_spacing(8.0);
@@ -401,6 +430,10 @@ impl DockTabUi {
         let render_mode_status_label_id =
             container.push(Label::new(format!("UI 渲染模式：{initial_label}")));
 
+        container.push(Label::new("Frame 渲染：切换九宫格与常规模式"));
+        let frame_render_status_label_id = container.push(Label::new("Frame 渲染：九宫格渲染"));
+        let frame_render_toggle_button_id = container.push(Button::new("切换常规/九宫格渲染"));
+
         let frame = Frame::none()
             .with_fill(Some(Color32::from_rgb(26, 36, 54)))
             .with_rounding(CornerRadii::same(14.0))
@@ -419,6 +452,8 @@ impl DockTabUi {
             status_label_id,
             render_mode_segmented_id,
             render_mode_status_label_id,
+            frame_render_toggle_button_id,
+            frame_render_status_label_id,
         )
     }
 
@@ -553,6 +588,29 @@ impl DockTabUi {
         )
     }
 
+    fn update_frame_render_status_label(&mut self) -> bool {
+        let label = Self::frame_render_label(self.nine_patch_enabled);
+        self.set_label_text(
+            self.frame_render_status_label_id,
+            format!("Frame 渲染：{label}"),
+        )
+    }
+
+    fn update_frame_render_button_label(&mut self) -> bool {
+        let label = if self.nine_patch_enabled {
+            "切换为常规渲染"
+        } else {
+            "切换为九宫格渲染"
+        };
+        if let Some(button) = self.frame_render_button_mut() {
+            if button.label() != label {
+                button.set_label(label);
+                return true;
+            }
+        }
+        false
+    }
+
     fn render_mode_from_index(index: usize) -> Option<UiDebugMode> {
         UI_RENDER_PIPELINE_OPTIONS.get(index).map(|(mode, _)| *mode)
     }
@@ -563,6 +621,14 @@ impl DockTabUi {
             .find(|(candidate, _)| *candidate == mode)
             .map(|(_, label)| *label)
             .unwrap_or("标准填充")
+    }
+
+    fn frame_render_label(enabled: bool) -> &'static str {
+        if enabled {
+            "九宫格渲染"
+        } else {
+            "常规渲染"
+        }
     }
 
     fn tab_title(&self, id: TabId) -> String {
@@ -588,6 +654,14 @@ impl DockTabUi {
             .runtime
             .scene_mut()
             .widget_mut(self.toggle_sidebar_button_id)?;
+        widget.as_any_mut().downcast_mut::<Button>()
+    }
+
+    fn frame_render_button_mut(&mut self) -> Option<&mut Button> {
+        let widget = self
+            .runtime
+            .scene_mut()
+            .widget_mut(self.frame_render_toggle_button_id)?;
         widget.as_any_mut().downcast_mut::<Button>()
     }
 

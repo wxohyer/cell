@@ -1,5 +1,6 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, NinePatchBorder, NinePatchMeshDescriptor,
+    NinePatchTile, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
 };
 
 use crate::atlas::{AtlasRegion, UiAssetId, UiAtlas};
@@ -368,140 +369,38 @@ impl<'a> Renderer<'a> {
     }
 
     fn draw_nine_patch(&mut self, rect: Rect, descriptor: &NinePatchDescriptor, frame: &Frame) {
-        let width = rect.width().max(0.0);
-        let height = rect.height().max(0.0);
-        if width <= f32::EPSILON || height <= f32::EPSILON {
-            return;
-        }
-
-        let mut left = descriptor.border.left.max(0.0);
-        let mut right = descriptor.border.right.max(0.0);
-        let mut top = descriptor.border.top.max(0.0);
-        let mut bottom = descriptor.border.bottom.max(0.0);
-
-        if left + right > width {
-            let scale = width / (left + right);
-            left *= scale;
-            right *= scale;
-        }
-        if top + bottom > height {
-            let scale = height / (top + bottom);
-            top *= scale;
-            bottom *= scale;
-        }
-
-        let inner_rect = Rect::from_min_max(
-            Vec2::new(rect.min.x + left, rect.min.y + bottom),
-            Vec2::new(rect.max.x - right, rect.max.y - top),
-        );
-        if inner_rect.width() > f32::EPSILON && inner_rect.height() > f32::EPSILON {
-            if let Some(color) = descriptor.center_fill.or(frame.fill()) {
-                self.draw_rect(inner_rect, Some(color), None);
-            }
-        }
-
         let corner_region = self.atlas.ensure_asset(descriptor.corner_asset);
         let edge_h_region = self.atlas.ensure_asset(descriptor.edge_horizontal_asset);
         let edge_v_region = self.atlas.ensure_asset(descriptor.edge_vertical_asset);
 
-        let corners = [
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x, rect.min.y),
-                    Vec2::new(rect.min.x + left, rect.min.y + bottom),
-                ),
-                descriptor.corner_tints[0],
-                false,
-                false,
+        let descriptor = NinePatchMeshDescriptor {
+            rect,
+            border: NinePatchBorder::new(
+                descriptor.border.left,
+                descriptor.border.right,
+                descriptor.border.top,
+                descriptor.border.bottom,
             ),
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.max.x - right, rect.min.y),
-                    Vec2::new(rect.max.x, rect.min.y + bottom),
-                ),
-                descriptor.corner_tints[1],
-                true,
-                false,
-            ),
-            (
-                Rect::from_min_max(Vec2::new(rect.max.x - right, rect.max.y - top), rect.max),
-                descriptor.corner_tints[2],
-                true,
-                true,
-            ),
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x, rect.max.y - top),
-                    Vec2::new(rect.min.x + left, rect.max.y),
-                ),
-                descriptor.corner_tints[3],
-                false,
-                true,
-            ),
-        ];
+            center_fill: descriptor.center_fill.or(frame.fill()),
+            corners: [
+                NinePatchTile::new(corner_region.uv, descriptor.corner_tints[0]),
+                NinePatchTile::new(corner_region.uv, descriptor.corner_tints[1]).with_flip_x(true),
+                NinePatchTile::new(corner_region.uv, descriptor.corner_tints[2])
+                    .with_flip_x(true)
+                    .with_flip_y(true),
+                NinePatchTile::new(corner_region.uv, descriptor.corner_tints[3]).with_flip_y(true),
+            ],
+            edges: [
+                NinePatchTile::new(edge_h_region.uv, descriptor.edge_tints[0]),
+                NinePatchTile::new(edge_v_region.uv, descriptor.edge_tints[1]),
+                NinePatchTile::new(edge_h_region.uv, descriptor.edge_tints[2]).with_flip_y(true),
+                NinePatchTile::new(edge_v_region.uv, descriptor.edge_tints[3]).with_flip_x(true),
+            ],
+            clip: self.current_clip(),
+        };
 
-        for (corner_rect, tint, flip_x, flip_y) in corners {
-            if tint.a() == 0 {
-                continue;
-            }
-            if corner_rect.width() <= f32::EPSILON || corner_rect.height() <= f32::EPSILON {
-                continue;
-            }
-            self.draw_textured_region(corner_rect, &corner_region, tint, flip_x, flip_y);
-        }
-
-        let edges = [
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x + left, rect.min.y),
-                    Vec2::new(rect.max.x - right, rect.min.y + bottom),
-                ),
-                descriptor.edge_tints[0],
-                &edge_h_region,
-                false,
-                false,
-            ),
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.max.x - right, rect.min.y + bottom),
-                    Vec2::new(rect.max.x, rect.max.y - top),
-                ),
-                descriptor.edge_tints[1],
-                &edge_v_region,
-                false,
-                false,
-            ),
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x + left, rect.max.y - top),
-                    Vec2::new(rect.max.x - right, rect.max.y),
-                ),
-                descriptor.edge_tints[2],
-                &edge_h_region,
-                false,
-                true,
-            ),
-            (
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x, rect.min.y + bottom),
-                    Vec2::new(rect.min.x + left, rect.max.y - top),
-                ),
-                descriptor.edge_tints[3],
-                &edge_v_region,
-                true,
-                false,
-            ),
-        ];
-
-        for (edge_rect, tint, region, flip_x, flip_y) in edges {
-            if tint.a() == 0 {
-                continue;
-            }
-            if edge_rect.width() <= f32::EPSILON || edge_rect.height() <= f32::EPSILON {
-                continue;
-            }
-            self.draw_textured_region(edge_rect, region, tint, flip_x, flip_y);
-        }
+        self.builder
+            .add_nine_patch(&descriptor, MODE_UI_TEXTURE, [0.0; 4]);
     }
 
     fn draw_textured_region(

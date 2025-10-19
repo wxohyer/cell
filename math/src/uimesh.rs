@@ -162,6 +162,67 @@ pub struct UiMeshBuilder {
     tessellation_tolerance: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+/// Defines the fixed border distances around a nine-patch rect.
+pub struct NinePatchBorder {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl NinePatchBorder {
+    pub const fn new(left: f32, right: f32, top: f32, bottom: f32) -> Self {
+        Self {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+/// Represents a single textured tile used when tessellating a nine-patch mesh.
+pub struct NinePatchTile {
+    pub uv: Rect,
+    pub color: Color32,
+    pub flip_x: bool,
+    pub flip_y: bool,
+}
+
+impl NinePatchTile {
+    pub const fn new(uv: Rect, color: Color32) -> Self {
+        Self {
+            uv,
+            color,
+            flip_x: false,
+            flip_y: false,
+        }
+    }
+
+    pub const fn with_flip_x(mut self, flip: bool) -> Self {
+        self.flip_x = flip;
+        self
+    }
+
+    pub const fn with_flip_y(mut self, flip: bool) -> Self {
+        self.flip_y = flip;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+/// Describes the geometry and resources required to build a nine-patch mesh.
+pub struct NinePatchMeshDescriptor {
+    pub rect: Rect,
+    pub border: NinePatchBorder,
+    pub center_fill: Option<Color32>,
+    pub corners: [NinePatchTile; 4],
+    pub edges: [NinePatchTile; 4],
+    pub clip: Option<Rect>,
+}
+
 impl Default for UiMeshBuilder {
     fn default() -> Self {
         Self::new()
@@ -293,6 +354,165 @@ impl UiMeshBuilder {
             .indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
+    pub fn add_nine_patch(
+        &mut self,
+        descriptor: &NinePatchMeshDescriptor,
+        mode: f32,
+        data: [f32; 4],
+    ) -> &mut Self {
+        let width = descriptor.rect.width().max(0.0);
+        let height = descriptor.rect.height().max(0.0);
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return self;
+        }
+
+        let mut left = descriptor.border.left.max(0.0);
+        let mut right = descriptor.border.right.max(0.0);
+        let mut top = descriptor.border.top.max(0.0);
+        let mut bottom = descriptor.border.bottom.max(0.0);
+
+        if left + right > width {
+            let scale = width / (left + right);
+            left *= scale;
+            right *= scale;
+        }
+        if top + bottom > height {
+            let scale = height / (top + bottom);
+            top *= scale;
+            bottom *= scale;
+        }
+
+        if let Some(color) = descriptor.center_fill {
+            if color.a() > 0 {
+                let inner_rect = Rect::from_min_max(
+                    Vec2::new(descriptor.rect.min.x + left, descriptor.rect.min.y + bottom),
+                    Vec2::new(descriptor.rect.max.x - right, descriptor.rect.max.y - top),
+                );
+                if inner_rect.width() > f32::EPSILON && inner_rect.height() > f32::EPSILON {
+                    self.add_rect_with_clip(inner_rect, Some(color), None, descriptor.clip);
+                }
+            }
+        }
+
+        let corner_rects = [
+            Rect::from_min_max(
+                descriptor.rect.min,
+                Vec2::new(descriptor.rect.min.x + left, descriptor.rect.min.y + bottom),
+            ),
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.max.x - right, descriptor.rect.min.y),
+                Vec2::new(descriptor.rect.max.x, descriptor.rect.min.y + bottom),
+            ),
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.max.x - right, descriptor.rect.max.y - top),
+                descriptor.rect.max,
+            ),
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.min.x, descriptor.rect.max.y - top),
+                Vec2::new(descriptor.rect.min.x + left, descriptor.rect.max.y),
+            ),
+        ];
+
+        for (rect, tile) in corner_rects.iter().zip(descriptor.corners.iter()) {
+            if tile.color.a() == 0 {
+                continue;
+            }
+            if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+                continue;
+            }
+            let mut uv_min = tile.uv.min;
+            let mut uv_max = tile.uv.max;
+            if tile.flip_x {
+                std::mem::swap(&mut uv_min.x, &mut uv_max.x);
+            }
+            if tile.flip_y {
+                std::mem::swap(&mut uv_min.y, &mut uv_max.y);
+            }
+            let corners = [
+                (
+                    Vec2::new(rect.min.x, rect.min.y),
+                    Vec2::new(uv_min.x, uv_min.y),
+                ),
+                (
+                    Vec2::new(rect.max.x, rect.min.y),
+                    Vec2::new(uv_max.x, uv_min.y),
+                ),
+                (
+                    Vec2::new(rect.max.x, rect.max.y),
+                    Vec2::new(uv_max.x, uv_max.y),
+                ),
+                (
+                    Vec2::new(rect.min.x, rect.max.y),
+                    Vec2::new(uv_min.x, uv_max.y),
+                ),
+            ];
+            self.add_textured_quad_with_clip(corners, tile.color, mode, data, descriptor.clip);
+        }
+
+        let edge_rects = [
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.min.x + left, descriptor.rect.min.y),
+                Vec2::new(
+                    descriptor.rect.max.x - right,
+                    descriptor.rect.min.y + bottom,
+                ),
+            ),
+            Rect::from_min_max(
+                Vec2::new(
+                    descriptor.rect.max.x - right,
+                    descriptor.rect.min.y + bottom,
+                ),
+                Vec2::new(descriptor.rect.max.x, descriptor.rect.max.y - top),
+            ),
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.min.x + left, descriptor.rect.max.y - top),
+                Vec2::new(descriptor.rect.max.x - right, descriptor.rect.max.y),
+            ),
+            Rect::from_min_max(
+                Vec2::new(descriptor.rect.min.x, descriptor.rect.min.y + bottom),
+                Vec2::new(descriptor.rect.min.x + left, descriptor.rect.max.y - top),
+            ),
+        ];
+
+        for (rect, tile) in edge_rects.iter().zip(descriptor.edges.iter()) {
+            if tile.color.a() == 0 {
+                continue;
+            }
+            if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+                continue;
+            }
+            let mut uv_min = tile.uv.min;
+            let mut uv_max = tile.uv.max;
+            if tile.flip_x {
+                std::mem::swap(&mut uv_min.x, &mut uv_max.x);
+            }
+            if tile.flip_y {
+                std::mem::swap(&mut uv_min.y, &mut uv_max.y);
+            }
+            let corners = [
+                (
+                    Vec2::new(rect.min.x, rect.min.y),
+                    Vec2::new(uv_min.x, uv_min.y),
+                ),
+                (
+                    Vec2::new(rect.max.x, rect.min.y),
+                    Vec2::new(uv_max.x, uv_min.y),
+                ),
+                (
+                    Vec2::new(rect.max.x, rect.max.y),
+                    Vec2::new(uv_max.x, uv_max.y),
+                ),
+                (
+                    Vec2::new(rect.min.x, rect.max.y),
+                    Vec2::new(uv_min.x, uv_max.y),
+                ),
+            ];
+            self.add_textured_quad_with_clip(corners, tile.color, mode, data, descriptor.clip);
+        }
+
         self
     }
 

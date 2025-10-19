@@ -26,6 +26,7 @@ pub struct Renderer<'a> {
     font: &'a mut FontAtlas,
     atlas: &'a mut UiAtlas,
     clip_stack: Vec<Rect>,
+    nine_patch_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,7 +45,13 @@ impl<'a> Renderer<'a> {
             font,
             atlas,
             clip_stack: Vec::new(),
+            nine_patch_enabled: true,
         }
+    }
+
+    /// Enable or disable nine-patch rendering for frames that provide descriptors.
+    pub fn set_nine_patch_enabled(&mut self, enabled: bool) {
+        self.nine_patch_enabled = enabled;
     }
 
     pub fn begin_capture(&self) -> RenderCapture {
@@ -152,55 +159,58 @@ impl<'a> Renderer<'a> {
 
     /// Draws a frame using either the legacy fill/stroke pipeline or the nine-patch renderer.
     pub fn draw_frame(&mut self, frame: &Frame, rect: Rect) {
-        if let Some(descriptor) = frame.nine_patch() {
-            let shadow = frame.shadow();
-            if shadow.color.a() > 0
-                && (shadow.blur > 0.0
-                    || shadow.spread.abs() > f32::EPSILON
-                    || shadow.offset.length_squared() > f32::EPSILON)
-            {
-                let rounded = RoundedRect::new(rect, frame.rounding());
-                self.builder.add_rounded_rect_shadow(
-                    rounded,
-                    8,
-                    shadow.offset,
-                    shadow.spread,
-                    shadow.blur,
-                    shadow.color,
-                );
+        if self.nine_patch_enabled {
+            if let Some(descriptor) = frame.nine_patch() {
+                let shadow = frame.shadow();
+                if shadow.color.a() > 0
+                    && (shadow.blur > 0.0
+                        || shadow.spread.abs() > f32::EPSILON
+                        || shadow.offset.length_squared() > f32::EPSILON)
+                {
+                    let rounded = RoundedRect::new(rect, frame.rounding());
+                    self.builder.add_rounded_rect_shadow(
+                        rounded,
+                        8,
+                        shadow.offset,
+                        shadow.spread,
+                        shadow.blur,
+                        shadow.color,
+                    );
+                }
+                self.draw_nine_patch(rect, descriptor, frame);
+                if let Some(stroke) = frame
+                    .stroke()
+                    .filter(|stroke| stroke.width > f32::EPSILON)
+                    .map(|stroke| StrokeStyle::new(stroke.color, stroke.width))
+                {
+                    self.draw_rounded_rect(rect, frame.rounding(), None, Some(stroke));
+                }
+                return;
             }
-            self.draw_nine_patch(rect, descriptor, frame);
-            if let Some(stroke) = frame
-                .stroke()
-                .filter(|stroke| stroke.width > f32::EPSILON)
-                .map(|stroke| StrokeStyle::new(stroke.color, stroke.width))
-            {
-                self.draw_rounded_rect(rect, frame.rounding(), None, Some(stroke));
-            }
+        }
+
+        let stroke = frame
+            .stroke()
+            .filter(|stroke| stroke.width > f32::EPSILON)
+            .map(|stroke| StrokeStyle::new(stroke.color, stroke.width));
+        let shadow = frame.shadow();
+        let shadow = if shadow.color.a() > 0
+            && (shadow.blur > 0.0
+                || shadow.spread.abs() > f32::EPSILON
+                || shadow.offset.length_squared() > f32::EPSILON)
+        {
+            Some(shadow)
         } else {
-            let stroke = frame
-                .stroke()
-                .filter(|stroke| stroke.width > f32::EPSILON)
-                .map(|stroke| StrokeStyle::new(stroke.color, stroke.width));
-            let shadow = frame.shadow();
-            let shadow = if shadow.color.a() > 0
-                && (shadow.blur > 0.0
-                    || shadow.spread.abs() > f32::EPSILON
-                    || shadow.offset.length_squared() > f32::EPSILON)
-            {
-                Some(shadow)
-            } else {
-                None
-            };
-            if frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
-                self.draw_rounded_rect_with_shadow(
-                    rect,
-                    frame.rounding(),
-                    frame.fill(),
-                    stroke,
-                    shadow,
-                );
-            }
+            None
+        };
+        if frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
+            self.draw_rounded_rect_with_shadow(
+                rect,
+                frame.rounding(),
+                frame.fill(),
+                stroke,
+                shadow,
+            );
         }
     }
 

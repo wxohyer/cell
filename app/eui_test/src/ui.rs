@@ -51,6 +51,9 @@ pub struct TestUi {
     render_mode_segmented_id: WidgetId,
     render_mode_status_label_id: WidgetId,
     render_mode_selected: UiDebugMode,
+    frame_render_toggle_button_id: WidgetId,
+    frame_render_status_label_id: WidgetId,
+    nine_patch_enabled: bool,
     color_picker_id: WidgetId,
     color_picker_status_label_id: WidgetId,
     color_picker_color: Color32,
@@ -137,6 +140,8 @@ impl TestUi {
 
         // Frame 测试：展示 Frame::window 默认样式和阴影效果。
         panel.push(Label::new("Frame 容器：展示带阴影的窗口样式"));
+        let frame_render_status_label_id = panel.push(Label::new("Frame 渲染：九宫格渲染"));
+        let frame_render_toggle_button_id = panel.push(Button::new("切换常规/九宫格渲染"));
         let style = Style::default();
         let frame_preview = FramePreview::new(
             "Frame::window 默认样式",
@@ -448,6 +453,9 @@ impl TestUi {
             render_mode_segmented_id,
             render_mode_status_label_id,
             render_mode_selected: UiDebugMode::Normal,
+            frame_render_toggle_button_id,
+            frame_render_status_label_id,
+            nine_patch_enabled: true,
             color_picker_id,
             color_picker_status_label_id,
             color_picker_color,
@@ -473,6 +481,8 @@ impl TestUi {
             last_size: None,
         };
 
+        ui.runtime.set_nine_patch_enabled(ui.nine_patch_enabled);
+
         if let Some(radio) = ui.widget_mut::<RadioButton>(ui.radio_keyboard_id) {
             radio.set_selected(true);
         }
@@ -482,6 +492,7 @@ impl TestUi {
         ui.segmented_selected = Some(0);
         ui.update_segmented_status_label();
         ui.update_render_mode_status_label();
+        ui.update_frame_render_status_label();
         ui.update_color_picker_status_label();
         ui.update_window_label(None);
         ui.update_list_status_label();
@@ -566,6 +577,19 @@ impl TestUi {
                         }
                     }
                     ui_changed |= self.update_window_label(Some(summary));
+                }
+            } else if *id == self.frame_render_toggle_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    self.nine_patch_enabled = !self.nine_patch_enabled;
+                    self.runtime.set_nine_patch_enabled(self.nine_patch_enabled);
+                    ui_changed = true;
+                    ui_changed |= self.update_frame_render_status_label();
+                    let mode = if self.nine_patch_enabled {
+                        "九宫格渲染"
+                    } else {
+                        "常规渲染"
+                    };
+                    info!("Frame render mode toggled to {mode}");
                 }
             } else if *id == self.layout_modal_open_button_id {
                 if matches!(event, ButtonEvent::Clicked) {
@@ -990,6 +1014,14 @@ impl TestUi {
         )
     }
 
+    fn update_frame_render_status_label(&mut self) -> bool {
+        let label = Self::frame_render_label(self.nine_patch_enabled);
+        self.set_label_text(
+            self.frame_render_status_label_id,
+            format!("Frame 渲染：{label}"),
+        )
+    }
+
     fn render_mode_from_index(index: usize) -> Option<UiDebugMode> {
         UI_RENDER_PIPELINE_OPTIONS.get(index).map(|(mode, _)| *mode)
     }
@@ -1000,6 +1032,14 @@ impl TestUi {
             .find(|(candidate, _)| *candidate == mode)
             .map(|(_, label)| *label)
             .unwrap_or("标准填充")
+    }
+
+    fn frame_render_label(enabled: bool) -> &'static str {
+        if enabled {
+            "九宫格渲染"
+        } else {
+            "常规渲染"
+        }
     }
 
     fn update_color_picker_status_label(&mut self) -> bool {

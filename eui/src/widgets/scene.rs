@@ -39,6 +39,7 @@ pub struct UiScene {
     dirty: bool,
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
+    nine_patch_enabled: bool,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -115,6 +116,7 @@ impl UiScene {
             dirty: true,
             last_size: None,
             last_pointer_position: None,
+            nine_patch_enabled: true,
         }
     }
 
@@ -133,6 +135,19 @@ impl UiScene {
     /// 返回 UI 纹理图集共享句柄。
     pub fn ui_atlas(&self) -> SharedUiAtlas {
         self.atlas.clone()
+    }
+
+    /// Whether nine-patch rendering is enabled for frames that provide descriptors.
+    pub fn nine_patch_enabled(&self) -> bool {
+        self.nine_patch_enabled
+    }
+
+    /// Toggle nine-patch rendering and mark the scene dirty if the value changes.
+    pub fn set_nine_patch_enabled(&mut self, enabled: bool) {
+        if self.nine_patch_enabled != enabled {
+            self.nine_patch_enabled = enabled;
+            self.dirty = true;
+        }
     }
 
     /// 根据控件 ID 查找不可变引用。
@@ -262,6 +277,7 @@ impl UiScene {
 
         let mut atlas = self.atlas.borrow_mut();
         let mut renderer = Renderer::new(&mut font, &mut atlas);
+        renderer.set_nine_patch_enabled(self.nine_patch_enabled);
         self.root.render(&mut renderer);
         let mesh = renderer.into_mesh();
         self.root.mark_clean();

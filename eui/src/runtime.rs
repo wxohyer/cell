@@ -53,6 +53,16 @@ impl UiRuntime {
         self.scene.ui_atlas()
     }
 
+    /// Returns whether nine-patch rendering is currently enabled.
+    pub fn nine_patch_enabled(&self) -> bool {
+        self.scene.nine_patch_enabled()
+    }
+
+    /// Enable or disable nine-patch rendering and mark the scene dirty when toggled.
+    pub fn set_nine_patch_enabled(&mut self, enabled: bool) {
+        self.scene.set_nine_patch_enabled(enabled);
+    }
+
     /// 更新指针位置。
     pub fn pointer_moved(&mut self, position: Vec2) {
         self.pointer_position = Some(position);

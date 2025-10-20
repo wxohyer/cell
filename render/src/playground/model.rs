@@ -770,9 +770,58 @@ fn rgba_from_image(image: &ImageData, srgb: bool) -> Result<(wgpu::TextureFormat
             }
             converted
         }
+        Format::R8G8 => {
+            let mut converted = Vec::with_capacity(image.pixels.len() / 2 * 4);
+            for chunk in image.pixels.chunks_exact(2) {
+                let luminance = chunk[0];
+                let alpha = chunk[1];
+                converted.extend_from_slice(&[luminance, luminance, luminance, alpha]);
+            }
+            converted
+        }
         Format::R8 => {
             let mut converted = Vec::with_capacity(image.pixels.len() * 4);
             for &value in &image.pixels {
+                converted.extend_from_slice(&[value, value, value, 255]);
+            }
+            converted
+        }
+        Format::R16G16B16A16 => {
+            let mut converted = Vec::with_capacity(image.pixels.len() / 2);
+            for chunk in image.pixels.chunks_exact(8) {
+                for channel in chunk.chunks_exact(2).take(4) {
+                    let value = u16::from_ne_bytes([channel[0], channel[1]]);
+                    converted.push((value >> 8) as u8);
+                }
+            }
+            converted
+        }
+        Format::R16G16B16 => {
+            let mut converted = Vec::with_capacity(image.pixels.len() / 6 * 4);
+            for chunk in image.pixels.chunks_exact(6) {
+                let r = u16::from_ne_bytes([chunk[0], chunk[1]]);
+                let g = u16::from_ne_bytes([chunk[2], chunk[3]]);
+                let b = u16::from_ne_bytes([chunk[4], chunk[5]]);
+                converted.extend_from_slice(&[(r >> 8) as u8, (g >> 8) as u8, (b >> 8) as u8, 255]);
+            }
+            converted
+        }
+        Format::R16G16 => {
+            let mut converted = Vec::with_capacity(image.pixels.len());
+            for chunk in image.pixels.chunks_exact(4) {
+                let l = u16::from_ne_bytes([chunk[0], chunk[1]]);
+                let a = u16::from_ne_bytes([chunk[2], chunk[3]]);
+                let l8 = (l >> 8) as u8;
+                let a8 = (a >> 8) as u8;
+                converted.extend_from_slice(&[l8, l8, l8, a8]);
+            }
+            converted
+        }
+        Format::R16 => {
+            let mut converted = Vec::with_capacity(image.pixels.len() * 2);
+            for chunk in image.pixels.chunks_exact(2) {
+                let value = u16::from_ne_bytes([chunk[0], chunk[1]]);
+                let value = (value >> 8) as u8;
                 converted.extend_from_slice(&[value, value, value, 255]);
             }
             converted

@@ -1,5 +1,6 @@
 mod camera_uniform;
 mod depth_texture;
+mod grid;
 mod model;
 mod render_mode;
 mod render_options;

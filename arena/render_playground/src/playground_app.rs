@@ -13,7 +13,7 @@ use wgpu::{CreateSurfaceError, RequestDeviceError, SurfaceConfiguration};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop};
+use winit::event_loop::ActiveEventLoop;
 use winit::window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes};
 
 const ORBIT_LOOK_SENSITIVITY: f32 = 1.2;
@@ -79,7 +79,7 @@ impl ModelSelection {
         match self {
             Self::Chair => "中世纪休闲椅",
             Self::Cube => "立方体",
-            Self::Table => "咖啡桌", 
+            Self::Table => "咖啡桌",
         }
     }
 }

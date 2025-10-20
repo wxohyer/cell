@@ -11,6 +11,7 @@ use super::{
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::SkyboxRenderer,
     ui::UiRenderer,
 };
 
@@ -33,6 +34,7 @@ pub struct PlaygroundRenderer {
     depth_texture: DepthTexture,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
+    skybox: SkyboxRenderer,
     ui: UiRenderer,
     render_mode: RenderMode,
     lights: SceneLights,
@@ -380,6 +382,8 @@ impl PlaygroundRenderer {
 
         let depth_texture = DepthTexture::new(device, width, height);
 
+        let skybox = SkyboxRenderer::new(device, surface_format, &camera_bind_group_layout);
+
         let ui = UiRenderer::new(device, surface_format, font_atlas);
 
         Self {
@@ -400,6 +404,7 @@ impl PlaygroundRenderer {
             depth_texture,
             model: None,
             surface_format,
+            skybox,
             ui,
             render_mode: RenderMode::Lit,
             lights,
@@ -496,6 +501,8 @@ impl PlaygroundRenderer {
 
     /// 执行渲染，将模型和 UI 绘制到给定的视图上。
     pub fn render(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let clear_color = self.skybox.clear_color();
+
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render.playground.render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -503,12 +510,7 @@ impl PlaygroundRenderer {
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.05,
-                        g: 0.08,
-                        b: 0.12,
-                        a: 1.0,
-                    }),
+                    load: wgpu::LoadOp::Clear(clear_color),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -523,6 +525,8 @@ impl PlaygroundRenderer {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+
+        self.skybox.render(&mut pass, &self.camera_bind_group);
 
         if let Some(model) = &self.model {
             model.draw(

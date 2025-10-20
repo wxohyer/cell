@@ -34,7 +34,11 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
 fn grid_line(coord: vec2<f32>, deriv: vec2<f32>, width: f32) -> f32 {
     let derivative = max(deriv, vec2<f32>(1e-4));
-    let cell = abs(fract(coord) - 0.5);
+    let base = fract(coord);
+    let cell = vec2<f32>(
+        0.5 - abs(base.x - 0.5),
+        0.5 - abs(base.y - 0.5),
+    );
     let line_x = 1.0 - smoothstep(0.0, derivative.x * width, cell.x);
     let line_y = 1.0 - smoothstep(0.0, derivative.y * width, cell.y);
     return max(line_x, line_y);
@@ -75,15 +79,31 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
 
     let world_pos = near_pos + ray_dir * t;
     let clip_pos = camera.view_proj * vec4<f32>(world_pos, 1.0);
-    let depth = clip_pos.z / clip_pos.w;
-    if (depth <= 0.0 || depth >= 1.0) {
+    var depth = clip_pos.z / clip_pos.w;
+    if (depth <= 0.0) {
         discard;
+    }
+    if (depth >= 1.0) {
+        depth = 0.9999;
     }
 
     let camera_height = max(abs(camera.camera_position.y), 1e-4);
-    let base_scale = pow(2.0, floor(log2(camera_height)));
-    let major_scale = base_scale;
-    let minor_scale = major_scale / 10.0;
+    let log_height = log(camera_height);
+    let exponent = floor(log_height / log(10.0));
+    let base_scale = pow(10.0, exponent);
+    let normalized = camera_height / base_scale;
+
+    var major_multiplier = 1.0;
+    if (normalized > 5.0) {
+        major_multiplier = 10.0;
+    } else if (normalized > 2.0) {
+        major_multiplier = 5.0;
+    } else if (normalized > 1.0) {
+        major_multiplier = 2.0;
+    }
+
+    let major_scale = base_scale * major_multiplier;
+    let minor_scale = major_scale / 5.0;
 
     let uv_minor = world_pos.xz / minor_scale;
     let uv_major = world_pos.xz / major_scale;
@@ -94,8 +114,9 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     let axis_x = axis_highlight(abs(world_pos.z), fwidth(world_pos.z), 1.5);
     let axis_z = axis_highlight(abs(world_pos.x), fwidth(world_pos.x), 1.5);
 
+    let fade_radius = max(major_scale * 80.0, camera_height * 200.0);
     let fade_distance = length(world_pos.xz - camera.camera_position.xz);
-    let fade = clamp(1.0 - fade_distance / (major_scale * 80.0), 0.0, 1.0);
+    let fade = clamp(1.0 - fade_distance / fade_radius, 0.0, 1.0);
     let minor_weight = minor_line * 0.35 * fade;
     let major_weight = major_line * 0.6 * fade;
     let axis_x_weight = axis_x * 0.8 * fade;
@@ -106,8 +127,8 @@ fn fs_main(in: VertexOutput) -> FragmentOutput {
     var color = vec3<f32>(0.0);
     color += vec3<f32>(0.24, 0.28, 0.33) * minor_weight;
     color += vec3<f32>(0.42, 0.46, 0.52) * major_weight;
-    color += vec3<f32>(0.75, 0.28, 0.28) * axis_x_weight;
-    color += vec3<f32>(0.28, 0.45, 0.78) * axis_z_weight;
+    color += vec3<f32>(0.90, 0.10, 0.10) * axis_x_weight;
+    color += vec3<f32>(0.12, 0.78, 0.22) * axis_z_weight;
 
     if (alpha > 1e-4) {
         color /= alpha;

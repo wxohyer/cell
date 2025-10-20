@@ -1,17 +1,19 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
-    FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
-    MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton, RadioButtonEvent, Renderer,
-    SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle, Style, Text, TextInput,
-    TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
-    WidgetId, Window, WrapBox,
+    FrameContainer, GridPanel, HBox, Image, ImageBrush, ImageStyle, Label, LabelStyle, ListItem,
+    ListItemId, ListView, MenuItem, MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton,
+    RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle,
+    Style, Text, TextInput, TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiImageData,
+    UiRuntime, UniformGridPanel, VBox, Widget, WidgetId, Window, WrapBox,
 };
+use image::load_from_memory;
 use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use render::UiDebugMode;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const UI_RENDER_PIPELINE_OPTIONS: [(UiDebugMode, &str); 3] = [
     (UiDebugMode::Normal, "标准填充"),
@@ -84,6 +86,15 @@ impl TestUi {
         panel.set_padding(24.0);
         panel.set_spacing(18.0);
 
+        let tree_rgba = load_from_memory(include_bytes!("../../cell_app/assets/happy-tree.png"))
+            .expect("failed to decode embedded happy-tree texture")
+            .to_rgba8();
+        let tree_image = Arc::new(UiImageData::from_rgba(
+            tree_rgba.width(),
+            tree_rgba.height(),
+            tree_rgba.into_raw(),
+        ));
+
         let mut title_style = TextStyle::default();
         title_style.font_size = 32.0;
         panel.push(Text::new("EUI 控件测试", title_style));
@@ -134,6 +145,22 @@ impl TestUi {
         }
         context_menu.set_visible(true);
         let context_menu_id = panel.push(context_menu);
+
+        panel.push(Label::new("图片控件：展示内嵌 PNG 纹理"));
+        let mut image_style = ImageStyle::default();
+        image_style.desired_size = Some(Vec2::new(240.0, 160.0));
+        let screenshot = Image::with_style(ImageBrush::new(tree_image.clone()), image_style);
+        panel.push(screenshot);
+
+        panel.push(Label::new("图片控件：裁剪 UV 区域（左下角 128×128 像素）"));
+        let mut cropped_style = ImageStyle::default();
+        cropped_style.desired_size = Some(Vec2::new(128.0, 128.0));
+        let crop_rect = Rect::from_min_max(Vec2::ZERO, Vec2::splat(128.0));
+        let cropped = Image::with_style(
+            ImageBrush::with_pixel_rect(tree_image.clone(), crop_rect),
+            cropped_style,
+        );
+        panel.push(cropped);
 
         // Frame 测试：展示 Frame::window 默认样式和阴影效果。
         panel.push(Label::new("Frame 容器：展示带阴影的窗口样式"));

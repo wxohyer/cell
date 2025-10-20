@@ -1,6 +1,8 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiImageData,
+    UiImagePrimitive, UiMesh, UiMeshBuilder, Vec2,
 };
+use std::sync::Arc;
 
 use crate::frame::Shadow;
 
@@ -31,6 +33,7 @@ pub struct RenderCapture {
     vertex_start: usize,
     index_start: usize,
     glyph_start: usize,
+    image_start: usize,
 }
 
 impl<'a> Renderer<'a> {
@@ -47,6 +50,7 @@ impl<'a> Renderer<'a> {
             vertex_start: self.builder.vertex_count(),
             index_start: self.builder.index_count(),
             glyph_start: self.builder.glyph_count(),
+            image_start: self.builder.image_count(),
         }
     }
 
@@ -55,11 +59,32 @@ impl<'a> Renderer<'a> {
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
+            capture.image_start,
         )
     }
 
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
         self.builder.append_mesh(mesh);
+    }
+
+    pub fn draw_image(
+        &mut self,
+        rect: Rect,
+        image: Arc<UiImageData>,
+        uv_min: Vec2,
+        uv_max: Vec2,
+        tint: Color32,
+    ) {
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
+        self.builder.add_image(UiImagePrimitive {
+            rect,
+            uv_min,
+            uv_max,
+            color: tint,
+            clip_min,
+            clip_max,
+            image,
+        });
     }
 
     /// 绘制矩形，可选填充与描边

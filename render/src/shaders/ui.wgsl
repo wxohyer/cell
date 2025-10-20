@@ -11,6 +11,12 @@ var glyph_texture: texture_2d<f32>;
 @group(1) @binding(1)
 var glyph_sampler: sampler;
 
+@group(2) @binding(0)
+var image_texture: texture_2d<f32>;
+
+@group(2) @binding(1)
+var image_sampler: sampler;
+
 struct VSIn {
     @location(0) position: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -80,6 +86,11 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
     ) {
         discard;
+    }
+
+    if (input.mode > 4.5) {
+        let tex = textureSample(image_texture, image_sampler, input.uv);
+        return vec4<f32>(tex.rgb * input.color.rgb, tex.a * input.color.a);
     }
 
     if (input.mode > 3.5) {

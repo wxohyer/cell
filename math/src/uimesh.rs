@@ -1,6 +1,8 @@
 use std::f32::consts::PI;
 #[cfg(test)]
 use std::path::Path as StdPath;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
@@ -88,6 +90,70 @@ pub struct GlyphQuad {
     pub clip_max: Vec2,
 }
 
+#[derive(Clone, Debug)]
+/// 原始 RGBA 图像数据，用于 UI 纹理采样。
+pub struct UiImageData {
+    id: u64,
+    width: u32,
+    height: u32,
+    pixels: Arc<[u8]>,
+}
+
+impl UiImageData {
+    /// 通过 RGBA8 数据构建图像。`pixels` 长度必须等于 `width * height * 4`。
+    pub fn from_rgba(width: u32, height: u32, pixels: impl Into<Vec<u8>>) -> Self {
+        let vec = pixels.into();
+        assert_eq!(
+            vec.len(),
+            (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|count| count.checked_mul(4))
+                .expect("ui image dimensions overflow"),
+            "ui image data length mismatch",
+        );
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            id,
+            width,
+            height,
+            pixels: vec.into(),
+        }
+    }
+
+    /// 唯一标识符，便于复用缓存。
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// 图像宽度（像素）。
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// 图像高度（像素）。
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// 获取 RGBA8 像素数据的共享引用。
+    pub fn pixels(&self) -> Arc<[u8]> {
+        self.pixels.clone()
+    }
+}
+
+#[derive(Clone, Debug)]
+/// UI 纹理四边形：记录目标矩形、UV 与裁剪信息。
+pub struct UiImagePrimitive {
+    pub rect: Rect,
+    pub uv_min: Vec2,
+    pub uv_max: Vec2,
+    pub color: Color32,
+    pub clip_min: Vec2,
+    pub clip_max: Vec2,
+    pub image: Arc<UiImageData>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// UI 几何的三角形类型，用于调试渲染等场景。
 pub enum UiPrimitiveKind {
@@ -117,13 +183,18 @@ pub struct UiMesh {
     pub indices: Vec<u32>,
     /// 单独收集的字形四边形数据。
     pub glyphs: Vec<GlyphQuad>,
+    /// 独立的图像四边形集合。
+    pub images: Vec<UiImagePrimitive>,
     /// 将索引缓冲划分成不同语义的区段。
     pub primitives: Vec<UiPrimitiveRange>,
 }
 
 impl UiMesh {
     pub fn is_empty(&self) -> bool {
-        self.vertices.is_empty() && self.indices.is_empty() && self.glyphs.is_empty()
+        self.vertices.is_empty()
+            && self.indices.is_empty()
+            && self.glyphs.is_empty()
+            && self.images.is_empty()
     }
 
     /// 返回所有已记录的几何区段。
@@ -270,6 +341,11 @@ impl UiMeshBuilder {
         self
     }
 
+    pub fn add_image(&mut self, primitive: UiImagePrimitive) -> &mut Self {
+        self.mesh.images.push(primitive);
+        self
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.mesh.vertices.len()
     }
@@ -282,19 +358,26 @@ impl UiMeshBuilder {
         self.mesh.glyphs.len()
     }
 
+    pub fn image_count(&self) -> usize {
+        self.mesh.images.len()
+    }
+
     pub fn split_since(
         &mut self,
         vertex_start: usize,
         index_start: usize,
         glyph_start: usize,
+        image_start: usize,
     ) -> UiMesh {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(index_start <= self.mesh.indices.len());
         debug_assert!(glyph_start <= self.mesh.glyphs.len());
+        debug_assert!(image_start <= self.mesh.images.len());
 
         let vertices = self.mesh.vertices.split_off(vertex_start);
         let mut indices = self.mesh.indices.split_off(index_start);
         let glyphs = self.mesh.glyphs.split_off(glyph_start);
+        let images = self.mesh.images.split_off(image_start);
         let primitive_split = {
             let index_threshold = index_start as u32;
             self.mesh
@@ -321,6 +404,7 @@ impl UiMeshBuilder {
             vertices,
             indices,
             glyphs,
+            images,
             primitives,
         }
     }
@@ -337,6 +421,7 @@ impl UiMeshBuilder {
             .indices
             .extend(mesh.indices.iter().map(|index| index + base));
         self.mesh.glyphs.extend_from_slice(&mesh.glyphs);
+        self.mesh.images.extend_from_slice(&mesh.images);
         self.mesh
             .primitives
             .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {

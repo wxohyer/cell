@@ -20,4 +20,7 @@ pub use mesh3d::{Material, Mesh3d, SubMesh, Texture, Vertex3d};
 pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};
 pub use stroke::{LineCap, Stroke};
-pub use uimesh::{GlyphQuad, UiMesh, UiMeshBuilder, UiPrimitiveKind, UiPrimitiveRange, Vertex};
+pub use uimesh::{
+    GlyphQuad, UiImageData, UiImagePrimitive, UiMesh, UiMeshBuilder, UiPrimitiveKind,
+    UiPrimitiveRange, Vertex,
+};

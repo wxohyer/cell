@@ -19,6 +19,7 @@ pub struct PlaygroundRenderer {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera_bind_group_layout: wgpu::BindGroupLayout,
+    grid_pipeline: wgpu::RenderPipeline,
     light_buffer: wgpu::Buffer,
     light_bind_group: wgpu::BindGroup,
     light_bind_group_layout: wgpu::BindGroupLayout,
@@ -78,6 +79,51 @@ impl PlaygroundRenderer {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
             }],
+        });
+
+        let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.playground.grid_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/grid.wgsl").into()),
+        });
+
+        let grid_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render.playground.grid_pipeline_layout"),
+            bind_group_layouts: &[&camera_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.playground.grid_pipeline"),
+            layout: Some(&grid_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &grid_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &grid_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
         });
 
         let light_bind_group_layout =
@@ -386,6 +432,7 @@ impl PlaygroundRenderer {
             camera_buffer,
             camera_bind_group,
             camera_bind_group_layout,
+            grid_pipeline,
             light_buffer,
             light_bind_group,
             light_bind_group_layout,
@@ -524,6 +571,9 @@ impl PlaygroundRenderer {
             occlusion_query_set: None,
         });
 
+        pass.set_pipeline(&self.grid_pipeline);
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+        pass.draw(0..3, 0..1);
         if let Some(model) = &self.model {
             model.draw(
                 &mut pass,

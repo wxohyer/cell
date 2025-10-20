@@ -11,6 +11,7 @@ use super::{
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::SkyboxRenderer,
     ui::UiRenderer,
 };
 
@@ -37,6 +38,7 @@ pub struct PlaygroundRenderer {
     render_mode: RenderMode,
     lights: SceneLights,
     wireframe_supported: bool,
+    skybox: SkyboxRenderer,
 }
 
 impl PlaygroundRenderer {
@@ -381,6 +383,7 @@ impl PlaygroundRenderer {
         let depth_texture = DepthTexture::new(device, width, height);
 
         let ui = UiRenderer::new(device, surface_format, font_atlas);
+        let skybox = SkyboxRenderer::new(device, surface_format, &camera_bind_group_layout);
 
         Self {
             camera_buffer,
@@ -404,6 +407,7 @@ impl PlaygroundRenderer {
             render_mode: RenderMode::Lit,
             lights,
             wireframe_supported,
+            skybox,
         }
     }
 
@@ -523,6 +527,8 @@ impl PlaygroundRenderer {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+
+        self.skybox.draw(&mut pass, &self.camera_bind_group);
 
         if let Some(model) = &self.model {
             model.draw(

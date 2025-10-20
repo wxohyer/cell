@@ -8,6 +8,7 @@ use crate::scene::light::SceneLights;
 use super::{
     camera_uniform::CameraUniformRaw,
     depth_texture::DepthTexture,
+    grid::GridRenderer,
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
@@ -31,6 +32,7 @@ pub struct PlaygroundRenderer {
     default_metallic_roughness_view: wgpu::TextureView,
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
+    grid: GridRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -379,6 +381,12 @@ impl PlaygroundRenderer {
             .contains(wgpu::Features::POLYGON_MODE_LINE);
 
         let depth_texture = DepthTexture::new(device, width, height);
+        let grid = GridRenderer::new(
+            device,
+            surface_format,
+            wgpu::TextureFormat::Depth32Float,
+            &camera_bind_group_layout,
+        );
 
         let ui = UiRenderer::new(device, surface_format, font_atlas);
 
@@ -398,6 +406,7 @@ impl PlaygroundRenderer {
             default_metallic_roughness_view,
             default_sampler,
             depth_texture,
+            grid,
             model: None,
             surface_format,
             ui,
@@ -533,6 +542,7 @@ impl PlaygroundRenderer {
                 self.render_mode,
             );
         }
+        self.grid.draw(&mut pass, &self.camera_bind_group);
         // Draw UI on top
         self.ui.render(&mut pass);
     }

@@ -17,6 +17,8 @@ const MATERIAL_TEXTURE_TRANSMISSION: u32 = 1u << 10u;
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     view: mat4x4<f32>,
+    view_inverse: mat4x4<f32>,
+    view_proj_inverse: mat4x4<f32>,
     camera_position: vec4<f32>,
 };
 

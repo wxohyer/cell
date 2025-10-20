@@ -11,6 +11,7 @@ use super::{
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::SkyboxRenderer,
     ui::UiRenderer,
 };
 
@@ -31,6 +32,7 @@ pub struct PlaygroundRenderer {
     default_metallic_roughness_view: wgpu::TextureView,
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
+    skybox: SkyboxRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -379,6 +381,7 @@ impl PlaygroundRenderer {
             .contains(wgpu::Features::POLYGON_MODE_LINE);
 
         let depth_texture = DepthTexture::new(device, width, height);
+        let skybox = SkyboxRenderer::new(device, surface_format, &camera_bind_group_layout);
 
         let ui = UiRenderer::new(device, surface_format, font_atlas);
 
@@ -398,6 +401,7 @@ impl PlaygroundRenderer {
             default_metallic_roughness_view,
             default_sampler,
             depth_texture,
+            skybox,
             model: None,
             surface_format,
             ui,
@@ -523,6 +527,8 @@ impl PlaygroundRenderer {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+
+        self.skybox.render(&mut pass, &self.camera_bind_group);
 
         if let Some(model) = &self.model {
             model.draw(

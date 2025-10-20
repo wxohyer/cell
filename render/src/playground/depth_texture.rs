@@ -7,9 +7,10 @@ pub struct DepthTexture {
 }
 
 impl DepthTexture {
+    pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
     /// 创建新的深度纹理资源。
     pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let format = wgpu::TextureFormat::Depth32Float;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("render.playground.depth_texture"),
             size: wgpu::Extent3d {
@@ -20,7 +21,7 @@ impl DepthTexture {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
+            format: Self::FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });

@@ -109,6 +109,16 @@ impl RetainerPanel {
         self.manual_invalidation.set(true);
     }
 
+    /// Returns a clone of the cached mesh if the panel has previously rendered content.
+    pub fn cached_mesh(&self) -> Option<UiMesh> {
+        let cache = self.cache.borrow();
+        if cache.mesh.is_empty() {
+            None
+        } else {
+            Some(cache.mesh.clone())
+        }
+    }
+
     fn should_redraw(&self, cache: &RetainerCache) -> bool {
         if cache.mesh.is_empty() {
             return true;

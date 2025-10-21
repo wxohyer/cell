@@ -109,6 +109,16 @@ impl RetainerPanel {
         self.manual_invalidation.set(true);
     }
 
+    /// 返回当前缓存的网格副本，若尚未生成缓存则返回 `None`。
+    pub fn cached_mesh(&self) -> Option<UiMesh> {
+        let cache = self.cache.borrow();
+        if cache.mesh.is_empty() {
+            None
+        } else {
+            Some(cache.mesh.clone())
+        }
+    }
+
     fn should_redraw(&self, cache: &RetainerCache) -> bool {
         if cache.mesh.is_empty() {
             return true;

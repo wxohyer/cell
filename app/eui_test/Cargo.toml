@@ -14,3 +14,5 @@ eui = { path = "../../eui" }
 math = { path = "../../math" }
 input = { path = "../../input" }
 render = { path = "../../render" }
+anyhow = "1.0"
+image = { version = "0.25.5", default-features = false, features = ["png"] }

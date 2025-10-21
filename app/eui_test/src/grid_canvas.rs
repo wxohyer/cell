@@ -28,8 +28,14 @@ impl GridCanvasUi {
         canvas.set_view_origin(INITIAL_ORIGIN);
         canvas.set_zoom_limits(0.25, 6.0);
         let canvas_id = canvas.id();
+        //canvas.set_background_color(Color32::from_rgb(24, 28, 36));
 
         let mut root = eui::Panel::new();
+        let style = root.style_mut();
+        style.background = None;
+        style.border_color = None;
+        style.border_width = 0.0;
+        style.shadow = None;
         root.set_padding(0.0);
         root.add_child(Box::new(canvas));
 
@@ -260,14 +266,14 @@ impl Widget for BlueprintWorkspace {
         };
         let origin = self.bounds.min;
 
-        renderer.draw_rect(
-            self.bounds,
-            Some(Color32::from_rgb(14, 18, 26)),
-            Some(eui::StrokeStyle::new(
-                Color32::from_rgba_unmultiplied(60, 90, 140, 80),
-                1.0,
-            )),
-        );
+        // renderer.draw_rect(
+        //     self.bounds,
+        //     Some(Color32::from_rgb(14, 18, 26)),
+        //     Some(eui::StrokeStyle::new(
+        //         Color32::from_rgba_unmultiplied(60, 90, 140, 80),
+        //         1.0,
+        //     )),
+        // );
 
         for node in &self.nodes {
             let min = Vec2::new(

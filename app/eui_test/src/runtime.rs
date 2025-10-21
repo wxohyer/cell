@@ -3,14 +3,24 @@ use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
 use render::{UiDebugMode, UiMeshRenderer};
-use std::sync::Arc;
-use wgpu::{Color, SurfaceError};
+use std::{path::PathBuf, sync::Arc};
+use wgpu::{self, Color, SurfaceError};
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
+
+/// 演示运行时可请求执行的外部任务。
+pub enum DemoCommand {
+    SaveRetainerCache {
+        path: PathBuf,
+        mesh: UiMesh,
+        size: (u32, u32),
+        font_atlas: eui::SharedFontAtlas,
+    },
+}
 
 /// 驱动演示 UI 的通用接口。
 pub trait DemoUi {
@@ -34,6 +44,11 @@ pub trait DemoUi {
     /// 当前 UI 选择的调试渲染模式。
     fn ui_debug_mode(&self) -> UiDebugMode {
         UiDebugMode::Normal
+    }
+
+    /// 提取当前待执行的后台任务，默认为空。
+    fn take_commands(&mut self) -> Vec<DemoCommand> {
+        Vec::new()
     }
 }
 
@@ -163,6 +178,11 @@ impl<'a, U: DemoUi> State<'a, U> {
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.ui_renderer.set_debug_mode(self.ui.ui_debug_mode());
         self.apply_cursor_icon(cursor_icon);
+
+        let commands = self.ui.take_commands();
+        if !commands.is_empty() {
+            self.process_commands(commands);
+        }
     }
 
     fn apply_cursor_icon(&mut self, icon: Option<CursorIcon>) {
@@ -196,6 +216,156 @@ impl<'a, U: DemoUi> State<'a, U> {
         self.ui_renderer
             .render_to_surface(&self.bootstrap.context, self.clear_color)
     }
+
+    fn process_commands(&mut self, commands: Vec<DemoCommand>) {
+        for command in commands {
+            match command {
+                DemoCommand::SaveRetainerCache {
+                    path,
+                    mesh,
+                    size,
+                    font_atlas,
+                } => {
+                    match save_mesh_to_png(
+                        &self.bootstrap.context,
+                        &mesh,
+                        &font_atlas,
+                        size,
+                        &path,
+                        self.clear_color,
+                    ) {
+                        Ok(()) => {
+                            log::info!("RetainerPanel 缓存保存至 {}", path.display());
+                        }
+                        Err(err) => {
+                            log::error!(
+                                "保存 RetainerPanel 缓存失败 ({}): {}",
+                                path.display(),
+                                err
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn save_mesh_to_png(
+    ctx: &render::core::context::RenderContext<'_>,
+    mesh: &UiMesh,
+    atlas: &eui::SharedFontAtlas,
+    size: (u32, u32),
+    path: &std::path::Path,
+    clear_color: Color,
+) -> Result<(), String> {
+    let format = ctx
+        .surface_config()
+        .map(|config| config.format)
+        .ok_or_else(|| "渲染表面尚未配置".to_string())?;
+
+    let mut renderer = UiMeshRenderer::new(ctx);
+    renderer.update_viewport(ctx, size.0, size.1);
+    renderer.update_font_atlas(ctx, atlas);
+    renderer.upload_mesh(ctx, mesh);
+    renderer.set_debug_mode(UiDebugMode::Normal);
+
+    let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("retainer.capture.texture"),
+        size: wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer.render_to_view(ctx, &view, clear_color);
+
+    let bytes_per_pixel = 4u32;
+    let unpadded_bytes_per_row = size.0 * bytes_per_pixel;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    let buffer_size = padded_bytes_per_row as u64 * size.1 as u64;
+
+    let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("retainer.capture.readback"),
+        size: buffer_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("retainer.capture.encoder"),
+        });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bytes_per_row),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.queue().submit(Some(encoder.finish()));
+
+    let slice = buffer.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .map_err(|err| format!("设备轮询失败: {err}"))?;
+    match receiver.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            return Err(format!("映射缓冲区失败: {err}"));
+        }
+        Err(err) => {
+            return Err(format!("等待映射完成失败: {err}"));
+        }
+    }
+
+    let data = slice.get_mapped_range();
+    let row_stride = padded_bytes_per_row as usize;
+    let valid_row_bytes = unpadded_bytes_per_row as usize;
+    let mut pixels = Vec::with_capacity(valid_row_bytes * size.1 as usize);
+    for row in data.chunks(row_stride).take(size.1 as usize) {
+        pixels.extend_from_slice(&row[..valid_row_bytes]);
+    }
+    drop(data);
+    buffer.unmap();
+
+    let image = image::RgbaImage::from_raw(size.0, size.1, pixels)
+        .ok_or_else(|| "无法创建图像缓冲区".to_string())?;
+    image
+        .save(path)
+        .map_err(|err| format!("保存 PNG 失败: {err}"))?;
+
+    Ok(())
 }
 
 fn map_cursor_icon(icon: CursorIcon) -> WinitCursorIcon {

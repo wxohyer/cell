@@ -111,6 +111,10 @@ impl DemoUi for GridCanvasUi {
         self.runtime.font_atlas()
     }
 
+    fn image_atlas(&self) -> eui::SharedImageAtlas {
+        self.runtime.image_atlas()
+    }
+
     fn apply_input(&mut self, input: &UiInputFrame) {
         input.apply(&mut self.runtime);
     }

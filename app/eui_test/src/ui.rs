@@ -100,32 +100,25 @@ impl TestUi {
         ));
 
         let images = eui::UiTextureAtlas::default_shared();
-        let (checker_handle, border_handle, stripe_handle) = {
+        let (photo_handle, photo_size, nine_patch_handle, nine_patch_size, stripe_handle) = {
             let mut atlas = images.borrow_mut();
-            let mut checker_pixels = Vec::with_capacity(4 * 4 * 4);
-            for y in 0..4 {
-                for x in 0..4 {
-                    let even = ((x + y) & 1) == 0;
-                    let color = if even {
-                        [240u8, 190, 80, 255]
-                    } else {
-                        [40u8, 48, 64, 255]
-                    };
-                    checker_pixels.extend_from_slice(&color);
-                }
-            }
-            let mut border_pixels = vec![0u8; 8 * 8 * 4];
-            for y in 0..8 {
-                for x in 0..8 {
-                    let idx = ((y * 8 + x) * 4) as usize;
-                    let is_border = x < 2 || x >= 6 || y < 2 || y >= 6;
-                    if is_border {
-                        border_pixels[idx..idx + 4].copy_from_slice(&[80, 150, 255, 255]);
-                    } else {
-                        border_pixels[idx..idx + 4].copy_from_slice(&[18, 26, 42, 220]);
-                    }
-                }
-            }
+
+            let photo_bytes = include_bytes!("../assets/test_image.png");
+            let photo = image::load_from_memory(photo_bytes)
+                .expect("embedded demo image")
+                .to_rgba8();
+            let (photo_w, photo_h) = photo.dimensions();
+            let photo_pixels = photo.into_raw();
+            let photo_handle = atlas.insert_rgba8(photo_w, photo_h, &photo_pixels);
+
+            let nine_bytes = include_bytes!("../assets/nine_patch.png");
+            let nine = image::load_from_memory(nine_bytes)
+                .expect("embedded nine-patch image")
+                .to_rgba8();
+            let (nine_w, nine_h) = nine.dimensions();
+            let nine_pixels = nine.into_raw();
+            let nine_handle = atlas.insert_rgba8(nine_w, nine_h, &nine_pixels);
+
             let mut stripe_pixels = Vec::with_capacity(6 * 6 * 4);
             for y in 0..6 {
                 let bright = (y % 2) == 0;
@@ -138,45 +131,81 @@ impl TestUi {
                     stripe_pixels.extend_from_slice(&color);
                 }
             }
-            let checker = atlas.insert_rgba8(4, 4, &checker_pixels);
-            let border = atlas.insert_rgba8(8, 8, &border_pixels);
             let stripes = atlas.insert_rgba8(6, 6, &stripe_pixels);
-            (checker, border, stripes)
+
+            (
+                photo_handle,
+                Vec2::new(photo_w as f32, photo_h as f32),
+                nine_handle,
+                Vec2::new(nine_w as f32, nine_h as f32),
+                stripes,
+            )
         };
 
         panel.push(Label::new("图片控件演示"));
         let mut image_row = HBox::new();
-        image_row.set_spacing(20.0);
+        image_row.set_spacing(24.0);
 
-        let mut checker_style = ImageStyle::default();
-        checker_style.desired_size = Some(Vec2::new(96.0, 96.0));
-        checker_style.background = Some(Color32::from_rgb(30, 34, 45));
-        checker_style.draw = ImageDrawType::Simple(ImageFit::Contain);
-        let checker_image = Image::with_style(
-            Some(ImageSource::new(checker_handle, Vec2::splat(4.0))),
-            checker_style,
+        let mut photo_block = VBox::new();
+        photo_block.set_spacing(6.0);
+        photo_block.push(Label::new("等比缩放"));
+        let mut photo_style = ImageStyle::default();
+        photo_style.desired_size = Some(Vec2::new(220.0, 160.0));
+        photo_style.draw = ImageDrawType::Simple(ImageFit::Contain);
+        photo_style.background = Some(Color32::from_rgb(26, 30, 42));
+        let photo_image = Image::with_style(
+            Some(ImageSource::new(photo_handle, photo_size)),
+            photo_style,
         );
-        image_row.push(checker_image);
+        photo_block.push(photo_image);
+        image_row.push(photo_block);
 
-        let mut frame_style = ImageStyle::default();
-        frame_style.desired_size = Some(Vec2::new(200.0, 80.0));
-        frame_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
-            left: 2.0,
-            right: 2.0,
-            top: 2.0,
-            bottom: 2.0,
+        let mut nine_block = VBox::new();
+        nine_block.set_spacing(6.0);
+        nine_block.push(Label::new("九宫格填充"));
+        let mut nine_style = ImageStyle::default();
+        nine_style.desired_size = Some(Vec2::new(220.0, 140.0));
+        nine_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
+            left: 18.0,
+            right: 18.0,
+            top: 18.0,
+            bottom: 18.0,
             fill_center: true,
         });
-        frame_style.tint = Color32::from_rgb(220, 235, 255);
-        frame_style.background = Some(Color32::from_rgba_unmultiplied(12, 18, 28, 220));
-        let frame_image = Image::with_style(
-            Some(ImageSource::new(border_handle, Vec2::splat(8.0))),
-            frame_style,
+        nine_style.background = Some(Color32::from_rgb(18, 24, 34));
+        let nine_image = Image::with_style(
+            Some(ImageSource::new(nine_patch_handle, nine_patch_size)),
+            nine_style,
         );
-        image_row.push(frame_image);
+        nine_block.push(nine_image);
+        image_row.push(nine_block);
 
+        let mut nine_outline_block = VBox::new();
+        nine_outline_block.set_spacing(6.0);
+        nine_outline_block.push(Label::new("九宫格边框"));
+        let mut nine_outline_style = ImageStyle::default();
+        nine_outline_style.desired_size = Some(Vec2::new(220.0, 140.0));
+        nine_outline_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
+            left: 18.0,
+            right: 18.0,
+            top: 18.0,
+            bottom: 18.0,
+            fill_center: false,
+        });
+        nine_outline_style.background = Some(Color32::from_rgb(16, 20, 30));
+        nine_outline_style.tint = Color32::from_rgb(210, 225, 255);
+        let nine_outline_image = Image::with_style(
+            Some(ImageSource::new(nine_patch_handle, nine_patch_size)),
+            nine_outline_style,
+        );
+        nine_outline_block.push(nine_outline_image);
+        image_row.push(nine_outline_block);
+
+        let mut tiled_block = VBox::new();
+        tiled_block.set_spacing(6.0);
+        tiled_block.push(Label::new("平铺纹理"));
         let mut tiled_style = ImageStyle::default();
-        tiled_style.desired_size = Some(Vec2::new(160.0, 64.0));
+        tiled_style.desired_size = Some(Vec2::new(220.0, 96.0));
         tiled_style.draw = ImageDrawType::Tiled(ImageTiling {
             tile_size: None,
             spacing: Vec2::new(4.0, 4.0),
@@ -187,7 +216,8 @@ impl TestUi {
             Some(ImageSource::new(stripe_handle, Vec2::splat(6.0))),
             tiled_style,
         );
-        image_row.push(tiled_image);
+        tiled_block.push(tiled_image);
+        image_row.push(tiled_block);
 
         panel.add_child(Box::new(image_row));
 

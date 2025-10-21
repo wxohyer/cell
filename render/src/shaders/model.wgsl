@@ -69,6 +69,11 @@ struct RenderOptions {
     _padding: vec3<u32>,
 };
 
+struct ObjectUniform {
+    model: mat4x4<f32>,
+    normal: mat4x4<f32>,
+};
+
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
 
@@ -111,6 +116,9 @@ var transmission_texture: texture_2d<f32>;
 @group(3) @binding(0)
 var<uniform> options: RenderOptions;
 
+@group(4) @binding(0)
+var<uniform> object: ObjectUniform;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -133,12 +141,15 @@ fn saturate(value: f32) -> f32 {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world = vec4<f32>(input.position, 1.0);
+    let world = object.model * vec4<f32>(input.position, 1.0);
     out.clip_position = camera.view_proj * world;
-    out.normal = input.normal;
+    let normal_world = (object.normal * vec4<f32>(input.normal, 0.0)).xyz;
+    out.normal = normalize(normal_world);
     out.uv = input.uv;
-    out.tangent = input.tangent;
-    out.world_pos = input.position;
+    let tangent_world = (object.normal * vec4<f32>(input.tangent.xyz, 0.0)).xyz;
+    let tangent_norm = normalize(tangent_world);
+    out.tangent = vec4<f32>(tangent_norm, input.tangent.w);
+    out.world_pos = world.xyz;
     return out;
 }
 

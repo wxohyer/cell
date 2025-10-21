@@ -1,4 +1,4 @@
-use math::{Vec2, Vec3, Vec4};
+use math::core::{Quat, Vec2, Vec3, Vec4};
 
 /// 可线性插值的类型需要实现该 trait，统一插值行为。
 pub trait Lerp: Sized + Copy {
@@ -27,6 +27,13 @@ impl Lerp for Vec4 {
     #[inline]
     fn lerp(a: Vec4, b: Vec4, t: f32) -> Vec4 {
         a + (b - a) * t
+    }
+}
+
+impl Lerp for Quat {
+    #[inline]
+    fn lerp(a: Quat, b: Quat, t: f32) -> Quat {
+        a.nlerp(b, t)
     }
 }
 

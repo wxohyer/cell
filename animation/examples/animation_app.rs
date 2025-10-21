@@ -1,3 +1,5 @@
+#![cfg(feature = "render_examples")]
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

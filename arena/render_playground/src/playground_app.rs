@@ -56,6 +56,7 @@ enum ModelSelection {
     Chair,
     Cube,
     Table,
+    TwistDance,
 }
 
 impl ModelSelection {
@@ -63,7 +64,8 @@ impl ModelSelection {
         match self {
             Self::Chair => Self::Cube,
             Self::Cube => Self::Table,
-            Self::Table => Self::Chair,
+            Self::Table => Self::TwistDance,
+            Self::TwistDance => Self::Chair,
         }
     }
 
@@ -72,6 +74,7 @@ impl ModelSelection {
             Self::Chair => "assets/chair/chair.glb",
             Self::Cube => "assets/cube/cube.glb",
             Self::Table => "assets/table/coffee_table_round.glb",
+            Self::TwistDance => "assets/animation/Twist Dance.glb",
         }
     }
 
@@ -80,6 +83,7 @@ impl ModelSelection {
             Self::Chair => "中世纪休闲椅",
             Self::Cube => "立方体",
             Self::Table => "咖啡桌",
+            Self::TwistDance => "Twist Dance",
         }
     }
 }
@@ -109,7 +113,7 @@ impl<'a> PlaygroundApp<'a> {
     pub fn new() -> Self {
         let controller_mode = ControllerMode::Orbit;
         let render_mode = RenderMode::Lit;
-        let current_model = ModelSelection::Chair;
+        let current_model = ModelSelection::TwistDance;
         Self {
             window: None,
             context: None,
@@ -517,6 +521,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
                 if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
                 {
+                    renderer.update_animation(ctx.queue(), dt);
                     renderer.update_camera(
                         ctx.queue(),
                         &CameraUniformRaw {

@@ -434,6 +434,12 @@ impl PlaygroundRenderer {
         self.ui.upload_mesh(device, mesh);
     }
 
+    pub fn update_animation(&mut self, queue: &wgpu::Queue, dt: f32) {
+        if let Some(model) = self.model.as_mut() {
+            model.update(queue, dt);
+        }
+    }
+
     /// 获取场景灯光状态的不可变引用。
     pub fn lights(&self) -> &SceneLights {
         &self.lights

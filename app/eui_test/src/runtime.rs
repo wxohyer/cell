@@ -2,12 +2,12 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{UiDebugMode, UiMeshRenderer};
+use render::{UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer};
 use std::sync::Arc;
 use wgpu::{Color, SurfaceError};
 use winit::{
     dpi::PhysicalSize,
-    event::{Event, WindowEvent},
+    event::{Event, MouseScrollDelta, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
@@ -22,6 +22,9 @@ pub trait DemoUi {
     /// 访问 UI 使用的共享字体图集。
     fn font_atlas(&self) -> eui::SharedFontAtlas;
 
+    /// 访问 UI 使用的图片图集。
+    fn image_atlas(&self) -> eui::SharedImageAtlas;
+
     /// 将输入帧应用到 UI。
     fn apply_input(&mut self, input: &UiInputFrame);
 
@@ -34,6 +37,14 @@ pub trait DemoUi {
     /// 当前 UI 选择的调试渲染模式。
     fn ui_debug_mode(&self) -> UiDebugMode {
         UiDebugMode::Normal
+    }
+
+    /// 处理鼠标滚轮输入，用于驱动自定义交互（如画布缩放）。
+    fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
+
+    /// 当前帧需要绘制的 2D 网格状态。
+    fn canvas_grid(&self) -> Option<UiGridState> {
+        None
     }
 }
 
@@ -94,6 +105,8 @@ struct State<'a, U: DemoUi> {
     window: Arc<winit::window::Window>,
     bootstrap: RenderBootstrap<'a>,
     ui_renderer: UiMeshRenderer,
+    grid_renderer: UiGridRenderer,
+    grid_enabled: bool,
     ui: U,
     size: PhysicalSize<u32>,
     current_cursor_icon: Option<CursorIcon>,
@@ -111,16 +124,21 @@ impl<'a, U: DemoUi> State<'a, U> {
             bootstrap.config.width,
             bootstrap.config.height,
         );
+        let grid_renderer = UiGridRenderer::new(&bootstrap.context);
 
         let ui = U::init();
         let atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &atlas);
+        let images = ui.image_atlas();
+        ui_renderer.update_image_atlas(&bootstrap.context, &images);
 
         let size = PhysicalSize::new(bootstrap.config.width, bootstrap.config.height);
         let mut state = Self {
             window,
             bootstrap,
             ui_renderer,
+            grid_renderer,
+            grid_enabled: false,
             ui,
             size,
             current_cursor_icon: None,
@@ -141,6 +159,16 @@ impl<'a, U: DemoUi> State<'a, U> {
 
     fn input(&mut self, event: &WindowEvent) -> bool {
         self.input.handle_window_event(event);
+        if let WindowEvent::MouseWheel { delta, .. } = event {
+            let amount = match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
+            };
+            if amount.abs() > f32::EPSILON {
+                let cursor = self.input.pointer_position();
+                self.ui.handle_wheel_input(amount, cursor);
+            }
+        }
         false
     }
 
@@ -157,9 +185,21 @@ impl<'a, U: DemoUi> State<'a, U> {
         let cursor_icon = frame.cursor_icon;
         let mesh = self.ui.process_frame(frame, screen);
 
+        if let Some(state) = self.ui.canvas_grid() {
+            self.grid_renderer
+                .update_state(&self.bootstrap.context, state);
+            self.grid_enabled = true;
+        } else {
+            self.grid_renderer.clear_state();
+            self.grid_enabled = false;
+        }
+
         let atlas = self.ui.font_atlas();
         self.ui_renderer
             .update_font_atlas(&self.bootstrap.context, &atlas);
+        let images = self.ui.image_atlas();
+        self.ui_renderer
+            .update_image_atlas(&self.bootstrap.context, &images);
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.ui_renderer.set_debug_mode(self.ui.ui_debug_mode());
         self.apply_cursor_icon(cursor_icon);
@@ -193,8 +233,16 @@ impl<'a, U: DemoUi> State<'a, U> {
     }
 
     fn render(&mut self) -> Result<(), SurfaceError> {
-        self.ui_renderer
-            .render_to_surface(&self.bootstrap.context, self.clear_color)
+        let grid = if self.grid_enabled {
+            Some(&self.grid_renderer)
+        } else {
+            None
+        };
+        self.ui_renderer.render_to_surface_with_grid(
+            &self.bootstrap.context,
+            self.clear_color,
+            grid,
+        )
     }
 }
 

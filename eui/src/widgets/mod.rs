@@ -5,6 +5,7 @@ pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
 pub mod frame_container;
+pub mod image;
 pub mod label;
 pub mod list;
 pub mod modal;
@@ -32,6 +33,10 @@ pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPick
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use frame_container::FrameContainer;
+pub use image::{
+    HorizontalAlignment, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection,
+    ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling, VerticalAlignment,
+};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};

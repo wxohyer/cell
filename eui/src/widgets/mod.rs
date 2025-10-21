@@ -37,7 +37,7 @@ pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
-pub use retainer::{RetainerPanel, RetainerUpdateMode};
+pub use retainer::{RetainerCacheSnapshot, RetainerPanel, RetainerUpdateMode};
 pub use scene::{UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
 pub use segmented::{

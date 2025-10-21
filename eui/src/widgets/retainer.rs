@@ -20,6 +20,12 @@ pub enum RetainerUpdateMode {
     Interval(u32),
 }
 
+#[derive(Clone, Debug)]
+pub struct RetainerCacheSnapshot {
+    pub mesh: UiMesh,
+    pub frames_since_redraw: u32,
+}
+
 struct RetainerCache {
     mesh: UiMesh,
     frames_since_redraw: u32,
@@ -107,6 +113,19 @@ impl RetainerPanel {
     pub fn invalidate(&mut self) {
         self.dirty = true;
         self.manual_invalidation.set(true);
+    }
+
+    /// Returns a clone of the cached mesh alongside diagnostic information when available.
+    pub fn cache_snapshot(&self) -> Option<RetainerCacheSnapshot> {
+        let cache = self.cache.borrow();
+        if cache.mesh.is_empty() {
+            None
+        } else {
+            Some(RetainerCacheSnapshot {
+                mesh: cache.mesh.clone(),
+                frames_since_redraw: cache.frames_since_redraw,
+            })
+        }
     }
 
     fn should_redraw(&self, cache: &RetainerCache) -> bool {

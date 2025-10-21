@@ -47,13 +47,13 @@ pub use widgets::{
     DockPanel, DockPanelStyle, DockRegion, DockSize, FrameContainer, GridPanel, HBox, Label,
     LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
     Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
-    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
-    SizeBox, Slider, SliderResponse, SliderStyle, TabEvent, TabId, TabPage, TabStyle, TabView,
-    Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle, TreeNode,
-    TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
-    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
-    WindowStyle, WrapBox,
+    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerCacheSnapshot, RetainerPanel,
+    RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
+    SegmentedEvent, SegmentedStyle, SizeBox, Slider, SliderResponse, SliderStyle, TabEvent, TabId,
+    TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle,
+    TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput,
+    UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window,
+    WindowEvent, WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

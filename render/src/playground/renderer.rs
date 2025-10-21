@@ -9,7 +9,7 @@ use super::{
     camera_uniform::CameraUniformRaw,
     depth_texture::DepthTexture,
     grid::GridRenderer,
-    model::{ModelBounds, ModelRenderer},
+    model::{ModelBounds, ModelRenderer, SkinInfo},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
     ui::UiRenderer,
@@ -474,6 +474,7 @@ impl PlaygroundRenderer {
             &self.light_bind_group_layout,
             &self.material_bind_group_layout,
             &self.options_bind_group_layout,
+            &self.options_buffer,
             &self.white_texture_view,
             &self.flat_normal_texture_view,
             &self.default_metallic_roughness_view,
@@ -503,6 +504,25 @@ impl PlaygroundRenderer {
     /// 获取当前渲染模式。
     pub fn render_mode(&self) -> RenderMode {
         self.render_mode
+    }
+
+    pub fn skin_infos(&self) -> &[SkinInfo] {
+        self.model
+            .as_ref()
+            .map(|model| model.skin_infos())
+            .unwrap_or(&[])
+    }
+
+    pub fn write_skin_matrices(
+        &self,
+        queue: &wgpu::Queue,
+        skin_index: usize,
+        matrices: &[[[f32; 4]; 4]],
+    ) -> bool {
+        self.model
+            .as_ref()
+            .map(|model| model.write_skin_matrices(queue, skin_index, matrices))
+            .unwrap_or(false)
     }
 
     /// 执行渲染，将模型和 UI 绘制到给定的视图上。

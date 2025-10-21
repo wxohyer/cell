@@ -1,5 +1,7 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
+use animation::io::gltf::load_skins_from_file;
+use animation::skeletal::SkeletalAnimator;
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
@@ -43,6 +45,7 @@ pub(crate) struct PlaygroundApp<'a> {
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
     renderer: Option<PlaygroundRenderer>,
+    skin_players: Vec<SkinAnimationPlayer>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -56,6 +59,7 @@ enum ModelSelection {
     Chair,
     Cube,
     Table,
+    TwistDance,
 }
 
 impl ModelSelection {
@@ -63,7 +67,8 @@ impl ModelSelection {
         match self {
             Self::Chair => Self::Cube,
             Self::Cube => Self::Table,
-            Self::Table => Self::Chair,
+            Self::Table => Self::TwistDance,
+            Self::TwistDance => Self::Chair,
         }
     }
 
@@ -72,6 +77,7 @@ impl ModelSelection {
             Self::Chair => "assets/chair/chair.glb",
             Self::Cube => "assets/cube/cube.glb",
             Self::Table => "assets/table/coffee_table_round.glb",
+            Self::TwistDance => "assets/animation/Twist Dance.glb",
         }
     }
 
@@ -80,6 +86,7 @@ impl ModelSelection {
             Self::Chair => "中世纪休闲椅",
             Self::Cube => "立方体",
             Self::Table => "咖啡桌",
+            Self::TwistDance => "Twist 舞者",
         }
     }
 }
@@ -133,6 +140,7 @@ impl<'a> PlaygroundApp<'a> {
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
+            skin_players: Vec::new(),
         }
     }
 
@@ -161,21 +169,72 @@ impl<'a> PlaygroundApp<'a> {
     }
 
     fn load_model(&mut self, selection: ModelSelection) {
-        let load_result =
-            if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
-                Some(Self::load_model_with_resources(renderer, ctx, selection))
-            } else {
-                None
-            };
+        self.skin_players.clear();
+        if self.context.is_none() || self.renderer.is_none() {
+            self.current_model = selection;
+            self.ui.set_model(self.current_model);
+            return;
+        }
 
-        if let Some(result) = load_result {
-            match result {
-                Ok(bounds) => self.configure_camera_for_bounds(bounds),
-                Err(()) => return,
+        let load_result = {
+            let ctx = self.context.as_ref().unwrap();
+            let renderer = self.renderer.as_mut().unwrap();
+            Self::load_model_with_resources(renderer, ctx, selection)
+        };
+
+        match load_result {
+            Ok(bounds) => {
+                self.configure_camera_for_bounds(bounds);
+                let ctx = self.context.as_ref().unwrap();
+                let renderer = self.renderer.as_ref().unwrap();
+                self.skin_players = Self::build_skin_players(renderer, ctx.queue(), selection);
             }
+            Err(()) => return,
         }
         self.current_model = selection;
         self.ui.set_model(self.current_model);
+    }
+
+    fn build_skin_players(
+        renderer: &PlaygroundRenderer,
+        queue: &wgpu::Queue,
+        selection: ModelSelection,
+    ) -> Vec<SkinAnimationPlayer> {
+        if selection != ModelSelection::TwistDance {
+            return Vec::new();
+        }
+
+        let model_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(selection.asset_path());
+        let skins = match load_skins_from_file(&model_path) {
+            Ok(skins) => skins,
+            Err(err) => {
+                warn!("加载骨骼动画失败（{}）：{err}", model_path.display());
+                return Vec::new();
+            }
+        };
+
+        let mut players = Vec::new();
+        let skin_infos = renderer.skin_infos();
+        for skin in skins {
+            let Some(info) = skin_infos.iter().find(|info| info.gltf_index == skin.index) else {
+                continue;
+            };
+
+            let Some(clip) = skin.animations.first().cloned() else {
+                continue;
+            };
+
+            let mut animator = SkeletalAnimator::new(skin.skeleton.clone(), clip);
+            animator.set_time(0.0);
+            if renderer.write_skin_matrices(queue, info.gltf_index, animator.matrices()) {
+                players.push(SkinAnimationPlayer {
+                    skin_index: info.gltf_index,
+                    animator,
+                });
+            }
+        }
+
+        players
     }
 
     fn apply_render_mode(&mut self) {
@@ -419,6 +478,11 @@ impl<'a> PlaygroundApp<'a> {
     }
 }
 
+struct SkinAnimationPlayer {
+    skin_index: usize,
+    animator: SkeletalAnimator,
+}
+
 impl<'a> ApplicationHandler for PlaygroundApp<'a> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -518,6 +582,15 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
 
                 if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
                 {
+                    if !self.skin_players.is_empty() {
+                        let queue = ctx.queue();
+                        for player in &mut self.skin_players {
+                            player.animator.advance(dt);
+                            let matrices = player.animator.matrices();
+                            renderer.write_skin_matrices(queue, player.skin_index, matrices);
+                        }
+                    }
+
                     renderer.update_camera(
                         ctx.queue(),
                         &CameraUniformRaw {

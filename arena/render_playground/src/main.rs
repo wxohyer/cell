@@ -1,6 +1,7 @@
 mod playground_app;
 
-use log::{error, info};
+use log::{error, info, warn};
+use std::env;
 use playground_app::PlaygroundApp;
 use winit::event_loop::EventLoop;
 

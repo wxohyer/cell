@@ -2,6 +2,8 @@ use math::{UiMesh, Vec2};
 
 use crate::widgets::{PointerState, TextEditState, UiFrame, UiInput, UiScene};
 
+use crate::image::SharedImageAtlas;
+
 /// 控制 UI 场景运行时状态的封装，负责聚合输入并驱动保留模式控件树。
 ///
 /// 调用者可以逐步喂入指针与键盘事件，最后在每帧调用 [`UiRuntime::update`] 来
@@ -46,6 +48,11 @@ impl UiRuntime {
     /// 返回共享字体图集，便于渲染后端同步纹理数据。
     pub fn font_atlas(&self) -> crate::SharedFontAtlas {
         self.scene.font_atlas()
+    }
+
+    /// 返回共享图片图集。
+    pub fn image_atlas(&self) -> SharedImageAtlas {
+        self.scene.image_atlas()
     }
 
     /// 更新指针位置。

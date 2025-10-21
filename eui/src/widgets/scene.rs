@@ -23,6 +23,7 @@ use super::widget::{
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
+use crate::image::{ImageAtlas, SharedImageAtlas};
 use crate::layout::{
     Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
@@ -32,6 +33,7 @@ use crate::renderer::Renderer;
 pub struct UiScene {
     root: Panel,
     font: SharedFontAtlas,
+    images: SharedImageAtlas,
     focused: Option<WidgetId>,
     cached_mesh: UiMesh,
     dirty: bool,
@@ -81,19 +83,37 @@ pub struct UiEventRecord {
 impl UiScene {
     /// 使用默认字体创建场景
     pub fn new(root: Panel) -> Self {
-        Self::with_shared_font(root, FontAtlas::default_shared())
+        Self::with_shared_resources(
+            root,
+            FontAtlas::default_shared(),
+            ImageAtlas::default_shared(),
+        )
     }
 
     /// 传入独立字体实例创建场景
     pub fn with_font(root: Panel, font: FontAtlas) -> Self {
-        Self::with_shared_font(root, Rc::new(RefCell::new(font)))
+        Self::with_shared_resources(
+            root,
+            Rc::new(RefCell::new(font)),
+            ImageAtlas::default_shared(),
+        )
     }
 
     /// 传入共享字体（常用于多场景共用）
     pub fn with_shared_font(root: Panel, font: SharedFontAtlas) -> Self {
+        Self::with_shared_resources(root, font, ImageAtlas::default_shared())
+    }
+
+    /// 传入共享字体与图片图集
+    pub fn with_shared_resources(
+        root: Panel,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+    ) -> Self {
         Self {
             root,
             font,
+            images,
             focused: None,
             cached_mesh: UiMesh::default(),
             dirty: true,
@@ -112,6 +132,10 @@ impl UiScene {
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
         self.font.clone()
+    }
+
+    pub fn image_atlas(&self) -> SharedImageAtlas {
+        self.images.clone()
     }
 
     /// 根据控件 ID 查找不可变引用。
@@ -232,6 +256,7 @@ impl UiScene {
 
     fn render_after_layout(&mut self) -> UiMesh {
         let mut font = self.font.borrow_mut();
+        let mut images = self.images.borrow_mut();
         if self.root.is_dirty() {
             self.dirty = true;
         }
@@ -239,7 +264,7 @@ impl UiScene {
             return self.cached_mesh.clone();
         }
 
-        let mut renderer = Renderer::new(&mut font);
+        let mut renderer = Renderer::new(&mut font, &mut images);
         self.root.render(&mut renderer);
         let mesh = renderer.into_mesh();
         self.root.mark_clean();

@@ -5,6 +5,7 @@ use math::{
 use crate::frame::Shadow;
 
 use crate::font::{FontAtlas, TextLayout};
+use crate::image::{FillMethod, FillOrigin, ImageAtlas, ImageBrush, ImageType};
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +24,7 @@ impl StrokeStyle {
 pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
+    images: &'a mut ImageAtlas,
     clip_stack: Vec<Rect>,
 }
 
@@ -34,10 +36,11 @@ pub struct RenderCapture {
 }
 
 impl<'a> Renderer<'a> {
-    pub fn new(font: &'a mut FontAtlas) -> Self {
+    pub fn new(font: &'a mut FontAtlas, images: &'a mut ImageAtlas) -> Self {
         Self {
             builder: UiMeshBuilder::new(),
             font,
+            images,
             clip_stack: Vec::new(),
         }
     }
@@ -256,6 +259,422 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    pub fn draw_image(&mut self, rect: Rect, brush: &ImageBrush) {
+        if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+            return;
+        }
+
+        let Some(region) = self.images.region(brush.image) else {
+            return;
+        };
+
+        let uv = self.resolve_uv_rect(&region, brush);
+        if uv.width().abs() <= f32::EPSILON || uv.height().abs() <= f32::EPSILON {
+            return;
+        }
+
+        match brush.ty {
+            ImageType::Simple => {
+                self.draw_textured_quad_uv(rect, uv, brush.tint);
+            }
+            ImageType::Sliced => {
+                self.draw_sliced_image(rect, uv, region.size, brush);
+            }
+            ImageType::Tiled => {
+                self.draw_tiled_image(rect, uv, region.size, brush);
+            }
+            ImageType::Filled(method) => {
+                self.draw_filled_image(rect, uv, brush, method);
+            }
+        }
+    }
+
+    fn draw_textured_quad_uv(&mut self, rect: Rect, uv: Rect, tint: Color32) {
+        if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+            return;
+        }
+        let clip = self.current_clip();
+        self.builder.add_quad_with_attributes(
+            rect,
+            tint,
+            Vec2::new(uv.min.x, uv.min.y),
+            Vec2::new(uv.max.x, uv.max.y),
+            5.0,
+            [0.0; 4],
+            clip,
+        );
+    }
+
+    fn resolve_uv_rect(&self, region: &crate::image::ImageRegion, brush: &ImageBrush) -> Rect {
+        let mut uv_min = region.uv_min;
+        let mut uv_max = region.uv_max;
+        if let Some(custom) = brush.custom_uv {
+            let size = region.uv_max - region.uv_min;
+            uv_min = Vec2::new(
+                region.uv_min.x + size.x * custom.min.x.clamp(0.0, 1.0),
+                region.uv_min.y + size.y * custom.min.y.clamp(0.0, 1.0),
+            );
+            uv_max = Vec2::new(
+                region.uv_min.x + size.x * custom.max.x.clamp(0.0, 1.0),
+                region.uv_min.y + size.y * custom.max.y.clamp(0.0, 1.0),
+            );
+        }
+
+        if brush.mirror.flip_u() {
+            std::mem::swap(&mut uv_min.x, &mut uv_max.x);
+        }
+        if brush.mirror.flip_v() {
+            std::mem::swap(&mut uv_min.y, &mut uv_max.y);
+        }
+
+        Rect::from_min_max(uv_min, uv_max)
+    }
+
+    fn draw_filled_image(&mut self, rect: Rect, uv: Rect, brush: &ImageBrush, method: FillMethod) {
+        let amount = brush.fill.clamped_amount();
+        if amount <= f32::EPSILON {
+            return;
+        }
+
+        let origin_min = matches!(brush.fill.origin, FillOrigin::Min);
+        let invert = brush.fill.invert;
+
+        let mut draw_rect = rect;
+        let mut draw_uv = uv;
+
+        match method {
+            FillMethod::Horizontal => {
+                let mut start_from_min = origin_min;
+                if invert {
+                    start_from_min = !start_from_min;
+                }
+                let width = rect.width() * amount;
+                if start_from_min {
+                    draw_rect.max.x = draw_rect.min.x + width;
+                    let u_span = uv.width();
+                    draw_uv.max.x = if uv.width() >= 0.0 {
+                        draw_uv.min.x + u_span * amount
+                    } else {
+                        draw_uv.min.x - u_span.abs() * amount
+                    };
+                } else {
+                    draw_rect.min.x = draw_rect.max.x - width;
+                    let u_span = uv.width();
+                    draw_uv.min.x = if uv.width() >= 0.0 {
+                        draw_uv.max.x - u_span * amount
+                    } else {
+                        draw_uv.max.x + u_span.abs() * amount
+                    };
+                }
+            }
+            FillMethod::Vertical => {
+                let mut start_from_min = origin_min;
+                if invert {
+                    start_from_min = !start_from_min;
+                }
+                let height = rect.height() * amount;
+                if start_from_min {
+                    draw_rect.max.y = draw_rect.min.y + height;
+                    let v_span = uv.height();
+                    draw_uv.max.y = if uv.height() >= 0.0 {
+                        draw_uv.min.y + v_span * amount
+                    } else {
+                        draw_uv.min.y - v_span.abs() * amount
+                    };
+                } else {
+                    draw_rect.min.y = draw_rect.max.y - height;
+                    let v_span = uv.height();
+                    draw_uv.min.y = if uv.height() >= 0.0 {
+                        draw_uv.max.y - v_span * amount
+                    } else {
+                        draw_uv.max.y + v_span.abs() * amount
+                    };
+                }
+            }
+        }
+
+        self.draw_textured_quad_uv(draw_rect, draw_uv, brush.tint);
+    }
+
+    fn draw_sliced_image(&mut self, rect: Rect, uv: Rect, region_size: Vec2, brush: &ImageBrush) {
+        let slice = brush.nine_slice;
+        if slice.is_empty() {
+            self.draw_textured_quad_uv(rect, uv, brush.tint);
+            return;
+        }
+
+        let mut left = slice.left.max(0.0);
+        let mut right = slice.right.max(0.0);
+        let mut top = slice.top.max(0.0);
+        let mut bottom = slice.bottom.max(0.0);
+
+        let total_h = left + right;
+        if total_h > rect.width() && total_h > f32::EPSILON {
+            let scale = rect.width() / total_h;
+            left *= scale;
+            right *= scale;
+        }
+        let total_v = top + bottom;
+        if total_v > rect.height() && total_v > f32::EPSILON {
+            let scale = rect.height() / total_v;
+            top *= scale;
+            bottom *= scale;
+        }
+
+        let region_w = region_size.x.max(1.0);
+        let region_h = region_size.y.max(1.0);
+        let uv_w = uv.width();
+        let uv_h = uv.height();
+
+        let u0 = uv.min.x;
+        let u1 = uv.min.x + uv_w * (slice.left / region_w);
+        let u2 = uv.max.x - uv_w * (slice.right / region_w);
+        let u3 = uv.max.x;
+
+        let v0 = uv.min.y;
+        let v1 = uv.min.y + uv_h * (slice.top / region_h);
+        let v2 = uv.max.y - uv_h * (slice.bottom / region_h);
+        let v3 = uv.max.y;
+
+        let x0 = rect.min.x;
+        let x1 = rect.min.x + left;
+        let x2 = rect.max.x - right;
+        let x3 = rect.max.x;
+
+        let y0 = rect.min.y;
+        let y1 = rect.min.y + top;
+        let y2 = rect.max.y - bottom;
+        let y3 = rect.max.y;
+
+        let xs = [x0, x1, x2, x3];
+        let ys = [y0, y1, y2, y3];
+        let us = [u0, u1, u2, u3];
+        let vs = [v0, v1, v2, v3];
+
+        for row in 0..3 {
+            for col in 0..3 {
+                let tile_rect = Rect::from_min_max(
+                    Vec2::new(xs[col], ys[row]),
+                    Vec2::new(xs[col + 1], ys[row + 1]),
+                );
+                if tile_rect.width() <= f32::EPSILON || tile_rect.height() <= f32::EPSILON {
+                    continue;
+                }
+                let tile_uv = Rect::from_min_max(
+                    Vec2::new(us[col], vs[row]),
+                    Vec2::new(us[col + 1], vs[row + 1]),
+                );
+                self.draw_textured_quad_uv(tile_rect, tile_uv, brush.tint);
+            }
+        }
+    }
+
+    fn draw_tiled_image(&mut self, rect: Rect, uv: Rect, region_size: Vec2, brush: &ImageBrush) {
+        let slice = brush.nine_slice;
+        if slice.is_empty() {
+            self.tile_rect(rect, uv, region_size, (true, true), brush.tint);
+            return;
+        }
+
+        let mut left = slice.left.max(0.0);
+        let mut right = slice.right.max(0.0);
+        let mut top = slice.top.max(0.0);
+        let mut bottom = slice.bottom.max(0.0);
+
+        if left + right > rect.width() && (left + right) > f32::EPSILON {
+            let scale = rect.width() / (left + right);
+            left *= scale;
+            right *= scale;
+        }
+        if top + bottom > rect.height() && (top + bottom) > f32::EPSILON {
+            let scale = rect.height() / (top + bottom);
+            top *= scale;
+            bottom *= scale;
+        }
+
+        let region_w = region_size.x.max(1.0);
+        let region_h = region_size.y.max(1.0);
+        let uv_w = uv.width();
+        let uv_h = uv.height();
+
+        let u0 = uv.min.x;
+        let u1 = uv.min.x + uv_w * (slice.left / region_w);
+        let u2 = uv.max.x - uv_w * (slice.right / region_w);
+        let u3 = uv.max.x;
+
+        let v0 = uv.min.y;
+        let v1 = uv.min.y + uv_h * (slice.top / region_h);
+        let v2 = uv.max.y - uv_h * (slice.bottom / region_h);
+        let v3 = uv.max.y;
+
+        let x0 = rect.min.x;
+        let x1 = rect.min.x + left;
+        let x2 = rect.max.x - right;
+        let x3 = rect.max.x;
+
+        let y0 = rect.min.y;
+        let y1 = rect.min.y + top;
+        let y2 = rect.max.y - bottom;
+        let y3 = rect.max.y;
+
+        let scale_x = if region_size.x > 0.0 {
+            rect.width() / region_size.x
+        } else {
+            1.0
+        };
+        let scale_y = if region_size.y > 0.0 {
+            rect.height() / region_size.y
+        } else {
+            1.0
+        };
+
+        // Corners
+        self.draw_textured_quad_uv(
+            Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x1, y1)),
+            Rect::from_min_max(Vec2::new(u0, v0), Vec2::new(u1, v1)),
+            brush.tint,
+        );
+        self.draw_textured_quad_uv(
+            Rect::from_min_max(Vec2::new(x2, y0), Vec2::new(x3, y1)),
+            Rect::from_min_max(Vec2::new(u2, v0), Vec2::new(u3, v1)),
+            brush.tint,
+        );
+        self.draw_textured_quad_uv(
+            Rect::from_min_max(Vec2::new(x0, y2), Vec2::new(x1, y3)),
+            Rect::from_min_max(Vec2::new(u0, v2), Vec2::new(u1, v3)),
+            brush.tint,
+        );
+        self.draw_textured_quad_uv(
+            Rect::from_min_max(Vec2::new(x2, y2), Vec2::new(x3, y3)),
+            Rect::from_min_max(Vec2::new(u2, v2), Vec2::new(u3, v3)),
+            brush.tint,
+        );
+
+        // Edges
+        let edge_tile_w = (region_size.x - slice.horizontal()).max(1.0) * scale_x;
+        let edge_tile_h = (region_size.y - slice.vertical()).max(1.0) * scale_y;
+
+        self.tile_rect(
+            Rect::from_min_max(Vec2::new(x1, y0), Vec2::new(x2, y1)),
+            Rect::from_min_max(Vec2::new(u1, v0), Vec2::new(u2, v1)),
+            Vec2::new(edge_tile_w, top.max(1.0)),
+            (brush.tiling.tile_h(), false),
+            brush.tint,
+        );
+        self.tile_rect(
+            Rect::from_min_max(Vec2::new(x1, y2), Vec2::new(x2, y3)),
+            Rect::from_min_max(Vec2::new(u1, v2), Vec2::new(u2, v3)),
+            Vec2::new(edge_tile_w, bottom.max(1.0)),
+            (brush.tiling.tile_h(), false),
+            brush.tint,
+        );
+        self.tile_rect(
+            Rect::from_min_max(Vec2::new(x0, y1), Vec2::new(x1, y2)),
+            Rect::from_min_max(Vec2::new(u0, v1), Vec2::new(u1, v2)),
+            Vec2::new(left.max(1.0), edge_tile_h),
+            (false, brush.tiling.tile_v()),
+            brush.tint,
+        );
+        self.tile_rect(
+            Rect::from_min_max(Vec2::new(x2, y1), Vec2::new(x3, y2)),
+            Rect::from_min_max(Vec2::new(u2, v1), Vec2::new(u3, v2)),
+            Vec2::new(right.max(1.0), edge_tile_h),
+            (false, brush.tiling.tile_v()),
+            brush.tint,
+        );
+
+        // Center
+        self.tile_rect(
+            Rect::from_min_max(Vec2::new(x1, y1), Vec2::new(x2, y2)),
+            Rect::from_min_max(Vec2::new(u1, v1), Vec2::new(u2, v2)),
+            Vec2::new(edge_tile_w, edge_tile_h),
+            (brush.tiling.tile_h(), brush.tiling.tile_v()),
+            brush.tint,
+        );
+    }
+
+    fn tile_rect(
+        &mut self,
+        rect: Rect,
+        uv: Rect,
+        tile_size: Vec2,
+        tile_axes: (bool, bool),
+        tint: Color32,
+    ) {
+        if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
+            return;
+        }
+
+        let mut y = rect.min.y;
+        let step_y = if tile_axes.1 && tile_size.y > f32::EPSILON {
+            tile_size.y
+        } else {
+            rect.height()
+        };
+        while y < rect.max.y - f32::EPSILON {
+            let remaining_y = rect.max.y - y;
+            let current_h = if tile_axes.1 {
+                remaining_y.min(step_y)
+            } else {
+                remaining_y
+            };
+            let v_range = if tile_axes.1 && step_y > 0.0 {
+                let factor = current_h / step_y;
+                if uv.height() >= 0.0 {
+                    (uv.min.y, uv.min.y + uv.height() * factor)
+                } else {
+                    (uv.min.y, uv.min.y - uv.height().abs() * factor)
+                }
+            } else {
+                (uv.min.y, uv.max.y)
+            };
+
+            let mut x = rect.min.x;
+            let step_x = if tile_axes.0 && tile_size.x > f32::EPSILON {
+                tile_size.x
+            } else {
+                rect.width()
+            };
+
+            while x < rect.max.x - f32::EPSILON {
+                let remaining_x = rect.max.x - x;
+                let current_w = if tile_axes.0 {
+                    remaining_x.min(step_x)
+                } else {
+                    remaining_x
+                };
+                let u_range = if tile_axes.0 && step_x > 0.0 {
+                    let factor = current_w / step_x;
+                    if uv.width() >= 0.0 {
+                        (uv.min.x, uv.min.x + uv.width() * factor)
+                    } else {
+                        (uv.min.x, uv.min.x - uv.width().abs() * factor)
+                    }
+                } else {
+                    (uv.min.x, uv.max.x)
+                };
+
+                let tile_rect =
+                    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + current_w, y + current_h));
+                let tile_uv = Rect::from_min_max(
+                    Vec2::new(u_range.0, v_range.0),
+                    Vec2::new(u_range.1, v_range.1),
+                );
+                self.draw_textured_quad_uv(tile_rect, tile_uv, tint);
+
+                if !tile_axes.0 {
+                    break;
+                }
+                x += current_w;
+            }
+
+            if !tile_axes.1 {
+                break;
+            }
+            y += current_h;
+        }
+    }
+
     pub fn draw_color_picker_palette(&mut self, rect: Rect, hue: f32, alpha: f32) {
         self.push_gradient_quad(
             rect,
@@ -320,12 +739,14 @@ mod tests {
     use super::*;
     use crate::font::FontAtlas;
     use crate::frame::Shadow;
+    use crate::image::ImageAtlas;
     use math::{Color32, Rect, Vec2};
 
     #[test]
     fn draw_text_empty_returns_zero_rect() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut images = ImageAtlas::default();
+        let mut r = Renderer::new(&mut font, &mut images);
         let origin = Vec2::new(10.0, 10.0);
         let layout = r.draw_text(origin, "", math::Color32::white(), 12.0, None);
         assert_eq!(layout.bounds.min, origin);
@@ -335,7 +756,8 @@ mod tests {
     #[test]
     fn draw_rect_and_text_produces_mesh_vertices() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut images = ImageAtlas::default();
+        let mut r = Renderer::new(&mut font, &mut images);
         r.draw_rect(
             math::Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)),
             Some(math::Color32::white()),
@@ -355,7 +777,8 @@ mod tests {
     #[test]
     fn draw_rounded_rect_with_shadow_generates_geometry() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut images = ImageAtlas::default();
+        let mut r = Renderer::new(&mut font, &mut images);
         r.draw_rounded_rect_with_shadow(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 80.0)),
             12.0,
@@ -380,7 +803,8 @@ mod tests {
     #[test]
     fn capture_and_replay_mesh() {
         let mut font = FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font);
+        let mut images = ImageAtlas::default();
+        let mut renderer = Renderer::new(&mut font, &mut images);
         let capture = renderer.begin_capture();
         renderer.draw_rect(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),

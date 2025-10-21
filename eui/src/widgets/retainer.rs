@@ -3,6 +3,8 @@ use std::cell::{Cell, RefCell};
 use math::{Rect, UiMesh, Vec2};
 use uuid::Uuid;
 
+#[cfg(test)]
+use crate::image::ImageAtlas;
 use crate::renderer::Renderer;
 use crate::widgets::widget::{EventContext, UiEvent, Widget, WidgetId, WidgetRef};
 
@@ -294,8 +296,9 @@ mod tests {
         retainer.layout(Vec2::ZERO, Vec2::new(100.0, 100.0));
 
         let mut font = FontAtlas::default();
+        let mut images = ImageAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -305,7 +308,7 @@ mod tests {
         dirty_flag.set(false);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -315,7 +318,7 @@ mod tests {
         dirty_flag.set(true);
         retainer.invalidate();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -336,8 +339,9 @@ mod tests {
         retainer.layout(Vec2::ZERO, Vec2::new(40.0, 40.0));
 
         let mut font = FontAtlas::default();
+        let mut images = ImageAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -346,14 +350,14 @@ mod tests {
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, &mut images);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }

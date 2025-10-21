@@ -5,6 +5,10 @@
 //! 既保持结构清晰，也利于阅读和查找。
 
 pub use crate::frame::{Frame, Margin, Shadow};
+pub use crate::image::{
+    FillMethod, FillOrigin, ImageAtlas, ImageBrush, ImageFill, ImageFlip, ImageId, ImageRegion,
+    ImageTiling, ImageType, NineSlice, SharedImageAtlas,
+};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{FrameVisuals, Spacing as FrameSpacing, Style};
@@ -13,14 +17,14 @@ pub use crate::widgets::{
     Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
     CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
     ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, DockItem,
-    DockPanel, DockPanelStyle, DockRegion, DockSize, FrameContainer, GridPanel, HBox, Label,
-    LabelStyle, ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId,
-    Modal, ModalEvent, ModalStyle, Panel, PointerState, ProgressBar, ProgressBarStyle, RadioButton,
-    RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel, RetainerUpdateMode, SegmentId,
-    SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle,
-    SizeBox, Slider, SliderResponse, SliderStyle, TabEvent, TabId, TabPage, TabStyle, TabView,
-    Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle, TreeNode,
-    TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
-    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
-    WindowStyle, WrapBox,
+    DockPanel, DockPanelStyle, DockRegion, DockSize, FrameContainer, GridPanel, HBox, Image,
+    ImageContentFit, ImageStyle, Label, LabelStyle, ListItem, ListItemId, ListView, ListViewEvent,
+    ListViewStyle, MenuItem, MenuItemId, Modal, ModalEvent, ModalStyle, Panel, PointerState,
+    ProgressBar, ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual,
+    RetainerPanel, RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet,
+    SegmentedControl, SegmentedEvent, SegmentedStyle, SizeBox, Slider, SliderResponse, SliderStyle,
+    TabEvent, TabId, TabPage, TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent,
+    TextInputStyle, TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle,
+    UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction,
+    WidgetRef, Window, WindowEvent, WindowStyle, WrapBox,
 };

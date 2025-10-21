@@ -11,6 +11,24 @@ var glyph_texture: texture_2d<f32>;
 @group(1) @binding(1)
 var glyph_sampler: sampler;
 
+struct TextureInfo {
+    scale: vec2<f32>;
+    offset: vec2<f32>;
+};
+
+struct TextureInfoBuffer {
+    data: array<TextureInfo>,
+};
+
+@group(2) @binding(0)
+var image_atlas: texture_2d<f32>;
+
+@group(2) @binding(1)
+var image_sampler: sampler;
+
+@group(2) @binding(2)
+var<storage, read> texture_infos: TextureInfoBuffer;
+
 struct VSIn {
     @location(0) position: vec2<f32>,
     @location(1) color: vec4<f32>,
@@ -80,6 +98,19 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
     ) {
         discard;
+    }
+
+    if (input.mode > 4.5) {
+        let index = u32(max(input.data.x, 0.0));
+        let count = texture_infos.data.length();
+        if (count == 0u) {
+            return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        }
+        let clamped = min(index, count - 1u);
+        let info = texture_infos.data[clamped];
+        let uv = input.uv * info.scale + info.offset;
+        let sample = textureSample(image_atlas, image_sampler, uv);
+        return sample * input.color;
     }
 
     if (input.mode > 3.5) {

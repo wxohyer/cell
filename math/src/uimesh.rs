@@ -1,6 +1,7 @@
 use std::f32::consts::PI;
 #[cfg(test)]
 use std::path::Path as StdPath;
+use std::sync::Arc;
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
@@ -88,6 +89,19 @@ pub struct GlyphQuad {
     pub clip_max: Vec2,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// 表示 UI 渲染过程中需要上传的纹理数据。
+pub struct UiTexture {
+    /// 纹理的全局唯一标识，便于复用与去重。
+    pub id: u64,
+    /// 纹理的像素宽度。
+    pub width: u32,
+    /// 纹理的像素高度。
+    pub height: u32,
+    /// 以 RGBA8888 格式存储的像素数据。
+    pub pixels: Arc<[u8]>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// UI 几何的三角形类型，用于调试渲染等场景。
 pub enum UiPrimitiveKind {
@@ -119,6 +133,8 @@ pub struct UiMesh {
     pub glyphs: Vec<GlyphQuad>,
     /// 将索引缓冲划分成不同语义的区段。
     pub primitives: Vec<UiPrimitiveRange>,
+    /// 渲染该网格所依赖的所有纹理资源。
+    pub textures: Vec<UiTexture>,
 }
 
 impl UiMesh {
@@ -322,6 +338,7 @@ impl UiMeshBuilder {
             indices,
             glyphs,
             primitives,
+            textures: Vec::new(),
         }
     }
 

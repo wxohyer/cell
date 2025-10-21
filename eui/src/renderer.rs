@@ -1,5 +1,8 @@
+use std::collections::{HashMap, HashSet};
+
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder,
+    UiTexture, Vec2,
 };
 
 use crate::frame::Shadow;
@@ -24,6 +27,8 @@ pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
     clip_stack: Vec<Rect>,
+    textures: Vec<UiTexture>,
+    texture_lookup: HashMap<u64, usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +44,8 @@ impl<'a> Renderer<'a> {
             builder: UiMeshBuilder::new(),
             font,
             clip_stack: Vec::new(),
+            textures: Vec::new(),
+            texture_lookup: HashMap::new(),
         }
     }
 
@@ -51,15 +58,39 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        self.builder.split_since(
+        let mut mesh = self.builder.split_since(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
-        )
+        );
+        Renderer::populate_mesh_textures(&mut mesh, &self.textures);
+        mesh
     }
 
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
-        self.builder.append_mesh(mesh);
+        if mesh.is_empty() {
+            return;
+        }
+
+        let mut remapped = mesh.clone();
+        if !remapped.textures.is_empty() {
+            let mut remap: Vec<f32> = Vec::with_capacity(remapped.textures.len());
+            for texture in &remapped.textures {
+                let index = self.register_external_texture(texture);
+                remap.push(index as f32);
+            }
+            for vertex in &mut remapped.vertices {
+                if vertex.mode > 4.5 {
+                    let old = vertex.data[0] as usize;
+                    if let Some(&new_index) = remap.get(old) {
+                        vertex.data[0] = new_index;
+                    }
+                }
+            }
+            remapped.textures.clear();
+        }
+
+        self.builder.append_mesh(&remapped);
     }
 
     /// 绘制矩形，可选填充与描边
@@ -216,7 +247,16 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn into_mesh(self) -> UiMesh {
-        self.builder.finish()
+        let Renderer {
+            builder,
+            font: _,
+            clip_stack: _,
+            textures,
+            texture_lookup: _,
+        } = self;
+        let mut mesh = builder.finish();
+        Renderer::populate_mesh_textures(&mut mesh, &textures);
+        mesh
     }
 
     pub fn push_clip(&mut self, rect: Rect) {
@@ -252,6 +292,94 @@ impl<'a> Renderer<'a> {
             uv_max,
             mode,
             data,
+            clip,
+        );
+    }
+
+    fn register_texture(&mut self, texture: &UiTexture) -> usize {
+        if let Some(&index) = self.texture_lookup.get(&texture.id) {
+            return index;
+        }
+
+        let index = self.textures.len();
+        self.textures.push(texture.clone());
+        self.texture_lookup.insert(texture.id, index);
+        index
+    }
+
+    pub(crate) fn register_image_texture(
+        &mut self,
+        texture: &crate::widgets::image::ImageTexture,
+    ) -> usize {
+        let ui_texture = UiTexture {
+            id: texture.id(),
+            width: texture.width(),
+            height: texture.height(),
+            pixels: texture.pixels().clone(),
+        };
+        self.register_texture(&ui_texture)
+    }
+
+    fn register_external_texture(&mut self, texture: &UiTexture) -> usize {
+        self.register_texture(texture)
+    }
+
+    fn populate_mesh_textures(mesh: &mut UiMesh, textures: &[UiTexture]) {
+        if mesh.vertices.is_empty() {
+            mesh.textures.clear();
+            return;
+        }
+
+        let mut order: Vec<usize> = Vec::new();
+        let mut visited: HashSet<usize> = HashSet::new();
+        for vertex in &mesh.vertices {
+            if vertex.mode > 4.5 {
+                let global = vertex.data[0] as usize;
+                if visited.insert(global) {
+                    order.push(global);
+                }
+            }
+        }
+
+        if order.is_empty() {
+            mesh.textures.clear();
+            return;
+        }
+
+        let mut result = Vec::with_capacity(order.len());
+        for (new_index, &global_index) in order.iter().enumerate() {
+            if let Some(texture) = textures.get(global_index) {
+                result.push(texture.clone());
+            }
+            for vertex in &mut mesh.vertices {
+                if vertex.mode > 4.5 {
+                    let current = vertex.data[0] as usize;
+                    if current == global_index {
+                        vertex.data[0] = new_index as f32;
+                    }
+                }
+            }
+        }
+
+        mesh.textures = result;
+    }
+
+    pub(crate) fn draw_textured_quad(
+        &mut self,
+        rect: Rect,
+        uv_min: Vec2,
+        uv_max: Vec2,
+        tint: Color32,
+        texture_index: usize,
+    ) {
+        let clip = self.current_clip();
+        self.builder.add_quad_with_attributes(
+            rect,
+            tint,
+            uv_min,
+            uv_max,
+            5.0,
+            [texture_index as f32, 0.0, 0.0, 0.0],
             clip,
         );
     }

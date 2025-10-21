@@ -472,6 +472,7 @@ impl PlaygroundRenderer {
             &self.light_bind_group_layout,
             &self.material_bind_group_layout,
             &self.options_bind_group_layout,
+            &self.options_buffer,
             &self.white_texture_view,
             &self.flat_normal_texture_view,
             &self.default_metallic_roughness_view,

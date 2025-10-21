@@ -69,8 +69,8 @@ impl SkinnedVertex {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SkinUniformRaw {
     model: [[f32; 4]; 4],
-    joint_count: u32,
-    _padding: [u32; 3],
+    joint_info: [u32; 4],
+    _padding: [u32; 4],
 }
 
 struct Skin {
@@ -109,6 +109,7 @@ impl ModelRenderer {
         light_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
         options_layout: &wgpu::BindGroupLayout,
+        options_buffer: &wgpu::Buffer,
         fallback_texture_view: &wgpu::TextureView,
         fallback_normal_view: &wgpu::TextureView,
         fallback_metallic_roughness_view: &wgpu::TextureView,
@@ -179,6 +180,16 @@ impl ModelRenderer {
                     entries: &[
                         wgpu::BindGroupLayoutEntry {
                             binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
                             visibility: wgpu::ShaderStages::VERTEX,
                             ty: wgpu::BindingType::Buffer {
                                 ty: wgpu::BufferBindingType::Storage { read_only: true },
@@ -188,7 +199,7 @@ impl ModelRenderer {
                             count: None,
                         },
                         wgpu::BindGroupLayoutEntry {
-                            binding: 1,
+                            binding: 2,
                             visibility: wgpu::ShaderStages::VERTEX,
                             ty: wgpu::BindingType::Buffer {
                                 ty: wgpu::BufferBindingType::Uniform,
@@ -214,7 +225,6 @@ impl ModelRenderer {
                         camera_layout,
                         light_layout,
                         material_layout,
-                        options_layout,
                         &skin_bind_group_layout,
                     ],
                     push_constant_ranges: &[],
@@ -309,6 +319,7 @@ impl ModelRenderer {
                 material_layout,
                 skin_bind_group_layout.as_ref(),
                 &skins,
+                options_buffer,
                 fallback_texture_view,
                 fallback_normal_view,
                 fallback_metallic_roughness_view,
@@ -350,7 +361,9 @@ impl ModelRenderer {
     ) {
         pass.set_bind_group(0, camera_bind_group, &[]);
         pass.set_bind_group(1, light_bind_group, &[]);
-        pass.set_bind_group(3, options_bind_group, &[]);
+        if !self.primitives.is_empty() {
+            pass.set_bind_group(3, options_bind_group, &[]);
+        }
         let mut current_state: Option<(RenderMode, bool)> = None;
         for primitive in &self.primitives {
             let use_double_sided = primitive.double_sided;
@@ -412,7 +425,7 @@ impl ModelRenderer {
                         current_state = Some((mode, state_flag));
                     }
                     pass.set_bind_group(2, &primitive.material_bind_group, &[]);
-                    pass.set_bind_group(4, &primitive.skin_bind_group, &[]);
+                    pass.set_bind_group(3, &primitive.skin_bind_group, &[]);
                     pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
                     if let Some(index_buffer) = &primitive.index_buffer {
                         pass.set_index_buffer(index_buffer.slice(..), primitive.index_format);
@@ -633,6 +646,7 @@ fn load_node(
     material_layout: &wgpu::BindGroupLayout,
     skin_layout: Option<&wgpu::BindGroupLayout>,
     skins: &[Option<Skin>],
+    options_buffer: &wgpu::Buffer,
     fallback_texture_view: &wgpu::TextureView,
     fallback_normal_view: &wgpu::TextureView,
     fallback_metallic_roughness_view: &wgpu::TextureView,
@@ -656,6 +670,7 @@ fn load_node(
                         &world,
                         skin_data,
                         layout,
+                        options_buffer,
                         device,
                         queue,
                         material_layout,
@@ -711,6 +726,7 @@ fn load_node(
             material_layout,
             skin_layout,
             skins,
+            options_buffer,
             fallback_texture_view,
             fallback_normal_view,
             fallback_metallic_roughness_view,
@@ -1085,6 +1101,7 @@ fn load_skinned_primitive(
     transform: &Mat4,
     skin: &Skin,
     skin_layout: &wgpu::BindGroupLayout,
+    options_buffer: &wgpu::Buffer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     material_layout: &wgpu::BindGroupLayout,
@@ -1273,8 +1290,8 @@ fn load_skinned_primitive(
 
     let skin_uniform = SkinUniformRaw {
         model: transform.to_cols_array_2d(),
-        joint_count: skin.joint_count,
-        _padding: [0, 0, 0],
+        joint_info: [skin.joint_count, 0, 0, 0],
+        _padding: [0, 0, 0, 0],
     };
     let skin_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("render.playground.model_skin_uniform_buffer"),
@@ -1288,10 +1305,14 @@ fn load_skinned_primitive(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: skin.joint_buffer.as_entire_binding(),
+                resource: options_buffer.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
+                resource: skin.joint_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
                 resource: skin_uniform_buffer.as_entire_binding(),
             },
         ],

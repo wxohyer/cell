@@ -1,7 +1,22 @@
 mod playground_app;
 
-use log::{error, info, warn};
+use log::{error, info};
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+use log::warn;
 use playground_app::PlaygroundApp;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
 use std::env;
 use winit::event_loop::EventLoop;
 

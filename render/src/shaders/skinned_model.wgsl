@@ -71,8 +71,8 @@ struct RenderOptions {
 
 struct SkinUniform {
     model: mat4x4<f32>,
-    joint_count: u32,
-    _padding0: vec3<u32>,
+    joint_info: vec4<u32>,
+    padding0: vec4<u32>,
 };
 
 @group(0) @binding(0)
@@ -117,31 +117,50 @@ var transmission_texture: texture_2d<f32>;
 @group(3) @binding(0)
 var<uniform> options: RenderOptions;
 
-@group(4) @binding(0)
+@group(3) @binding(1)
 var<storage, read> joint_matrices: array<mat4x4<f32>>;
 
-@group(4) @binding(1)
+@group(3) @binding(2)
 var<uniform> skin: SkinUniform;
 
 struct VertexInput {
-    @location(0) position: vec3<f32>;
-    @location(1) normal: vec3<f32>;
-    @location(2) uv: vec2<f32>;
-    @location(3) tangent: vec4<f32>;
-    @location(4) joints: vec4<u32>;
-    @location(5) weights: vec4<f32>;
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @location(4) joints: vec4<u32>,
+    @location(5) weights: vec4<f32>,
 };
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>;
-    @location(0) normal: vec3<f32>;
-    @location(1) uv: vec2<f32>;
-    @location(2) tangent: vec4<f32>;
-    @location(3) world_pos: vec3<f32>;
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) world_pos: vec3<f32>,
 };
 
 fn saturate(value: f32) -> f32 {
     return clamp(value, 0.0, 1.0);
+}
+
+fn inverse3x3(m: mat3x3<f32>) -> mat3x3<f32> {
+    let a = m[0];
+    let b = m[1];
+    let c = m[2];
+    let r0 = cross(b, c);
+    let r1 = cross(c, a);
+    let r2 = cross(a, b);
+    let det = dot(a, r0);
+    if (abs(det) < 1e-8) {
+        return mat3x3<f32>(
+            vec3<f32>(1.0, 0.0, 0.0),
+            vec3<f32>(0.0, 1.0, 0.0),
+            vec3<f32>(0.0, 0.0, 1.0),
+        );
+    }
+    let inv_det = 1.0 / det;
+    return mat3x3<f32>(r0 * inv_det, r1 * inv_det, r2 * inv_det);
 }
 
 @vertex
@@ -157,7 +176,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
     for (var i: u32 = 0u; i < 4u; i = i + 1u) {
         let joint_index = input.joints[i];
-        if (joint_index >= skin.joint_count) {
+        if (joint_index >= skin.joint_info.x) {
             continue;
         }
         let weight = input.weights[i];
@@ -185,7 +204,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
     let world_position = skin.model * blended_position;
     let model3 = mat3x3<f32>(skin.model[0].xyz, skin.model[1].xyz, skin.model[2].xyz);
-    let normal_matrix = transpose(inverse(model3));
+    let normal_matrix = transpose(inverse3x3(model3));
     let world_normal = normalize(normal_matrix * blended_normal);
     let world_tangent = normalize(normal_matrix * blended_tangent);
 

@@ -17,3 +17,5 @@ pollster = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 bytemuck = { workspace = true }
+anyhow = "1.0"
+gltf = { version = "1.4", features = ["import", "extras", "names"] }

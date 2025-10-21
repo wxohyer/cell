@@ -6,7 +6,7 @@ use render::{UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer};
 use std::sync::Arc;
 use wgpu::{Color, SurfaceError};
 use winit::{
-    dpi::PhysicalSize,
+    dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{Event, MouseScrollDelta, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::{CursorIcon as WinitCursorIcon, WindowAttributes},
@@ -60,6 +60,7 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
     let window = event_loop
         .create_window(window_attributes)
         .expect("failed to build window");
+    window.set_ime_allowed(true);
     let window = Arc::new(window);
 
     let mut state = pollster::block_on(State::<U>::new(window.clone()))
@@ -183,6 +184,7 @@ impl<'a, U: DemoUi> State<'a, U> {
         let screen = Vec2::new(self.size.width as f32, self.size.height as f32);
         let frame = self.ui.update(screen);
         let cursor_icon = frame.cursor_icon;
+        let ime_position = frame.ime_position;
         let mesh = self.ui.process_frame(frame, screen);
 
         if let Some(state) = self.ui.canvas_grid() {
@@ -203,6 +205,16 @@ impl<'a, U: DemoUi> State<'a, U> {
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.ui_renderer.set_debug_mode(self.ui.ui_debug_mode());
         self.apply_cursor_icon(cursor_icon);
+
+        if let Some(pos) = ime_position {
+            self.window.set_ime_allowed(true);
+            self.window.set_ime_cursor_area(
+                LogicalPosition::new(pos.x as f64, pos.y as f64),
+                LogicalSize::new(1.0, 24.0),
+            );
+        } else {
+            self.window.set_ime_allowed(false);
+        }
     }
 
     fn apply_cursor_icon(&mut self, icon: Option<CursorIcon>) {

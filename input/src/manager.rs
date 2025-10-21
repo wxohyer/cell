@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use math::Vec2;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::action::{ActionId, InputActionSnapshot};
@@ -61,6 +61,9 @@ impl InputManager {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     return self.dispatch_keyboard(code, event.state);
                 }
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                self.ui.commit_text(text);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let new_pos = Vec2::new(position.x as f32, position.y as f32);

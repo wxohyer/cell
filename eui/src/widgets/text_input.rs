@@ -1,4 +1,5 @@
 use math::{Color32, Rect, Vec2};
+use std::cell::Cell;
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction};
@@ -17,6 +18,7 @@ pub struct TextInput {
     hovered: bool,
     multiline: bool,
     dirty: bool,
+    caret_rect: Cell<Option<Rect>>,
 }
 
 impl TextInput {
@@ -36,6 +38,7 @@ impl TextInput {
             hovered: false,
             multiline: false,
             dirty: true,
+            caret_rect: Cell::new(None),
         }
     }
 
@@ -87,6 +90,10 @@ impl TextInput {
 
     pub fn style_mut(&mut self) -> &mut TextInputStyle {
         &mut self.style
+    }
+
+    pub fn caret_rect(&self) -> Option<Rect> {
+        self.caret_rect.get()
     }
 
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TextInputEvent {
@@ -323,6 +330,8 @@ impl Widget for TextInput {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        self.caret_rect.set(None);
+
         let (background, border_color) = if self.focused {
             (self.style.background_focus, self.style.border_focus)
         } else if self.hovered {
@@ -385,6 +394,7 @@ impl Widget for TextInput {
             let caret_max = Vec2::new(caret_x + self.style.caret_width, caret_max_y);
             let caret_rect = Rect::from_min_max(caret_min, caret_max);
             renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
+            self.caret_rect.set(Some(caret_rect));
         }
     }
 

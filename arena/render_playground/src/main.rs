@@ -1,6 +1,5 @@
 mod playground_app;
 
-use log::{error, info};
 #[cfg(any(
     target_os = "linux",
     target_os = "freebsd",
@@ -9,6 +8,7 @@ use log::{error, info};
     target_os = "netbsd"
 ))]
 use log::warn;
+use log::{error, info};
 use playground_app::PlaygroundApp;
 #[cfg(any(
     target_os = "linux",

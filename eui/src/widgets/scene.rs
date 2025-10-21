@@ -69,6 +69,7 @@ pub struct UiFrame {
     pub tab_events: Vec<(WidgetId, TabEvent)>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
+    pub ime_position: Option<Vec2>,
 }
 
 /// 记录一次事件在某个控件上的分发情况。
@@ -252,6 +253,7 @@ impl UiScene {
 
         frame.cursor_icon = cursor_icon;
         frame.mesh = self.render_after_layout();
+        frame.ime_position = self.focused_text_input_caret_position();
         frame
     }
 
@@ -272,6 +274,16 @@ impl UiScene {
         self.cached_mesh = mesh.clone();
         self.dirty = false;
         mesh
+    }
+
+    fn focused_text_input_caret_position(&self) -> Option<Vec2> {
+        let focused = self.focused?;
+        let widget = self.widget(focused)?;
+        widget
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .and_then(|input| input.caret_rect())
+            .map(|rect| Vec2::new(rect.min.x, rect.max.y))
     }
 }
 

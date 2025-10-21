@@ -158,6 +158,10 @@ impl UiInputCollector {
         self.pointer_left = true;
     }
 
+    pub fn commit_text(&mut self, text: &str) {
+        self.push_text(text);
+    }
+
     pub fn next_frame(&mut self, cursor: Option<Vec2>) -> UiInputFrame {
         let frame = UiInputFrame {
             pointer_position: cursor.or(self.pointer_position),

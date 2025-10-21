@@ -8,6 +8,7 @@ render = { path = "../../render" }
 math = { path = "../../math" }
 eui = { path = "../../eui" }
 input = { path = "../../input" }
+animation = { path = "../../animation" }
 wgpu = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }

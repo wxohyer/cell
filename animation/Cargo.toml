@@ -10,10 +10,12 @@ thiserror = "2"
 math = { path = "../math" }
 eui = { path = "../eui" }
 input = { path = "../input" }
-render = { path = "../render" }
 wgpu = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 bytemuck = { workspace = true }
+
+[dev-dependencies]
+render = { path = "../render" }

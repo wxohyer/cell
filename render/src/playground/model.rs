@@ -3,10 +3,15 @@ use std::path::Path;
 use crate::scene::material::standard::{
     StandardMaterial, StandardMaterialUniform, TextureReference, TextureSlot,
 };
+use animation::{
+    JointPose, JointTrack, Key, MAX_JOINTS, Skeleton, SkeletonClip, SkeletonJoint,
+    TrackInterpolation,
+};
 use anyhow::{Context, Result, anyhow};
-use bytemuck::{Pod, Zeroable};
-use gltf::{buffer::Data as BufferData, image::Data as ImageData};
-use math::core::{Mat3, Mat4, Point3, Vec2, Vec3, Vec4};
+use bytemuck::{Pod, Zeroable, cast_slice};
+use gltf::{animation::util::ReadOutputs, buffer::Data as BufferData, image::Data as ImageData};
+use log::warn;
+use math::core::{Mat3, Mat4, Point3, Quat, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use super::RenderMode;
@@ -18,15 +23,19 @@ struct ModelVertex {
     normal: [f32; 3],
     uv: [f32; 2],
     tangent: [f32; 4],
+    joints: [u16; 4],
+    weights: [f32; 4],
 }
 
 impl ModelVertex {
     fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        const ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        const ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
             0 => Float32x3,
             1 => Float32x3,
             2 => Float32x2,
-            3 => Float32x4
+            3 => Float32x4,
+            4 => Uint16x4,
+            5 => Float32x4
         ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ModelVertex>() as wgpu::BufferAddress,
@@ -36,11 +45,95 @@ impl ModelVertex {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PrimitiveUniformRaw {
+    model: [[f32; 4]; 4],
+    normal: [[f32; 4]; 4],
+    joint_count: u32,
+    _padding: [u32; 3],
+}
+
+impl PrimitiveUniformRaw {
+    fn from_transform(transform: &Mat4, joint_count: u32) -> Self {
+        let model = transform.to_cols_array_2d();
+        let normal_mat = normal_matrix(transform).to_mat4().to_cols_array_2d();
+        Self {
+            model,
+            normal: normal_mat,
+            joint_count,
+            _padding: [0; 3],
+        }
+    }
+}
+
+pub struct ModelSkin {
+    name: Option<String>,
+    skeleton: Skeleton,
+    animations: Vec<SkeletonClip>,
+    joint_buffer: wgpu::Buffer,
+}
+
+impl ModelSkin {
+    fn new(device: &wgpu::Device, name: Option<String>, skeleton: Skeleton) -> Self {
+        let joint_count = skeleton.joint_count();
+        let mut identity = Vec::with_capacity(joint_count.max(1));
+        for _ in 0..joint_count.max(1) {
+            identity.push(Mat4::IDENTITY.to_cols_array());
+        }
+        let joint_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.playground.model_skin_buffer"),
+            contents: cast_slice(&identity),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        Self {
+            name,
+            skeleton,
+            animations: Vec::new(),
+            joint_buffer,
+        }
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    pub fn skeleton(&self) -> &Skeleton {
+        &self.skeleton
+    }
+
+    pub fn animations(&self) -> &[SkeletonClip] {
+        &self.animations
+    }
+
+    pub fn animations_mut(&mut self) -> &mut Vec<SkeletonClip> {
+        &mut self.animations
+    }
+
+    pub fn joint_count(&self) -> usize {
+        self.skeleton.joint_count()
+    }
+
+    pub fn joint_buffer(&self) -> &wgpu::Buffer {
+        &self.joint_buffer
+    }
+
+    pub fn write_joint_matrices(&self, queue: &wgpu::Queue, matrices: &[Mat4]) {
+        if matrices.is_empty() {
+            return;
+        }
+        let raw: Vec<[f32; 16]> = matrices.iter().map(Mat4::to_cols_array).collect();
+        queue.write_buffer(&self.joint_buffer, 0, cast_slice(&raw));
+    }
+}
+
 pub struct ModelRenderer {
     pipeline_lit: wgpu::RenderPipeline,
     pipeline_lit_double_sided: wgpu::RenderPipeline,
     pipeline_wireframe: wgpu::RenderPipeline,
     primitives: Vec<ModelPrimitive>,
+    skins: Vec<ModelSkin>,
+    _default_joint_buffer: wgpu::Buffer,
 }
 
 impl ModelRenderer {
@@ -54,6 +147,7 @@ impl ModelRenderer {
         light_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
         options_layout: &wgpu::BindGroupLayout,
+        primitive_layout: &wgpu::BindGroupLayout,
         fallback_texture_view: &wgpu::TextureView,
         fallback_normal_view: &wgpu::TextureView,
         fallback_metallic_roughness_view: &wgpu::TextureView,
@@ -70,7 +164,13 @@ impl ModelRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.playground.model_pipeline_layout"),
-            bind_group_layouts: &[camera_layout, light_layout, material_layout, options_layout],
+            bind_group_layouts: &[
+                camera_layout,
+                light_layout,
+                material_layout,
+                options_layout,
+                primitive_layout,
+            ],
             push_constant_ranges: &[],
         });
 
@@ -106,6 +206,44 @@ impl ModelRenderer {
             },
         );
 
+        let node_count = document.nodes().len();
+        let skin_count = document.skins().len();
+        let mut node_joint_map: Vec<Option<(usize, usize)>> = vec![None; node_count];
+        let mut skin_index_map: Vec<Option<usize>> = vec![None; skin_count];
+        let mut skins = Vec::new();
+
+        for skin in document.skins() {
+            let internal_index = skins.len();
+            if let Some(slot) = skin_index_map.get_mut(skin.index()) {
+                *slot = Some(internal_index);
+            }
+            let (skeleton, joint_map) = build_skeleton(&document, &skin, node_count, &buffers)?;
+            if skeleton.joint_count() > MAX_JOINTS {
+                return Err(anyhow!(
+                    "Skin '{}' has {} joints which exceeds the supported maximum of {}",
+                    skin.name().unwrap_or("<unnamed>"),
+                    skeleton.joint_count(),
+                    MAX_JOINTS
+                ));
+            }
+            for (node_idx, joint_idx) in joint_map.into_iter().enumerate() {
+                if let Some(joint_idx) = joint_idx {
+                    node_joint_map[node_idx] = Some((internal_index, joint_idx));
+                }
+            }
+            let name = skin.name().map(|s| s.to_string());
+            skins.push(ModelSkin::new(device, name, skeleton));
+        }
+
+        load_animations(&document, &buffers, &node_joint_map, &mut skins)?;
+
+        let default_joint_raw = [Mat4::IDENTITY.to_cols_array()];
+        let default_joint_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.playground.model_default_joint_buffer"),
+            contents: cast_slice(&default_joint_raw),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let mut primitives = Vec::new();
         let mut bounds = Bounds::default();
 
@@ -121,12 +259,16 @@ impl ModelRenderer {
                 device,
                 queue,
                 material_layout,
+                primitive_layout,
                 fallback_texture_view,
                 fallback_normal_view,
                 fallback_metallic_roughness_view,
                 fallback_sampler,
                 &buffers,
                 &images,
+                &skins,
+                &skin_index_map,
+                &default_joint_buffer,
                 &mut primitives,
                 &mut bounds,
             )?;
@@ -141,6 +283,8 @@ impl ModelRenderer {
             pipeline_lit_double_sided,
             pipeline_wireframe,
             primitives,
+            skins,
+            _default_joint_buffer: default_joint_buffer,
         };
         Ok((model, bounds.into_model_bounds()))
     }
@@ -179,6 +323,7 @@ impl ModelRenderer {
                 current_state = Some((mode, state_flag));
             }
             pass.set_bind_group(2, &primitive.material_bind_group, &[]);
+            pass.set_bind_group(4, &primitive.primitive_bind_group, &[]);
             pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
             if let Some(index_buffer) = &primitive.index_buffer {
                 pass.set_index_buffer(index_buffer.slice(..), primitive.index_format);
@@ -187,6 +332,14 @@ impl ModelRenderer {
                 pass.draw(0..primitive.vertex_count, 0..1);
             }
         }
+    }
+
+    pub fn skins(&self) -> &[ModelSkin] {
+        &self.skins
+    }
+
+    pub fn skin(&self, index: usize) -> Option<&ModelSkin> {
+        self.skins.get(index)
     }
 }
 
@@ -197,6 +350,8 @@ struct ModelPrimitive {
     index_count: u32,
     vertex_count: u32,
     material_bind_group: wgpu::BindGroup,
+    primitive_bind_group: wgpu::BindGroup,
+    _primitive_buffer: wgpu::Buffer,
     _material_buffer: wgpu::Buffer,
     _base_color_texture: Option<GpuTexture>,
     _normal_texture: Option<GpuTexture>,
@@ -337,26 +492,38 @@ fn load_node(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     material_layout: &wgpu::BindGroupLayout,
+    primitive_layout: &wgpu::BindGroupLayout,
     fallback_texture_view: &wgpu::TextureView,
     fallback_normal_view: &wgpu::TextureView,
     fallback_metallic_roughness_view: &wgpu::TextureView,
     fallback_sampler: &wgpu::Sampler,
     buffers: &[BufferData],
     images: &[ImageData],
+    skins: &[ModelSkin],
+    skin_index_map: &[Option<usize>],
+    default_joint_buffer: &wgpu::Buffer,
     primitives: &mut Vec<ModelPrimitive>,
     bounds: &mut Bounds,
 ) -> Result<()> {
     let local = mat4_from_gltf(node.transform().matrix());
     let world = parent_transform.mul_mat4(&local);
 
+    let skin_index = node
+        .skin()
+        .and_then(|skin| skin_index_map.get(skin.index()).and_then(|opt| *opt));
+
     if let Some(mesh) = node.mesh() {
         for primitive in mesh.primitives() {
+            let skin_ref = skin_index.and_then(|idx| skins.get(idx));
             primitives.push(load_primitive(
                 &primitive,
                 &world,
+                skin_ref,
+                default_joint_buffer,
                 device,
                 queue,
                 material_layout,
+                primitive_layout,
                 fallback_texture_view,
                 fallback_normal_view,
                 fallback_metallic_roughness_view,
@@ -375,12 +542,16 @@ fn load_node(
             device,
             queue,
             material_layout,
+            primitive_layout,
             fallback_texture_view,
             fallback_normal_view,
             fallback_metallic_roughness_view,
             fallback_sampler,
             buffers,
             images,
+            skins,
+            skin_index_map,
+            default_joint_buffer,
             primitives,
             bounds,
         )?;
@@ -392,9 +563,12 @@ fn load_node(
 fn load_primitive(
     primitive: &gltf::Primitive,
     transform: &Mat4,
+    skin: Option<&ModelSkin>,
+    default_joint_buffer: &wgpu::Buffer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     material_layout: &wgpu::BindGroupLayout,
+    primitive_layout: &wgpu::BindGroupLayout,
     fallback_texture_view: &wgpu::TextureView,
     fallback_normal_view: &wgpu::TextureView,
     fallback_metallic_roughness_view: &wgpu::TextureView,
@@ -416,70 +590,77 @@ fn load_primitive(
         .map(|coords| coords.into_f32().map(Vec2::from).collect())
         .unwrap_or_else(|| vec![Vec2::new(0.0, 0.0); positions.len()]);
 
-    let (normals, has_normals): (Vec<Vec3>, bool) = if let Some(iter) = reader.read_normals() {
+    let (mut normals, has_normals) = if let Some(iter) = reader.read_normals() {
         (iter.map(|n| Vec3::new(n[0], n[1], n[2])).collect(), true)
     } else {
         (vec![Vec3::ZERO; positions.len()], false)
     };
+
+    let joints: Vec<[u16; 4]> = reader
+        .read_joints(0)
+        .map(|iter| iter.into_u16().map(|j| [j[0], j[1], j[2], j[3]]).collect())
+        .unwrap_or_else(|| vec![[0, 0, 0, 0]; positions.len()]);
+
+    let weights: Vec<[f32; 4]> = reader
+        .read_weights(0)
+        .map(|iter| iter.into_f32().map(|w| [w[0], w[1], w[2], w[3]]).collect())
+        .unwrap_or_else(|| vec![[1.0, 0.0, 0.0, 0.0]; positions.len()]);
 
     let indices: Vec<u32> = reader
         .read_indices()
         .map(|indices| indices.into_u32().collect())
         .unwrap_or_else(|| (0..positions.len() as u32).collect());
 
-    let normal_matrix = normal_matrix(transform);
-
-    let mut transformed_positions = Vec::with_capacity(positions.len());
-    let mut transformed_normals = Vec::with_capacity(normals.len());
-
-    for (i, position) in positions.iter().enumerate() {
+    for position in &positions {
         let world_point = transform.transform_point3(Point3::from(*position));
-        let world_vec = Vec3::new(world_point.x, world_point.y, world_point.z);
-        bounds.include(world_vec);
-        transformed_positions.push(world_vec);
-
-        let normal = normals.get(i).copied().unwrap_or(Vec3::Y);
-        let transformed_normal = normal_matrix.mul_vec3(normal).normalize_or_zero();
-        transformed_normals.push(transformed_normal);
+        bounds.include(Vec3::new(world_point.x, world_point.y, world_point.z));
     }
 
     if !has_normals {
-        // Recompute normals from geometry.
         for chunk in indices.chunks_exact(3) {
             let i0 = chunk[0] as usize;
             let i1 = chunk[1] as usize;
             let i2 = chunk[2] as usize;
 
-            let p0 = transformed_positions[i0];
-            let p1 = transformed_positions[i1];
-            let p2 = transformed_positions[i2];
+            let p0 = positions[i0];
+            let p1 = positions[i1];
+            let p2 = positions[i2];
 
             let normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
-            transformed_normals[i0] = transformed_normals[i0] + normal;
-            transformed_normals[i1] = transformed_normals[i1] + normal;
-            transformed_normals[i2] = transformed_normals[i2] + normal;
+            normals[i0] = normals[i0] + normal;
+            normals[i1] = normals[i1] + normal;
+            normals[i2] = normals[i2] + normal;
         }
 
-        for normal in &mut transformed_normals {
+        for normal in &mut normals {
             *normal = normal.normalize_or_zero();
         }
     }
 
-    let mut tan1 = vec![Vec3::ZERO; transformed_positions.len()];
-    let mut tan2 = vec![Vec3::ZERO; transformed_positions.len()];
+    let mut tan1 = vec![Vec3::ZERO; positions.len()];
+    let mut tan2 = vec![Vec3::ZERO; positions.len()];
 
     for chunk in indices.chunks_exact(3) {
         let i0 = chunk[0] as usize;
         let i1 = chunk[1] as usize;
         let i2 = chunk[2] as usize;
 
-        let p0 = transformed_positions[i0];
-        let p1 = transformed_positions[i1];
-        let p2 = transformed_positions[i2];
+        let p0 = positions[i0];
+        let p1 = positions[i1];
+        let p2 = positions[i2];
 
-        let uv0 = tex_coords.get(i0).copied().unwrap_or(Vec2::ZERO);
-        let uv1 = tex_coords.get(i1).copied().unwrap_or(Vec2::ZERO);
-        let uv2 = tex_coords.get(i2).copied().unwrap_or(Vec2::ZERO);
+        let uv0 = tex_coords
+            .get(i0)
+            .copied()
+            .unwrap_or_else(|| Vec2::new(0.0, 0.0));
+        let uv1 = tex_coords
+            .get(i1)
+            .copied()
+            .unwrap_or_else(|| Vec2::new(0.0, 0.0));
+        let uv2 = tex_coords
+            .get(i2)
+            .copied()
+            .unwrap_or_else(|| Vec2::new(0.0, 0.0));
 
         let delta_pos1 = p1 - p0;
         let delta_pos2 = p2 - p0;
@@ -503,11 +684,11 @@ fn load_primitive(
         tan2[i2] = tan2[i2] + bitangent;
     }
 
-    let vertices: Vec<ModelVertex> = transformed_positions
+    let vertices: Vec<ModelVertex> = positions
         .iter()
         .enumerate()
         .map(|(i, position)| {
-            let normal = transformed_normals[i];
+            let normal = normals[i];
             let mut tangent = tan1[i] - normal * normal.dot(tan1[i]);
             if tangent.length_squared() <= 1.0e-6 {
                 tangent = Vec3::X;
@@ -519,15 +700,17 @@ fn load_primitive(
             } else {
                 1.0
             };
+            let uv = tex_coords
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| Vec2::new(0.0, 0.0));
             ModelVertex {
                 position: [position.x, position.y, position.z],
                 normal: [normal.x, normal.y, normal.z],
-                uv: tex_coords
-                    .get(i)
-                    .copied()
-                    .unwrap_or_else(|| Vec2::new(0.0, 0.0))
-                    .into(),
+                uv: uv.into(),
                 tangent: [tangent.x, tangent.y, tangent.z, handedness],
+                joints: joints.get(i).copied().unwrap_or([0, 0, 0, 0]),
+                weights: weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]),
             }
         })
         .collect();
@@ -626,7 +809,7 @@ fn load_primitive(
     let sheen_roughness_view = sheen_roughness_texture
         .as_ref()
         .map(|tex| &tex.view)
-        .unwrap_or(fallback_metallic_roughness_view);
+        .unwrap_or(fallback_texture_view);
     let transmission_view = transmission_texture
         .as_ref()
         .map(|tex| &tex.view)
@@ -683,6 +866,31 @@ fn load_primitive(
         ],
     });
 
+    let joint_count = skin.map(|s| s.joint_count() as u32).unwrap_or(0);
+    let primitive_uniform = PrimitiveUniformRaw::from_transform(transform, joint_count);
+    let primitive_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.model_primitive_buffer"),
+        contents: bytemuck::bytes_of(&primitive_uniform),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let joint_buffer = skin
+        .map(|s| s.joint_buffer())
+        .unwrap_or(default_joint_buffer);
+    let primitive_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("render.playground.model_primitive_bind_group"),
+        layout: primitive_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: primitive_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: joint_buffer.as_entire_binding(),
+            },
+        ],
+    });
+
     Ok(ModelPrimitive {
         vertex_buffer,
         index_buffer,
@@ -690,6 +898,8 @@ fn load_primitive(
         index_count: indices.len() as u32,
         vertex_count: vertices.len() as u32,
         material_bind_group,
+        primitive_bind_group,
+        _primitive_buffer: primitive_buffer,
         _material_buffer: material_buffer,
         _base_color_texture: base_color_texture,
         _normal_texture: normal_texture,
@@ -750,6 +960,183 @@ fn create_pipeline(
         multiview: None,
         cache: None,
     })
+}
+
+fn build_skeleton(
+    document: &gltf::Document,
+    skin: &gltf::Skin,
+    node_count: usize,
+    buffers: &[BufferData],
+) -> Result<(Skeleton, Vec<Option<usize>>)> {
+    let mut joint_map = vec![None; node_count];
+    let joint_nodes: Vec<gltf::Node> = skin.joints().collect();
+    let mut joints = Vec::with_capacity(joint_nodes.len());
+    let mut rest_pose = Vec::with_capacity(joint_nodes.len());
+
+    for (index, node) in joint_nodes.iter().enumerate() {
+        joint_map[node.index()] = Some(index);
+    }
+
+    let mut node_parents = vec![None; node_count];
+    for node in document.nodes() {
+        for child in node.children() {
+            node_parents[child.index()] = Some(node.index());
+        }
+    }
+
+    let mut inverse_bind_matrices = vec![Mat4::IDENTITY; joint_nodes.len()];
+    if let Some(reader) = skin
+        .reader(|buffer| Some(&buffers[buffer.index()]))
+        .read_inverse_bind_matrices()
+    {
+        for (matrix, value) in inverse_bind_matrices.iter_mut().zip(reader) {
+            *matrix = mat4_from_gltf(value);
+        }
+    }
+
+    for (index, node) in joint_nodes.iter().enumerate() {
+        let parent = node_parents[node.index()].and_then(|p| joint_map[p]);
+        let (translation, rotation, scale) = node.transform().decomposed();
+        let pose = JointPose {
+            translation: Vec3::new(translation[0], translation[1], translation[2]),
+            rotation: Quat::new(rotation[0], rotation[1], rotation[2], rotation[3]).normalize(),
+            scale: Vec3::new(scale[0], scale[1], scale[2]),
+        };
+        rest_pose.push(pose);
+        let inverse_bind = inverse_bind_matrices[index];
+        joints.push(SkeletonJoint {
+            name: node.name().map(|s| s.to_string()),
+            parent,
+            inverse_bind,
+        });
+    }
+
+    Ok((Skeleton::new(joints, rest_pose), joint_map))
+}
+
+fn load_animations(
+    document: &gltf::Document,
+    buffers: &[BufferData],
+    node_joint_map: &[Option<(usize, usize)>],
+    skins: &mut [ModelSkin],
+) -> Result<()> {
+    if skins.is_empty() {
+        return Ok(());
+    }
+
+    for animation in document.animations() {
+        let clip_name = animation
+            .name()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("Animation {}", animation.index()));
+        let mut per_skin_tracks: Vec<Option<Vec<JointTrack>>> = vec![None; skins.len()];
+        let mut duration: f32 = 0.0;
+
+        for channel in animation.channels() {
+            let target_node = channel.target().node();
+            let Some((skin_index, joint_index)) =
+                node_joint_map.get(target_node.index()).and_then(|opt| *opt)
+            else {
+                continue;
+            };
+            if skin_index >= skins.len() {
+                continue;
+            }
+
+            let reader = channel.reader(|buffer| Some(&buffers[buffer.index()]));
+            let Some(inputs) = reader.read_inputs() else {
+                continue;
+            };
+            let times: Vec<f32> = inputs.collect();
+            if times.is_empty() {
+                continue;
+            }
+            duration = duration.max(*times.last().unwrap());
+
+            let interpolation = match channel.sampler().interpolation() {
+                gltf::animation::Interpolation::Linear => TrackInterpolation::Linear,
+                gltf::animation::Interpolation::Step => TrackInterpolation::Step,
+                gltf::animation::Interpolation::CubicSpline => {
+                    warn!(
+                        "Unsupported cubic spline interpolation in animation '{}' (channel {}), falling back to linear",
+                        clip_name,
+                        channel.index()
+                    );
+                    TrackInterpolation::Linear
+                }
+            };
+
+            let tracks = per_skin_tracks[skin_index].get_or_insert_with(|| {
+                vec![JointTrack::default(); skins[skin_index].joint_count()]
+            });
+            if joint_index >= tracks.len() {
+                continue;
+            }
+            let track = &mut tracks[joint_index];
+
+            let Some(outputs) = reader.read_outputs() else {
+                continue;
+            };
+
+            match (channel.target().property(), outputs) {
+                (gltf::animation::Property::Translation, ReadOutputs::Translations(values)) => {
+                    let values: Vec<Vec3> = values.map(|v| Vec3::new(v[0], v[1], v[2])).collect();
+                    if values.len() != times.len() {
+                        continue;
+                    }
+                    let keys = times
+                        .iter()
+                        .zip(values.into_iter())
+                        .map(|(t, value)| Key { t: *t, v: value })
+                        .collect();
+                    track.set_translation_keys(keys, interpolation);
+                }
+                (gltf::animation::Property::Rotation, ReadOutputs::Rotations(rotations)) => {
+                    let values: Vec<Quat> = rotations
+                        .into_f32()
+                        .map(|v| Quat::new(v[0], v[1], v[2], v[3]).normalize())
+                        .collect();
+                    if values.len() != times.len() {
+                        continue;
+                    }
+                    let keys = times
+                        .iter()
+                        .zip(values.into_iter())
+                        .map(|(t, value)| Key { t: *t, v: value })
+                        .collect();
+                    track.set_rotation_keys(keys, interpolation);
+                }
+                (gltf::animation::Property::Scale, ReadOutputs::Scales(values)) => {
+                    let values: Vec<Vec3> = values.map(|v| Vec3::new(v[0], v[1], v[2])).collect();
+                    if values.len() != times.len() {
+                        continue;
+                    }
+                    let keys = times
+                        .iter()
+                        .zip(values.into_iter())
+                        .map(|(t, value)| Key { t: *t, v: value })
+                        .collect();
+                    track.set_scale_keys(keys, interpolation);
+                }
+                (gltf::animation::Property::MorphTargetWeights, _) => {
+                    continue;
+                }
+                _ => {}
+            }
+        }
+
+        for (skin_index, maybe_tracks) in per_skin_tracks.into_iter().enumerate() {
+            if let Some(tracks) = maybe_tracks {
+                if tracks.iter().all(|track| track.is_empty()) {
+                    continue;
+                }
+                let clip = SkeletonClip::new(clip_name.clone(), duration, tracks);
+                skins[skin_index].animations_mut().push(clip);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn rgba_from_image(image: &ImageData, srgb: bool) -> Result<(wgpu::TextureFormat, Vec<u8>)> {

@@ -1,11 +1,15 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
+use animation::JointPose;
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
+use math::core::Mat4;
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
+use render::playground::{
+    CameraUniformRaw, ModelBounds, ModelSkin, PlaygroundRenderer, RenderMode,
+};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
@@ -43,6 +47,7 @@ pub(crate) struct PlaygroundApp<'a> {
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
     renderer: Option<PlaygroundRenderer>,
+    skin_animations: Vec<SkinAnimationState>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -56,6 +61,7 @@ enum ModelSelection {
     Chair,
     Cube,
     Table,
+    TwistDance,
 }
 
 impl ModelSelection {
@@ -63,7 +69,8 @@ impl ModelSelection {
         match self {
             Self::Chair => Self::Cube,
             Self::Cube => Self::Table,
-            Self::Table => Self::Chair,
+            Self::Table => Self::TwistDance,
+            Self::TwistDance => Self::Chair,
         }
     }
 
@@ -72,6 +79,7 @@ impl ModelSelection {
             Self::Chair => "assets/chair/chair.glb",
             Self::Cube => "assets/cube/cube.glb",
             Self::Table => "assets/table/coffee_table_round.glb",
+            Self::TwistDance => "assets/animation/Twist Dance.glb",
         }
     }
 
@@ -80,6 +88,7 @@ impl ModelSelection {
             Self::Chair => "中世纪休闲椅",
             Self::Cube => "立方体",
             Self::Table => "咖啡桌",
+            Self::TwistDance => "Twist Dance",
         }
     }
 }
@@ -109,7 +118,7 @@ impl<'a> PlaygroundApp<'a> {
     pub fn new() -> Self {
         let controller_mode = ControllerMode::Orbit;
         let render_mode = RenderMode::Lit;
-        let current_model = ModelSelection::Chair;
+        let current_model = ModelSelection::TwistDance;
         Self {
             window: None,
             context: None,
@@ -133,6 +142,7 @@ impl<'a> PlaygroundApp<'a> {
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
+            skin_animations: Vec::new(),
         }
     }
 
@@ -161,9 +171,14 @@ impl<'a> PlaygroundApp<'a> {
     }
 
     fn load_model(&mut self, selection: ModelSelection) {
+        let mut need_rebuild = false;
         let load_result =
             if let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
-                Some(Self::load_model_with_resources(renderer, ctx, selection))
+                let result = Self::load_model_with_resources(renderer, ctx, selection);
+                if result.is_ok() {
+                    need_rebuild = true;
+                }
+                Some(result)
             } else {
                 None
             };
@@ -174,8 +189,51 @@ impl<'a> PlaygroundApp<'a> {
                 Err(()) => return,
             }
         }
+
+        if need_rebuild {
+            self.rebuild_skin_animations();
+        }
+
         self.current_model = selection;
         self.ui.set_model(self.current_model);
+    }
+
+    fn rebuild_skin_animations(&mut self) {
+        self.skin_animations.clear();
+        let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
+        if let Some(model) = renderer.model() {
+            for (skin_index, skin) in model.skins().iter().enumerate() {
+                let Some((clip_index, _)) = skin
+                    .animations()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, clip)| clip.joint_count() == skin.joint_count())
+                else {
+                    continue;
+                };
+                let mut state = SkinAnimationState::new(skin_index, clip_index, skin.joint_count());
+                state.advance_and_upload(skin, 0.0, ctx.queue());
+                self.skin_animations.push(state);
+            }
+        }
+    }
+
+    fn update_skin_animations(&mut self, dt: f32) {
+        if self.skin_animations.is_empty() {
+            return;
+        }
+        let (Some(ctx), Some(renderer)) = (self.context.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
+        if let Some(model) = renderer.model() {
+            for state in &mut self.skin_animations {
+                if let Some(skin) = model.skin(state.skin_index) {
+                    state.advance_and_upload(skin, dt, ctx.queue());
+                }
+            }
+        }
     }
 
     fn apply_render_mode(&mut self) {
@@ -306,6 +364,7 @@ impl<'a> PlaygroundApp<'a> {
             }
         }
         self.renderer = Some(renderer);
+        self.rebuild_skin_animations();
         self.apply_render_mode();
         self.ui.set_model(self.current_model);
         self.window = Some(window);
@@ -528,7 +587,12 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                         },
                     );
                     renderer.update_ui(ctx.device(), ctx.queue(), &ui_mesh);
+                }
 
+                self.update_skin_animations(dt);
+
+                if let (Some(ctx), Some(renderer)) = (self.context.as_mut(), self.renderer.as_mut())
+                {
                     if let Some(surface) = ctx.surface() {
                         let device = ctx.device();
                         let queue = ctx.queue();
@@ -573,6 +637,64 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             window.request_redraw();
         }
         event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+    }
+}
+
+struct SkinAnimationState {
+    skin_index: usize,
+    clip_index: usize,
+    time: f32,
+    local_pose: Vec<JointPose>,
+    global_matrices: Vec<Mat4>,
+    skin_matrices: Vec<Mat4>,
+    computed_flags: Vec<bool>,
+}
+
+impl SkinAnimationState {
+    fn new(skin_index: usize, clip_index: usize, joint_count: usize) -> Self {
+        Self {
+            skin_index,
+            clip_index,
+            time: 0.0,
+            local_pose: vec![JointPose::identity(); joint_count],
+            global_matrices: vec![Mat4::IDENTITY; joint_count],
+            skin_matrices: vec![Mat4::IDENTITY; joint_count],
+            computed_flags: vec![false; joint_count],
+        }
+    }
+
+    fn advance_and_upload(&mut self, skin: &ModelSkin, dt: f32, queue: &wgpu::Queue) {
+        let joint_count = skin.joint_count();
+        if joint_count == 0 {
+            return;
+        }
+        let Some(clip) = skin.animations().get(self.clip_index) else {
+            return;
+        };
+        if clip.joint_count() != joint_count {
+            return;
+        }
+        if self.local_pose.len() != joint_count {
+            self.local_pose = vec![JointPose::identity(); joint_count];
+        }
+        if self.global_matrices.len() != joint_count {
+            self.global_matrices = vec![Mat4::IDENTITY; joint_count];
+        }
+        if self.skin_matrices.len() != joint_count {
+            self.skin_matrices = vec![Mat4::IDENTITY; joint_count];
+        }
+        if self.computed_flags.len() != joint_count {
+            self.computed_flags = vec![false; joint_count];
+        }
+        self.time += dt;
+        clip.sample(skin.skeleton(), self.time, &mut self.local_pose);
+        skin.skeleton().compute_skin_matrices(
+            &self.local_pose,
+            &mut self.global_matrices,
+            &mut self.skin_matrices,
+            &mut self.computed_flags,
+        );
+        skin.write_joint_matrices(queue, &self.skin_matrices);
     }
 }
 

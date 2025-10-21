@@ -29,6 +29,7 @@ image = { version = "0.25.5", default-features = false, features = [
 flume = "0.11.0"
 ahash = "0.8.11"
 log = { workspace = true }
+animation = { path = "../animation" }
 
 [dev-dependencies]
 pollster = { workspace = true }

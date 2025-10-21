@@ -14,5 +14,6 @@ pub use database::AnimationDatabase;
 pub use graph::{AddNode, LerpNode, ParamValue};
 pub use runtime::{
     AnimTarget, Animation, AnimationEvent, AnimationSequence, Animator, AnyAnim, AnyAnimNode,
-    Marker, SequenceNode,
+    JointPose, JointTrack, MAX_JOINTS, Marker, SequenceNode, Skeleton, SkeletonClip, SkeletonJoint,
+    TrackInterpolation,
 };

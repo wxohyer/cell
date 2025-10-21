@@ -2,6 +2,8 @@ const MAX_DIRECTIONAL_LIGHTS: u32 = 4u;
 const MAX_POINT_LIGHTS: u32 = 16u;
 const MAX_SPOT_LIGHTS: u32 = 8u;
 
+const MAX_JOINTS: u32 = 128u;
+
 const MATERIAL_TEXTURE_BASE_COLOR: u32 = 1u << 0u;
 const MATERIAL_TEXTURE_NORMAL: u32 = 1u << 1u;
 const MATERIAL_TEXTURE_METALLIC_ROUGHNESS: u32 = 1u << 2u;
@@ -108,6 +110,19 @@ var sheen_roughness_texture: texture_2d<f32>;
 @group(2) @binding(10)
 var transmission_texture: texture_2d<f32>;
 
+struct PrimitiveUniform {
+    model: mat4x4<f32>;
+    normal: mat4x4<f32>;
+    joint_count: u32;
+    _padding: vec3<u32>;
+};
+
+@group(4) @binding(0)
+var<uniform> primitive: PrimitiveUniform;
+
+@group(4) @binding(1)
+var<uniform> joint_matrices: array<mat4x4<f32>, MAX_JOINTS>;
+
 @group(3) @binding(0)
 var<uniform> options: RenderOptions;
 
@@ -116,6 +131,8 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
+    @location(4) joints: vec4<u32>,
+    @location(5) weights: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -130,15 +147,95 @@ fn saturate(value: f32) -> f32 {
     return clamp(value, 0.0, 1.0);
 }
 
+fn skin_vertex(position: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>) -> vec4<f32> {
+    if (primitive.joint_count == 0u) {
+        return position;
+    }
+
+    var skinned: vec4<f32> = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    var weight_sum: f32 = 0.0;
+
+    if (weights.x > 0.0 && joints.x < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.x] * position) * weights.x;
+        weight_sum = weight_sum + weights.x;
+    }
+    if (weights.y > 0.0 && joints.y < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.y] * position) * weights.y;
+        weight_sum = weight_sum + weights.y;
+    }
+    if (weights.z > 0.0 && joints.z < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.z] * position) * weights.z;
+        weight_sum = weight_sum + weights.z;
+    }
+    if (weights.w > 0.0 && joints.w < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.w] * position) * weights.w;
+        weight_sum = weight_sum + weights.w;
+    }
+
+    if (weight_sum <= 0.0) {
+        return position;
+    }
+
+    return skinned;
+}
+
+fn skin_direction(direction: vec3<f32>, joints: vec4<u32>, weights: vec4<f32>) -> vec3<f32> {
+    if (primitive.joint_count == 0u) {
+        return direction;
+    }
+
+    let dir4 = vec4<f32>(direction, 0.0);
+    var skinned: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    var weight_sum: f32 = 0.0;
+
+    if (weights.x > 0.0 && joints.x < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.x] * dir4).xyz * weights.x;
+        weight_sum = weight_sum + weights.x;
+    }
+    if (weights.y > 0.0 && joints.y < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.y] * dir4).xyz * weights.y;
+        weight_sum = weight_sum + weights.y;
+    }
+    if (weights.z > 0.0 && joints.z < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.z] * dir4).xyz * weights.z;
+        weight_sum = weight_sum + weights.z;
+    }
+    if (weights.w > 0.0 && joints.w < primitive.joint_count) {
+        skinned = skinned + (joint_matrices[joints.w] * dir4).xyz * weights.w;
+        weight_sum = weight_sum + weights.w;
+    }
+
+    if (weight_sum <= 0.0) {
+        return direction;
+    }
+
+    return skinned;
+}
+
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world = vec4<f32>(input.position, 1.0);
-    out.clip_position = camera.view_proj * world;
-    out.normal = input.normal;
+    let local_position = vec4<f32>(input.position, 1.0);
+    let skinned_position = skin_vertex(local_position, input.joints, input.weights);
+    let world_position = primitive.model * skinned_position;
+
+    let normal_matrix = mat3x3<f32>(
+        primitive.normal[0].xyz,
+        primitive.normal[1].xyz,
+        primitive.normal[2].xyz,
+    );
+
+    let skinned_normal = skin_direction(input.normal, input.joints, input.weights);
+    let world_normal = normalize(normal_matrix * skinned_normal);
+
+    let skinned_tangent = skin_direction(input.tangent.xyz, input.joints, input.weights);
+    let world_tangent = normalize(normal_matrix * skinned_tangent);
+
+    out.clip_position = camera.view_proj * world_position;
+    out.normal = world_normal;
     out.uv = input.uv;
-    out.tangent = input.tangent;
-    out.world_pos = input.position;
+    out.tangent = vec4<f32>(world_tangent, input.tangent.w);
+    out.world_pos = world_position.xyz;
     return out;
 }
 

@@ -24,6 +24,7 @@ pub struct PlaygroundRenderer {
     light_bind_group: wgpu::BindGroup,
     light_bind_group_layout: wgpu::BindGroupLayout,
     material_bind_group_layout: wgpu::BindGroupLayout,
+    primitive_bind_group_layout: wgpu::BindGroupLayout,
     options_bind_group_layout: wgpu::BindGroupLayout,
     options_buffer: wgpu::Buffer,
     options_bind_group: wgpu::BindGroup,
@@ -228,6 +229,33 @@ impl PlaygroundRenderer {
                 ],
             });
 
+        let primitive_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("render.playground.primitive_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
         let white_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("render.playground.white_texture"),
             size: wgpu::Extent3d {
@@ -398,6 +426,7 @@ impl PlaygroundRenderer {
             light_bind_group,
             light_bind_group_layout,
             material_bind_group_layout,
+            primitive_bind_group_layout,
             options_bind_group_layout,
             options_buffer,
             options_bind_group,
@@ -472,6 +501,7 @@ impl PlaygroundRenderer {
             &self.light_bind_group_layout,
             &self.material_bind_group_layout,
             &self.options_bind_group_layout,
+            &self.primitive_bind_group_layout,
             &self.white_texture_view,
             &self.flat_normal_texture_view,
             &self.default_metallic_roughness_view,
@@ -501,6 +531,11 @@ impl PlaygroundRenderer {
     /// 获取当前渲染模式。
     pub fn render_mode(&self) -> RenderMode {
         self.render_mode
+    }
+
+    /// 获取当前加载的模型引用。
+    pub fn model(&self) -> Option<&ModelRenderer> {
+        self.model.as_ref()
     }
 
     /// 执行渲染，将模型和 UI 绘制到给定的视图上。

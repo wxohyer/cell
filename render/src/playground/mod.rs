@@ -8,6 +8,6 @@ mod renderer;
 mod ui;
 
 pub use camera_uniform::CameraUniformRaw;
-pub use model::ModelBounds;
+pub use model::{ModelBounds, ModelRenderer, ModelSkin};
 pub use render_mode::RenderMode;
 pub use renderer::PlaygroundRenderer;

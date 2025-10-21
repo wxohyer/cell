@@ -8,7 +8,7 @@ use wgpu::{
     util::DeviceExt,
 };
 
-use crate::core::context::RenderContext;
+use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
@@ -704,6 +704,15 @@ impl UiMeshRenderer {
         ctx: &RenderContext,
         clear_color: Color,
     ) -> Result<(), SurfaceError> {
+        self.render_to_surface_with_grid(ctx, clear_color, None)
+    }
+
+    pub fn render_to_surface_with_grid(
+        &self,
+        ctx: &RenderContext,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) -> Result<(), SurfaceError> {
         let surface = ctx
             .surface()
             .expect("UiMeshRenderer requires an active surface");
@@ -711,12 +720,22 @@ impl UiMeshRenderer {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.render_to_view(ctx, &view, clear_color);
+        self.render_to_view_with_grid(ctx, &view, clear_color, grid);
         output.present();
         Ok(())
     }
 
     pub fn render_to_view(&self, ctx: &RenderContext, view: &TextureView, clear_color: Color) {
+        self.render_to_view_with_grid(ctx, view, clear_color, None);
+    }
+
+    pub fn render_to_view_with_grid(
+        &self,
+        ctx: &RenderContext,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) {
         let mut encoder = ctx
             .device()
             .create_command_encoder(&CommandEncoderDescriptor {
@@ -739,6 +758,10 @@ impl UiMeshRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+
+            if let Some(grid_renderer) = grid {
+                grid_renderer.draw(&mut pass);
+            }
 
             match self.debug_mode {
                 UiDebugMode::Normal => {

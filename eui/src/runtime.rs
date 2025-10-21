@@ -48,6 +48,11 @@ impl UiRuntime {
         self.scene.font_atlas()
     }
 
+    /// 返回共享图片图集。
+    pub fn image_atlas(&self) -> crate::SharedImageAtlas {
+        self.scene.image_atlas()
+    }
+
     /// 更新指针位置。
     pub fn pointer_moved(&mut self, position: Vec2) {
         self.pointer_position = Some(position);

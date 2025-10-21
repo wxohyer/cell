@@ -271,6 +271,7 @@ impl<'a> PlaygroundApp<'a> {
             config.width,
             config.height,
             self.ui.font_atlas(),
+            self.ui.image_atlas(),
         );
         renderer.resize(
             context.device(),
@@ -626,6 +627,10 @@ impl PlaygroundUi {
 
     fn font_atlas(&self) -> SharedFontAtlas {
         self.runtime.font_atlas()
+    }
+
+    fn image_atlas(&self) -> eui::SharedImageAtlas {
+        self.runtime.image_atlas()
     }
 
     fn apply_input(&mut self, input: &InputFrame) {

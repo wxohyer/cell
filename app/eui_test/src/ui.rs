@@ -1,7 +1,8 @@
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
-    FrameContainer, GridPanel, HBox, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
+    FrameContainer, GridPanel, HBox, Image, ImageDrawType, ImageFit, ImageNineSlice, ImageSource,
+    ImageStyle, ImageTiling, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
     MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton, RadioButtonEvent, Renderer,
     SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle, Style, Text, TextInput,
     TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
@@ -11,7 +12,9 @@ use input::UiInputFrame;
 use log::info;
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use render::UiDebugMode;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 const UI_RENDER_PIPELINE_OPTIONS: [(UiDebugMode, &str); 3] = [
     (UiDebugMode::Normal, "标准填充"),
@@ -95,6 +98,98 @@ impl TestUi {
             "使用鼠标和键盘尝试下面的控件交互。按钮可切换菜单显示，文本框支持键盘输入。",
             info_style,
         ));
+
+        let images = eui::UiTextureAtlas::default_shared();
+        let (checker_handle, border_handle, stripe_handle) = {
+            let mut atlas = images.borrow_mut();
+            let mut checker_pixels = Vec::with_capacity(4 * 4 * 4);
+            for y in 0..4 {
+                for x in 0..4 {
+                    let even = ((x + y) & 1) == 0;
+                    let color = if even {
+                        [240u8, 190, 80, 255]
+                    } else {
+                        [40u8, 48, 64, 255]
+                    };
+                    checker_pixels.extend_from_slice(&color);
+                }
+            }
+            let mut border_pixels = vec![0u8; 8 * 8 * 4];
+            for y in 0..8 {
+                for x in 0..8 {
+                    let idx = ((y * 8 + x) * 4) as usize;
+                    let is_border = x < 2 || x >= 6 || y < 2 || y >= 6;
+                    if is_border {
+                        border_pixels[idx..idx + 4].copy_from_slice(&[80, 150, 255, 255]);
+                    } else {
+                        border_pixels[idx..idx + 4].copy_from_slice(&[18, 26, 42, 220]);
+                    }
+                }
+            }
+            let mut stripe_pixels = Vec::with_capacity(6 * 6 * 4);
+            for y in 0..6 {
+                let bright = (y % 2) == 0;
+                let color = if bright {
+                    [120u8, 130, 220, 255]
+                } else {
+                    [38u8, 44, 92, 255]
+                };
+                for _ in 0..6 {
+                    stripe_pixels.extend_from_slice(&color);
+                }
+            }
+            let checker = atlas.insert_rgba8(4, 4, &checker_pixels);
+            let border = atlas.insert_rgba8(8, 8, &border_pixels);
+            let stripes = atlas.insert_rgba8(6, 6, &stripe_pixels);
+            (checker, border, stripes)
+        };
+
+        panel.push(Label::new("图片控件演示"));
+        let mut image_row = HBox::new();
+        image_row.set_spacing(20.0);
+
+        let mut checker_style = ImageStyle::default();
+        checker_style.desired_size = Some(Vec2::new(96.0, 96.0));
+        checker_style.background = Some(Color32::from_rgb(30, 34, 45));
+        checker_style.draw = ImageDrawType::Simple(ImageFit::Contain);
+        let checker_image = Image::with_style(
+            Some(ImageSource::new(checker_handle, Vec2::splat(4.0))),
+            checker_style,
+        );
+        image_row.push(checker_image);
+
+        let mut frame_style = ImageStyle::default();
+        frame_style.desired_size = Some(Vec2::new(200.0, 80.0));
+        frame_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
+            left: 2.0,
+            right: 2.0,
+            top: 2.0,
+            bottom: 2.0,
+            fill_center: true,
+        });
+        frame_style.tint = Color32::from_rgb(220, 235, 255);
+        frame_style.background = Some(Color32::from_rgba_unmultiplied(12, 18, 28, 220));
+        let frame_image = Image::with_style(
+            Some(ImageSource::new(border_handle, Vec2::splat(8.0))),
+            frame_style,
+        );
+        image_row.push(frame_image);
+
+        let mut tiled_style = ImageStyle::default();
+        tiled_style.desired_size = Some(Vec2::new(160.0, 64.0));
+        tiled_style.draw = ImageDrawType::Tiled(ImageTiling {
+            tile_size: None,
+            spacing: Vec2::new(4.0, 4.0),
+            offset: Vec2::ZERO,
+        });
+        tiled_style.background = Some(Color32::from_rgb(24, 28, 40));
+        let tiled_image = Image::with_style(
+            Some(ImageSource::new(stripe_handle, Vec2::splat(6.0))),
+            tiled_style,
+        );
+        image_row.push(tiled_image);
+
+        panel.add_child(Box::new(image_row));
 
         let button_status_label_id = panel.push(Label::new("按钮事件：尚未发生"));
         let button_id = panel.push(Button::new("点击切换上下文菜单"));
@@ -414,7 +509,8 @@ impl TestUi {
 
         let layout_modal_id = panel.add_child(Box::new(modal));
 
-        let scene = eui::UiScene::with_font(panel, font);
+        let scene =
+            eui::UiScene::with_shared_resources(panel, Rc::new(RefCell::new(font)), images.clone());
         let runtime = UiRuntime::new(scene);
 
         let mut ui = Self {
@@ -493,6 +589,10 @@ impl TestUi {
 
     pub fn font_atlas(&self) -> eui::SharedFontAtlas {
         self.runtime.font_atlas()
+    }
+
+    pub fn image_atlas(&self) -> eui::SharedImageAtlas {
+        self.runtime.image_atlas()
     }
 
     pub fn apply_input(&mut self, input: &UiInputFrame) {
@@ -1418,6 +1518,10 @@ impl DemoUi for TestUi {
 
     fn font_atlas(&self) -> eui::SharedFontAtlas {
         TestUi::font_atlas(self)
+    }
+
+    fn image_atlas(&self) -> eui::SharedImageAtlas {
+        TestUi::image_atlas(self)
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {

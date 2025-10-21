@@ -1,0 +1,252 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use math::{Rect, Vec2};
+
+/// UI 纹理句柄。在 [`UiTextureAtlas`] 中成功插入一张图片后获得。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageHandle(u32);
+
+impl ImageHandle {
+    /// 创建一个无效句柄，主要用于占位。
+    pub const fn null() -> Self {
+        Self(u32::MAX)
+    }
+
+    /// 是否指向一个有效的图像条目。
+    pub const fn is_valid(self) -> bool {
+        self.0 != u32::MAX
+    }
+}
+
+/// 图集中的单个图像信息，包含像素尺寸与 UV 区域。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageInfo {
+    /// 图像原始像素尺寸。
+    pub size: Vec2,
+    /// 在图集中的 UV 最小坐标（左下角）。
+    pub uv_min: Vec2,
+    /// 在图集中的 UV 最大坐标（右上角）。
+    pub uv_max: Vec2,
+    /// 图集内的像素位置与尺寸，便于进一步计算九宫格等布局。
+    pub pixel_rect: Rect,
+}
+
+impl Default for ImageInfo {
+    fn default() -> Self {
+        Self {
+            size: Vec2::ZERO,
+            uv_min: Vec2::ZERO,
+            uv_max: Vec2::ZERO,
+            pixel_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct AtlasEntry {
+    rect: (u32, u32, u32, u32),
+}
+
+/// UI 纹理图集，负责将多张 RGBA 图片打包到同一张贴图中，并提供 UV 查询能力。
+pub struct UiTextureAtlas {
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+    cursor_x: u32,
+    cursor_y: u32,
+    row_height: u32,
+    entries: Vec<AtlasEntry>,
+    dirty: bool,
+}
+
+impl Default for UiTextureAtlas {
+    fn default() -> Self {
+        Self::new(256, 256)
+    }
+}
+
+impl UiTextureAtlas {
+    /// 使用指定的初始尺寸创建图集。
+    pub fn new(width: u32, height: u32) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        Self {
+            width,
+            height,
+            data: vec![0; (width * height * 4) as usize],
+            cursor_x: 0,
+            cursor_y: 0,
+            row_height: 0,
+            entries: Vec::new(),
+            dirty: true,
+        }
+    }
+
+    /// 创建一个共享引用，方便 UI 运行时在多处复用图集。
+    pub fn default_shared() -> SharedImageAtlas {
+        Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// 当前贴图的尺寸。
+    pub fn texture_dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// 获取内部的原始像素数据（RGBA8）。
+    pub fn texture_data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// 是否存在未上传到 GPU 的修改，同时会清除脏标记。
+    pub fn take_dirty(&mut self) -> bool {
+        let dirty = self.dirty;
+        self.dirty = false;
+        dirty
+    }
+
+    /// 向图集中插入一张 RGBA8 图像并返回句柄。
+    pub fn insert_rgba8(&mut self, width: u32, height: u32, pixels: &[u8]) -> ImageHandle {
+        assert_eq!(
+            pixels.len() as u32,
+            width * height * 4,
+            "rgba data size mismatch"
+        );
+        assert!(width > 0 && height > 0, "image dimensions must be positive");
+
+        let (x, y) = self.allocate_region(width, height);
+        self.blit_pixels(x, y, width, height, pixels);
+
+        let handle = ImageHandle(self.entries.len() as u32);
+        self.entries.push(AtlasEntry {
+            rect: (x, y, width, height),
+        });
+        self.dirty = true;
+        handle
+    }
+
+    /// 查询句柄对应的图像信息。
+    pub fn image_info(&self, handle: ImageHandle) -> Option<ImageInfo> {
+        let entry = self.entries.get(handle.0 as usize)?;
+        let rect = entry.rect;
+        let uv_min = Vec2::new(
+            rect.0 as f32 / self.width as f32,
+            rect.1 as f32 / self.height as f32,
+        );
+        let uv_max = Vec2::new(
+            (rect.0 + rect.2) as f32 / self.width as f32,
+            (rect.1 + rect.3) as f32 / self.height as f32,
+        );
+        Some(ImageInfo {
+            size: Vec2::new(rect.2 as f32, rect.3 as f32),
+            uv_min,
+            uv_max,
+            pixel_rect: Rect::from_min_max(
+                Vec2::new(rect.0 as f32, rect.1 as f32),
+                Vec2::new((rect.0 + rect.2) as f32, (rect.1 + rect.3) as f32),
+            ),
+        })
+    }
+
+    fn allocate_region(&mut self, width: u32, height: u32) -> (u32, u32) {
+        if width > self.width {
+            self.grow_to_fit(width.max(self.width * 2), self.height);
+        }
+
+        if self.cursor_x + width > self.width {
+            self.cursor_x = 0;
+            self.cursor_y += self.row_height;
+            self.row_height = 0;
+        }
+
+        if self.cursor_y + height > self.height {
+            let mut new_height = self.height;
+            while self.cursor_y + height > new_height {
+                new_height *= 2;
+            }
+            self.grow_to_fit(self.width, new_height);
+        }
+
+        let x = self.cursor_x;
+        let y = self.cursor_y;
+        self.cursor_x += width;
+        self.row_height = self.row_height.max(height);
+        (x, y)
+    }
+
+    fn blit_pixels(&mut self, x: u32, y: u32, width: u32, height: u32, pixels: &[u8]) {
+        let stride = (self.width * 4) as usize;
+        let row_bytes = (width * 4) as usize;
+        for row in 0..height as usize {
+            let dst_index = ((y as usize + row) * stride) + (x as usize * 4);
+            let src_index = row * row_bytes;
+            self.data[dst_index..dst_index + row_bytes]
+                .copy_from_slice(&pixels[src_index..src_index + row_bytes]);
+        }
+    }
+
+    fn grow_to_fit(&mut self, new_width: u32, new_height: u32) {
+        let width = new_width.max(1);
+        let height = new_height.max(1);
+        if width == self.width && height == self.height {
+            return;
+        }
+
+        let mut resized = vec![0u8; (width * height * 4) as usize];
+        let old_stride = (self.width * 4) as usize;
+        let new_stride = (width * 4) as usize;
+        for row in 0..self.height as usize {
+            let dst_offset = row * new_stride;
+            let src_offset = row * old_stride;
+            let copy_len = old_stride.min(new_stride);
+            resized[dst_offset..dst_offset + copy_len]
+                .copy_from_slice(&self.data[src_offset..src_offset + copy_len]);
+        }
+
+        self.width = width;
+        self.height = height;
+        self.data = resized;
+        self.dirty = true;
+    }
+}
+
+/// 图集的共享智能指针类型。
+pub type SharedImageAtlas = Rc<RefCell<UiTextureAtlas>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atlas_insert_and_query() {
+        let mut atlas = UiTextureAtlas::new(8, 8);
+        let pixels = vec![255u8; 4 * 2 * 2];
+        let handle = atlas.insert_rgba8(2, 2, &pixels);
+        assert!(handle.is_valid());
+
+        let info = atlas.image_info(handle).expect("image info");
+        assert_eq!(info.size, Vec2::new(2.0, 2.0));
+        assert_eq!(atlas.texture_dimensions(), (8, 8));
+        assert!(atlas.take_dirty());
+        assert!(!atlas.take_dirty());
+
+        assert!(info.uv_min.x >= 0.0 && info.uv_max.x <= 1.0);
+    }
+
+    #[test]
+    fn atlas_grows_when_needed() {
+        let mut atlas = UiTextureAtlas::new(4, 4);
+        let pixels = vec![128u8; 4 * 4 * 4];
+        let handle = atlas.insert_rgba8(4, 4, &pixels);
+        let info = atlas.image_info(handle).unwrap();
+        assert_eq!(info.size, Vec2::splat(4.0));
+
+        let large = vec![64u8; 4 * 6 * 6];
+        let other = atlas.insert_rgba8(6, 6, &large);
+        let info_other = atlas.image_info(other).unwrap();
+        assert_eq!(info_other.size, Vec2::splat(6.0));
+
+        let (width, height) = atlas.texture_dimensions();
+        assert!(width >= 8 && height >= 8);
+    }
+}

@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use eui::SharedFontAtlas;
+use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat, PolygonMode,
@@ -152,6 +152,12 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    image_layout: BindGroupLayout,
+    image_bind_group: BindGroup,
+    image_sampler: wgpu::Sampler,
+    image_texture: Texture,
+    image_view: TextureView,
+    image_size: (u32, u32),
     wireframe_fill_buffer: Buffer,
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
@@ -216,9 +222,31 @@ impl UiMeshRenderer {
             ],
         });
 
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.image.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.pipeline.layout"),
-            bind_group_layouts: &[&uniform_layout, &glyph_layout],
+            bind_group_layouts: &[&uniform_layout, &glyph_layout, &image_layout],
             push_constant_ranges: &[],
         });
 
@@ -478,6 +506,48 @@ impl UiMeshRenderer {
             ],
         });
 
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.image.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let image_texture = device.create_texture(&TextureDescriptor {
+            label: Some("render.ui.image.texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let image_view = image_texture.create_view(&TextureViewDescriptor::default());
+        let image_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.image.bindgroup"),
+            layout: &image_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&image_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&image_sampler),
+                },
+            ],
+        });
+
         let viewport = ctx
             .surface_config()
             .map(|config| (config.width, config.height))
@@ -495,6 +565,12 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            image_layout,
+            image_bind_group,
+            image_sampler,
+            image_texture,
+            image_view,
+            image_size: (1, 1),
             wireframe_fill_buffer,
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
@@ -609,6 +685,74 @@ impl UiMeshRenderer {
                         offset: 0,
                         bytes_per_row: Some(width),
                         rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width: width.max(1),
+                        height: height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn update_image_atlas(&mut self, ctx: &RenderContext, atlas: &SharedImageAtlas) {
+        let mut atlas_ref = atlas.borrow_mut();
+        let (width, height) = atlas_ref.texture_dimensions();
+        let needs_resize = self.image_size != (width, height);
+        let dirty = needs_resize || atlas_ref.take_dirty();
+
+        if needs_resize {
+            self.image_texture = ctx.device().create_texture(&TextureDescriptor {
+                label: Some("render.ui.image.texture"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8UnormSrgb,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.image_view = self
+                .image_texture
+                .create_view(&TextureViewDescriptor::default());
+            self.image_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.image.bindgroup"),
+                layout: &self.image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&self.image_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                    },
+                ],
+            });
+            self.image_size = (width, height);
+        }
+
+        if dirty {
+            let data = atlas_ref.texture_data();
+            if !data.is_empty() {
+                let bytes_per_row = width.max(1) * 4;
+                ctx.queue().write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.image_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bytes_per_row),
+                        rows_per_image: Some(height.max(1)),
                     },
                     wgpu::Extent3d {
                         width: width.max(1),
@@ -800,6 +944,7 @@ impl UiMeshRenderer {
             pass.set_pipeline(&self.pipeline_main);
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..self.num_indices, 0, 0..1);

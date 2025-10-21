@@ -295,7 +295,7 @@ mod tests {
 
         let mut font = FontAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -305,7 +305,7 @@ mod tests {
         dirty_flag.set(false);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -315,7 +315,7 @@ mod tests {
         dirty_flag.set(true);
         retainer.invalidate();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -337,7 +337,7 @@ mod tests {
 
         let mut font = FontAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -346,14 +346,14 @@ mod tests {
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }

@@ -1,0 +1,20 @@
+/// 描述文本输入控件在一帧内的编辑指令。
+#[derive(Clone, Debug, Default)]
+pub struct TextEditState {
+    /// 新插入的文本（处理连续输入）。
+    pub insert: Option<String>,
+    /// 需要执行的退格次数。
+    pub backspace: usize,
+    /// 需要执行的删除次数。
+    pub delete: usize,
+    /// 光标向左移动的步数。
+    pub move_left: usize,
+    /// 光标向右移动的步数。
+    pub move_right: usize,
+    /// 是否将光标移动到文本起始。
+    pub move_to_start: bool,
+    /// 是否将光标移动到文本末尾。
+    pub move_to_end: bool,
+    /// 是否提交当前文本内容（通常对应 Enter）。
+    pub submit: bool,
+}

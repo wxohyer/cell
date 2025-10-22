@@ -445,6 +445,7 @@ impl SegmentedControl {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 单个分段在某状态下的视觉参数。
 pub struct SegmentVisual {
     pub fill: Color32,
     pub text: Color32,
@@ -458,6 +459,7 @@ impl SegmentVisual {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 所有交互状态对应的视觉配置集合。
 pub struct SegmentVisualSet {
     pub normal: SegmentVisual,
     pub hovered: SegmentVisual,
@@ -467,6 +469,7 @@ pub struct SegmentVisualSet {
 }
 
 /// 分段控件的整体样式。
+/// 分段控件的整体样式配置，包括圆角、间距与视觉集。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentedStyle {
     pub background: Color32,

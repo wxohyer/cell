@@ -141,6 +141,7 @@ impl Widget for Label {
     }
 }
 
+/// 标签控件的外观配置，包括字体、颜色与边距。
 #[derive(Clone, Copy, Debug)]
 pub struct LabelStyle {
     pub text_color: Color32,

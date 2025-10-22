@@ -10,7 +10,7 @@ pub mod ui;
 
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
-pub use playground::{CameraUniformRaw, PlaygroundRenderer, RenderMode};
+pub use playground::{CameraUniformRaw, PlaygroundRenderer, RenderMode, SkyboxMode};
 pub use scene::camera::{CameraKind, PerspectiveCamera, UiCamera};
 pub use scene::camera_controller::{
     CameraController, FirstPersonController, FreeFlyController, OrbitController,

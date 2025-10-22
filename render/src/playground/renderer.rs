@@ -12,6 +12,7 @@ use super::{
     model::{ModelBounds, ModelRenderer},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::{SkyboxMode, SkyboxRenderer},
     ui::UiRenderer,
 };
 
@@ -33,6 +34,7 @@ pub struct PlaygroundRenderer {
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
     grid: GridRenderer,
+    skybox: SkyboxRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -381,10 +383,19 @@ impl PlaygroundRenderer {
             .contains(wgpu::Features::POLYGON_MODE_LINE);
 
         let depth_texture = DepthTexture::new(device, width, height);
+        let depth_format = wgpu::TextureFormat::Depth32Float;
+
         let grid = GridRenderer::new(
             device,
             surface_format,
-            wgpu::TextureFormat::Depth32Float,
+            depth_format,
+            &camera_bind_group_layout,
+        );
+
+        let skybox = SkyboxRenderer::new(
+            device,
+            surface_format,
+            depth_format,
             &camera_bind_group_layout,
         );
 
@@ -407,6 +418,7 @@ impl PlaygroundRenderer {
             default_sampler,
             depth_texture,
             grid,
+            skybox,
             model: None,
             surface_format,
             ui,
@@ -533,6 +545,8 @@ impl PlaygroundRenderer {
             occlusion_query_set: None,
         });
 
+        self.skybox.draw(&mut pass, &self.camera_bind_group);
+
         if let Some(model) = &self.model {
             model.draw(
                 &mut pass,
@@ -545,5 +559,39 @@ impl PlaygroundRenderer {
         self.grid.draw(&mut pass, &self.camera_bind_group);
         // Draw UI on top
         self.ui.render(&mut pass);
+    }
+
+    /// 从六张图片加载立方体天空盒，图片顺序依次为 +X、-X、+Y、-Y、+Z、-Z。
+    pub fn load_skybox_cubemap_from_files(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        faces: [&std::path::Path; 6],
+    ) -> anyhow::Result<()> {
+        self.skybox
+            .load_cubemap_from_paths(device, queue, faces)
+            .map(|_| ())
+    }
+
+    /// 从 HDR 全景图加载天空盒纹理。
+    pub fn load_skybox_panorama_hdr(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        self.skybox
+            .load_panorama_hdr(device, queue, path)
+            .map(|_| ())
+    }
+
+    /// 切换天空盒渲染模式（立方体贴图 / HDR 全景图 / 无）。
+    pub fn set_skybox_mode(&mut self, mode: SkyboxMode) -> SkyboxMode {
+        self.skybox.set_mode(mode)
+    }
+
+    /// 获取当前生效的天空盒模式。
+    pub fn skybox_mode(&self) -> SkyboxMode {
+        self.skybox.mode()
     }
 }

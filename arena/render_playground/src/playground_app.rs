@@ -5,7 +5,9 @@ use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
+use render::playground::{
+    CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMode,
+};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
@@ -37,6 +39,7 @@ pub(crate) struct PlaygroundApp<'a> {
     freefly_controller: FreeFlyController,
     controller_mode: ControllerMode,
     render_mode: RenderMode,
+    skybox_mode: SkyboxMode,
     current_model: ModelSelection,
     model_focus: Option<(Point3, f32)>,
     ui: PlaygroundUi,
@@ -109,6 +112,7 @@ impl<'a> PlaygroundApp<'a> {
     pub fn new() -> Self {
         let controller_mode = ControllerMode::Orbit;
         let render_mode = RenderMode::Lit;
+        let skybox_mode = SkyboxMode::Cubemap;
         let current_model = ModelSelection::Chair;
         Self {
             window: None,
@@ -127,9 +131,10 @@ impl<'a> PlaygroundApp<'a> {
             ),
             controller_mode,
             render_mode,
+            skybox_mode,
             current_model,
             model_focus: None,
-            ui: PlaygroundUi::new(controller_mode, render_mode, current_model),
+            ui: PlaygroundUi::new(controller_mode, render_mode, current_model, skybox_mode),
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
@@ -279,6 +284,46 @@ impl<'a> PlaygroundApp<'a> {
             config.height,
         );
 
+        let skybox_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/skybox");
+        let cube_faces = [
+            skybox_root.join("px.png"),
+            skybox_root.join("nx.png"),
+            skybox_root.join("py.png"),
+            skybox_root.join("ny.png"),
+            skybox_root.join("pz.png"),
+            skybox_root.join("nz.png"),
+        ];
+        let face_refs = [
+            cube_faces[0].as_path(),
+            cube_faces[1].as_path(),
+            cube_faces[2].as_path(),
+            cube_faces[3].as_path(),
+            cube_faces[4].as_path(),
+            cube_faces[5].as_path(),
+        ];
+
+        if let Err(err) =
+            renderer.load_skybox_cubemap_from_files(context.device(), context.queue(), face_refs)
+        {
+            warn!(
+                "加载天空盒立方体贴图失败（{}）：{err}",
+                skybox_root.display()
+            );
+        }
+
+        let panorama_path = skybox_root.join("panorama.hdr");
+        if let Err(err) =
+            renderer.load_skybox_panorama_hdr(context.device(), context.queue(), &panorama_path)
+        {
+            warn!(
+                "加载 HDR 全景天空盒失败（{}）：{err}",
+                panorama_path.display()
+            );
+        }
+
+        self.skybox_mode = renderer.set_skybox_mode(self.skybox_mode);
+        self.ui.set_skybox_mode(self.skybox_mode);
+
         let mut loaded_bounds =
             match Self::load_model_with_resources(&mut renderer, &context, self.current_model) {
                 Ok(bounds) => Some(bounds),
@@ -360,6 +405,20 @@ impl<'a> PlaygroundApp<'a> {
             }
         }
         self.ui.set_mode(self.controller_mode);
+    }
+
+    fn toggle_skybox(&mut self) {
+        let desired = match self.skybox_mode {
+            SkyboxMode::Cubemap => SkyboxMode::Panorama,
+            SkyboxMode::Panorama => SkyboxMode::Cubemap,
+            SkyboxMode::None => SkyboxMode::Cubemap,
+        };
+        if let Some(renderer) = self.renderer.as_mut() {
+            self.skybox_mode = renderer.set_skybox_mode(desired);
+        } else {
+            self.skybox_mode = desired;
+        }
+        self.ui.set_skybox_mode(self.skybox_mode);
     }
 
     fn cycle_render_mode(&mut self) {
@@ -493,6 +552,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_model {
                     self.cycle_model();
                 }
+                if ui_actions.toggle_skybox {
+                    self.toggle_skybox();
+                }
                 let cursor_icon = ui_frame.cursor_icon;
                 let ui_mesh = if ui_actions.needs_rerender() {
                     self.ui.render(screen)
@@ -582,9 +644,11 @@ struct PlaygroundUi {
     controller_button: WidgetId,
     render_mode_button: WidgetId,
     model_button: WidgetId,
+    skybox_button: WidgetId,
     current_mode: ControllerMode,
     current_render_mode: RenderMode,
     current_model: ModelSelection,
+    current_skybox: SkyboxMode,
 }
 
 impl PlaygroundUi {
@@ -592,6 +656,7 @@ impl PlaygroundUi {
         initial_mode: ControllerMode,
         initial_render_mode: RenderMode,
         initial_model: ModelSelection,
+        initial_skybox: SkyboxMode,
     ) -> Self {
         let mut panel = Panel::new();
         let style = panel.style_mut();
@@ -606,6 +671,7 @@ impl PlaygroundUi {
         let controller_button = panel.push(Button::new(""));
         let render_mode_button = panel.push(Button::new(""));
         let model_button = panel.push(Button::new(""));
+        let skybox_button = panel.push(Button::new(""));
 
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
         let mut ui = Self {
@@ -614,13 +680,16 @@ impl PlaygroundUi {
             controller_button,
             render_mode_button,
             model_button,
+            skybox_button,
             current_mode: initial_mode,
             current_render_mode: initial_render_mode,
             current_model: initial_model,
+            current_skybox: initial_skybox,
         };
         ui.set_mode(initial_mode);
         ui.set_render_mode(initial_render_mode);
         ui.set_model(initial_model);
+        ui.set_skybox_mode(initial_skybox);
         ui
     }
 
@@ -648,6 +717,8 @@ impl PlaygroundUi {
                 actions.toggle_render_mode = true;
             } else if *id == self.model_button {
                 actions.cycle_model = true;
+            } else if *id == self.skybox_button {
+                actions.toggle_skybox = true;
             }
         }
         actions
@@ -687,6 +758,7 @@ impl PlaygroundUi {
 
         self.update_render_mode_button();
         self.update_model_button();
+        self.set_skybox_mode(self.current_skybox);
     }
 
     fn set_render_mode(&mut self, mode: RenderMode) {
@@ -730,6 +802,25 @@ impl PlaygroundUi {
             }
         }
     }
+
+    fn set_skybox_mode(&mut self, mode: SkyboxMode) {
+        self.current_skybox = mode;
+        let label = match self.current_skybox {
+            SkyboxMode::Cubemap => "天空盒：立方体贴图",
+            SkyboxMode::Panorama => "天空盒：HDR 全景图",
+            SkyboxMode::None => "天空盒：未启用",
+        };
+        if let Some(widget) = self
+            .runtime
+            .scene_mut()
+            .root_mut()
+            .child_mut(self.skybox_button)
+        {
+            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                button.set_label(label);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -737,11 +828,12 @@ struct UiActions {
     toggle_controller: bool,
     toggle_render_mode: bool,
     cycle_model: bool,
+    toggle_skybox: bool,
 }
 
 impl UiActions {
     fn needs_rerender(&self) -> bool {
-        self.toggle_controller || self.toggle_render_mode || self.cycle_model
+        self.toggle_controller || self.toggle_render_mode || self.cycle_model || self.toggle_skybox
     }
 }
 

@@ -1026,7 +1026,7 @@ impl Widget for Window {
     }
 }
 
-/// 窗口外观与交互相关样式参数。
+/// 窗口的样式配置，控制标题栏、背景与阴影等外观参数。
 #[derive(Clone, Copy, Debug)]
 pub struct WindowStyle {
     pub background: Color32,

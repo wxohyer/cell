@@ -157,6 +157,7 @@ impl Widget for ProgressBar {
     }
 }
 
+/// 进度条控件的外观配置。
 #[derive(Clone, Copy, Debug)]
 pub struct ProgressBarStyle {
     pub background: Color32,

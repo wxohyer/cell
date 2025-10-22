@@ -415,6 +415,7 @@ impl Widget for TextInput {
     }
 }
 
+/// 文本输入控件的外观配置，包括字体、背景与光标样式。
 #[derive(Clone, Copy, Debug)]
 pub struct TextInputStyle {
     pub font_size: f32,
@@ -452,6 +453,7 @@ impl Default for TextInputStyle {
     }
 }
 
+/// 文本输入控件在一帧内产生的事件信息。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TextInputEvent {
     pub changed: bool,

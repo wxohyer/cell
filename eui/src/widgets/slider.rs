@@ -300,6 +300,7 @@ impl Widget for Slider {
     }
 }
 
+/// 滑杆的外观配置，包括轨道、填充与滑块效果。
 #[derive(Clone, Copy, Debug)]
 pub struct SliderStyle {
     pub preferred_size: Vec2,
@@ -355,6 +356,7 @@ impl Default for SliderStyle {
     }
 }
 
+/// 滑杆在一次交互中的反馈信息。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SliderResponse {
     pub changed: bool,
@@ -366,6 +368,7 @@ pub struct SliderResponse {
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
+/// 滑块的形状定义，支持矩形与圆形两种样式。
 #[derive(Clone, Copy, Debug)]
 pub enum SliderHandleShape {
     Rect {

@@ -4,8 +4,10 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
+/// 列表项的唯一标识，基于 `Uuid` 生成。
 pub type ListItemId = Uuid;
 
+/// 列表中的单个条目，包含文本与启用状态。
 #[derive(Clone, Debug)]
 pub struct ListItem {
     pub id: ListItemId,
@@ -23,6 +25,7 @@ impl ListItem {
     }
 }
 
+/// 列表控件在一帧内产生的交互事件。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ListViewEvent {
     pub selected: Option<ListItemId>,
@@ -31,6 +34,7 @@ pub struct ListViewEvent {
     pub hover_changed: bool,
 }
 
+/// 垂直排列的列表控件，支持选择、高亮与禁用项。
 #[derive(Clone, Debug)]
 pub struct ListView {
     id: WidgetId,
@@ -326,6 +330,7 @@ impl Widget for ListView {
     }
 }
 
+/// 列表控件的外观配置，包括配色、尺寸与间距。
 #[derive(Clone, Copy, Debug)]
 pub struct ListViewStyle {
     pub background: Option<Color32>,

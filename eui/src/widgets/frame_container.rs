@@ -7,11 +7,10 @@ use crate::{
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
 
-/// A decorator widget that wraps arbitrary content with a [`Frame`].
+/// 装饰型容器控件，使用 [`Frame`] 为内部子控件绘制背景、描边与阴影。
 ///
-/// The container delegates layout to the child while expanding the
-/// allocated rect to account for the frame margins and rendering the
-/// configured fill, stroke, and shadow.
+/// 容器会根据外层框架的边距调整子控件布局，同时在渲染阶段负责
+/// 绘制配置好的填充色、描边以及阴影效果。
 pub struct FrameContainer {
     id: WidgetId,
     frame: Frame,
@@ -22,7 +21,7 @@ pub struct FrameContainer {
 }
 
 impl FrameContainer {
-    /// Construct a new frame container around the provided widget.
+    /// 构造一个新的帧容器，并包裹给定的子控件。
     pub fn new(frame: Frame, content: WidgetRef) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -34,28 +33,28 @@ impl FrameContainer {
         }
     }
 
-    /// Access the underlying frame configuration.
+    /// 访问底层的帧配置。
     pub fn frame(&self) -> &Frame {
         &self.frame
     }
 
-    /// Mutate the frame configuration.
+    /// 修改底层的帧配置，并标记需要重新绘制。
     pub fn frame_mut(&mut self) -> &mut Frame {
         self.dirty = true;
         &mut self.frame
     }
 
-    /// Immutable access to the child widget.
+    /// 获取子控件的不可变引用。
     pub fn content(&self) -> &WidgetRef {
         &self.content
     }
 
-    /// Mutable access to the child widget.
+    /// 获取子控件的可变引用。
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         &mut self.content
     }
 
-    /// Replace the wrapped widget.
+    /// 替换当前包裹的子控件。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;

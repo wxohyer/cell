@@ -7,6 +7,7 @@ use super::widget::{
 };
 use crate::renderer::Renderer;
 
+/// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug)]
 pub struct ModalStyle {
     pub overlay_color: Color32,
@@ -24,12 +25,14 @@ impl Default for ModalStyle {
     }
 }
 
+/// 模态层可以触发的事件类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModalEvent {
     None,
     Dismissed,
 }
 
+/// 屏蔽背景交互的模态容器，可以承载任意子控件。
 pub struct Modal {
     id: WidgetId,
     content: WidgetRef,

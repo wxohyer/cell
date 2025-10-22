@@ -97,6 +97,7 @@ impl Widget for Text {
 }
 
 /// 文本样式：目前仅包含颜色与字号
+/// 文本控件的外观配置。
 #[derive(Clone, Copy, Debug)]
 pub struct TextStyle {
     pub color: Color32,

@@ -4,8 +4,10 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
+/// 树节点的唯一标识。
 pub type TreeNodeId = Uuid;
 
+/// 树形视图中的节点，支持嵌套子节点。
 #[derive(Clone, Debug)]
 pub struct TreeNode {
     pub id: TreeNodeId,
@@ -45,6 +47,7 @@ impl TreeNode {
     }
 }
 
+/// 树形控件在一帧内产生的交互事件。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TreeViewEvent {
     pub selected: Option<TreeNodeId>,
@@ -54,6 +57,7 @@ pub struct TreeViewEvent {
     pub hover_changed: bool,
 }
 
+/// 树形结构展示控件，支持展开、选择等交互。
 #[derive(Clone, Debug)]
 pub struct TreeView {
     id: WidgetId,
@@ -497,6 +501,7 @@ impl TreeViewStyle {
     }
 }
 
+/// 树形控件的样式配置，包括缩进、间距与视觉元素。
 #[derive(Clone, Copy, Debug)]
 pub struct TreeViewStyle {
     pub background: Option<Color32>,

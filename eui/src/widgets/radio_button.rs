@@ -324,6 +324,7 @@ impl Widget for RadioButton {
 
 /// 单选按钮不同状态下的视觉风格
 #[derive(Clone, Copy, Debug)]
+/// 单选按钮在不同状态下的视觉参数集合。
 pub struct RadioVisual {
     pub background: Color32,
     pub border_color: Color32,
@@ -348,6 +349,7 @@ impl RadioVisual {
 }
 
 /// 单选按钮样式配置
+/// 单选按钮的外观配置，包括不同状态的颜色与尺寸。
 #[derive(Clone, Copy, Debug)]
 pub struct RadioButtonStyle {
     pub normal: RadioVisual,

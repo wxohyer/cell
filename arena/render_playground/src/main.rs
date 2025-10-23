@@ -1,4 +1,5 @@
 mod playground_app;
+mod skybox_presets;
 
 #[cfg(any(
     target_os = "linux",

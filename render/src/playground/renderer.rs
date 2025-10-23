@@ -12,6 +12,7 @@ use super::{
     model::{ModelBounds, ModelRenderer, SkinInfo},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::{SkyboxMode, SkyboxRenderer},
     ui::UiRenderer,
 };
 
@@ -33,6 +34,7 @@ pub struct PlaygroundRenderer {
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
     grid: GridRenderer,
+    skybox: SkyboxRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -388,6 +390,12 @@ impl PlaygroundRenderer {
             wgpu::TextureFormat::Depth32Float,
             &camera_bind_group_layout,
         );
+        let skybox = SkyboxRenderer::new(
+            device,
+            surface_format,
+            wgpu::TextureFormat::Depth32Float,
+            &camera_bind_group_layout,
+        );
 
         let ui = UiRenderer::new(device, surface_format, font_atlas, image_atlas);
 
@@ -408,6 +416,7 @@ impl PlaygroundRenderer {
             default_sampler,
             depth_texture,
             grid,
+            skybox,
             model: None,
             surface_format,
             ui,
@@ -555,6 +564,8 @@ impl PlaygroundRenderer {
             occlusion_query_set: None,
         });
 
+        self.skybox.draw(&mut pass, &self.camera_bind_group);
+
         if let Some(model) = &self.model {
             model.draw(
                 &mut pass,
@@ -567,5 +578,25 @@ impl PlaygroundRenderer {
         self.grid.draw(&mut pass, &self.camera_bind_group);
         // Draw UI on top
         self.ui.render(&mut pass);
+    }
+
+    /// Mutable accessor for skybox renderer.
+    pub fn skybox_mut(&mut self) -> &mut SkyboxRenderer {
+        &mut self.skybox
+    }
+
+    /// Immutable accessor for skybox renderer.
+    pub fn skybox(&self) -> &SkyboxRenderer {
+        &self.skybox
+    }
+
+    /// Set the active skybox mode.
+    pub fn set_skybox_mode(&mut self, mode: SkyboxMode) -> SkyboxMode {
+        self.skybox.set_mode(mode)
+    }
+
+    /// Get the active skybox mode.
+    pub fn skybox_mode(&self) -> SkyboxMode {
+        self.skybox.mode()
     }
 }

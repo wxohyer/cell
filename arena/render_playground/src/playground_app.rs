@@ -1,5 +1,6 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
+use crate::skybox_presets::{procedural_cubemap, procedural_hdr_equirect};
 use animation::io::gltf::load_skins_from_file;
 use animation::skeletal::SkeletalAnimator;
 use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
@@ -7,7 +8,9 @@ use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
-use render::playground::{CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode};
+use render::playground::{
+    CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMode,
+};
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
 use render::{CameraController, FreeFlyController, OrbitController};
@@ -40,6 +43,7 @@ pub(crate) struct PlaygroundApp<'a> {
     controller_mode: ControllerMode,
     render_mode: RenderMode,
     current_model: ModelSelection,
+    skybox_selection: SkyboxSelection,
     model_focus: Option<(Point3, f32)>,
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
@@ -91,6 +95,37 @@ impl ModelSelection {
     }
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum SkyboxSelection {
+    None,
+    CubemapDemo,
+    HdrSunset,
+    HdrAristeaWreck,
+    HdrModernEvening,
+}
+
+impl SkyboxSelection {
+    fn next(self) -> Self {
+        match self {
+            Self::None => Self::CubemapDemo,
+            Self::CubemapDemo => Self::HdrSunset,
+            Self::HdrSunset => Self::HdrAristeaWreck,
+            Self::HdrAristeaWreck => Self::HdrModernEvening,
+            Self::HdrModernEvening => Self::None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::None => "关闭",
+            Self::CubemapDemo => "程序化 Cubemap",
+            Self::HdrSunset => "HDR：Sunset Pure Sky",
+            Self::HdrAristeaWreck => "HDR：Aristea Wreck",
+            Self::HdrModernEvening => "HDR：Modern Evening",
+        }
+    }
+}
+
 #[derive(Debug)]
 enum InitError {
     CreateSurface(CreateSurfaceError),
@@ -117,6 +152,7 @@ impl<'a> PlaygroundApp<'a> {
         let controller_mode = ControllerMode::Orbit;
         let render_mode = RenderMode::Lit;
         let current_model = ModelSelection::Chair;
+        let skybox_selection = SkyboxSelection::CubemapDemo;
         Self {
             window: None,
             context: None,
@@ -135,8 +171,14 @@ impl<'a> PlaygroundApp<'a> {
             controller_mode,
             render_mode,
             current_model,
+            skybox_selection,
             model_focus: None,
-            ui: PlaygroundUi::new(controller_mode, render_mode, current_model),
+            ui: PlaygroundUi::new(
+                controller_mode,
+                render_mode,
+                current_model,
+                skybox_selection,
+            ),
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
@@ -367,6 +409,7 @@ impl<'a> PlaygroundApp<'a> {
         }
         self.renderer = Some(renderer);
         self.apply_render_mode();
+        self.apply_skybox_selection();
         self.ui.set_model(self.current_model);
         self.window = Some(window);
         info!("rendering initialized");
@@ -433,6 +476,103 @@ impl<'a> PlaygroundApp<'a> {
         self.load_model(next);
     }
 
+    fn cycle_skybox(&mut self) {
+        self.skybox_selection = self.skybox_selection.next();
+        self.apply_skybox_selection();
+    }
+
+    fn apply_skybox_selection(&mut self) {
+        let mut label: Option<String> = None;
+        if let (Some(context), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
+            let mut label_override: Option<String> = None;
+            let mut load_failed = false;
+            match self.skybox_selection {
+                SkyboxSelection::None => {
+                    renderer.skybox_mut().clear();
+                    renderer.set_skybox_mode(SkyboxMode::None);
+                }
+                SkyboxSelection::CubemapDemo => {
+                    let faces = procedural_cubemap(256);
+                    let face_refs = [
+                        faces[0].as_slice(),
+                        faces[1].as_slice(),
+                        faces[2].as_slice(),
+                        faces[3].as_slice(),
+                        faces[4].as_slice(),
+                        faces[5].as_slice(),
+                    ];
+                    match renderer.skybox_mut().load_cubemap_rgba8(
+                        context.device(),
+                        context.queue(),
+                        256,
+                        256,
+                        face_refs,
+                        Some("程序化 Cubemap".to_string()),
+                    ) {
+                        Ok(()) => {
+                            renderer.set_skybox_mode(SkyboxMode::Cubemap);
+                        }
+                        Err(err) => {
+                            load_failed = true;
+                            warn!("生成 Cubemap 天空盒失败：{err}");
+                            renderer.skybox_mut().clear();
+                            renderer.set_skybox_mode(SkyboxMode::None);
+                        }
+                    }
+                }
+                SkyboxSelection::HdrSunset => {
+                    if Self::load_hdr_asset(renderer, context, "sunset_puresky_1k.hdr") {
+                        label_override = Some("HDR：Sunset Pure Sky".to_string());
+                    } else if Self::load_procedural_hdr(renderer, context) {
+                        label_override = Some("程序化 HDR 全景".to_string());
+                    } else {
+                        renderer.skybox_mut().clear();
+                        load_failed = true;
+                    }
+                }
+                SkyboxSelection::HdrAristeaWreck => {
+                    if Self::load_hdr_asset(renderer, context, "aristea_wreck_puresky_1k.hdr") {
+                        label_override = Some("HDR：Aristea Wreck".to_string());
+                    } else if Self::load_procedural_hdr(renderer, context) {
+                        label_override = Some("程序化 HDR 全景".to_string());
+                    } else {
+                        renderer.skybox_mut().clear();
+                        load_failed = true;
+                    }
+                }
+                SkyboxSelection::HdrModernEvening => {
+                    if Self::load_hdr_asset(renderer, context, "modern_evening_street_1k.hdr") {
+                        label_override = Some("HDR：Modern Evening Street".to_string());
+                    } else if Self::load_procedural_hdr(renderer, context) {
+                        label_override = Some("程序化 HDR 全景".to_string());
+                    } else {
+                        renderer.skybox_mut().clear();
+                        load_failed = true;
+                    }
+                }
+            }
+
+            let mode = renderer.skybox_mode();
+            label = match mode {
+                SkyboxMode::Cubemap => renderer.skybox().cubemap_label().map(|s| s.to_string()),
+                SkyboxMode::Equirectangular => {
+                    renderer.skybox().equirect_label().map(|s| s.to_string())
+                }
+                SkyboxMode::None => None,
+            };
+
+            if let Some(custom) = label_override {
+                label = Some(custom);
+            }
+
+            if load_failed {
+                label = Some("加载失败".to_string());
+            }
+        }
+
+        self.ui.set_skybox(self.skybox_selection, label.as_deref());
+    }
+
     fn apply_cursor_icon(&mut self, icon: Option<eui::CursorIcon>) {
         if self.current_cursor_icon == icon {
             return;
@@ -463,6 +603,51 @@ impl<'a> PlaygroundApp<'a> {
         }
 
         self.orbit_controller.focus(center, distance);
+    }
+
+    fn load_hdr_asset(
+        renderer: &mut PlaygroundRenderer,
+        context: &RenderContext,
+        file_name: &str,
+    ) -> bool {
+        let asset_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/skybox")
+            .join(file_name);
+        match renderer.skybox_mut().load_equirectangular_from_file(
+            context.device(),
+            context.queue(),
+            &asset_path,
+        ) {
+            Ok(()) => {
+                renderer.set_skybox_mode(SkyboxMode::Equirectangular);
+                true
+            }
+            Err(err) => {
+                warn!("加载 HDR 天空盒失败（{}）：{err}", asset_path.display());
+                false
+            }
+        }
+    }
+
+    fn load_procedural_hdr(renderer: &mut PlaygroundRenderer, context: &RenderContext) -> bool {
+        let data = procedural_hdr_equirect(1024, 512);
+        match renderer.skybox_mut().load_equirectangular_rgba32f(
+            context.device(),
+            context.queue(),
+            1024,
+            512,
+            &data,
+            Some("程序化 HDR 全景".to_string()),
+        ) {
+            Ok(()) => {
+                renderer.set_skybox_mode(SkyboxMode::Equirectangular);
+                true
+            }
+            Err(err) => {
+                warn!("生成 HDR 天空盒失败：{err}");
+                false
+            }
+        }
     }
 
     fn camera_position(&self) -> [f32; 4] {
@@ -557,6 +742,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 }
                 if ui_actions.cycle_model {
                     self.cycle_model();
+                }
+                if ui_actions.cycle_skybox {
+                    self.cycle_skybox();
                 }
                 let cursor_icon = ui_frame.cursor_icon;
                 let ui_mesh = if ui_actions.needs_rerender() {
@@ -656,9 +844,12 @@ struct PlaygroundUi {
     controller_button: WidgetId,
     render_mode_button: WidgetId,
     model_button: WidgetId,
+    skybox_button: WidgetId,
     current_mode: ControllerMode,
     current_render_mode: RenderMode,
     current_model: ModelSelection,
+    current_skybox: SkyboxSelection,
+    current_skybox_label: Option<String>,
 }
 
 impl PlaygroundUi {
@@ -666,6 +857,7 @@ impl PlaygroundUi {
         initial_mode: ControllerMode,
         initial_render_mode: RenderMode,
         initial_model: ModelSelection,
+        initial_skybox: SkyboxSelection,
     ) -> Self {
         let mut panel = Panel::new();
         let style = panel.style_mut();
@@ -680,6 +872,7 @@ impl PlaygroundUi {
         let controller_button = panel.push(Button::new(""));
         let render_mode_button = panel.push(Button::new(""));
         let model_button = panel.push(Button::new(""));
+        let skybox_button = panel.push(Button::new(""));
 
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
         let mut ui = Self {
@@ -688,13 +881,17 @@ impl PlaygroundUi {
             controller_button,
             render_mode_button,
             model_button,
+            skybox_button,
             current_mode: initial_mode,
             current_render_mode: initial_render_mode,
             current_model: initial_model,
+            current_skybox: initial_skybox,
+            current_skybox_label: None,
         };
         ui.set_mode(initial_mode);
         ui.set_render_mode(initial_render_mode);
         ui.set_model(initial_model);
+        ui.set_skybox(initial_skybox, None);
         ui
     }
 
@@ -726,6 +923,8 @@ impl PlaygroundUi {
                 actions.toggle_render_mode = true;
             } else if *id == self.model_button {
                 actions.cycle_model = true;
+            } else if *id == self.skybox_button {
+                actions.cycle_skybox = true;
             }
         }
         actions
@@ -777,6 +976,12 @@ impl PlaygroundUi {
         self.update_model_button();
     }
 
+    fn set_skybox(&mut self, selection: SkyboxSelection, label: Option<&str>) {
+        self.current_skybox = selection;
+        self.current_skybox_label = label.map(|text| text.to_owned());
+        self.update_skybox_button();
+    }
+
     fn update_render_mode_button(&mut self) {
         let text = match self.current_render_mode {
             RenderMode::Lit => "渲染模式：光照",
@@ -808,6 +1013,21 @@ impl PlaygroundUi {
             }
         }
     }
+
+    fn update_skybox_button(&mut self) {
+        let source = self.current_skybox_label.as_deref().unwrap_or("默认");
+        let text = format!("天空盒：{} ({})", self.current_skybox.label(), source);
+        if let Some(widget) = self
+            .runtime
+            .scene_mut()
+            .root_mut()
+            .child_mut(self.skybox_button)
+        {
+            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                button.set_label(&text);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -815,11 +1035,12 @@ struct UiActions {
     toggle_controller: bool,
     toggle_render_mode: bool,
     cycle_model: bool,
+    cycle_skybox: bool,
 }
 
 impl UiActions {
     fn needs_rerender(&self) -> bool {
-        self.toggle_controller || self.toggle_render_mode || self.cycle_model
+        self.toggle_controller || self.toggle_render_mode || self.cycle_model || self.cycle_skybox
     }
 }
 

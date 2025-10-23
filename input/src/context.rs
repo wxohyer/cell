@@ -9,11 +9,16 @@ use crate::action::{ActionId, ActionKind, ActionValue, InputActionSnapshot};
 use crate::binding::{BindingDefinition, BindingRuntime, aggregate_value};
 use crate::config::{ActionConfig, ContextConfig, InputConfigError};
 
+/// 输入上下文运行时结构体
 #[derive(Clone, Debug)]
 pub struct InputContext {
+    /// 上下文名称
     name: String,
+    /// 上下文优先级
     priority: u32,
+    /// 上下文启用状态
     enabled: bool,
+    /// 动作运行时列表
     actions: Vec<ActionRuntime>,
 }
 
@@ -147,7 +152,7 @@ impl Ord for InputContext {
             .then_with(|| self.name.cmp(&other.name))
     }
 }
-
+/// 动作运行时结构体
 #[derive(Clone, Debug)]
 struct ActionRuntime {
     id: ActionId,
@@ -157,7 +162,7 @@ struct ActionRuntime {
     previous_value: ActionValue,
     bindings: Vec<BindingRuntime>,
 }
-
+/// 动作运行时实现
 impl ActionRuntime {
     fn from_config(config: &ActionConfig) -> Result<Self, InputConfigError> {
         let mut bindings = Vec::new();

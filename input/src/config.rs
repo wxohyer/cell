@@ -10,6 +10,7 @@ use winit::keyboard::KeyCode;
 use crate::action::{ActionId, ActionKind};
 use crate::binding::BindingDefinition;
 
+/// 输入配置错误枚举
 #[derive(Debug, Error)]
 pub enum InputConfigError {
     #[error("无法读取输入配置: {0}")]
@@ -22,12 +23,14 @@ pub enum InputConfigError {
     UnknownMouseButton(String),
 }
 
+/// 输入配置结构体
 #[derive(Clone, Debug, Deserialize)]
 pub struct InputConfig {
     #[serde(default)]
     pub contexts: Vec<ContextConfig>,
 }
 
+/// 输入上下文配置结构体
 #[derive(Clone, Debug, Deserialize)]
 pub struct ContextConfig {
     pub name: String,
@@ -39,6 +42,7 @@ pub struct ContextConfig {
     pub actions: Vec<ActionConfig>,
 }
 
+/// 输入动作配置结构体
 #[derive(Clone, Debug, Deserialize)]
 pub struct ActionConfig {
     pub name: String,
@@ -50,6 +54,7 @@ pub struct ActionConfig {
     pub bindings: Vec<BindingConfig>,
 }
 
+/// 输入绑定配置结构体
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BindingConfig {
@@ -73,35 +78,37 @@ pub enum BindingConfig {
     },
 }
 
+/// 输入配置实现
 impl InputConfig {
+    /// 从读取器中创建输入配置
     pub fn from_reader(mut reader: impl Read) -> Result<Self, InputConfigError> {
         let mut buf = String::new();
         reader.read_to_string(&mut buf)?;
         Self::from_ron_str(&buf)
     }
-
+    /// 从 RON 字符串中创建输入配置
     pub fn from_ron_str(src: &str) -> Result<Self, InputConfigError> {
         Ok(ron::from_str::<InputConfig>(src)?)
     }
-
+    /// 从文件中加载输入配置
     pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, InputConfigError> {
         let file = File::open(path)?;
         Self::from_reader(file)
     }
 }
-
+/// 上下文配置实现
 impl ContextConfig {
     pub fn action_configs(&self) -> impl Iterator<Item = &ActionConfig> {
         self.actions.iter()
     }
 }
-
+/// 动作配置实现
 impl ActionConfig {
     pub fn id(&self) -> ActionId {
         ActionId::from(self.name.as_str())
     }
 }
-
+/// 绑定配置实现
 impl BindingConfig {
     pub fn to_definition(&self) -> Result<BindingDefinition, InputConfigError> {
         match self {
@@ -141,7 +148,8 @@ impl BindingConfig {
         }
     }
 }
-
+        
+/// 从字符串中解析按键代码
 fn parse_key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
     Some(match name {
@@ -162,7 +170,7 @@ fn parse_key_code(name: &str) -> Option<KeyCode> {
         _other => return None,
     })
 }
-
+/// 从字符串中解析鼠标按键  
 fn parse_mouse_button(name: &str) -> Option<MouseButton> {
     Some(match name {
         "Left" => MouseButton::Left,
@@ -171,15 +179,15 @@ fn parse_mouse_button(name: &str) -> Option<MouseButton> {
         _other => return None,
     })
 }
-
+/// 默认缩放值
 const fn default_scale() -> f32 {
     1.0
 }
-
+/// 默认灵敏度
 const fn default_sensitivity() -> f32 {
     1.0
 }
-
+/// 默认启用状态
 const fn default_enabled() -> bool {
     true
 }

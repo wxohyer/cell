@@ -13,6 +13,7 @@ pub struct ColorPickerEvent {
     pub changed: bool,
     pub color: Color32,
     pub part: Option<ColorPickerPart>,
+    pub preset: Option<usize>,
 }
 
 impl Default for ColorPickerEvent {
@@ -21,6 +22,7 @@ impl Default for ColorPickerEvent {
             changed: false,
             color: Color32::transparent(),
             part: None,
+            preset: None,
         }
     }
 }
@@ -31,6 +33,7 @@ pub enum ColorPickerPart {
     Palette,
     Hue,
     Alpha,
+    Preset(usize),
 }
 
 /// 具有圆角、阴影与多区域的颜色选择器控件。
@@ -42,6 +45,11 @@ pub struct ColorPicker {
     palette_rect: Rect,
     hue_rect: Rect,
     alpha_rect: Option<Rect>,
+    preview_rect: Option<Rect>,
+    preset_area_rect: Option<Rect>,
+    preset_rects: Vec<Rect>,
+    preset_colors: Vec<Color32>,
+    selected_preset: Option<usize>,
     hue: f32,
     saturation: f32,
     value: f32,
@@ -64,6 +72,11 @@ impl ColorPicker {
             palette_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             hue_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             alpha_rect: None,
+            preview_rect: None,
+            preset_area_rect: None,
+            preset_rects: Vec::new(),
+            preset_colors: Vec::new(),
+            selected_preset: None,
             hue: 0.0,
             saturation: 0.0,
             value: 1.0,
@@ -82,6 +95,24 @@ impl ColorPicker {
         &mut self.style
     }
 
+    pub fn presets(&self) -> &[Color32] {
+        &self.preset_colors
+    }
+
+    pub fn set_presets(&mut self, presets: Vec<Color32>) {
+        self.preset_colors = presets;
+        self.preset_rects.resize(
+            self.preset_colors.len(),
+            Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        );
+        self.selected_preset = self.find_matching_preset(self.color());
+        self.dirty = true;
+    }
+
+    pub fn selected_preset(&self) -> Option<usize> {
+        self.selected_preset
+    }
+
     pub fn color(&self) -> Color32 {
         hsva_to_color32(self.hue, self.saturation, self.value, self.alpha)
     }
@@ -93,6 +124,7 @@ impl ColorPicker {
         changed |= set_if_changed(&mut self.saturation, s);
         changed |= set_if_changed(&mut self.value, v);
         changed |= set_if_changed(&mut self.alpha, a);
+        self.selected_preset = self.find_matching_preset(color);
         if changed {
             self.dirty = true;
         }
@@ -111,12 +143,21 @@ impl ColorPicker {
 
             if pointer.pressed {
                 if let Some(part) = hit {
-                    if self.dragging != Some(part) {
-                        self.dragging = Some(part);
-                        self.dirty = true;
-                    }
-                    if self.apply_pointer(part, pointer.position) {
-                        changed_part = Some(part);
+                    match part {
+                        ColorPickerPart::Preset(_) => {
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
+                            }
+                        }
+                        _ => {
+                            if self.dragging != Some(part) {
+                                self.dragging = Some(part);
+                                self.dirty = true;
+                            }
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
+                            }
+                        }
                     }
                 }
             } else if let Some(part) = self.dragging {
@@ -152,6 +193,9 @@ impl ColorPicker {
             event.changed = true;
             event.color = self.color();
             event.part = Some(part);
+            if let ColorPickerPart::Preset(index) = part {
+                event.preset = Some(index);
+            }
         }
 
         event
@@ -162,12 +206,24 @@ impl ColorPicker {
             Some(ColorPickerPart::Palette)
         } else if rect_contains(self.hue_rect, position) {
             Some(ColorPickerPart::Hue)
-        } else if let Some(alpha_rect) = self.alpha_rect {
-            if rect_contains(alpha_rect, position) {
-                return Some(ColorPickerPart::Alpha);
-            }
-            None
         } else {
+            if let Some(alpha_rect) = self.alpha_rect {
+                if rect_contains(alpha_rect, position) {
+                    return Some(ColorPickerPart::Alpha);
+                }
+            }
+            if let Some(area) = self.preset_area_rect {
+                if rect_contains(area, position) {
+                    if let Some((index, _)) = self
+                        .preset_rects
+                        .iter()
+                        .enumerate()
+                        .find(|(_, rect)| rect_contains(**rect, position))
+                    {
+                        return Some(ColorPickerPart::Preset(index));
+                    }
+                }
+            }
             None
         }
     }
@@ -185,6 +241,9 @@ impl ColorPicker {
                 changed |= set_if_changed(&mut self.saturation, s);
                 changed |= set_if_changed(&mut self.value, v);
                 if changed {
+                    self.selected_preset = None;
+                }
+                if changed {
                     self.dirty = true;
                 }
                 changed
@@ -196,6 +255,9 @@ impl ColorPicker {
                 }
                 let h = ((position.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
                 let changed = set_if_changed(&mut self.hue, h);
+                if changed {
+                    self.selected_preset = None;
+                }
                 if changed {
                     self.dirty = true;
                 }
@@ -212,11 +274,39 @@ impl ColorPicker {
                 let a = ((position.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
                 let changed = set_if_changed(&mut self.alpha, a);
                 if changed {
+                    self.selected_preset = None;
+                }
+                if changed {
                     self.dirty = true;
                 }
                 changed
             }
+            ColorPickerPart::Preset(index) => {
+                if let Some(color) = self.preset_colors.get(index).copied() {
+                    self.set_color(color);
+                    self.selected_preset = Some(index);
+                    self.dirty = true;
+                    true
+                } else {
+                    false
+                }
+            }
         }
+    }
+
+    fn find_matching_preset(&self, color: Color32) -> Option<usize> {
+        let target = color.to_rgba();
+        self.preset_colors
+            .iter()
+            .enumerate()
+            .find_map(|(index, preset)| {
+                let [r, g, b, a] = preset.to_rgba();
+                let diff = (r as i32 - target[0] as i32).abs()
+                    + (g as i32 - target[1] as i32).abs()
+                    + (b as i32 - target[2] as i32).abs()
+                    + (a as i32 - target[3] as i32).abs();
+                if diff <= 4 { Some(index) } else { None }
+            })
     }
 
     fn palette_inner_rect(&self) -> Rect {
@@ -239,14 +329,29 @@ impl ColorPicker {
             } else {
                 0.0
             };
-        let available_height =
-            (self.bounds.height() - padding.y * 2.0 - slider_space - self.style.spacing).max(1.0);
+        let mut extra_space = 0.0;
+        if self.style.show_preview {
+            extra_space += self.style.preview_spacing + self.style.preview_height;
+        }
+        if self.style.show_presets && !self.preset_colors.is_empty() {
+            let columns = self.style.preset_columns.max(1) as usize;
+            let rows = (self.preset_colors.len() + columns - 1) / columns;
+            let presets_height = rows as f32 * self.style.preset_item_size.y
+                + (rows.saturating_sub(1)) as f32 * self.style.preset_spacing.y
+                + self.style.preset_section_spacing;
+            extra_space += presets_height;
+        }
+
+        let available_height = (self.bounds.height()
+            - padding.y * 2.0
+            - slider_space
+            - extra_space
+            - self.style.spacing)
+            .max(1.0);
         let palette_size = available_width.min(available_height).max(1.0);
         let palette_x_offset = (available_width - palette_size) * 0.5;
-        let palette_min = Vec2::new(
-            self.bounds.min.x + padding.x + palette_x_offset,
-            self.bounds.min.y + padding.y,
-        );
+        let mut current_y = self.bounds.min.y + padding.y;
+        let palette_min = Vec2::new(self.bounds.min.x + padding.x + palette_x_offset, current_y);
         let palette_max = Vec2::new(palette_min.x + palette_size, palette_min.y + palette_size);
         let palette_rect = Rect::from_min_max(palette_min, palette_max);
 
@@ -255,10 +360,8 @@ impl ColorPicker {
             self.dirty = true;
         }
 
-        let hue_min = Vec2::new(
-            self.bounds.min.x + padding.x,
-            palette_max.y + self.style.spacing,
-        );
+        current_y = palette_rect.max.y + self.style.spacing;
+        let hue_min = Vec2::new(self.bounds.min.x + padding.x, current_y);
         let hue_max = Vec2::new(
             hue_min.x + available_width,
             hue_min.y + self.style.hue_height,
@@ -269,10 +372,11 @@ impl ColorPicker {
             self.dirty = true;
         }
 
+        current_y = hue_rect.max.y;
         if self.style.show_alpha {
             let alpha_min = Vec2::new(
                 self.bounds.min.x + padding.x,
-                hue_max.y + self.style.spacing,
+                current_y + self.style.spacing,
             );
             let alpha_max = Vec2::new(
                 alpha_min.x + available_width,
@@ -286,8 +390,87 @@ impl ColorPicker {
                     self.dirty = true;
                 }
             }
-        } else if self.alpha_rect.take().is_some() {
+            current_y = alpha_rect.max.y;
+        } else {
+            if self.alpha_rect.take().is_some() {
+                self.dirty = true;
+            }
+            current_y = hue_rect.max.y;
+        }
+
+        if self.style.show_preview {
+            current_y += self.style.preview_spacing;
+            let preview_min = Vec2::new(self.bounds.min.x + padding.x, current_y);
+            let preview_max = Vec2::new(
+                preview_min.x + available_width,
+                preview_min.y + self.style.preview_height,
+            );
+            let preview_rect = Rect::from_min_max(preview_min, preview_max);
+            match (&self.preview_rect, &preview_rect) {
+                (Some(current), new) if !rect_changed(current, new) => {}
+                _ => {
+                    self.preview_rect = Some(preview_rect);
+                    self.dirty = true;
+                }
+            }
+            current_y = preview_rect.max.y;
+        } else if self.preview_rect.take().is_some() {
             self.dirty = true;
+        }
+
+        if self.style.show_presets && !self.preset_colors.is_empty() {
+            current_y += self.style.preset_section_spacing;
+            let columns = self.style.preset_columns.max(1) as usize;
+            let rows = (self.preset_colors.len() + columns - 1) / columns;
+            let preset_min = Vec2::new(self.bounds.min.x + padding.x, current_y);
+            let total_height = rows as f32 * self.style.preset_item_size.y
+                + (rows.saturating_sub(1)) as f32 * self.style.preset_spacing.y;
+            let preset_max = Vec2::new(preset_min.x + available_width, preset_min.y + total_height);
+            let preset_area = Rect::from_min_max(preset_min, preset_max);
+            match (&self.preset_area_rect, &preset_area) {
+                (Some(current), new) if !rect_changed(current, new) => {}
+                _ => {
+                    self.preset_area_rect = Some(preset_area);
+                    self.dirty = true;
+                }
+            }
+
+            self.preset_rects.resize(
+                self.preset_colors.len(),
+                Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            );
+            let mut index = 0;
+            let mut y = preset_area.min.y;
+            for _ in 0..rows {
+                let mut x = preset_area.min.x;
+                for _ in 0..columns {
+                    if index >= self.preset_colors.len() {
+                        break;
+                    }
+                    let cell = Rect::from_min_max(
+                        Vec2::new(x, y),
+                        Vec2::new(
+                            x + self.style.preset_item_size.x,
+                            y + self.style.preset_item_size.y,
+                        ),
+                    );
+                    if self.preset_rects[index] != cell {
+                        self.preset_rects[index] = cell;
+                        self.dirty = true;
+                    }
+                    index += 1;
+                    x += self.style.preset_item_size.x + self.style.preset_spacing.x;
+                }
+                y += self.style.preset_item_size.y + self.style.preset_spacing.y;
+            }
+        } else {
+            if self.preset_area_rect.take().is_some() {
+                self.dirty = true;
+            }
+            if !self.preset_rects.is_empty() {
+                self.preset_rects.clear();
+                self.dirty = true;
+            }
         }
     }
 
@@ -422,6 +605,85 @@ impl Widget for ColorPicker {
                 self.style.alpha_indicator_color,
             );
         }
+
+        if let Some(preview_rect) = self.preview_rect {
+            renderer.draw_rounded_rect(
+                preview_rect,
+                self.style.preview_corner_radii,
+                Some(self.style.preview_background_color),
+                self.style
+                    .preview_border_color
+                    .map(|color| StrokeStyle::new(color, self.style.preview_border_width)),
+            );
+
+            let inner = inset_rect(preview_rect, self.style.preview_padding);
+            let current_color = self.color();
+            let swatch_size = inner.height();
+            let swatch_rect =
+                Rect::from_min_max(inner.min, Vec2::new(inner.min.x + swatch_size, inner.max.y));
+            renderer.draw_rounded_rect(
+                swatch_rect,
+                CornerRadii::same(swatch_size * 0.25),
+                Some(current_color),
+                None,
+            );
+
+            let hex_text = color_to_hex_string(current_color);
+            let alpha_percent = (self.alpha * 100.0).round().clamp(0.0, 100.0) as i32;
+            let text = format!("{}  α{:>3}%", hex_text, alpha_percent);
+            let text_origin = Vec2::new(
+                swatch_rect.max.x + self.style.preview_value_spacing,
+                inner.min.y,
+            );
+            renderer.draw_text(
+                text_origin,
+                &text,
+                self.style.preview_text_color,
+                self.style.preview_font_size,
+                None,
+            );
+        }
+
+        if self.style.show_presets && !self.preset_colors.is_empty() {
+            if let Some(area) = self.preset_area_rect {
+                renderer.draw_rounded_rect(
+                    area,
+                    self.style.preset_corner_radii,
+                    Some(self.style.preset_background_color),
+                    self.style
+                        .preset_border_color
+                        .map(|color| StrokeStyle::new(color, self.style.preset_border_width)),
+                );
+                for (index, rect) in self.preset_rects.iter().enumerate() {
+                    if let Some(color) = self.preset_colors.get(index) {
+                        let inset = Vec2::splat(self.style.preset_item_padding);
+                        let swatch_rect = inset_rect(*rect, inset);
+                        let hovered = matches!(
+                            self.hovered,
+                            Some(ColorPickerPart::Preset(i)) if i == index
+                        );
+                        let selected = self.selected_preset == Some(index);
+                        let mut border_color = self.style.preset_item_border_color;
+                        let mut border_width = self.style.preset_item_border_width;
+                        let mut fill = *color;
+                        if hovered {
+                            fill = adjust_luminance(fill, 18);
+                            border_color = Some(self.style.preset_item_hover_border);
+                        }
+                        if selected {
+                            border_color = Some(self.style.preset_item_selected_border);
+                            border_width = self.style.preset_item_border_width.max(2.0);
+                        }
+                        renderer.draw_rounded_rect(
+                            swatch_rect,
+                            self.style.preset_item_corner_radii,
+                            Some(fill),
+                            border_color.map(|color| StrokeStyle::new(color, border_width)),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -485,6 +747,32 @@ pub struct ColorPickerStyle {
     pub alpha_checker_light: Color32,
     pub alpha_checker_dark: Color32,
     pub alpha_checker_size: f32,
+    pub show_preview: bool,
+    pub preview_height: f32,
+    pub preview_background_color: Color32,
+    pub preview_border_color: Option<Color32>,
+    pub preview_border_width: f32,
+    pub preview_corner_radii: CornerRadii,
+    pub preview_padding: Vec2,
+    pub preview_text_color: Color32,
+    pub preview_font_size: f32,
+    pub preview_value_spacing: f32,
+    pub preview_spacing: f32,
+    pub show_presets: bool,
+    pub preset_section_spacing: f32,
+    pub preset_columns: usize,
+    pub preset_item_size: Vec2,
+    pub preset_spacing: Vec2,
+    pub preset_corner_radii: CornerRadii,
+    pub preset_background_color: Color32,
+    pub preset_border_color: Option<Color32>,
+    pub preset_border_width: f32,
+    pub preset_item_padding: f32,
+    pub preset_item_corner_radii: CornerRadii,
+    pub preset_item_border_color: Option<Color32>,
+    pub preset_item_border_width: f32,
+    pub preset_item_hover_border: Color32,
+    pub preset_item_selected_border: Color32,
 }
 
 impl Default for ColorPickerStyle {
@@ -542,6 +830,32 @@ impl Default for ColorPickerStyle {
             alpha_checker_light: Color32::from_rgb(210, 210, 220),
             alpha_checker_dark: Color32::from_rgb(150, 150, 160),
             alpha_checker_size: 10.0,
+            show_preview: true,
+            preview_height: 56.0,
+            preview_background_color: Color32::from_rgb(40, 42, 52),
+            preview_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+            preview_border_width: 1.0,
+            preview_corner_radii: CornerRadii::same(10.0),
+            preview_padding: Vec2::new(14.0, 12.0),
+            preview_text_color: Color32::from_rgb(220, 224, 235),
+            preview_font_size: 15.0,
+            preview_value_spacing: 16.0,
+            preview_spacing: 18.0,
+            show_presets: true,
+            preset_section_spacing: 16.0,
+            preset_columns: 6,
+            preset_item_size: Vec2::new(32.0, 32.0),
+            preset_spacing: Vec2::new(10.0, 10.0),
+            preset_corner_radii: CornerRadii::same(10.0),
+            preset_background_color: Color32::from_rgb(36, 38, 48),
+            preset_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+            preset_border_width: 1.0,
+            preset_item_padding: 4.0,
+            preset_item_corner_radii: CornerRadii::same(6.0),
+            preset_item_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+            preset_item_border_width: 1.0,
+            preset_item_hover_border: Color32::from_rgb(160, 180, 255),
+            preset_item_selected_border: Color32::from_rgb(88, 140, 255),
         }
     }
 }
@@ -610,6 +924,11 @@ fn draw_bar_indicator(renderer: &mut Renderer, x: f32, rect: Rect, width: f32, c
     let max_x = (x + half).min(rect.max.x);
     let indicator = Rect::from_min_max(Vec2::new(min_x, rect.min.y), Vec2::new(max_x, rect.max.y));
     renderer.draw_rect(indicator, Some(color), None);
+}
+
+fn color_to_hex_string(color: Color32) -> String {
+    let [r, g, b, _] = color.to_rgba();
+    format!("#{:02X}{:02X}{:02X}", r, g, b)
 }
 
 fn draw_checkerboard(

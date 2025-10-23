@@ -100,11 +100,27 @@ impl TestUi {
         ));
 
         let images = eui::UiTextureAtlas::default_shared();
+        #[cfg(test)]
+        let (photo_handle, photo_size, nine_patch_handle, nine_patch_size, stripe_handle) = {
+            let mut atlas = images.borrow_mut();
+            let solid = vec![255u8, 255, 255, 255];
+            let photo_handle = atlas.insert_rgba8(1, 1, &solid);
+            let nine_handle = atlas.insert_rgba8(1, 1, &solid);
+            let stripe_handle = atlas.insert_rgba8(1, 1, &solid);
+            (
+                photo_handle,
+                Vec2::splat(1.0),
+                nine_handle,
+                Vec2::splat(1.0),
+                stripe_handle,
+            )
+        };
+        #[cfg(not(test))]
         let (photo_handle, photo_size, nine_patch_handle, nine_patch_size, stripe_handle) = {
             let mut atlas = images.borrow_mut();
 
             let photo_bytes = include_bytes!("../assets/test_image.png");
-            let photo = image::load_from_memory(photo_bytes)
+            let photo = image::load_from_memory_with_format(photo_bytes, image::ImageFormat::Png)
                 .expect("embedded demo image")
                 .to_rgba8();
             let (photo_w, photo_h) = photo.dimensions();
@@ -112,7 +128,7 @@ impl TestUi {
             let photo_handle = atlas.insert_rgba8(photo_w, photo_h, &photo_pixels);
 
             let nine_bytes = include_bytes!("../assets/nine_patch.png");
-            let nine = image::load_from_memory(nine_bytes)
+            let nine = image::load_from_memory_with_format(nine_bytes, image::ImageFormat::Png)
                 .expect("embedded nine-patch image")
                 .to_rgba8();
             let (nine_w, nine_h) = nine.dimensions();
@@ -988,6 +1004,7 @@ impl TestUi {
                     Some(ColorPickerPart::Palette) => "色盘",
                     Some(ColorPickerPart::Hue) => "色相",
                     Some(ColorPickerPart::Alpha) => "透明度",
+                    Some(ColorPickerPart::Preset(_)) => "预设颜色",
                     None => "外部设置",
                 };
                 info!("Color picker changed: {hex}（来源：{part}）");
@@ -1134,6 +1151,7 @@ impl TestUi {
             Some(ColorPickerPart::Palette) => "（来源：色盘）",
             Some(ColorPickerPart::Hue) => "（来源：色相）",
             Some(ColorPickerPart::Alpha) => "（来源：透明度）",
+            Some(ColorPickerPart::Preset(_)) => "（来源：预设颜色）",
             None => "（来源：初始值）",
         };
         self.set_label_text(

@@ -1,6 +1,7 @@
 use bytemuck::bytes_of;
 use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::UiMesh;
+use std::path::Path;
 use wgpu::util::DeviceExt;
 
 use crate::scene::light::SceneLights;
@@ -12,6 +13,7 @@ use super::{
     model::{ModelBounds, ModelRenderer, SkinInfo},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::SkyboxRenderer,
     ui::UiRenderer,
 };
 
@@ -33,6 +35,7 @@ pub struct PlaygroundRenderer {
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
     grid: GridRenderer,
+    skybox: SkyboxRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -389,6 +392,8 @@ impl PlaygroundRenderer {
             &camera_bind_group_layout,
         );
 
+        let skybox = SkyboxRenderer::new(device, surface_format, &camera_bind_group_layout);
+
         let ui = UiRenderer::new(device, surface_format, font_atlas, image_atlas);
 
         Self {
@@ -408,6 +413,7 @@ impl PlaygroundRenderer {
             default_sampler,
             depth_texture,
             grid,
+            skybox,
             model: None,
             surface_format,
             ui,
@@ -459,6 +465,30 @@ impl PlaygroundRenderer {
     }
 
     /// 加载 glTF 模型并创建对应的渲染数据。
+    pub fn load_skybox_cubemap<P: AsRef<Path>>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        faces: [P; 6],
+    ) -> anyhow::Result<()> {
+        self.skybox.load_cubemap(device, queue, faces)?;
+        Ok(())
+    }
+
+    pub fn load_skybox_equirect<P: AsRef<Path>>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: P,
+    ) -> anyhow::Result<()> {
+        self.skybox.load_equirect(device, queue, path)?;
+        Ok(())
+    }
+
+    pub fn clear_skybox(&mut self) {
+        self.skybox.clear();
+    }
+
     pub fn load_gltf(
         &mut self,
         device: &wgpu::Device,
@@ -554,6 +584,8 @@ impl PlaygroundRenderer {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+
+        self.skybox.draw(&mut pass, &self.camera_bind_group);
 
         if let Some(model) = &self.model {
             model.draw(

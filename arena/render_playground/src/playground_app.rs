@@ -40,6 +40,7 @@ pub(crate) struct PlaygroundApp<'a> {
     controller_mode: ControllerMode,
     render_mode: RenderMode,
     current_model: ModelSelection,
+    skybox_selection: SkyboxSelection,
     model_focus: Option<(Point3, f32)>,
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
@@ -60,6 +61,28 @@ enum ModelSelection {
     Cube,
     Table,
     TwistDance,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum SkyboxSelection {
+    Cubemap,
+    Panorama,
+}
+
+impl SkyboxSelection {
+    fn next(self) -> Self {
+        match self {
+            Self::Cubemap => Self::Panorama,
+            Self::Panorama => Self::Cubemap,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cubemap => "天空盒：立方体贴图",
+            Self::Panorama => "天空盒：HDR 全景图",
+        }
+    }
 }
 
 impl ModelSelection {
@@ -117,6 +140,7 @@ impl<'a> PlaygroundApp<'a> {
         let controller_mode = ControllerMode::Orbit;
         let render_mode = RenderMode::Lit;
         let current_model = ModelSelection::Chair;
+        let skybox_selection = SkyboxSelection::Cubemap;
         Self {
             window: None,
             context: None,
@@ -135,8 +159,14 @@ impl<'a> PlaygroundApp<'a> {
             controller_mode,
             render_mode,
             current_model,
+            skybox_selection,
             model_focus: None,
-            ui: PlaygroundUi::new(controller_mode, render_mode, current_model),
+            ui: PlaygroundUi::new(
+                controller_mode,
+                render_mode,
+                current_model,
+                skybox_selection,
+            ),
             current_cursor_icon: None,
             last_frame: Instant::now(),
             renderer: None,
@@ -151,6 +181,42 @@ impl<'a> PlaygroundApp<'a> {
             warn!("加载输入配置失败（{}）：{err}", config_path.display());
         }
         manager
+    }
+
+    fn load_skybox_with_resources(
+        renderer: &mut PlaygroundRenderer,
+        context: &RenderContext,
+        selection: SkyboxSelection,
+    ) -> Result<(), ()> {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        match selection {
+            SkyboxSelection::Cubemap => {
+                let cube_dir = base.join("assets/skybox/cubemap");
+                let faces = [
+                    cube_dir.join("posx.png"),
+                    cube_dir.join("negx.png"),
+                    cube_dir.join("posy.png"),
+                    cube_dir.join("negy.png"),
+                    cube_dir.join("posz.png"),
+                    cube_dir.join("negz.png"),
+                ];
+                renderer
+                    .load_skybox_cubemap(context.device(), context.queue(), faces)
+                    .map_err(|err| {
+                        warn!("加载立方体天空盒失败：{err}");
+                        ()
+                    })
+            }
+            SkyboxSelection::Panorama => {
+                let hdr_path = base.join("assets/skybox/equirect.hdr");
+                renderer
+                    .load_skybox_equirect(context.device(), context.queue(), hdr_path)
+                    .map_err(|err| {
+                        warn!("加载 HDR 天空盒失败：{err}");
+                        ()
+                    })
+            }
+        }
     }
 
     fn load_model_with_resources(
@@ -358,6 +424,8 @@ impl<'a> PlaygroundApp<'a> {
             self.configure_camera_for_bounds(bounds);
         }
 
+        let _ = Self::load_skybox_with_resources(&mut renderer, &context, self.skybox_selection);
+
         self.context = Some(context);
         self.surface_config = Some(config);
         if let Some(config) = self.surface_config.as_ref() {
@@ -426,6 +494,19 @@ impl<'a> PlaygroundApp<'a> {
         self.render_mode = self.render_mode.next();
         self.ui.set_render_mode(self.render_mode);
         self.apply_render_mode();
+    }
+
+    fn cycle_skybox(&mut self) {
+        let next = self.skybox_selection.next();
+        self.set_skybox(next);
+    }
+
+    fn set_skybox(&mut self, selection: SkyboxSelection) {
+        self.skybox_selection = selection;
+        self.ui.set_skybox(selection);
+        if let (Some(context), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
+            let _ = Self::load_skybox_with_resources(renderer, context, selection);
+        }
     }
 
     fn cycle_model(&mut self) {
@@ -558,6 +639,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_model {
                     self.cycle_model();
                 }
+                if ui_actions.cycle_skybox {
+                    self.cycle_skybox();
+                }
                 let cursor_icon = ui_frame.cursor_icon;
                 let ui_mesh = if ui_actions.needs_rerender() {
                     self.ui.render(screen)
@@ -655,10 +739,12 @@ struct PlaygroundUi {
     status_label: WidgetId,
     controller_button: WidgetId,
     render_mode_button: WidgetId,
+    skybox_button: WidgetId,
     model_button: WidgetId,
     current_mode: ControllerMode,
     current_render_mode: RenderMode,
     current_model: ModelSelection,
+    current_skybox: SkyboxSelection,
 }
 
 impl PlaygroundUi {
@@ -666,6 +752,7 @@ impl PlaygroundUi {
         initial_mode: ControllerMode,
         initial_render_mode: RenderMode,
         initial_model: ModelSelection,
+        initial_skybox: SkyboxSelection,
     ) -> Self {
         let mut panel = Panel::new();
         let style = panel.style_mut();
@@ -679,6 +766,7 @@ impl PlaygroundUi {
         let status_label = panel.push(Label::new(""));
         let controller_button = panel.push(Button::new(""));
         let render_mode_button = panel.push(Button::new(""));
+        let skybox_button = panel.push(Button::new(""));
         let model_button = panel.push(Button::new(""));
 
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
@@ -687,14 +775,17 @@ impl PlaygroundUi {
             status_label,
             controller_button,
             render_mode_button,
+            skybox_button,
             model_button,
             current_mode: initial_mode,
             current_render_mode: initial_render_mode,
             current_model: initial_model,
+            current_skybox: initial_skybox,
         };
         ui.set_mode(initial_mode);
         ui.set_render_mode(initial_render_mode);
         ui.set_model(initial_model);
+        ui.set_skybox(initial_skybox);
         ui
     }
 
@@ -724,6 +815,8 @@ impl PlaygroundUi {
                 actions.toggle_controller = true;
             } else if *id == self.render_mode_button {
                 actions.toggle_render_mode = true;
+            } else if *id == self.skybox_button {
+                actions.cycle_skybox = true;
             } else if *id == self.model_button {
                 actions.cycle_model = true;
             }
@@ -765,11 +858,17 @@ impl PlaygroundUi {
 
         self.update_render_mode_button();
         self.update_model_button();
+        self.update_skybox_button();
     }
 
     fn set_render_mode(&mut self, mode: RenderMode) {
         self.current_render_mode = mode;
         self.update_render_mode_button();
+    }
+
+    fn set_skybox(&mut self, skybox: SkyboxSelection) {
+        self.current_skybox = skybox;
+        self.update_skybox_button();
     }
 
     fn set_model(&mut self, model: ModelSelection) {
@@ -808,6 +907,20 @@ impl PlaygroundUi {
             }
         }
     }
+
+    fn update_skybox_button(&mut self) {
+        let text = self.current_skybox.label();
+        if let Some(widget) = self
+            .runtime
+            .scene_mut()
+            .root_mut()
+            .child_mut(self.skybox_button)
+        {
+            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                button.set_label(text);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -815,11 +928,12 @@ struct UiActions {
     toggle_controller: bool,
     toggle_render_mode: bool,
     cycle_model: bool,
+    cycle_skybox: bool,
 }
 
 impl UiActions {
     fn needs_rerender(&self) -> bool {
-        self.toggle_controller || self.toggle_render_mode || self.cycle_model
+        self.toggle_controller || self.toggle_render_mode || self.cycle_model || self.cycle_skybox
     }
 }
 

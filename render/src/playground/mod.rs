@@ -5,6 +5,7 @@ mod model;
 mod render_mode;
 mod render_options;
 mod renderer;
+mod skybox;
 mod ui;
 
 pub use camera_uniform::CameraUniformRaw;

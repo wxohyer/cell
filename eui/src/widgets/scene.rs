@@ -9,11 +9,15 @@ use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
 use super::frame_container::FrameContainer;
+use super::input_number::{InputNumber, InputNumberEvent};
 use super::list::{ListView, ListViewEvent};
 use super::modal::{Modal, ModalEvent};
+use super::popconfirm::{Popconfirm, PopconfirmEvent};
+use super::popover::Popover;
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
+use super::switch::{Switch, SwitchEvent};
 use super::tab::{TabEvent, TabView};
 use super::text_input::{TextInput, TextInputEvent};
 use super::tree::{TreeView, TreeViewEvent};
@@ -67,6 +71,9 @@ pub struct UiFrame {
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub tab_events: Vec<(WidgetId, TabEvent)>,
+    pub switch_events: Vec<(WidgetId, SwitchEvent)>,
+    pub input_number_events: Vec<(WidgetId, InputNumberEvent)>,
+    pub popconfirm_events: Vec<(WidgetId, PopconfirmEvent)>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
@@ -330,6 +337,26 @@ fn update_widget_interactions(
         if response.changed || response.drag_started || response.drag_ended {
             frame.slider_events.push((widget_id, response));
         }
+    } else if let Some(switch_widget) = widget.as_any_mut().downcast_mut::<Switch>() {
+        let event = switch_widget.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, SwitchEvent::None) {
+            frame.switch_events.push((widget_id, event));
+        }
+    } else if let Some(input_number) = widget.as_any_mut().downcast_mut::<InputNumber>() {
+        let event = input_number.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event.changed {
+            frame.input_number_events.push((widget_id, event));
+        }
     } else if let Some(radio) = widget.as_any_mut().downcast_mut::<RadioButton>() {
         let event = radio.update_interaction(WidgetInteraction {
             pointer,
@@ -349,6 +376,16 @@ fn update_widget_interactions(
         });
         if !matches!(event, SegmentedEvent::None) {
             frame.segmented_events.push((widget_id, event));
+        }
+    } else if let Some(popconfirm) = widget.as_any_mut().downcast_mut::<Popconfirm>() {
+        let event = popconfirm.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, PopconfirmEvent::None) {
+            frame.popconfirm_events.push((widget_id, event));
         }
     } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
         let event = window.update_interaction(WidgetInteraction {
@@ -1364,6 +1401,16 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 
     if let Some(context_menu) = widget.as_any().downcast_ref::<ContextMenu>() {
         if !context_menu.is_visible() {
+            return None;
+        }
+    }
+    if let Some(popover) = widget.as_any().downcast_ref::<Popover>() {
+        if !popover.is_visible() {
+            return None;
+        }
+    }
+    if let Some(popconfirm) = widget.as_any().downcast_ref::<Popconfirm>() {
+        if !popconfirm.is_visible() {
             return None;
         }
     }

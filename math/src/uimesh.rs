@@ -8,6 +8,8 @@ use crate::path::Path;
 use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
+const STROKE_FEATHER: f32 = 1.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 网格中的单个顶点，包含绘制所需的所有属性。
 pub struct Vertex {
@@ -674,6 +676,7 @@ impl UiMeshBuilder {
         let start = self.mesh.indices.len();
         let mut points = normalized;
         let half_width = stroke.width * 0.5;
+        let feather = half_width.min(STROKE_FEATHER);
         let stroke_kind = if closed {
             stroke_kind
         } else {
@@ -701,26 +704,49 @@ impl UiMeshBuilder {
             }
             dirs.push(dir);
             let normal = dir.perp();
-            let (left_offset, right_offset) = match stroke_kind {
+            let (left_outer_offset, right_outer_offset) = match stroke_kind {
                 StrokeKind::Middle => (half_width, half_width),
                 StrokeKind::Inside => (0.0, stroke.width),
                 StrokeKind::Outside => (stroke.width, 0.0),
             };
-            let left = normal * left_offset;
-            let right = -normal * right_offset;
+            let left_inner_offset = (left_outer_offset - feather).max(0.0);
+            let right_inner_offset = (right_outer_offset - feather).max(0.0);
+            let left_outer = normal * left_outer_offset;
+            let right_outer = -normal * right_outer_offset;
+            let left_inner = normal * left_inner_offset;
+            let right_inner = -normal * right_inner_offset;
+            let transparent = stroke.color.with_alpha(0);
             let base = self.mesh.vertices.len() as u32;
             self.mesh
                 .vertices
-                .push(Vertex::new(from + left, stroke.color).with_clip(clip));
+                .push(Vertex::new(from + left_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(from + right, stroke.color).with_clip(clip));
+                .push(Vertex::new(from + right_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + left, stroke.color).with_clip(clip));
+                .push(Vertex::new(to + left_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + right, stroke.color).with_clip(clip));
+                .push(Vertex::new(to + right_inner, stroke.color).with_clip(clip));
+
+            if (left_outer_offset - left_inner_offset).abs() > f32::EPSILON {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(from + left_outer, transparent).with_clip(clip));
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(to + left_outer, transparent).with_clip(clip));
+            }
+            if (right_outer_offset - right_inner_offset).abs() > f32::EPSILON {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(from + right_outer, transparent).with_clip(clip));
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(to + right_outer, transparent).with_clip(clip));
+            }
+
             self.mesh.indices.extend_from_slice(&[
                 base,
                 base + 1,
@@ -729,6 +755,29 @@ impl UiMeshBuilder {
                 base + 3,
                 base + 2,
             ]);
+
+            let mut next_base = base + 4;
+            if (left_outer_offset - left_inner_offset).abs() > f32::EPSILON {
+                self.mesh.indices.extend_from_slice(&[
+                    next_base,
+                    base,
+                    next_base + 1,
+                    base,
+                    base + 2,
+                    next_base + 1,
+                ]);
+                next_base += 2;
+            }
+            if (right_outer_offset - right_inner_offset).abs() > f32::EPSILON {
+                self.mesh.indices.extend_from_slice(&[
+                    base + 1,
+                    next_base,
+                    base + 3,
+                    next_base,
+                    next_base + 1,
+                    base + 3,
+                ]);
+            }
         }
 
         if stroke.line_cap == LineCap::Round && !dirs.is_empty() {
@@ -738,6 +787,7 @@ impl UiMeshBuilder {
                 points[0],
                 start_dir,
                 half_width,
+                feather,
                 stroke.color,
                 true,
                 clip,
@@ -749,6 +799,7 @@ impl UiMeshBuilder {
                 end_point,
                 end_dir,
                 half_width,
+                feather,
                 stroke.color,
                 false,
                 clip,
@@ -771,6 +822,8 @@ impl UiMeshBuilder {
         if half_width <= 0.0 {
             return;
         }
+
+        let feather = half_width.min(STROKE_FEATHER);
 
         let (outer_offset, inner_offset) = match kind {
             StrokeKind::Middle => (half_width, -half_width),
@@ -808,6 +861,73 @@ impl UiMeshBuilder {
             self.mesh.indices.extend_from_slice(&[
                 outer_i, outer_next, inner_i, inner_i, outer_next, inner_next,
             ]);
+        }
+
+        if feather > f32::EPSILON {
+            let transparent = stroke.color.with_alpha(0);
+            if outer_offset.abs() > f32::EPSILON {
+                let outer_feather_offset = if outer_offset >= 0.0 {
+                    outer_offset + feather
+                } else {
+                    outer_offset - feather
+                };
+                let outer_feather = offset_polygon(ring, outer_feather_offset);
+                if outer_feather.len() == count {
+                    let base_feather = self.mesh.vertices.len() as u32;
+                    for &pos in &outer_feather {
+                        self.mesh
+                            .vertices
+                            .push(Vertex::new(pos, transparent).with_clip(clip));
+                    }
+                    for i in 0..count {
+                        let next = (i + 1) % count;
+                        let outer_i = base + i as u32;
+                        let outer_next = base + next as u32;
+                        let feather_i = base_feather + i as u32;
+                        let feather_next = base_feather + next as u32;
+                        self.mesh.indices.extend_from_slice(&[
+                            outer_i,
+                            feather_i,
+                            outer_next,
+                            outer_next,
+                            feather_i,
+                            feather_next,
+                        ]);
+                    }
+                }
+            }
+
+            if inner_offset.abs() > f32::EPSILON {
+                let inner_feather_offset = if inner_offset >= 0.0 {
+                    inner_offset + feather
+                } else {
+                    inner_offset - feather
+                };
+                let inner_feather = offset_polygon(ring, inner_feather_offset);
+                if inner_feather.len() == count {
+                    let base_feather = self.mesh.vertices.len() as u32;
+                    for &pos in &inner_feather {
+                        self.mesh
+                            .vertices
+                            .push(Vertex::new(pos, transparent).with_clip(clip));
+                    }
+                    for i in 0..count {
+                        let next = (i + 1) % count;
+                        let inner_i = inner_base + i as u32;
+                        let inner_next = inner_base + next as u32;
+                        let feather_i = base_feather + i as u32;
+                        let feather_next = base_feather + next as u32;
+                        self.mesh.indices.extend_from_slice(&[
+                            inner_i,
+                            inner_next,
+                            feather_i,
+                            inner_next,
+                            feather_next,
+                            feather_i,
+                        ]);
+                    }
+                }
+            }
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
@@ -897,6 +1017,7 @@ fn add_round_cap(
     center: Vec2,
     dir: Vec2,
     radius: f32,
+    feather: f32,
     color: Color32,
     start: bool,
     clip: Option<Rect>,
@@ -908,16 +1029,43 @@ fn add_round_cap(
         (angle - PI / 2.0, angle + PI / 2.0)
     };
     let steps = 12;
-    let base = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
+    let transparent = color.with_alpha(0);
+    let inner_radius = (radius - feather).max(0.0);
+
+    if inner_radius <= f32::EPSILON {
+        let center_index = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
+        let mut outer_indices = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let ang = start_angle + (end_angle - start_angle) * t;
+            let offset = Vec2::new(ang.cos(), ang.sin()) * radius;
+            outer_indices
+                .push(mesh.push_vertex(Vertex::new(center + offset, transparent).with_clip(clip)));
+        }
+        for i in 0..steps {
+            mesh.push_triangle(center_index, outer_indices[i], outer_indices[i + 1]);
+        }
+        return;
+    }
+
+    let center_index = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
+    let mut inner_indices = Vec::with_capacity(steps + 1);
+    let mut outer_indices = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
         let ang = start_angle + (end_angle - start_angle) * t;
-        let offset = Vec2::new(ang.cos(), ang.sin()) * radius;
-        mesh.vertices
-            .push(Vertex::new(center + offset, color).with_clip(clip));
+        let dir_vec = Vec2::new(ang.cos(), ang.sin());
+        inner_indices.push(
+            mesh.push_vertex(Vertex::new(center + dir_vec * inner_radius, color).with_clip(clip)),
+        );
+        outer_indices.push(
+            mesh.push_vertex(Vertex::new(center + dir_vec * radius, transparent).with_clip(clip)),
+        );
     }
-    for i in 1..=steps {
-        mesh.push_triangle(base, base + i as u32, base + i as u32 + 1);
+    for i in 0..steps {
+        mesh.push_triangle(center_index, inner_indices[i], inner_indices[i + 1]);
+        mesh.push_triangle(inner_indices[i], outer_indices[i], inner_indices[i + 1]);
+        mesh.push_triangle(inner_indices[i + 1], outer_indices[i], outer_indices[i + 1]);
     }
 }
 

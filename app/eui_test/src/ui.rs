@@ -2,11 +2,13 @@ use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
     FrameContainer, GridPanel, HBox, Image, ImageDrawType, ImageFit, ImageNineSlice, ImageSource,
-    ImageStyle, ImageTiling, Label, LabelStyle, ListItem, ListItemId, ListView, MenuItem,
-    MenuItemId, Modal, ModalEvent, Panel, ProgressBar, RadioButton, RadioButtonEvent, Renderer,
-    SegmentedControl, SegmentedEvent, SizeBox, Slider, StrokeStyle, Style, Text, TextInput,
-    TextStyle, TreeNode, TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget,
-    WidgetId, Window, WrapBox,
+    ImageStyle, ImageTiling, InputNumber, InputNumberEvent, Label, LabelStyle, ListItem,
+    ListItemId, ListView, MenuItem, MenuItemId, MessageCenter, MessageEntry, MessageEvent,
+    MessageKind, Modal, ModalEvent, Panel, Popconfirm, PopconfirmEvent, Popover, PopoverEvent,
+    ProgressBar, RadioButton, RadioButtonEvent, Renderer, SegmentedControl, SegmentedEvent,
+    SizeBox, Slider, StrokeStyle, Style, Switch, SwitchEvent, Text, TextInput, TextStyle, TreeNode,
+    TreeNodeId, TreeView, UiFrame, UiRuntime, UniformGridPanel, VBox, Widget, WidgetId, Window,
+    WrapBox,
 };
 use input::UiInputFrame;
 use log::info;
@@ -58,6 +60,22 @@ pub struct TestUi {
     color_picker_status_label_id: WidgetId,
     color_picker_color: Color32,
     color_picker_last_part: Option<ColorPickerPart>,
+    switch_id: WidgetId,
+    switch_status_label_id: WidgetId,
+    switch_state: bool,
+    input_number_id: WidgetId,
+    input_number_status_label_id: WidgetId,
+    popover_toggle_button_id: WidgetId,
+    popover_status_label_id: WidgetId,
+    popover_id: WidgetId,
+    popover_visible: bool,
+    popconfirm_button_id: WidgetId,
+    popconfirm_status_label_id: WidgetId,
+    popconfirm_id: WidgetId,
+    message_center_id: WidgetId,
+    message_button_id: WidgetId,
+    message_status_label_id: WidgetId,
+    message_count: u32,
     layout_modal_status_label_id: WidgetId,
     layout_modal_open_button_id: WidgetId,
     layout_modal_close_button_id: WidgetId,
@@ -304,6 +322,56 @@ impl TestUi {
         let color_picker_id = panel.push(color_picker);
         let color_picker_status_label_id =
             panel.push(Label::new("颜色选择器：当前颜色 <未初始化>"));
+
+        panel.push(Label::new("Ant Design 风格扩展控件"));
+        let mut ant_box = VBox::new();
+        ant_box.set_spacing(12.0);
+
+        let mut switch_row = HBox::new();
+        switch_row.set_spacing(12.0);
+        switch_row.push(Label::new("开关："));
+        let switch_id = switch_row.push(Switch::new());
+        let switch_status_label_id = switch_row.push(Label::new("开关状态：关闭"));
+        ant_box.add_child(Box::new(switch_row));
+
+        let mut number_row = HBox::new();
+        number_row.set_spacing(12.0);
+        number_row.push(Label::new("数字输入："));
+        let input_number = InputNumber::new();
+        let input_number_id = number_row.push(input_number);
+        let input_number_status_label_id = number_row.push(Label::new("数字输入：当前值 0"));
+        ant_box.add_child(Box::new(number_row));
+
+        let mut popover_row = HBox::new();
+        popover_row.set_spacing(12.0);
+        let popover_toggle_button_id = popover_row.push(Button::new("切换 Popover"));
+        let popover_status_label_id = popover_row.push(Label::new("Popover：隐藏"));
+        ant_box.add_child(Box::new(popover_row));
+
+        let mut confirm_row = HBox::new();
+        confirm_row.set_spacing(12.0);
+        let popconfirm_button_id = confirm_row.push(Button::new("弹出确认"));
+        let popconfirm_status_label_id = confirm_row.push(Label::new("Popconfirm：等待触发"));
+        ant_box.add_child(Box::new(confirm_row));
+
+        let mut message_row = HBox::new();
+        message_row.set_spacing(12.0);
+        let message_button_id = message_row.push(Button::new("发送消息"));
+        let message_status_label_id = message_row.push(Label::new("消息：尚未触发"));
+        ant_box.add_child(Box::new(message_row));
+
+        panel.add_child(Box::new(ant_box));
+
+        let mut popover = Popover::new("用于展示额外说明的气泡提示。");
+        popover.set_title(Some("Popover 提示".to_string()));
+        popover.set_visible(false);
+        let popover_id = panel.add_child(Box::new(popover));
+
+        let mut popconfirm = Popconfirm::new("请确认是否继续执行该操作。");
+        popconfirm.set_visible(false);
+        let popconfirm_id = panel.add_child(Box::new(popconfirm));
+
+        let message_center_id = panel.add_child(Box::new(MessageCenter::new()));
 
         panel.push(Label::new("列表控件：展示常用资产类型"));
         let list_status_label_id = panel.push(Label::new("列表控件：当前未选择；悬停 <无>"));
@@ -578,6 +646,22 @@ impl TestUi {
             color_picker_status_label_id,
             color_picker_color,
             color_picker_last_part: None,
+            switch_id,
+            switch_status_label_id,
+            switch_state: false,
+            input_number_id,
+            input_number_status_label_id,
+            popover_toggle_button_id,
+            popover_status_label_id,
+            popover_id,
+            popover_visible: false,
+            popconfirm_button_id,
+            popconfirm_status_label_id,
+            popconfirm_id,
+            message_center_id,
+            message_button_id,
+            message_status_label_id,
+            message_count: 0,
             layout_modal_status_label_id,
             layout_modal_open_button_id,
             layout_modal_close_button_id,
@@ -613,6 +697,11 @@ impl TestUi {
         ui.update_list_status_label();
         ui.update_tree_status_label();
         ui.update_tree_toggle_label();
+        ui.set_label_text(ui.switch_status_label_id, "开关状态：关闭");
+        ui.set_label_text(ui.input_number_status_label_id, "数字输入：当前值 0");
+        ui.set_label_text(ui.popover_status_label_id, "Popover：隐藏");
+        ui.set_label_text(ui.popconfirm_status_label_id, "Popconfirm：等待触发");
+        ui.set_label_text(ui.message_status_label_id, "消息：尚未触发");
 
         ui
     }
@@ -721,6 +810,51 @@ impl TestUi {
                     );
                     info!("Layout modal closed via internal button");
                 }
+            } else if *id == self.popover_toggle_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    let new_visible = !self.popover_visible;
+                    if let Some(popover) = self.widget_mut::<Popover>(self.popover_id) {
+                        popover.set_visible(new_visible);
+                        ui_changed = true;
+                    }
+                    self.popover_visible = new_visible;
+                    let status = if self.popover_visible {
+                        "Popover：显示中"
+                    } else {
+                        "Popover：隐藏"
+                    };
+                    ui_changed |= self.set_label_text(self.popover_status_label_id, status);
+                    info!("Popover visibility toggled: {}", self.popover_visible);
+                }
+            } else if *id == self.popconfirm_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    if let Some(popconfirm) = self.widget_mut::<Popconfirm>(self.popconfirm_id) {
+                        popconfirm.set_visible(true);
+                        ui_changed = true;
+                    }
+                    ui_changed |= self
+                        .set_label_text(self.popconfirm_status_label_id, "Popconfirm：等待操作");
+                    info!("Popconfirm opened");
+                }
+            } else if *id == self.message_button_id {
+                if matches!(event, ButtonEvent::Clicked) {
+                    self.message_count += 1;
+                    let count = self.message_count;
+                    if let Some(center) = self.widget_mut::<MessageCenter>(self.message_center_id) {
+                        let mut entry = MessageEntry::new(
+                            format!("这是第 {} 条全局提示", count),
+                            MessageKind::Info,
+                        );
+                        entry.remaining = None;
+                        center.push(entry);
+                        ui_changed = true;
+                    }
+                    ui_changed |= self.set_label_text(
+                        self.message_status_label_id,
+                        format!("消息：已发送 {} 条", count),
+                    );
+                    info!("Global message triggered count: {}", count);
+                }
             }
         }
 
@@ -806,6 +940,85 @@ impl TestUi {
 
                 if event.focus_requested {
                     info!("Text input requested focus");
+                }
+            }
+        }
+
+        for (id, event) in &frame.switch_events {
+            if *id == self.switch_id {
+                if let SwitchEvent::Changed(state) = event {
+                    self.switch_state = *state;
+                    let status = if *state {
+                        "开关状态：开启"
+                    } else {
+                        "开关状态：关闭"
+                    };
+                    ui_changed |= self.set_label_text(self.switch_status_label_id, status);
+                    info!("Switch toggled: {}", state);
+                }
+            }
+        }
+
+        for (id, event) in &frame.input_number_events {
+            if *id == self.input_number_id {
+                match event {
+                    InputNumberEvent::Changed(value) => {
+                        ui_changed |= self.set_label_text(
+                            self.input_number_status_label_id,
+                            format!("数字输入：当前值 {:.2}", value),
+                        );
+                        info!("InputNumber changed: {:.3}", value);
+                    }
+                    InputNumberEvent::Submitted(value) => {
+                        ui_changed |= self.set_label_text(
+                            self.input_number_status_label_id,
+                            format!("数字输入：提交 {:.2}", value),
+                        );
+                        info!("InputNumber submitted: {:.3}", value);
+                    }
+                    InputNumberEvent::None => {}
+                }
+            }
+        }
+
+        for (id, event) in &frame.popover_events {
+            if *id == self.popover_id {
+                if matches!(event, PopoverEvent::Dismissed) {
+                    self.popover_visible = false;
+                    ui_changed |=
+                        self.set_label_text(self.popover_status_label_id, "Popover：隐藏");
+                    info!("Popover dismissed via background");
+                }
+            }
+        }
+
+        for (id, event) in &frame.popconfirm_events {
+            if *id == self.popconfirm_id {
+                let status = match event {
+                    PopconfirmEvent::Confirmed => {
+                        info!("Popconfirm confirmed");
+                        "Popconfirm：已确认"
+                    }
+                    PopconfirmEvent::Cancelled => {
+                        info!("Popconfirm cancelled");
+                        "Popconfirm：已取消"
+                    }
+                    PopconfirmEvent::Dismissed => {
+                        info!("Popconfirm dismissed");
+                        "Popconfirm：点击外部关闭"
+                    }
+                    PopconfirmEvent::None => continue,
+                };
+                ui_changed |= self.set_label_text(self.popconfirm_status_label_id, status);
+            }
+        }
+
+        for (id, event) in &frame.message_events {
+            if *id == self.message_center_id {
+                if let MessageEvent::Closed(_) = event {
+                    ui_changed |=
+                        self.set_label_text(self.message_status_label_id, "消息：手动关闭一条");
+                    info!("Message closed by user");
                 }
             }
         }
@@ -1575,9 +1788,12 @@ impl DemoUi for TestUi {
 mod tests {
     use super::TestUi;
     use eui::{
-        Button, ButtonEvent, Checkbox, CheckboxEvent, Label, Panel, RadioButton, RadioButtonEvent,
-        UiRuntime, UiScene, Widget, WidgetId, Window,
+        Button, ButtonEvent, Checkbox, CheckboxEvent, InputNumber, InputNumberEvent, Label,
+        MessageCenter, MessageEntry, MessageEvent, MessageKind, Panel, Popconfirm, PopconfirmEvent,
+        PopconfirmStyle, Popover, PopoverEvent, RadioButton, RadioButtonEvent, Switch, SwitchEvent,
+        UiRuntime, UiScene, Widget, WidgetId, WidgetInteraction,
     };
+    use eui::{PointerState, Window};
     use math::Vec2;
 
     fn rect_center(rect: math::Rect) -> Vec2 {
@@ -1888,5 +2104,163 @@ mod tests {
                 .any(|(id, event)| *id == ui.layout_modal_open_button_id
                     && matches!(event, ButtonEvent::Clicked))
         );
+    }
+
+    #[test]
+    fn switch_click_toggles_state() {
+        let mut switch_widget = Switch::new();
+        let pref = switch_widget.preferred_size();
+        switch_widget.layout(Vec2::ZERO, pref);
+        let center = Vec2::new(pref.x * 0.5, pref.y * 0.5);
+
+        let press_event = switch_widget.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(press_event, SwitchEvent::None);
+
+        let release_event = switch_widget.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(release_event, SwitchEvent::Changed(true));
+        assert!(switch_widget.is_checked());
+    }
+
+    #[test]
+    fn input_number_increment_button_changes_value() {
+        let mut input = InputNumber::new();
+        let pref = input.preferred_size();
+        input.layout(Vec2::ZERO, pref);
+
+        let style = *input.style();
+        let inner_height = pref.y - style.padding.y * 2.0;
+        let available = pref.x - style.padding.x * 2.0;
+        let buttons_width = style.step_button_width * 2.0 + style.spacing;
+        let text_width =
+            (available - buttons_width - style.spacing).max(style.text_input.min_size.x);
+        let text_max_x = style.padding.x + text_width;
+        let increment_min_x = text_max_x + style.spacing + style.step_button_width + style.spacing;
+        let button_center_y = style.padding.y + inner_height * 0.5;
+        let increment_center = Vec2::new(
+            increment_min_x + style.step_button_width * 0.5,
+            button_center_y,
+        );
+
+        let press_event = input.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: increment_center,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        assert!(matches!(press_event, InputNumberEvent::None));
+
+        let release_event = input.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: increment_center,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(release_event, InputNumberEvent::Changed(1.0));
+        assert!((input.value() - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn popover_background_click_dismisses() {
+        let mut popover = Popover::new("info");
+        let pref = popover.preferred_size();
+        popover.layout(Vec2::ZERO, pref);
+
+        let bounds = popover.bounds();
+        let outside = Vec2::new(bounds.max.x + 50.0, bounds.max.y + 50.0);
+
+        let event = popover.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: outside,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(event, PopoverEvent::Dismissed);
+        assert!(!popover.is_visible());
+    }
+
+    #[test]
+    fn popconfirm_confirm_button_emits_event() {
+        let mut style = PopconfirmStyle::default();
+        style.popover.padding = Vec2::ZERO;
+        style.popover.spacing = 0.0;
+        style.popover.preferred_size = Vec2::new(100.0, 40.0);
+        style.popover.content_font_size = 0.0;
+        style.button_spacing = 0.0;
+        style.button_row_top_margin = 0.0;
+        style.button_style.min_size = Vec2::new(40.0, 20.0);
+        style.button_style.padding = Vec2::new(4.0, 4.0);
+        style.button_style.shadow = None;
+        style.button_style.border_width = 0.0;
+        style.cancel_button_style = style.button_style;
+
+        let mut popconfirm = Popconfirm::with_style("", style);
+        popconfirm.set_title(None);
+        popconfirm.set_confirm_text("C");
+        popconfirm.set_cancel_text("X");
+        popconfirm.layout(Vec2::ZERO, Vec2::new(200.0, 200.0));
+
+        let confirm_center = Vec2::new(76.0, 10.0);
+
+        let press_event = popconfirm.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: confirm_center,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(press_event, PopconfirmEvent::None);
+
+        let release_event = popconfirm.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: confirm_center,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(release_event, PopconfirmEvent::Confirmed);
+        assert!(!popconfirm.is_visible());
+    }
+
+    #[test]
+    fn message_center_close_button_emits_closed_event() {
+        let mut center = MessageCenter::new();
+        let entry = MessageEntry::new("Test", MessageKind::Info);
+        let message_id = entry.id;
+        center.push(entry);
+        center.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
+
+        let close_point = Vec2::new(319.0, 41.0);
+        let event = center.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: close_point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(event, MessageEvent::Closed(message_id));
+        assert!(center.messages().is_empty());
     }
 }

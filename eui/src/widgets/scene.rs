@@ -9,11 +9,16 @@ use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
 use super::frame_container::FrameContainer;
+use super::input_number::{InputNumber, InputNumberEvent};
 use super::list::{ListView, ListViewEvent};
+use super::message::{MessageCenter, MessageEvent};
 use super::modal::{Modal, ModalEvent};
+use super::popconfirm::{Popconfirm, PopconfirmEvent};
+use super::popover::{Popover, PopoverEvent};
 use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::slider::{Slider, SliderResponse};
+use super::switch::{Switch, SwitchEvent};
 use super::tab::{TabEvent, TabView};
 use super::text_input::{TextInput, TextInputEvent};
 use super::tree::{TreeView, TreeViewEvent};
@@ -57,6 +62,7 @@ pub struct UiFrame {
     pub button_events: Vec<(WidgetId, ButtonEvent)>,
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
     pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
+    pub switch_events: Vec<(WidgetId, SwitchEvent)>,
     pub radio_button_events: Vec<(WidgetId, RadioButtonEvent)>,
     pub segmented_events: Vec<(WidgetId, SegmentedEvent)>,
     pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
@@ -64,6 +70,10 @@ pub struct UiFrame {
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
+    pub popover_events: Vec<(WidgetId, PopoverEvent)>,
+    pub popconfirm_events: Vec<(WidgetId, PopconfirmEvent)>,
+    pub message_events: Vec<(WidgetId, MessageEvent)>,
+    pub input_number_events: Vec<(WidgetId, InputNumberEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub tab_events: Vec<(WidgetId, TabEvent)>,
@@ -279,11 +289,17 @@ impl UiScene {
     fn focused_text_input_caret_position(&self) -> Option<Vec2> {
         let focused = self.focused?;
         let widget = self.widget(focused)?;
-        widget
-            .as_any()
-            .downcast_ref::<TextInput>()
-            .and_then(|input| input.caret_rect())
-            .map(|rect| Vec2::new(rect.min.x, rect.max.y))
+        if let Some(input) = widget.as_any().downcast_ref::<TextInput>() {
+            input
+                .caret_rect()
+                .map(|rect| Vec2::new(rect.min.x, rect.max.y))
+        } else if let Some(number) = widget.as_any().downcast_ref::<InputNumber>() {
+            number
+                .caret_rect()
+                .map(|rect| Vec2::new(rect.min.x, rect.max.y))
+        } else {
+            None
+        }
     }
 }
 
@@ -388,6 +404,59 @@ fn update_widget_interactions(
             frame.text_input_events.push((widget_id, event));
         }
         if event.focus_requested {
+            *focus_request = Some(widget_id);
+        }
+    } else if let Some(switch_widget) = widget.as_any_mut().downcast_mut::<Switch>() {
+        let event = switch_widget.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, SwitchEvent::None) {
+            frame.switch_events.push((widget_id, event));
+        }
+    } else if let Some(popover) = widget.as_any_mut().downcast_mut::<Popover>() {
+        let event = popover.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, PopoverEvent::None) {
+            frame.popover_events.push((widget_id, event));
+        }
+    } else if let Some(popconfirm) = widget.as_any_mut().downcast_mut::<Popconfirm>() {
+        let event = popconfirm.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, PopconfirmEvent::None) {
+            frame.popconfirm_events.push((widget_id, event));
+        }
+    } else if let Some(message_center) = widget.as_any_mut().downcast_mut::<MessageCenter>() {
+        let event = message_center.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !matches!(event, MessageEvent::None) {
+            frame.message_events.push((widget_id, event));
+        }
+    } else if let Some(number_input) = widget.as_any_mut().downcast_mut::<InputNumber>() {
+        let event = number_input.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: if is_focused { text_edit.cloned() } else { None },
+        });
+        if !matches!(event, InputNumberEvent::None) {
+            frame.input_number_events.push((widget_id, event));
+        }
+        if number_input.take_focus_request() {
             *focus_request = Some(widget_id);
         }
     } else if let Some(context_menu) = widget.as_any_mut().downcast_mut::<ContextMenu>() {

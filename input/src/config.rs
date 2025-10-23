@@ -76,6 +76,18 @@ pub enum BindingConfig {
         #[serde(default = "default_sensitivity")]
         sensitivity: f32,
     },
+    TouchpadPinch {
+        #[serde(default = "default_sensitivity")]
+        sensitivity: f32,
+    },
+    TouchpadRotate {
+        #[serde(default = "default_sensitivity")]
+        sensitivity: f32,
+    },
+    TouchpadSwipe {
+        #[serde(default = "default_sensitivity")]
+        sensitivity: f32,
+    },
 }
 
 /// 输入配置实现
@@ -145,10 +157,21 @@ impl BindingConfig {
                     button,
                 })
             }
+            BindingConfig::TouchpadPinch { sensitivity } => Ok(BindingDefinition::TouchpadPinch {
+                sensitivity: *sensitivity,
+            }),
+            BindingConfig::TouchpadRotate { sensitivity } => {
+                Ok(BindingDefinition::TouchpadRotate {
+                    sensitivity: *sensitivity,
+                })
+            }
+            BindingConfig::TouchpadSwipe { sensitivity } => Ok(BindingDefinition::TouchpadSwipe {
+                sensitivity: *sensitivity,
+            }),
         }
     }
 }
-        
+
 /// 从字符串中解析按键代码
 fn parse_key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;

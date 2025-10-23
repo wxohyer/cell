@@ -114,6 +114,48 @@ impl InputContext {
         consumed
     }
 
+    pub fn handle_touchpad_pinch(&mut self, delta: f32) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let mut consumed = false;
+        for action in &mut self.actions {
+            // 将捏合距离传入每个动作，让绑定累积缩放量
+            if action.handle_touchpad_pinch(delta) {
+                consumed = true;
+            }
+        }
+        consumed
+    }
+
+    pub fn handle_touchpad_rotate(&mut self, delta: f32) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let mut consumed = false;
+        for action in &mut self.actions {
+            // 将旋转角度传入动作，便于产生连续旋转输入
+            if action.handle_touchpad_rotate(delta) {
+                consumed = true;
+            }
+        }
+        consumed
+    }
+
+    pub fn handle_touchpad_swipe(&mut self, delta: Vec2) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let mut consumed = false;
+        for action in &mut self.actions {
+            // 将二维平移向量传入动作，供滑动手势绑定消费
+            if action.handle_touchpad_swipe(delta) {
+                consumed = true;
+            }
+        }
+        consumed
+    }
+
     pub fn reset(&mut self) {
         for action in &mut self.actions {
             action.reset();
@@ -214,6 +256,39 @@ impl ActionRuntime {
         let mut changed = false;
         for binding in &mut self.bindings {
             if binding.handle_wheel(delta, self.kind) {
+                changed = true;
+            }
+        }
+        self.handle_change(changed)
+    }
+
+    fn handle_touchpad_pinch(&mut self, delta: f32) -> bool {
+        let mut changed = false;
+        for binding in &mut self.bindings {
+            // 捏合绑定按灵敏度累积缩放值
+            if binding.handle_touchpad_pinch(delta, self.kind) {
+                changed = true;
+            }
+        }
+        self.handle_change(changed)
+    }
+
+    fn handle_touchpad_rotate(&mut self, delta: f32) -> bool {
+        let mut changed = false;
+        for binding in &mut self.bindings {
+            // 旋转绑定按灵敏度累积角度
+            if binding.handle_touchpad_rotate(delta, self.kind) {
+                changed = true;
+            }
+        }
+        self.handle_change(changed)
+    }
+
+    fn handle_touchpad_swipe(&mut self, delta: Vec2) -> bool {
+        let mut changed = false;
+        for binding in &mut self.bindings {
+            // 滑动绑定按灵敏度累积二维位移
+            if binding.handle_touchpad_swipe(delta, self.kind) {
                 changed = true;
             }
         }

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use math::Vec2;
-use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 use crate::action::{ActionId, InputActionSnapshot};
@@ -105,6 +105,29 @@ impl InputManager {
                     self.dispatch_wheel(amount);
                 }
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                // 触控板捏合事件，使用灵敏度缩放后的增量驱动输入动作
+                let amount = *delta as f32;
+                if should_process_touchpad_axis(amount, *phase) {
+                    self.dispatch_touchpad_pinch(amount);
+                }
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                // 触控板旋转事件，旋转角度直接作为动作输入
+                let amount = *delta;
+                if should_process_touchpad_axis(amount, *phase) {
+                    self.dispatch_touchpad_rotate(amount);
+                }
+            }
+            WindowEvent::PanGesture { delta, phase, .. } => {
+                // 触控板平移事件，过滤极小抖动后再派发给各个上下文
+                let delta_vec = Vec2::new(delta.x, delta.y);
+                if !matches!(*phase, TouchPhase::Ended | TouchPhase::Cancelled)
+                    && delta_vec.length_squared() > 1.0e-6
+                {
+                    self.dispatch_touchpad_swipe(delta_vec);
+                }
+            }
             WindowEvent::Focused(false) => {
                 self.cursor_position = None;
                 self.pressed_mouse_buttons.clear();
@@ -185,6 +208,34 @@ impl InputManager {
             context.handle_wheel(delta);
         }
     }
+
+    /// 将触控板捏合增量发送给所有上下文
+    fn dispatch_touchpad_pinch(&mut self, delta: f32) {
+        for context in &mut self.contexts {
+            context.handle_touchpad_pinch(delta);
+        }
+    }
+
+    /// 将触控板旋转增量发送给所有上下文
+    fn dispatch_touchpad_rotate(&mut self, delta: f32) {
+        for context in &mut self.contexts {
+            context.handle_touchpad_rotate(delta);
+        }
+    }
+
+    /// 将触控板滑动向量发送给所有上下文
+    fn dispatch_touchpad_swipe(&mut self, delta: Vec2) {
+        for context in &mut self.contexts {
+            context.handle_touchpad_swipe(delta);
+        }
+    }
+}
+
+fn should_process_touchpad_axis(amount: f32, phase: TouchPhase) -> bool {
+    if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+        return false;
+    }
+    amount.abs() > f32::EPSILON
 }
 
 #[derive(Clone, Debug, Default)]
@@ -245,6 +296,7 @@ mod tests {
     use super::*;
     use crate::ActionKind;
     use crate::config::{ActionConfig, BindingConfig, ContextConfig, InputConfig};
+    use math::Vec2;
     use winit::event::ElementState;
     use winit::keyboard::KeyCode;
 
@@ -386,5 +438,55 @@ mod tests {
             InputConfig::from_ron_str(quoted).is_err(),
             "quoted enum variant should fail to parse"
         );
+    }
+
+    #[test]
+    fn touchpad_gestures_produce_action_values() {
+        let config = InputConfig {
+            contexts: vec![ContextConfig {
+                name: "ctx".into(),
+                priority: 0,
+                enabled: true,
+                actions: vec![
+                    ActionConfig {
+                        name: "gesture.pinch".into(),
+                        kind: ActionKind::Axis1D,
+                        consume: false,
+                        bindings: vec![BindingConfig::TouchpadPinch { sensitivity: 1.5 }],
+                    },
+                    ActionConfig {
+                        name: "gesture.rotate".into(),
+                        kind: ActionKind::Axis1D,
+                        consume: false,
+                        bindings: vec![BindingConfig::TouchpadRotate { sensitivity: 2.0 }],
+                    },
+                    ActionConfig {
+                        name: "gesture.swipe".into(),
+                        kind: ActionKind::Axis2D,
+                        consume: false,
+                        bindings: vec![BindingConfig::TouchpadSwipe { sensitivity: 0.5 }],
+                    },
+                ],
+            }],
+        };
+
+        let mut manager = InputManager::new();
+        manager.apply_config(config).expect("apply config");
+
+        manager.dispatch_touchpad_pinch(0.5);
+        manager.dispatch_touchpad_rotate(0.25);
+        manager.dispatch_touchpad_swipe(Vec2::new(2.0, -1.0));
+
+        let frame = manager.next_frame();
+        assert!((frame.axis1d("gesture.pinch") - 0.75).abs() < 1.0e-6);
+        assert!((frame.axis1d("gesture.rotate") - 0.5).abs() < 1.0e-6);
+        let swipe = frame.axis2d("gesture.swipe");
+        let expected = Vec2::new(1.0, -0.5);
+        assert!((swipe - expected).length_squared() < 1.0e-6);
+
+        let next = manager.next_frame();
+        assert!(next.axis1d("gesture.pinch").abs() < 1.0e-6);
+        assert!(next.axis1d("gesture.rotate").abs() < 1.0e-6);
+        assert!(next.axis2d("gesture.swipe").length_squared() < 1.0e-6);
     }
 }

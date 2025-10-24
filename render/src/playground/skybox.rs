@@ -1,9 +1,11 @@
 use std::{borrow::Cow, path::Path};
 
 use anyhow::{Context, Result, anyhow};
-use bytemuck::cast_slice;
+use bytemuck::{bytes_of, cast_slice};
 use half::f16;
 use image::{DynamicImage, ImageReader};
+use math::core::{Mat4, Quat, Vec3};
+use wgpu::util::DeviceExt;
 
 /// Skybox rendering mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,14 +25,21 @@ impl Default for SkyboxMode {
 }
 
 /// Renderer responsible for drawing skyboxes using either cubemap or equirectangular sources.
+///
+/// 新增的 `SkyboxProjectionSettings` 用于描述类似 UE5 HDRIBackdrop 中
+/// 的投影中心（Projection Center）与尺寸（Size），并额外提供旋转修正，
+/// 方便在程序化贴图或真实 HDRI 中校准地平线与整体朝向。
 pub struct SkyboxRenderer {
     cubemap_pipeline: wgpu::RenderPipeline,
     cubemap_layout: wgpu::BindGroupLayout,
     equirect_pipeline: wgpu::RenderPipeline,
     equirect_layout: wgpu::BindGroupLayout,
+    params_bind_group: wgpu::BindGroup,
+    params_buffer: wgpu::Buffer,
     cubemap: Option<SkyboxCubemap>,
     equirect: Option<SkyboxEquirect>,
     mode: SkyboxMode,
+    projection: SkyboxProjectionSettings,
 }
 
 struct SkyboxCubemap {
@@ -49,6 +58,82 @@ struct SkyboxEquirect {
     bind_group: wgpu::BindGroup,
     _size: (u32, u32),
     description: Option<String>,
+}
+
+/// Skybox 投影参数，提供投影中心、尺寸以及旋转信息。
+///
+/// * `projection_center` —— 模拟 UE5 HDRIBackdrop 的 Projection Center，
+///   控制天空盒方向向量在归一化前的平移（可理解为“观察原点”的微调）。
+/// * `projection_size` —— 模拟 UE5 HDRIBackdrop 的 Size，控制方向向量的缩放，
+///   可用于放大或缩小环境的透视感。
+/// * `rotation` —— 额外补充的欧拉角（度），遵循 Yaw-Pitch-Roll (Y, X, Z) 顺序，
+///   用于修正地平线倾斜等问题。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyboxProjectionSettings {
+    pub projection_center: Vec3,
+    pub projection_size: Vec3,
+    pub rotation: Vec3,
+}
+
+impl Default for SkyboxProjectionSettings {
+    fn default() -> Self {
+        Self {
+            projection_center: Vec3::ZERO,
+            projection_size: Vec3::splat(1.0),
+            rotation: Vec3::ZERO,
+        }
+    }
+}
+
+impl SkyboxProjectionSettings {
+    /// 以投影中心与尺寸创建新的设置，旋转默认为 0°。
+    pub fn new(center: Vec3, size: Vec3) -> Self {
+        Self {
+            projection_center: center,
+            projection_size: size,
+            rotation: Vec3::ZERO,
+        }
+    }
+
+    /// 设置旋转（单位：度），并返回修改后的设置。
+    pub fn with_rotation(mut self, rotation: Vec3) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
+    /// 将当前设置转换为 GPU Uniform 所需的原始数据格式。
+    fn to_raw(&self) -> SkyboxParamsRaw {
+        SkyboxParamsRaw::from_settings(self)
+    }
+
+    /// 计算旋转矩阵（列主序），方便 CPU 与 GPU 保持一致行为。
+    pub fn rotation_matrix(&self) -> Mat4 {
+        let yaw = self.rotation.y.to_radians();
+        let pitch = self.rotation.x.to_radians();
+        let roll = self.rotation.z.to_radians();
+        Quat::from_yaw_pitch_roll(yaw, pitch, roll).to_mat4()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkyboxParamsRaw {
+    rotation: [[f32; 4]; 4],
+    projection_center: [f32; 4],
+    projection_size: [f32; 4],
+}
+
+impl SkyboxParamsRaw {
+    fn from_settings(settings: &SkyboxProjectionSettings) -> Self {
+        let rotation = settings.rotation_matrix().to_cols_array_2d();
+        let center = settings.projection_center;
+        let size = settings.projection_size;
+        Self {
+            rotation,
+            projection_center: [center.x, center.y, center.z, 0.0],
+            projection_size: [size.x, size.y, size.z, 1.0],
+        }
+    }
 }
 
 impl SkyboxRenderer {
@@ -108,17 +193,33 @@ impl SkyboxRenderer {
             ],
         });
 
+        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.playground.skybox.params_layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(
+                        std::mem::size_of::<SkyboxParamsRaw>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+
         let cubemap_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.playground.skybox.cubemap_pipeline_layout"),
-                bind_group_layouts: &[camera_layout, &cubemap_layout],
+                bind_group_layouts: &[camera_layout, &params_layout, &cubemap_layout],
                 push_constant_ranges: &[],
             });
 
         let equirect_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.playground.skybox.equirect_pipeline_layout"),
-                bind_group_layouts: &[camera_layout, &equirect_layout],
+                bind_group_layouts: &[camera_layout, &params_layout, &equirect_layout],
                 push_constant_ranges: &[],
             });
 
@@ -189,20 +290,78 @@ impl SkyboxRenderer {
             cache: None,
         });
 
+        let projection = SkyboxProjectionSettings::default();
+        let params_raw = projection.to_raw();
+        let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.playground.skybox.params_buffer"),
+            contents: bytes_of(&params_raw),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.playground.skybox.params_bind_group"),
+            layout: &params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params_buffer.as_entire_binding(),
+            }],
+        });
+
         Self {
             cubemap_pipeline,
             cubemap_layout,
             equirect_pipeline,
             equirect_layout,
+            params_bind_group,
+            params_buffer,
             cubemap: None,
             equirect: None,
             mode: SkyboxMode::None,
+            projection,
         }
     }
 
     /// Returns the currently active mode.
     pub fn mode(&self) -> SkyboxMode {
         self.mode
+    }
+
+    /// 读取当前的投影参数配置。
+    pub fn projection_settings(&self) -> SkyboxProjectionSettings {
+        self.projection
+    }
+
+    /// 更新完整的投影参数，并立即写入 GPU Uniform 缓冲。
+    pub fn set_projection_settings(
+        &mut self,
+        queue: &wgpu::Queue,
+        settings: SkyboxProjectionSettings,
+    ) {
+        self.projection = settings;
+        self.upload_projection(queue);
+    }
+
+    /// 单独设置投影中心（Projection Center）。
+    pub fn set_projection_center(&mut self, queue: &wgpu::Queue, center: Vec3) {
+        self.projection.projection_center = center;
+        self.upload_projection(queue);
+    }
+
+    /// 单独设置尺寸（Size）。
+    pub fn set_projection_size(&mut self, queue: &wgpu::Queue, size: Vec3) {
+        self.projection.projection_size = size;
+        self.upload_projection(queue);
+    }
+
+    /// 单独设置欧拉角旋转（Yaw-Pitch-Roll, 单位：度）。
+    pub fn set_projection_rotation(&mut self, queue: &wgpu::Queue, rotation: Vec3) {
+        self.projection.rotation = rotation;
+        self.upload_projection(queue);
+    }
+
+    fn upload_projection(&self, queue: &wgpu::Queue) {
+        let raw = self.projection.to_raw();
+        queue.write_buffer(&self.params_buffer, 0, bytes_of(&raw));
     }
 
     /// Enables or disables rendering mode, clamping to available resources.
@@ -243,7 +402,8 @@ impl SkyboxRenderer {
                 if let Some(cubemap) = &self.cubemap {
                     pass.set_pipeline(&self.cubemap_pipeline);
                     pass.set_bind_group(0, camera_bind_group, &[]);
-                    pass.set_bind_group(1, &cubemap.bind_group, &[]);
+                    pass.set_bind_group(1, &self.params_bind_group, &[]);
+                    pass.set_bind_group(2, &cubemap.bind_group, &[]);
                     pass.draw(0..3, 0..1);
                 }
             }
@@ -251,7 +411,8 @@ impl SkyboxRenderer {
                 if let Some(equirect) = &self.equirect {
                     pass.set_pipeline(&self.equirect_pipeline);
                     pass.set_bind_group(0, camera_bind_group, &[]);
-                    pass.set_bind_group(1, &equirect.bind_group, &[]);
+                    pass.set_bind_group(1, &self.params_bind_group, &[]);
+                    pass.set_bind_group(2, &equirect.bind_group, &[]);
                     pass.draw(0..3, 0..1);
                 }
             }
@@ -603,4 +764,367 @@ fn convert_image_to_rgba8(image: DynamicImage) -> (u32, u32, Vec<u8>) {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     (width, height, rgba.into_raw())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SkyboxProjectionSettings;
+    use anyhow::{Context, Result};
+    use image::{ColorType, ImageBuffer, ImageReader, Rgb, Rgba, codecs::hdr::HdrEncoder};
+    use math::core::{Mat4, Vec3};
+    use std::{
+        f32::consts::PI,
+        fs,
+        io::BufWriter,
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    /// 创建临时输出目录，路径格式：`$TMP/cell_skybox_xxx`。
+    fn create_temp_output_dir(suffix: &str) -> Result<PathBuf> {
+        let mut dir = std::env::temp_dir();
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        dir.push(format!("cell_skybox_{suffix}_{timestamp}"));
+        fs::create_dir_all(&dir)
+            .with_context(|| format!("无法创建临时输出目录：{}", dir.display()))?;
+        Ok(dir)
+    }
+
+    fn asset_path(relative: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root")
+            .join(relative)
+    }
+
+    fn generate_debug_cubemap(face_size: u32) -> [Vec<[f32; 4]>; 6] {
+        let face_pixel_count = (face_size * face_size) as usize;
+        let mut faces = std::array::from_fn(|_| vec![[0.0; 4]; face_pixel_count]);
+        let colors = [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [1.0, 1.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+        ];
+
+        for (face_index, face) in faces.iter_mut().enumerate() {
+            for y in 0..face_size {
+                for x in 0..face_size {
+                    let idx = (y * face_size + x) as usize;
+                    let t = (x as f32) / (face_size as f32 - 1.0).max(1.0);
+                    let gradient = [
+                        colors[face_index][0] * (0.5 + 0.5 * t),
+                        colors[face_index][1] * (0.5 + 0.5 * (1.0 - t)),
+                        colors[face_index][2],
+                        1.0,
+                    ];
+                    face[idx] = gradient;
+                }
+            }
+        }
+
+        faces
+    }
+
+    fn write_cubemap_faces(
+        dir: &Path,
+        faces: &[Vec<[f32; 4]>; 6],
+        face_size: u32,
+    ) -> Result<[PathBuf; 6]> {
+        let names = ["px", "nx", "py", "ny", "pz", "nz"];
+        let mut paths: [PathBuf; 6] = std::array::from_fn(|_| PathBuf::new());
+
+        for (face_index, name) in names.iter().enumerate() {
+            let mut buffer = vec![0u8; (face_size * face_size * 4) as usize];
+            for (pixel_index, color) in faces[face_index].iter().enumerate() {
+                let offset = pixel_index * 4;
+                buffer[offset] = (color[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                buffer[offset + 1] = (color[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                buffer[offset + 2] = (color[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                buffer[offset + 3] = (color[3].clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+
+            let path = dir.join(format!("skybox_{name}.png"));
+            image::save_buffer(&path, &buffer, face_size, face_size, ColorType::Rgba8)
+                .with_context(|| format!("无法写入 Cubemap 面纹理：{}", path.display()))?;
+            paths[face_index] = path;
+        }
+
+        Ok(paths)
+    }
+
+    fn write_hdr_image(path: &Path, width: u32, height: u32, data: &[[f32; 4]]) -> Result<()> {
+        let file = fs::File::create(path)
+            .with_context(|| format!("无法创建 HDR 文件：{}", path.display()))?;
+        let mut writer = BufWriter::new(file);
+        let rgb: Vec<Rgb<f32>> = data.iter().map(|c| Rgb([c[0], c[1], c[2]])).collect();
+        let encoder = HdrEncoder::new(&mut writer);
+        encoder
+            .encode(&rgb, width as usize, height as usize)
+            .with_context(|| format!("无法写入 HDR 数据：{}", path.display()))?;
+        Ok(())
+    }
+
+    fn apply_projection_cpu(
+        direction: Vec3,
+        rotation: &Mat4,
+        settings: &SkyboxProjectionSettings,
+    ) -> Vec3 {
+        let rotated = rotation.transform_vector3(direction);
+        let shifted = Vec3::new(
+            rotated.x + settings.projection_center.x,
+            rotated.y + settings.projection_center.y,
+            rotated.z + settings.projection_center.z,
+        );
+        let scaled = Vec3::new(
+            shifted.x * settings.projection_size.x,
+            shifted.y * settings.projection_size.y,
+            shifted.z * settings.projection_size.z,
+        );
+        scaled.normalize_or_zero()
+    }
+
+    fn cubemap_direction_to_face(dir: Vec3) -> (usize, f32, f32) {
+        let abs_x = dir.x.abs();
+        let abs_y = dir.y.abs();
+        let abs_z = dir.z.abs();
+
+        if abs_x >= abs_y && abs_x >= abs_z {
+            let ma = abs_x;
+            if dir.x > 0.0 {
+                (0, -dir.z / ma, dir.y / ma)
+            } else {
+                (1, dir.z / ma, dir.y / ma)
+            }
+        } else if abs_y >= abs_x && abs_y >= abs_z {
+            let ma = abs_y;
+            if dir.y > 0.0 {
+                (2, dir.x / ma, -dir.z / ma)
+            } else {
+                (3, dir.x / ma, dir.z / ma)
+            }
+        } else {
+            let ma = abs_z;
+            if dir.z > 0.0 {
+                (4, dir.x / ma, dir.y / ma)
+            } else {
+                (5, -dir.x / ma, dir.y / ma)
+            }
+        }
+    }
+
+    fn sample_cubemap(faces: &[Vec<[f32; 4]>; 6], face_size: u32, direction: Vec3) -> [f32; 4] {
+        let dir = direction.normalize_or_zero();
+        let (face_index, u, v) = cubemap_direction_to_face(dir);
+        let tex_u = ((u + 1.0) * 0.5).clamp(0.0, 1.0);
+        let tex_v = ((v + 1.0) * 0.5).clamp(0.0, 1.0);
+        let x = (tex_u * (face_size as f32 - 1.0))
+            .round()
+            .clamp(0.0, (face_size - 1) as f32);
+        let y = (tex_v * (face_size as f32 - 1.0))
+            .round()
+            .clamp(0.0, (face_size - 1) as f32);
+        let idx = (y as u32 * face_size + x as u32) as usize;
+        faces[face_index][idx]
+    }
+
+    fn direction_to_equirect_uv(direction: Vec3) -> (f32, f32) {
+        let dir = direction.normalize_or_zero();
+        let u = dir.z.atan2(dir.x) / (2.0 * PI) + 0.5;
+        let v = dir.y.clamp(-1.0, 1.0).asin() / PI + 0.5;
+        let wrapped_u = u.fract();
+        let flipped_v = (1.0 - v).clamp(0.0, 1.0);
+        (wrapped_u, flipped_v)
+    }
+
+    fn uv_to_direction(u: f32, v: f32) -> Vec3 {
+        let theta = (u - 0.5) * 2.0 * PI;
+        let phi = (0.5 - v) * PI;
+        let cos_phi = phi.cos();
+        let dir = Vec3::new(cos_phi * theta.cos(), phi.sin(), cos_phi * theta.sin());
+        dir.normalize_or_zero()
+    }
+
+    fn sample_equirect(data: &[[f32; 4]], width: u32, height: u32, direction: Vec3) -> [f32; 4] {
+        let (u, v) = direction_to_equirect_uv(direction);
+        let x = (u * (width as f32 - 1.0))
+            .round()
+            .clamp(0.0, (width - 1) as f32);
+        let y = (v * (height as f32 - 1.0))
+            .round()
+            .clamp(0.0, (height - 1) as f32);
+        let idx = (y as u32 * width + x as u32) as usize;
+        data[idx]
+    }
+
+    fn cubemap_to_panorama(
+        faces: &[Vec<[f32; 4]>; 6],
+        face_size: u32,
+        width: u32,
+        height: u32,
+        settings: &SkyboxProjectionSettings,
+    ) -> Vec<[f32; 4]> {
+        let mut panorama = vec![[0.0; 4]; (width * height) as usize];
+        let rotation = settings.rotation_matrix();
+        for y in 0..height {
+            for x in 0..width {
+                let u = x as f32 / (width as f32 - 1.0);
+                let v = y as f32 / (height as f32 - 1.0);
+                let direction = uv_to_direction(u, v);
+                let adjusted = apply_projection_cpu(direction, &rotation, settings);
+                let color = sample_cubemap(faces, face_size, adjusted);
+                panorama[(y * width + x) as usize] = color;
+            }
+        }
+        panorama
+    }
+
+    fn reproject_equirect(
+        source: &[[f32; 4]],
+        width: u32,
+        height: u32,
+        target_width: u32,
+        target_height: u32,
+        settings: &SkyboxProjectionSettings,
+    ) -> Vec<[f32; 4]> {
+        let mut output = vec![[0.0; 4]; (target_width * target_height) as usize];
+        let rotation = settings.rotation_matrix();
+        for y in 0..target_height {
+            for x in 0..target_width {
+                let u = x as f32 / (target_width as f32 - 1.0);
+                let v = y as f32 / (target_height as f32 - 1.0);
+                let direction = uv_to_direction(u, v);
+                let adjusted = apply_projection_cpu(direction, &rotation, settings);
+                let color = sample_equirect(source, width, height, adjusted);
+                output[(y * target_width + x) as usize] = color;
+            }
+        }
+        output
+    }
+
+    fn load_hdr_rgba32f(path: &Path) -> Result<(u32, u32, Vec<[f32; 4]>)> {
+        let image = ImageReader::open(path)
+            .with_context(|| format!("无法打开 HDR 纹理：{}", path.display()))?
+            .with_guessed_format()
+            .with_context(|| format!("无法识别 HDR 格式：{}", path.display()))?
+            .decode()
+            .with_context(|| format!("无法解码 HDR 纹理：{}", path.display()))?
+            .to_rgba32f();
+        let width = image.width();
+        let height = image.height();
+        let raw = image.into_vec();
+        let mut data = Vec::with_capacity((width * height) as usize);
+        for chunk in raw.chunks_exact(4) {
+            data.push([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        }
+        Ok((width, height, data))
+    }
+
+    fn generate_placeholder_hdr(width: u32, height: u32) -> Vec<[f32; 4]> {
+        let mut data = vec![[0.0; 4]; (width * height) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let u = x as f32 / (width as f32 - 1.0).max(1.0);
+                let v = y as f32 / (height as f32 - 1.0).max(1.0);
+                let highlight = ((u - 0.35).abs() + (v - 0.55).abs())
+                    .max(0.02)
+                    .recip()
+                    .clamp(0.0, 30.0);
+                let base = 0.15 + 0.85 * (1.0 - v);
+                let color = [
+                    (base * (1.0 + 0.4 * (u - 0.5))).max(highlight * 0.8),
+                    (base * (0.9 + 0.1 * v)).max(highlight * 0.6),
+                    (base * (0.7 + 0.3 * u)).max(highlight * 0.45),
+                    1.0,
+                ];
+                data[(y * width + x) as usize] = color;
+            }
+        }
+        data
+    }
+
+    fn write_preview_png(path: &Path, width: u32, height: u32, data: &[[f32; 4]]) -> Result<()> {
+        let mut buffer = vec![0u8; (width * height * 4) as usize];
+        for (index, pixel) in data.iter().enumerate() {
+            let offset = index * 4;
+            buffer[offset] = (pixel[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+            buffer[offset + 1] = (pixel[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+            buffer[offset + 2] = (pixel[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+            buffer[offset + 3] = 255;
+        }
+        ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, buffer)
+            .context("无法构建 PNG 图像缓冲")?
+            .save(path)
+            .with_context(|| format!("无法写入 PNG 预览：{}", path.display()))?;
+        Ok(())
+    }
+
+    #[test]
+    fn export_debug_cubemap_and_panorama() -> Result<()> {
+        let face_size = 64;
+        let faces = generate_debug_cubemap(face_size);
+        let dir = create_temp_output_dir("debug")?;
+        let paths = write_cubemap_faces(&dir, &faces, face_size)?;
+        for path in paths.iter() {
+            assert!(path.exists(), "Cubemap 面纹理未写入：{}", path.display());
+        }
+
+        let panorama = cubemap_to_panorama(
+            &faces,
+            face_size,
+            256,
+            128,
+            &SkyboxProjectionSettings::default(),
+        );
+        let hdr_path = dir.join("debug_panorama.hdr");
+        write_hdr_image(&hdr_path, 256, 128, &panorama)?;
+        assert!(hdr_path.exists(), "HDR 输出不存在：{}", hdr_path.display());
+
+        Ok(())
+    }
+
+    #[test]
+    fn export_reprojected_hdr_environment() -> Result<()> {
+        let hdr_path =
+            asset_path("arena/render_playground/assets/skybox/modern_evening_street_1k.hdr");
+        let (width, height, hdr) = match load_hdr_rgba32f(&hdr_path) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!("警告：加载 HDR 失败（{}），改用程序生成的占位纹理。", error);
+                let width = 256;
+                let height = 128;
+                let hdr = generate_placeholder_hdr(width, height);
+                (width, height, hdr)
+            }
+        };
+        assert!(width > 0 && height > 0);
+
+        let mut settings = SkyboxProjectionSettings::default();
+        settings.projection_center = Vec3::new(0.02, -0.05, 0.0);
+        settings.projection_size = Vec3::new(1.05, 0.95, 1.0);
+        settings.rotation = Vec3::new(0.0, 0.0, -2.5);
+
+        let output = reproject_equirect(&hdr, width, height, 512, 256, &settings);
+        let dir = create_temp_output_dir("hdr")?;
+        let hdr_path = dir.join("evening_adjusted.hdr");
+        write_hdr_image(&hdr_path, 512, 256, &output)?;
+        assert!(hdr_path.exists());
+
+        // 保存一张低分辨率 PNG 预览，方便人工查看。
+        let preview = dir.join("evening_preview.png");
+        write_preview_png(&preview, 512, 256, &output)?;
+        assert!(preview.exists());
+
+        // 粗略校验：亮度不应为零，同时不应出现 NaN。
+        let average: f32 =
+            output.iter().map(|p| p[0] + p[1] + p[2]).sum::<f32>() / (output.len() as f32 * 3.0);
+        assert!(average.is_finite() && average > 0.0);
+
+        Ok(())
+    }
 }

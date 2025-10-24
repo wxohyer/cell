@@ -34,3 +34,4 @@ log = { workspace = true }
 
 [dev-dependencies]
 pollster = { workspace = true }
+tempfile = "3.10"

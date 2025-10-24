@@ -1,9 +1,115 @@
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, f32::consts::PI, mem::size_of, num::NonZeroU64, path::Path};
 
 use anyhow::{Context, Result, anyhow};
-use bytemuck::cast_slice;
+use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use half::f16;
-use image::{DynamicImage, ImageReader};
+use image::{DynamicImage, ImageReader, Rgba, RgbaImage};
+
+/// Cubemap 面的固定顺序，与 shader 中的采样约定保持一致。
+pub const SKYBOX_CUBEMAP_FACE_NAMES: [&str; 6] = [
+    "positive_x",
+    "negative_x",
+    "positive_y",
+    "negative_y",
+    "positive_z",
+    "negative_z",
+];
+
+/// 投影参数：可调节全景贴图的中心（偏航/俯仰）与缩放。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyboxProjectionSettings {
+    /// 偏航/俯仰偏移（单位：弧度）。
+    pub projection_center: [f32; 2],
+    /// 水平/垂直覆盖比例，默认为 1.0 即 360° × 180°。
+    pub projection_size: [f32; 2],
+}
+
+impl Default for SkyboxProjectionSettings {
+    fn default() -> Self {
+        Self {
+            projection_center: [0.0, 0.0],
+            projection_size: [1.0, 1.0],
+        }
+    }
+}
+
+impl SkyboxProjectionSettings {
+    const MIN_SIZE: f32 = 1.0e-3;
+
+    /// 以中心与尺寸构造，并执行最小尺寸约束。
+    pub fn new(center: [f32; 2], size: [f32; 2]) -> Self {
+        let mut settings = Self {
+            projection_center: center,
+            projection_size: size,
+        };
+        settings.sanitize_size();
+        settings
+    }
+
+    /// 返回归一化后的设置（保证 size 分量有效）。
+    pub fn sanitized(self) -> Self {
+        let mut settings = self;
+        settings.sanitize_size();
+        settings
+    }
+
+    /// 将方向向量映射为 equirect UV（0..1）。
+    pub fn direction_to_uv(&self, direction: [f32; 3]) -> [f32; 2] {
+        let dir = normalize(direction);
+        let yaw = dir[2].atan2(dir[0]);
+        let pitch = dir[1].clamp(-1.0, 1.0).asin();
+        let yaw_scaled = (yaw - self.projection_center[0]) / self.projection_size[0];
+        let pitch_scaled = (pitch - self.projection_center[1]) / self.projection_size[1];
+        let raw_u = yaw_scaled / (2.0 * PI) + 0.5;
+        let mut wrapped_u = raw_u - raw_u.floor();
+        if wrapped_u < 0.0 {
+            wrapped_u += 1.0;
+        }
+        let raw_v = pitch_scaled / PI + 0.5;
+        let flipped_v = (1.0 - raw_v.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        [wrapped_u, flipped_v]
+    }
+
+    /// 将 equirect UV 还原为方向向量。
+    pub fn uv_to_direction(&self, uv: [f32; 2]) -> [f32; 3] {
+        let yaw_adjusted = (uv[0] - 0.5) * 2.0 * PI;
+        let yaw = yaw_adjusted * self.projection_size[0] + self.projection_center[0];
+        let v = (1.0 - uv[1]).clamp(0.0, 1.0);
+        let pitch_adjusted = (v - 0.5) * PI;
+        let pitch = pitch_adjusted * self.projection_size[1] + self.projection_center[1];
+        let cos_pitch = pitch.cos();
+        let x = cos_pitch * yaw.cos();
+        let y = pitch.sin();
+        let z = cos_pitch * yaw.sin();
+        normalize([x, y, z])
+    }
+
+    fn sanitize_size(&mut self) {
+        for axis in &mut self.projection_size {
+            if axis.abs() < Self::MIN_SIZE {
+                *axis = if *axis >= 0.0 {
+                    Self::MIN_SIZE
+                } else {
+                    -Self::MIN_SIZE
+                };
+            }
+        }
+    }
+
+    fn to_uniform(&self) -> SkyboxProjectionUniform {
+        SkyboxProjectionUniform {
+            center: self.projection_center,
+            size: self.projection_size,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Zeroable, Pod)]
+struct SkyboxProjectionUniform {
+    center: [f32; 2],
+    size: [f32; 2],
+}
 
 /// Skybox rendering mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +128,7 @@ impl Default for SkyboxMode {
     }
 }
 
-/// Renderer responsible for drawing skyboxes using either cubemap or equirectangular sources.
+/// Skybox 渲染器：同时支持 Cubemap 与 Equirectangular 来源，并允许自定义投影。
 pub struct SkyboxRenderer {
     cubemap_pipeline: wgpu::RenderPipeline,
     cubemap_layout: wgpu::BindGroupLayout,
@@ -31,6 +137,7 @@ pub struct SkyboxRenderer {
     cubemap: Option<SkyboxCubemap>,
     equirect: Option<SkyboxEquirect>,
     mode: SkyboxMode,
+    projection: SkyboxProjectionSettings,
 }
 
 struct SkyboxCubemap {
@@ -49,6 +156,7 @@ struct SkyboxEquirect {
     bind_group: wgpu::BindGroup,
     _size: (u32, u32),
     description: Option<String>,
+    projection_buffer: wgpu::Buffer,
 }
 
 impl SkyboxRenderer {
@@ -103,6 +211,18 @@ impl SkyboxRenderer {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(
+                            size_of::<SkyboxProjectionUniform>() as u64
+                        ),
+                    },
                     count: None,
                 },
             ],
@@ -197,6 +317,7 @@ impl SkyboxRenderer {
             cubemap: None,
             equirect: None,
             mode: SkyboxMode::None,
+            projection: SkyboxProjectionSettings::default().sanitized(),
         }
     }
 
@@ -213,6 +334,24 @@ impl SkyboxRenderer {
             _ => SkyboxMode::None,
         };
         self.mode
+    }
+
+    /// 获取当前的投影设置，便于界面显示或序列化。
+    pub fn projection_settings(&self) -> SkyboxProjectionSettings {
+        self.projection
+    }
+
+    /// 更新投影设置并同步到 GPU，返回实际生效的配置。
+    pub fn set_projection_settings(
+        &mut self,
+        queue: &wgpu::Queue,
+        settings: SkyboxProjectionSettings,
+    ) -> SkyboxProjectionSettings {
+        self.projection = settings.sanitized();
+        if let Some(equirect) = &self.equirect {
+            write_projection_uniform(queue, &equirect.projection_buffer, self.projection);
+        }
+        self.projection
     }
 
     /// Remove loaded skybox textures and disable rendering.
@@ -486,6 +625,15 @@ impl SkyboxRenderer {
             ..wgpu::SamplerDescriptor::default()
         });
 
+        let projection_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.playground.skybox.equirect_projection"),
+            size: size_of::<SkyboxProjectionUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        write_projection_uniform(queue, &projection_buffer, self.projection);
+
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.playground.skybox.equirect_bind_group"),
             layout: &self.equirect_layout,
@@ -498,6 +646,10 @@ impl SkyboxRenderer {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: projection_buffer.as_entire_binding(),
+                },
             ],
         });
 
@@ -508,6 +660,7 @@ impl SkyboxRenderer {
             bind_group,
             _size: (width, height),
             description,
+            projection_buffer,
         });
         self.mode = SkyboxMode::Equirectangular;
         Ok(())
@@ -603,4 +756,197 @@ fn convert_image_to_rgba8(image: DynamicImage) -> (u32, u32, Vec<u8>) {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     (width, height, rgba.into_raw())
+}
+
+fn write_projection_uniform(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    settings: SkyboxProjectionSettings,
+) {
+    let uniform = settings.sanitized().to_uniform();
+    queue.write_buffer(buffer, 0, bytes_of(&uniform));
+}
+
+/// 将 equirect 全景图转换为六张 Cubemap 贴图（RGBA8）。
+pub fn equirectangular_to_cubemap_rgba8(
+    panorama: &RgbaImage,
+    face_size: u32,
+    settings: SkyboxProjectionSettings,
+) -> [RgbaImage; 6] {
+    assert!(face_size > 0, "face_size must be greater than zero");
+    let sanitized = settings.sanitized();
+    let mut faces: [RgbaImage; 6] = std::array::from_fn(|_| RgbaImage::new(face_size, face_size));
+    for (face_index, face_image) in faces.iter_mut().enumerate() {
+        for y in 0..face_size {
+            for x in 0..face_size {
+                let u = (x as f32 + 0.5) / face_size as f32;
+                let v = (y as f32 + 0.5) / face_size as f32;
+                let direction = face_uv_to_direction(face_index, u, v);
+                let uv = sanitized.direction_to_uv(direction);
+                let color = sample_equirect_rgba(panorama, uv);
+                face_image.put_pixel(x, y, Rgba(color));
+            }
+        }
+    }
+    faces
+}
+
+/// 将六张 Cubemap（RGBA8）重新投影为 equirect 全景图。
+pub fn cubemap_to_equirectangular_rgba8(
+    faces: [&RgbaImage; 6],
+    width: u32,
+    height: u32,
+    settings: SkyboxProjectionSettings,
+) -> RgbaImage {
+    assert!(width > 0 && height > 0, "panorama size must be positive");
+    let sanitized = settings.sanitized();
+    let mut panorama = RgbaImage::new(width, height);
+    for y in 0..height {
+        for x in 0..width {
+            let uv = [
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            ];
+            let direction = sanitized.uv_to_direction(uv);
+            let (face_index, face_u, face_v) = direction_to_face_uv(direction);
+            let color = sample_cubemap_rgba(faces[face_index], face_u, face_v);
+            panorama.put_pixel(x, y, Rgba(color));
+        }
+    }
+    panorama
+}
+
+/// 使用浮点 HDR 数据执行 Cubemap → Equirect 投影。
+pub fn cubemap_to_equirectangular_hdr(
+    faces: [&[f32]; 6],
+    face_size: u32,
+    width: u32,
+    height: u32,
+    settings: SkyboxProjectionSettings,
+) -> Vec<f32> {
+    assert!(
+        face_size > 0 && width > 0 && height > 0,
+        "image dimensions must be positive"
+    );
+    for (index, face) in faces.iter().enumerate() {
+        let expected = (face_size * face_size * 3) as usize;
+        assert!(
+            face.len() == expected,
+            "face {index} has invalid length: {} vs {expected}",
+            face.len()
+        );
+    }
+    let sanitized = settings.sanitized();
+    let mut panorama = vec![0.0f32; (width * height * 3) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let uv = [
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            ];
+            let direction = sanitized.uv_to_direction(uv);
+            let (face_index, face_u, face_v) = direction_to_face_uv(direction);
+            let sample = sample_cubemap_rgb32f(faces[face_index], face_size, face_u, face_v);
+            let offset = ((y * width + x) * 3) as usize;
+            panorama[offset..offset + 3].copy_from_slice(&sample);
+        }
+    }
+    panorama
+}
+
+#[inline]
+fn normalize(direction: [f32; 3]) -> [f32; 3] {
+    let len_sq =
+        direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2];
+    if len_sq > 1.0e-12 {
+        let inv_len = len_sq.sqrt().recip();
+        [
+            direction[0] * inv_len,
+            direction[1] * inv_len,
+            direction[2] * inv_len,
+        ]
+    } else {
+        [0.0, 0.0, 0.0]
+    }
+}
+
+fn face_uv_to_direction(face_index: usize, u: f32, v: f32) -> [f32; 3] {
+    let a = 2.0 * u - 1.0;
+    let b = 2.0 * v - 1.0;
+    let direction = match face_index {
+        0 => [1.0, -b, -a],
+        1 => [-1.0, -b, a],
+        2 => [a, 1.0, b],
+        3 => [a, -1.0, -b],
+        4 => [a, -b, 1.0],
+        5 => [-a, -b, -1.0],
+        _ => panic!("invalid cubemap face index: {face_index}"),
+    };
+    normalize(direction)
+}
+
+fn direction_to_face_uv(direction: [f32; 3]) -> (usize, f32, f32) {
+    let dir = normalize(direction);
+    let abs_x = dir[0].abs();
+    let abs_y = dir[1].abs();
+    let abs_z = dir[2].abs();
+
+    if abs_x < 1.0e-6 && abs_y < 1.0e-6 && abs_z < 1.0e-6 {
+        return (4, 0.5, 0.5);
+    }
+
+    let (face, u, v) = if abs_x >= abs_y && abs_x >= abs_z {
+        if dir[0] > 0.0 {
+            (0usize, -dir[2] / abs_x, -dir[1] / abs_x)
+        } else {
+            (1usize, dir[2] / abs_x, -dir[1] / abs_x)
+        }
+    } else if abs_y >= abs_x && abs_y >= abs_z {
+        if dir[1] > 0.0 {
+            (2usize, dir[0] / abs_y, dir[2] / abs_y)
+        } else {
+            (3usize, dir[0] / abs_y, -dir[2] / abs_y)
+        }
+    } else if dir[2] > 0.0 {
+        (4usize, dir[0] / abs_z, -dir[1] / abs_z)
+    } else {
+        (5usize, -dir[0] / abs_z, -dir[1] / abs_z)
+    };
+
+    let u = (u + 1.0) * 0.5;
+    let v = (v + 1.0) * 0.5;
+    (face, u.clamp(0.0, 1.0), v.clamp(0.0, 1.0))
+}
+
+fn sample_equirect_rgba(image: &RgbaImage, uv: [f32; 2]) -> [u8; 4] {
+    let width = image.width().max(1);
+    let height = image.height().max(1);
+    let mut fx = uv[0] - uv[0].floor();
+    if fx < 0.0 {
+        fx += 1.0;
+    }
+    let fy = uv[1].clamp(0.0, 1.0);
+    let x = ((fx * width as f32).floor() as u32).min(width - 1);
+    let y = ((fy * height as f32).floor() as u32).min(height - 1);
+    image.get_pixel(x, y).0
+}
+
+fn sample_cubemap_rgba(face: &RgbaImage, u: f32, v: f32) -> [u8; 4] {
+    let width = face.width().max(1);
+    let height = face.height().max(1);
+    let fx = u.clamp(0.0, 1.0);
+    let fy = v.clamp(0.0, 1.0);
+    let x = ((fx * width as f32).floor() as u32).min(width - 1);
+    let y = ((fy * height as f32).floor() as u32).min(height - 1);
+    face.get_pixel(x, y).0
+}
+
+fn sample_cubemap_rgb32f(face: &[f32], face_size: u32, u: f32, v: f32) -> [f32; 3] {
+    let width = face_size.max(1);
+    let fx = u.clamp(0.0, 1.0 - f32::EPSILON);
+    let fy = v.clamp(0.0, 1.0 - f32::EPSILON);
+    let x = (fx * width as f32).floor() as u32;
+    let y = (fy * width as f32).floor() as u32;
+    let idx = ((y * width + x) * 3) as usize;
+    [face[idx], face[idx + 1], face[idx + 2]]
 }

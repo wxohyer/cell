@@ -12,4 +12,8 @@ pub use camera_uniform::CameraUniformRaw;
 pub use model::ModelBounds;
 pub use render_mode::RenderMode;
 pub use renderer::PlaygroundRenderer;
-pub use skybox::{SkyboxMode, SkyboxRenderer};
+pub use skybox::{
+    SKYBOX_CUBEMAP_FACE_NAMES, SkyboxMode, SkyboxProjectionSettings, SkyboxRenderer,
+    cubemap_to_equirectangular_hdr, cubemap_to_equirectangular_rgba8,
+    equirectangular_to_cubemap_rgba8,
+};

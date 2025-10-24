@@ -13,6 +13,12 @@ struct VertexOutput {
     @location(0) view_direction: vec3<f32>,
 }
 
+struct ProjectionUniform {
+    /// XY = 投影中心 (Yaw, Pitch)，ZW = 投影尺寸缩放。
+    center: vec2<f32>,
+    size: vec2<f32>,
+}
+
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
 
@@ -56,12 +62,17 @@ var skybox_equirect: texture_2d<f32>;
 @group(1) @binding(3)
 var skybox_equirect_sampler: sampler;
 
+@group(1) @binding(4)
+var<uniform> projection: ProjectionUniform;
+
 fn direction_to_equirect_uv(direction: vec3<f32>) -> vec2<f32> {
     let dir = normalize(direction);
-    let u = atan2(dir.z, dir.x) / (2.0 * PI) + 0.5;
-    let v = asin(clamp(dir.y, -1.0, 1.0)) / PI + 0.5;
+    let yaw = atan2(dir.z, dir.x);
+    let pitch = asin(clamp(dir.y, -1.0, 1.0));
+    let u = ((yaw - projection.center.x) / projection.size.x) / (2.0 * PI) + 0.5;
+    let v = ((pitch - projection.center.y) / projection.size.y) / PI + 0.5;
     let wrapped_u = fract(u);
-    let flipped_v = clamp(1.0 - v, 0.0, 1.0);
+    let flipped_v = clamp(1.0 - clamp(v, 0.0, 1.0), 0.0, 1.0);
     return vec2<f32>(wrapped_u, flipped_v);
 }
 

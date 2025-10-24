@@ -12,7 +12,7 @@ use super::{
     model::{ModelBounds, ModelRenderer, SkinInfo},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
-    skybox::{SkyboxMode, SkyboxRenderer},
+    skybox::{SkyboxMode, SkyboxProjectionSettings, SkyboxRenderer},
     ui::UiRenderer,
 };
 
@@ -588,6 +588,20 @@ impl PlaygroundRenderer {
     /// Immutable accessor for skybox renderer.
     pub fn skybox(&self) -> &SkyboxRenderer {
         &self.skybox
+    }
+
+    /// 读取天空盒的投影配置，用于调试或序列化。
+    pub fn skybox_projection(&self) -> SkyboxProjectionSettings {
+        self.skybox.projection_settings()
+    }
+
+    /// 调整天空盒投影参数，例如修复地平线倾斜。
+    pub fn set_skybox_projection(
+        &mut self,
+        queue: &wgpu::Queue,
+        settings: SkyboxProjectionSettings,
+    ) -> SkyboxProjectionSettings {
+        self.skybox.set_projection_settings(queue, settings)
     }
 
     /// Set the active skybox mode.

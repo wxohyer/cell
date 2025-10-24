@@ -3,6 +3,7 @@ use math::Vec3;
 const PI: f32 = std::f32::consts::PI;
 
 /// Generate procedural cubemap faces using a simple analytic sky model.
+// 基于简单的天空解析模型，为六个立方体贴图面生成程序化的天空纹理数据。
 pub fn procedural_cubemap(size: u32) -> [Vec<u8>; 6] {
     std::array::from_fn(|face| {
         let mut data = vec![0u8; (size as usize) * (size as usize) * 4];
@@ -22,6 +23,7 @@ pub fn procedural_cubemap(size: u32) -> [Vec<u8>; 6] {
 }
 
 /// Generate a procedural HDR panorama encoded as RGBA32F data.
+// 生成程序化的 HDR 全景图，并以 RGBA32F 浮点格式存储。
 pub fn procedural_hdr_equirect(width: u32, height: u32) -> Vec<f32> {
     let mut data = vec![0.0f32; (width as usize) * (height as usize) * 4];
     let sun_dir = Vec3::new(0.25, 0.85, 0.45).normalize_or_zero();
@@ -45,20 +47,25 @@ pub fn procedural_hdr_equirect(width: u32, height: u32) -> Vec<f32> {
     }
     data
 }
-
+// 根据给定的方向向量计算天空颜色。
 fn sky_color(dir: Vec3) -> Vec3 {
+    // 根据方向向量插值天空颜色：上半球趋向天顶色，下半球与地面色过渡。
     let horizon = Vec3::new(0.45, 0.55, 0.65);
+    // 地平线
     let zenith = Vec3::new(0.08, 0.15, 0.35);
     if dir.y >= 0.0 {
+        // 上半球
         let blend = dir.y.powf(0.55);
         zenith.lerp(horizon, (1.0 - blend).clamp(0.0, 1.0))
     } else {
+        // 下半球
         let ground = Vec3::new(0.22, 0.21, 0.25);
         horizon.lerp(ground, (-dir.y).powf(0.45))
     }
 }
 
 fn cube_direction(face: usize, x: u32, y: u32, size: u32) -> Vec3 {
+    // 将面索引与像素坐标映射到立方体的朝向向量。
     let s = (x as f32 + 0.5) / size as f32;
     let t = (y as f32 + 0.5) / size as f32;
     let u = 2.0 * s - 1.0;
@@ -75,10 +82,147 @@ fn cube_direction(face: usize, x: u32, y: u32, size: u32) -> Vec3 {
 }
 
 fn equirect_direction(x: u32, y: u32, width: u32, height: u32) -> Vec3 {
+    // 将等距矩形投影中的像素坐标转换为单位球面方向。
     let u = (x as f32 + 0.5) / width as f32;
     let v = (y as f32 + 0.5) / height as f32;
     let theta = (u - 0.5) * 2.0 * PI;
     let phi = (0.5 - v) * PI;
     let cos_phi = phi.cos();
     Vec3::new(cos_phi * theta.cos(), phi.sin(), cos_phi * theta.sin())
+}
+
+#[cfg(test)]
+mod tests {
+    // 将生成的天空纹理写入文件，方便人工检查和回归测试。
+    use super::{procedural_cubemap, procedural_hdr_equirect};
+    use image::{codecs::hdr::HdrEncoder, ColorType, Rgb};
+    use std::{
+        fs::{self, File},
+        io::{BufWriter, Write},
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn create_output_dir(test_name: &str) -> PathBuf {
+        // 为当前测试构建唯一输出目录，用于保存生成的纹理文件。
+        let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        dir.push("captures");
+        dir.push("skybox_presets");
+
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+
+        dir.push(format!("{test_name}_{timestamp}"));
+        fs::create_dir_all(&dir).expect("failed to create output directory for skybox presets test");
+        dir
+    }
+
+    #[test]
+    fn saves_procedural_cubemap_faces() {
+        let face_size = 64;
+        let faces = procedural_cubemap(face_size);
+        let output_dir = create_output_dir("procedural_cubemap");
+        let names = ["px", "nx", "py", "ny", "pz", "nz"];
+
+        for (face_index, face_data) in faces.into_iter().enumerate() {
+            let face_path = output_dir.join(format!(
+                "procedural_cubemap_{name}_{size}.png",
+                name = names[face_index],
+                size = face_size
+            ));
+
+            image::save_buffer(
+                &face_path,
+                &face_data,
+                face_size,
+                face_size,
+                ColorType::Rgba8,
+            )
+            .expect("failed to save procedural cubemap face");
+
+            assert!(
+                face_path.exists(),
+                "expected cubemap face to be written: {}",
+                face_path.display()
+            );
+        }
+
+        println!(
+            "procedural cubemap faces saved to: {}",
+            output_dir.display()
+        );
+    }
+
+    #[test]
+    fn saves_procedural_hdr_equirect() {
+        let width = 512;
+        let height = 256;
+        let data = procedural_hdr_equirect(width, height);
+        assert_eq!(
+            data.len(),
+            (width as usize) * (height as usize) * 4,
+            "unexpected HDR buffer length"
+        );
+
+        let output_dir = create_output_dir("procedural_hdr_equirect");
+        let hdr_path = output_dir.join(format!(
+            "procedural_hdr_equirect_{width}x{height}.hdr"
+        ));
+
+        let file = File::create(&hdr_path).expect("failed to create HDR output file");
+        let mut writer = BufWriter::new(file);
+        let rgb: Vec<Rgb<f32>> = data
+            .chunks_exact(4)
+            .map(|c| Rgb([c[0], c[1], c[2]]))
+            .collect();
+        let encoder = HdrEncoder::new(&mut writer);
+        encoder
+            .encode(&rgb, width as usize, height as usize)
+            .expect("failed to encode HDR panorama");
+        writer.flush().expect("failed to flush HDR buffer to disk");
+
+        assert!(
+            hdr_path.exists(),
+            "expected HDR panorama to be written: {}",
+            hdr_path.display()
+        );
+
+        // Quick tonemapped preview for easier manual inspection without HDR tooling.
+        let preview_path = output_dir.join(format!(
+            "procedural_hdr_equirect_{width}x{height}_preview.png"
+        ));
+        let mut preview = vec![0u8; (width as usize) * (height as usize) * 4];
+        for (dst, src) in preview.chunks_exact_mut(4).zip(data.chunks_exact(4)) {
+            let tonemap = |v: f32| -> u8 {
+                let mapped = v / (1.0 + v);
+                (mapped.clamp(0.0, 1.0) * 255.0).round() as u8
+            };
+            dst[0] = tonemap(src[0]);
+            dst[1] = tonemap(src[1]);
+            dst[2] = tonemap(src[2]);
+            dst[3] = 255;
+        }
+
+        image::save_buffer(
+            &preview_path,
+            &preview,
+            width,
+            height,
+            ColorType::Rgba8,
+        )
+        .expect("failed to save HDR preview image");
+
+        assert!(
+            preview_path.exists(),
+            "expected preview image to be written: {}",
+            preview_path.display()
+        );
+
+        println!(
+            "procedural HDR panorama saved to: {}",
+            output_dir.display()
+        );
+    }
 }

@@ -99,6 +99,7 @@ impl ModelSelection {
 enum SkyboxSelection {
     None,
     CubemapDemo,
+    ProceduralHdr,
     HdrSunset,
     HdrAristeaWreck,
     HdrModernEvening,
@@ -108,7 +109,8 @@ impl SkyboxSelection {
     fn next(self) -> Self {
         match self {
             Self::None => Self::CubemapDemo,
-            Self::CubemapDemo => Self::HdrSunset,
+            Self::CubemapDemo => Self::ProceduralHdr,
+            Self::ProceduralHdr => Self::HdrSunset,
             Self::HdrSunset => Self::HdrAristeaWreck,
             Self::HdrAristeaWreck => Self::HdrModernEvening,
             Self::HdrModernEvening => Self::None,
@@ -119,6 +121,7 @@ impl SkyboxSelection {
         match self {
             Self::None => "关闭",
             Self::CubemapDemo => "程序化 Cubemap",
+            Self::ProceduralHdr => "程序化 HDR",
             Self::HdrSunset => "HDR：Sunset Pure Sky",
             Self::HdrAristeaWreck => "HDR：Aristea Wreck",
             Self::HdrModernEvening => "HDR：Modern Evening",
@@ -518,6 +521,14 @@ impl<'a> PlaygroundApp<'a> {
                             renderer.skybox_mut().clear();
                             renderer.set_skybox_mode(SkyboxMode::None);
                         }
+                    }
+                }
+                SkyboxSelection::ProceduralHdr => {
+                    if Self::load_procedural_hdr(renderer, context) {
+                        label_override = Some("程序化 HDR 全景".to_string());
+                    } else {
+                        renderer.skybox_mut().clear();
+                        load_failed = true;
                     }
                 }
                 SkyboxSelection::HdrSunset => {

@@ -16,6 +16,15 @@ struct VertexOutput {
 @group(0) @binding(0)
 var<uniform> camera: CameraUniform;
 
+struct SkyboxParams {
+    rotation: mat4x4<f32>,
+    projection_center: vec4<f32>,
+    projection_size: vec4<f32>,
+};
+
+@group(1) @binding(0)
+var<uniform> skybox_params: SkyboxParams;
+
 @vertex
 fn vs_fullscreen(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     var positions = array<vec2<f32>, 3>(
@@ -37,23 +46,34 @@ fn vs_fullscreen(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-@group(1) @binding(0)
+@group(2) @binding(0)
 var skybox_cubemap: texture_cube<f32>;
 
-@group(1) @binding(1)
+@group(2) @binding(1)
 var skybox_cubemap_sampler: sampler;
+
+fn apply_projection(direction: vec3<f32>) -> vec3<f32> {
+    let rotated = (skybox_params.rotation * vec4<f32>(direction, 0.0)).xyz;
+    let shifted = rotated + skybox_params.projection_center.xyz;
+    let scaled = shifted * skybox_params.projection_size.xyz;
+    let length_sq = dot(scaled, scaled);
+    if length_sq <= 1.0e-8 {
+        return vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return scaled / sqrt(length_sq);
+}
 
 @fragment
 fn fs_cubemap(input: VertexOutput) -> @location(0) vec4<f32> {
-    let direction = normalize(input.view_direction);
+    let direction = apply_projection(normalize(input.view_direction));
     let color = textureSample(skybox_cubemap, skybox_cubemap_sampler, direction);
     return vec4<f32>(color.rgb, 1.0);
 }
 
-@group(1) @binding(2)
+@group(2) @binding(2)
 var skybox_equirect: texture_2d<f32>;
 
-@group(1) @binding(3)
+@group(2) @binding(3)
 var skybox_equirect_sampler: sampler;
 
 fn direction_to_equirect_uv(direction: vec3<f32>) -> vec2<f32> {
@@ -67,7 +87,8 @@ fn direction_to_equirect_uv(direction: vec3<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_equirectangular(input: VertexOutput) -> @location(0) vec4<f32> {
-    let uv = direction_to_equirect_uv(input.view_direction);
+    let direction = apply_projection(normalize(input.view_direction));
+    let uv = direction_to_equirect_uv(direction);
     let color = textureSample(skybox_equirect, skybox_equirect_sampler, uv);
     return vec4<f32>(color.rgb, 1.0);
 }

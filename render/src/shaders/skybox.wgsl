@@ -35,10 +35,11 @@ fn vs_fullscreen(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
     let clip_xy = positions[vertex_index];
     let clip = vec4<f32>(clip_xy, 1.0, 1.0);
-    let world = camera.view_proj_inverse * clip;
-    let world_position = world.xyz / world.w;
-    let camera_position = camera.camera_position.xyz;
-    let direction = normalize(world_position - camera_position);
+    let proj_inverse = camera.view * camera.view_proj_inverse;
+    let view_point = proj_inverse * clip;
+    let view_direction = normalize(view_point.xyz / view_point.w);
+    let world_direction = (camera.view_inverse * vec4<f32>(view_direction, 0.0)).xyz;
+    let direction = normalize(world_direction);
 
     var out: VertexOutput;
     out.clip_position = vec4<f32>(clip_xy, 0.0, 1.0);

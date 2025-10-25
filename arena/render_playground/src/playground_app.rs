@@ -10,6 +10,7 @@ use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
 use render::playground::{
     CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMode,
+    SkyboxProjectionSettings,
 };
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
@@ -489,10 +490,12 @@ impl<'a> PlaygroundApp<'a> {
         if let (Some(context), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
             let mut label_override: Option<String> = None;
             let mut load_failed = false;
+            let mut projection_override: Option<SkyboxProjectionSettings> = None;
             match self.skybox_selection {
                 SkyboxSelection::None => {
                     renderer.skybox_mut().clear();
                     renderer.set_skybox_mode(SkyboxMode::None);
+                    projection_override = Some(SkyboxProjectionSettings::default());
                 }
                 SkyboxSelection::CubemapDemo => {
                     let faces = procedural_cubemap(256);
@@ -514,6 +517,7 @@ impl<'a> PlaygroundApp<'a> {
                     ) {
                         Ok(()) => {
                             renderer.set_skybox_mode(SkyboxMode::Cubemap);
+                            projection_override = Some(SkyboxProjectionSettings::default());
                         }
                         Err(err) => {
                             load_failed = true;
@@ -526,6 +530,7 @@ impl<'a> PlaygroundApp<'a> {
                 SkyboxSelection::ProceduralHdr => {
                     if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else {
                         renderer.skybox_mut().clear();
                         load_failed = true;
@@ -534,8 +539,10 @@ impl<'a> PlaygroundApp<'a> {
                 SkyboxSelection::HdrSunset => {
                     if Self::load_hdr_asset(renderer, context, "sunset_puresky_1k.hdr") {
                         label_override = Some("HDR：Sunset Pure Sky".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else {
                         renderer.skybox_mut().clear();
                         load_failed = true;
@@ -544,8 +551,10 @@ impl<'a> PlaygroundApp<'a> {
                 SkyboxSelection::HdrAristeaWreck => {
                     if Self::load_hdr_asset(renderer, context, "aristea_wreck_puresky_1k.hdr") {
                         label_override = Some("HDR：Aristea Wreck".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else {
                         renderer.skybox_mut().clear();
                         load_failed = true;
@@ -554,13 +563,24 @@ impl<'a> PlaygroundApp<'a> {
                 SkyboxSelection::HdrModernEvening => {
                     if Self::load_hdr_asset(renderer, context, "modern_evening_street_1k.hdr") {
                         label_override = Some("HDR：Modern Evening Street".to_string());
+                        projection_override = Some(
+                            Self::skybox_projection_preset(self.skybox_selection)
+                                .unwrap_or_else(SkyboxProjectionSettings::default),
+                        );
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
+                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else {
                         renderer.skybox_mut().clear();
                         load_failed = true;
                     }
                 }
+            }
+
+            if let Some(settings) = projection_override {
+                renderer
+                    .skybox_mut()
+                    .set_projection_settings(context.queue(), settings);
             }
 
             let mode = renderer.skybox_mode();
@@ -614,6 +634,25 @@ impl<'a> PlaygroundApp<'a> {
         }
 
         self.orbit_controller.focus(center, distance);
+    }
+
+    fn skybox_projection_preset(selection: SkyboxSelection) -> Option<SkyboxProjectionSettings> {
+        match selection {
+            SkyboxSelection::HdrModernEvening => {
+                // 参考 UE 中 size=500、projection point=(0,0,200)，
+                // 以 size 作为归一化因子换算到单位球上，避免引入过大位移。
+                let size = 500.0;
+                let offset = Vec3::new(0.0, 0.0, 200.0);
+                let mut settings = SkyboxProjectionSettings::default();
+                settings.projection_center = Vec3::new(
+                    offset.x / size,
+                    offset.y / size,
+                    offset.z / size,
+                );
+                Some(settings)
+            }
+            _ => None,
+        }
     }
 
     fn load_hdr_asset(

@@ -41,12 +41,17 @@ mod tests {
     fn input_number_increments_on_plus_click() {
         let mut input = InputNumber::new();
         input.layout(Vec2::ZERO, Vec2::new(160.0, 40.0));
+        let mut focus = WidgetInteraction::default();
+        focus.focus = true;
+        input.update_interaction(focus);
+        input.layout(Vec2::ZERO, Vec2::new(160.0, 40.0));
         let bounds = input.bounds();
         let style = *input.style();
-        let plus_x = bounds.max.x - style.button_width * 0.5;
-        let y = bounds.min.y + bounds.height() * 0.5;
+        let plus_x = bounds.max.x - style.spinner_width * 0.5;
+        let y = bounds.min.y + bounds.height() * 0.25;
 
         let mut press = WidgetInteraction::default();
+        press.focus = true;
         press.pointer = Some(eui::PointerState {
             position: Vec2::new(plus_x, y),
             pressed: true,
@@ -55,6 +60,7 @@ mod tests {
         input.update_interaction(press);
 
         let mut release = WidgetInteraction::default();
+        release.focus = true;
         release.pointer = Some(eui::PointerState {
             position: Vec2::new(plus_x, y),
             pressed: false,
@@ -123,6 +129,45 @@ mod tests {
         assert_eq!(picker.selected_preset(), Some(0));
         picker.set_color(Color32::from_rgb(12, 34, 56));
         assert_eq!(picker.selected_preset(), None);
+    }
+
+    #[test]
+    fn color_picker_toggles_popover_visibility() {
+        let mut picker = ColorPicker::new();
+        picker.layout(Vec2::ZERO, Vec2::new(200.0, 60.0));
+        assert!(!picker.is_popup_visible());
+
+        let bounds = picker.bounds();
+        let center = Vec2::new(
+            (bounds.min.x + bounds.max.x) * 0.5,
+            (bounds.min.y + bounds.max.y) * 0.5,
+        );
+
+        let mut press = WidgetInteraction::default();
+        press.pointer = Some(eui::PointerState {
+            position: center,
+            pressed: true,
+            released: false,
+        });
+        picker.update_interaction(press);
+
+        let mut release = WidgetInteraction::default();
+        release.pointer = Some(eui::PointerState {
+            position: center,
+            pressed: false,
+            released: true,
+        });
+        picker.update_interaction(release);
+        assert!(picker.is_popup_visible());
+
+        let mut close = WidgetInteraction::default();
+        close.pointer = Some(eui::PointerState {
+            position: Vec2::new(bounds.max.x + 200.0, bounds.max.y + 200.0),
+            pressed: true,
+            released: false,
+        });
+        picker.update_interaction(close);
+        assert!(!picker.is_popup_visible());
     }
 
     #[test]

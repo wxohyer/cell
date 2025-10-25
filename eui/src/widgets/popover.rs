@@ -200,13 +200,16 @@ impl Widget for Popover {
         let arrow = self.effective_arrow_size();
         let body = self.body_rect();
 
+        let border = self
+            .style
+            .border_color
+            .map(|color| StrokeStyle::new(color, self.style.border_width));
+
         renderer.draw_rounded_rect_with_shadow(
             body,
             self.style.corner_radii,
             Some(self.style.background_color),
-            self.style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+            border,
             self.style.shadow,
         );
 
@@ -220,15 +223,12 @@ impl Widget for Popover {
                 Vec2::new(center_x + half_width, base_y),
             ];
 
-            renderer.draw_polygon(&points, Some(self.style.background_color), None);
-
-            if let Some(border_color) = self.style.border_color {
-                renderer.draw_polyline(
-                    &points,
-                    StrokeStyle::new(border_color, self.style.border_width),
-                    false,
-                );
-            }
+            renderer.draw_polygon_with_shadow(
+                &points,
+                Some(self.style.background_color),
+                border,
+                self.style.shadow,
+            );
         }
 
         renderer.draw_text(

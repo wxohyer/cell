@@ -127,6 +127,32 @@ impl<'a> Renderer<'a> {
             .add_polygon_with_clip(points, fill, stroke, clip);
     }
 
+    /// 绘制带阴影的凸多边形。常用于绘制带箭头的浮层等元素。
+    pub fn draw_polygon_with_shadow(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+        shadow: Option<Shadow>,
+    ) {
+        if let Some(shadow) = shadow.filter(|shadow| {
+            shadow.color.a() > 0
+                && (shadow.blur > 0.0
+                    || shadow.spread.abs() > f32::EPSILON
+                    || shadow.offset.length_squared() > f32::EPSILON)
+        }) {
+            self.builder.add_polygon_shadow(
+                points,
+                shadow.offset,
+                shadow.spread,
+                shadow.blur,
+                shadow.color,
+            );
+        }
+
+        self.draw_polygon(points, fill, stroke);
+    }
+
     /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
     pub fn draw_polyline(&mut self, points: &[Vec2], stroke: StrokeStyle, closed: bool) {
         if points.len() < 2 || stroke.width <= f32::EPSILON {

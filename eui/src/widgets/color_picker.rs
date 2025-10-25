@@ -432,14 +432,16 @@ impl ColorPicker {
             - extra_space
             - self.style.spacing)
             .max(1.0);
-        let palette_size = available_width.min(available_height).max(1.0);
-        let palette_x_offset = (available_width - palette_size) * 0.5;
+        let palette_height = available_height
+            .min(self.style.palette_height)
+            .max(self.style.palette_min_height.min(available_height));
+        let palette_width = available_width;
         let mut current_y = self.popup_rect.min.y + padding.y;
-        let palette_min = Vec2::new(
-            self.popup_rect.min.x + padding.x + palette_x_offset,
-            current_y,
+        let palette_min = Vec2::new(self.popup_rect.min.x + padding.x, current_y);
+        let palette_max = Vec2::new(
+            palette_min.x + palette_width,
+            palette_min.y + palette_height,
         );
-        let palette_max = Vec2::new(palette_min.x + palette_size, palette_min.y + palette_size);
         let palette_rect = Rect::from_min_max(palette_min, palette_max);
 
         if rect_changed(&self.palette_rect, &palette_rect) {
@@ -907,6 +909,8 @@ pub struct ColorPickerStyle {
     pub border_width: f32,
     pub palette_background_color: Color32,
     pub palette_corner_radii: CornerRadii,
+    pub palette_min_height: f32,
+    pub palette_height: f32,
     pub palette_border_color: Option<Color32>,
     pub palette_border_width: f32,
     pub palette_shadow: Option<Shadow>,
@@ -986,7 +990,7 @@ impl Default for ColorPickerStyle {
             trigger_font_size: 16.0,
             trigger_show_value: true,
             trigger_show_alpha: true,
-            preferred_size: Vec2::new(280.0, 320.0),
+            preferred_size: Vec2::new(360.0, 480.0),
             padding: Vec2::new(16.0, 16.0),
             spacing: 14.0,
             background_color: Color32::from_rgb(34, 36, 44),
@@ -1001,6 +1005,8 @@ impl Default for ColorPickerStyle {
             border_width: 1.0,
             palette_background_color: Color32::from_rgb(40, 44, 56),
             palette_corner_radii: CornerRadii::same(12.0),
+            palette_min_height: 160.0,
+            palette_height: 260.0,
             palette_border_color: Some(Color32::from_rgb(72, 80, 96)),
             palette_border_width: 1.0,
             palette_shadow: Some(Shadow {

@@ -162,7 +162,7 @@ mod tests {
 
         let mut close = WidgetInteraction::default();
         close.pointer = Some(eui::PointerState {
-            position: Vec2::new(bounds.max.x + 200.0, bounds.max.y + 200.0),
+            position: Vec2::new(bounds.min.x - 200.0, bounds.min.y - 200.0),
             pressed: true,
             released: false,
         });

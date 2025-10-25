@@ -72,11 +72,10 @@ impl FontAtlas {
     }
 
     /// 在图集中追加一套字体，返回对应的 FontId。
-    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> FontId {
-        let font = Font::from_bytes(bytes, FontSettings::default())
-            .expect("failed to load font from bytes");
+    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, &'static str> {
+        let font = Font::from_bytes(bytes, FontSettings::default())?;
         self.fonts.push(font);
-        FontId((self.fonts.len() - 1) as u16)
+        Ok(FontId((self.fonts.len() - 1) as u16))
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒

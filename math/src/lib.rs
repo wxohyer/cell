@@ -16,8 +16,11 @@ pub use color::{
 };
 pub use core::{Box2d, Box3d, Loop, Point2, Point3, Polygon2d, Polygon3d, Vec2, Vec3, Vec4};
 pub use geometry::{Line2, Line3};
+pub use io::svg_icon::{SvgIcon, SvgIconError};
 pub use mesh3d::{Material, Mesh3d, SubMesh, Texture, Vertex3d};
 pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};
 pub use stroke::{LineCap, Stroke};
-pub use uimesh::{GlyphQuad, UiMesh, UiMeshBuilder, UiPrimitiveKind, UiPrimitiveRange, Vertex};
+pub use uimesh::{
+    GlyphQuad, SvgIconOptions, UiMesh, UiMeshBuilder, UiPrimitiveKind, UiPrimitiveRange, Vertex,
+};

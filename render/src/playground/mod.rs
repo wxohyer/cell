@@ -12,4 +12,4 @@ pub use camera_uniform::CameraUniformRaw;
 pub use model::ModelBounds;
 pub use render_mode::RenderMode;
 pub use renderer::PlaygroundRenderer;
-pub use skybox::{SkyboxMode, SkyboxProjectionSettings, SkyboxRenderer};
+pub use skybox::{SkyboxMeshMode, SkyboxMode, SkyboxProjectionSettings, SkyboxRenderer};

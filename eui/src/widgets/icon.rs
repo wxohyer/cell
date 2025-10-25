@@ -1,7 +1,9 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
+use super::widget::{Widget, WidgetId};
+use crate::font::FontId;
+use crate::image::ImageHandle;
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 基础图标控件，支持字体符号渲染与背景装饰。
@@ -9,10 +11,17 @@ use crate::renderer::{Renderer, StrokeStyle};
 pub struct Icon {
     id: WidgetId,
     symbol: String,
+    image: Option<ImageHandle>,
+    content: IconContent,
     style: IconStyle,
     bounds: Rect,
-    glyph_origin: Vec2,
     dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IconContent {
+    Glyph,
+    Image,
 }
 
 impl Icon {
@@ -24,9 +33,26 @@ impl Icon {
         Self {
             id: Uuid::new_v4(),
             symbol: symbol.into(),
+            image: None,
+            content: IconContent::Glyph,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            glyph_origin: Vec2::ZERO,
+            dirty: true,
+        }
+    }
+
+    pub fn from_image(handle: ImageHandle) -> Self {
+        Self::image_with_style(handle, IconStyle::default())
+    }
+
+    pub fn image_with_style(handle: ImageHandle, style: IconStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            symbol: String::new(),
+            image: Some(handle),
+            content: IconContent::Image,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
         }
     }
@@ -45,6 +71,25 @@ impl Icon {
             self.symbol = symbol;
             self.dirty = true;
         }
+        if !self.symbol.is_empty() {
+            self.content = IconContent::Glyph;
+        }
+    }
+
+    pub fn image(&self) -> Option<ImageHandle> {
+        self.image
+    }
+
+    pub fn set_image(&mut self, handle: Option<ImageHandle>) {
+        if self.image != handle {
+            self.image = handle;
+            self.dirty = true;
+        }
+        self.content = if handle.is_some() {
+            IconContent::Image
+        } else {
+            IconContent::Glyph
+        };
     }
 
     pub fn style(&self) -> &IconStyle {
@@ -54,19 +99,6 @@ impl Icon {
     pub fn style_mut(&mut self) -> &mut IconStyle {
         self.dirty = true;
         &mut self.style
-    }
-
-    fn update_glyph_origin(&mut self) {
-        let text_size = estimate_text_size(&self.symbol, self.style.font_size);
-        let center = Vec2::new(
-            (self.bounds.min.x + self.bounds.max.x) * 0.5,
-            (self.bounds.min.y + self.bounds.max.y) * 0.5,
-        );
-        let origin = Vec2::new(center.x - text_size.x * 0.5, center.y - text_size.y * 0.5);
-        if (self.glyph_origin - origin).length_squared() > f32::EPSILON {
-            self.glyph_origin = origin;
-            self.dirty = true;
-        }
     }
 }
 
@@ -86,7 +118,6 @@ impl Widget for Icon {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.update_glyph_origin();
     }
 
     fn bounds(&self) -> Rect {
@@ -111,13 +142,64 @@ impl Widget for Icon {
                 Some(StrokeStyle::new(border, self.style.border_width)),
             );
         }
-        renderer.draw_text(
-            self.glyph_origin,
-            &self.symbol,
-            self.style.color,
-            self.style.font_size,
-            None,
-        );
+
+        match self.content {
+            IconContent::Glyph => {
+                if self.symbol.is_empty() {
+                    return;
+                }
+                let mut layout = renderer.layout_text_with_font(
+                    &self.symbol,
+                    self.style.font_size,
+                    Vec2::ZERO,
+                    None,
+                    self.style.font,
+                );
+                let bounds_size = Vec2::new(self.bounds.width(), self.bounds.height());
+                let text_size = layout.bounds.size();
+                let offset = Vec2::new(
+                    self.bounds.min.x + (bounds_size.x - text_size.x) * 0.5 - layout.bounds.min.x,
+                    self.bounds.min.y + (bounds_size.y - text_size.y) * 0.5 - layout.bounds.min.y,
+                );
+                for glyph in &mut layout.glyphs {
+                    glyph.rect =
+                        Rect::from_min_max(glyph.rect.min + offset, glyph.rect.max + offset);
+                }
+                layout.bounds =
+                    Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
+                renderer.draw_text_layout(&layout, self.style.color);
+            }
+            IconContent::Image => {
+                let Some(handle) = self.image else {
+                    return;
+                };
+                let Some(info) = renderer.image_info(handle) else {
+                    return;
+                };
+
+                let available = Vec2::new(self.bounds.width(), self.bounds.height());
+                if available.x <= 0.0 || available.y <= 0.0 {
+                    return;
+                }
+
+                let draw_size = if self.style.stretch_image {
+                    available
+                } else {
+                    if info.size.x <= 0.0 || info.size.y <= 0.0 {
+                        return;
+                    }
+                    let scale = (available.x / info.size.x).min(available.y / info.size.y);
+                    Vec2::new(info.size.x * scale, info.size.y * scale)
+                };
+
+                let min = Vec2::new(
+                    self.bounds.min.x + (available.x - draw_size.x) * 0.5,
+                    self.bounds.min.y + (available.y - draw_size.y) * 0.5,
+                );
+                let rect = Rect::from_min_max(min, min + draw_size);
+                renderer.draw_image_quad(rect, info.uv_min, info.uv_max, self.style.image_tint);
+            }
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -142,10 +224,13 @@ pub struct IconStyle {
     pub size: f32,
     pub font_size: f32,
     pub color: Color32,
+    pub font: FontId,
     pub background_color: Option<Color32>,
     pub border_color: Option<Color32>,
     pub border_width: f32,
     pub corner_radii: CornerRadii,
+    pub image_tint: Color32,
+    pub stretch_image: bool,
 }
 
 impl Default for IconStyle {
@@ -154,10 +239,13 @@ impl Default for IconStyle {
             size: 32.0,
             font_size: 22.0,
             color: Color32::from_rgb(220, 224, 235),
+            font: FontId::default(),
             background_color: Some(Color32::from_rgb(36, 38, 46)),
             border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 25)),
             border_width: 1.0,
             corner_radii: CornerRadii::same(6.0),
+            image_tint: Color32::white(),
+            stretch_image: false,
         }
     }
 }

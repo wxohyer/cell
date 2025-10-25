@@ -1,9 +1,14 @@
-use std::{borrow::Cow, path::Path};
+use std::{
+    borrow::Cow,
+    f32::consts::PI,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{bytes_of, cast_slice};
 use half::f16;
 use image::{DynamicImage, ImageReader};
+use log::warn;
 use math::core::{Mat4, Quat, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -24,6 +29,25 @@ impl Default for SkyboxMode {
     }
 }
 
+const DEFAULT_DOME_RADIUS: f32 = 500.0;
+
+/// Skybox mesh rendering mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyboxMeshMode {
+    /// Render a procedurally generated full sphere to guarantee complete coverage.
+    FullSphere,
+    /// Render the authored EnviroDome mesh layered on top of the full sphere for better ground parallax.
+    EnviroDome,
+    /// Render a unit cube, useful for visualizing cubemap faces directly.
+    Cube,
+}
+
+impl Default for SkyboxMeshMode {
+    fn default() -> Self {
+        Self::FullSphere
+    }
+}
+
 /// Renderer responsible for drawing skyboxes using either cubemap or equirectangular sources.
 ///
 /// 新增的 `SkyboxProjectionSettings` 用于描述类似 UE5 HDRIBackdrop 中
@@ -40,6 +64,11 @@ pub struct SkyboxRenderer {
     equirect: Option<SkyboxEquirect>,
     mode: SkyboxMode,
     projection: SkyboxProjectionSettings,
+    sphere_mesh: SkyboxMesh,
+    cube_mesh: SkyboxMesh,
+    enviro_dome_mesh: Option<SkyboxMesh>,
+    mesh_mode: SkyboxMeshMode,
+    missing_enviro_warned: bool,
 }
 
 struct SkyboxCubemap {
@@ -60,6 +89,21 @@ struct SkyboxEquirect {
     description: Option<String>,
 }
 
+struct SkyboxMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: Option<wgpu::Buffer>,
+    index_count: u32,
+    vertex_count: u32,
+    index_format: Option<wgpu::IndexFormat>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkyboxVertex {
+    position: [f32; 3],
+    uv: [f32; 2],
+}
+
 /// Skybox 投影参数，提供投影中心、尺寸以及旋转信息。
 ///
 /// * `projection_center` —— 模拟 UE5 HDRIBackdrop 的 Projection Center，
@@ -68,11 +112,13 @@ struct SkyboxEquirect {
 ///   可用于放大或缩小环境的透视感。
 /// * `rotation` —— 额外补充的欧拉角（度），遵循 Yaw-Pitch-Roll (Y, X, Z) 顺序，
 ///   用于修正地平线倾斜等问题。
+/// * `dome_radius` —— 对应 UE HDRIBackdrop 的 Size 数值，控制几何穹顶的实际半径。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkyboxProjectionSettings {
     pub projection_center: Vec3,
     pub projection_size: Vec3,
     pub rotation: Vec3,
+    pub dome_radius: f32,
 }
 
 impl Default for SkyboxProjectionSettings {
@@ -81,6 +127,7 @@ impl Default for SkyboxProjectionSettings {
             projection_center: Vec3::ZERO,
             projection_size: Vec3::splat(1.0),
             rotation: Vec3::ZERO,
+            dome_radius: DEFAULT_DOME_RADIUS,
         }
     }
 }
@@ -92,12 +139,19 @@ impl SkyboxProjectionSettings {
             projection_center: center,
             projection_size: size,
             rotation: Vec3::ZERO,
+            dome_radius: DEFAULT_DOME_RADIUS,
         }
     }
 
     /// 设置旋转（单位：度），并返回修改后的设置。
     pub fn with_rotation(mut self, rotation: Vec3) -> Self {
         self.rotation = rotation;
+        self
+    }
+
+    /// 设置用于网格天空盒的半径（单位：与场景一致），并返回修改后的设置。
+    pub fn with_dome_radius(mut self, radius: f32) -> Self {
+        self.dome_radius = radius.max(1.0);
         self
     }
 
@@ -131,7 +185,7 @@ impl SkyboxParamsRaw {
         Self {
             rotation,
             projection_center: [center.x, center.y, center.z, 0.0],
-            projection_size: [size.x, size.y, size.z, 1.0],
+            projection_size: [size.x, size.y, size.z, settings.dome_radius.max(1.0)],
         }
     }
 }
@@ -223,10 +277,27 @@ impl SkyboxRenderer {
                 push_constant_ranges: &[],
             });
 
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkyboxVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x3,
+                    offset: 0,
+                    shader_location: 0,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x2,
+                    offset: 12,
+                    shader_location: 1,
+                },
+            ],
+        };
+
         let vertex_state = wgpu::VertexState {
             module: &shader,
-            entry_point: Some("vs_fullscreen"),
-            buffers: &[],
+            entry_point: Some("vs_skybox_mesh"),
+            buffers: &[vertex_layout],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         };
 
@@ -307,6 +378,23 @@ impl SkyboxRenderer {
             }],
         });
 
+        let sphere_mesh = generate_sphere_skybox_mesh(device)
+            .expect("failed to create procedural sphere skybox mesh");
+        let cube_mesh = generate_cube_skybox_mesh(device)
+            .expect("failed to create procedural cube skybox mesh");
+        let enviro_dome_mesh = match load_enviro_dome_mesh(device) {
+            Ok(mesh) => Some(mesh),
+            Err(err) => {
+                warn!("加载 EnviroDome 天空盒模型失败：{err}");
+                None
+            }
+        };
+        let mesh_mode = if enviro_dome_mesh.is_some() {
+            SkyboxMeshMode::EnviroDome
+        } else {
+            SkyboxMeshMode::FullSphere
+        };
+
         Self {
             cubemap_pipeline,
             cubemap_layout,
@@ -318,6 +406,11 @@ impl SkyboxRenderer {
             equirect: None,
             mode: SkyboxMode::None,
             projection,
+            sphere_mesh,
+            cube_mesh,
+            enviro_dome_mesh,
+            mesh_mode,
+            missing_enviro_warned: false,
         }
     }
 
@@ -350,6 +443,12 @@ impl SkyboxRenderer {
     /// 单独设置尺寸（Size）。
     pub fn set_projection_size(&mut self, queue: &wgpu::Queue, size: Vec3) {
         self.projection.projection_size = size;
+        self.upload_projection(queue);
+    }
+
+    /// 调整天空穹顶半径（Size），匹配 UE HDRIBackdrop 的 Size 行为。
+    pub fn set_dome_radius(&mut self, queue: &wgpu::Queue, radius: f32) {
+        self.projection.dome_radius = radius.max(1.0);
         self.upload_projection(queue);
     }
 
@@ -391,6 +490,69 @@ impl SkyboxRenderer {
         self.equirect.is_some()
     }
 
+    /// Current mesh mode.
+    pub fn mesh_mode(&self) -> SkyboxMeshMode {
+        self.mesh_mode
+    }
+
+    /// Set mesh mode, falling back to full sphere if the EnviroDome mesh is unavailable.
+    pub fn set_mesh_mode(&mut self, mode: SkyboxMeshMode) -> SkyboxMeshMode {
+        let previous = self.mesh_mode;
+        self.mesh_mode = match mode {
+            SkyboxMeshMode::EnviroDome => {
+                if self.enviro_dome_mesh.is_some() {
+                    self.missing_enviro_warned = false;
+                    SkyboxMeshMode::EnviroDome
+                } else {
+                    if !self.missing_enviro_warned {
+                        warn!("EnviroDome 网格尚未加载，天空盒渲染回退至整球模式");
+                        self.missing_enviro_warned = true;
+                    }
+                    SkyboxMeshMode::FullSphere
+                }
+            }
+            SkyboxMeshMode::FullSphere => {
+                self.missing_enviro_warned = false;
+                SkyboxMeshMode::FullSphere
+            }
+            SkyboxMeshMode::Cube => {
+                self.missing_enviro_warned = false;
+                SkyboxMeshMode::Cube
+            }
+        };
+        previous
+    }
+
+    fn draw_geometry<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        match self.mesh_mode {
+            SkyboxMeshMode::FullSphere => {
+                self.draw_mesh(pass, &self.sphere_mesh);
+            }
+            SkyboxMeshMode::EnviroDome => {
+                self.draw_mesh(pass, &self.sphere_mesh);
+                if let Some(mesh) = &self.enviro_dome_mesh {
+                    self.draw_mesh(pass, mesh);
+                }
+            }
+            SkyboxMeshMode::Cube => {
+                self.draw_mesh(pass, &self.cube_mesh);
+            }
+        }
+    }
+
+    fn draw_mesh<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, mesh: &'a SkyboxMesh) {
+        pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+        if let Some(index_buffer) = &mesh.index_buffer {
+            let format = mesh
+                .index_format
+                .expect("indexed mesh missing index format");
+            pass.set_index_buffer(index_buffer.slice(..), format);
+            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        } else {
+            pass.draw(0..mesh.vertex_count, 0..1);
+        }
+    }
+
     /// Draw the skybox into the current render pass.
     pub fn draw<'a>(
         &'a self,
@@ -404,7 +566,7 @@ impl SkyboxRenderer {
                     pass.set_bind_group(0, camera_bind_group, &[]);
                     pass.set_bind_group(1, &self.params_bind_group, &[]);
                     pass.set_bind_group(2, &cubemap.bind_group, &[]);
-                    pass.draw(0..3, 0..1);
+                    self.draw_geometry(pass);
                 }
             }
             SkyboxMode::Equirectangular => {
@@ -413,7 +575,7 @@ impl SkyboxRenderer {
                     pass.set_bind_group(0, camera_bind_group, &[]);
                     pass.set_bind_group(1, &self.params_bind_group, &[]);
                     pass.set_bind_group(2, &equirect.bind_group, &[]);
-                    pass.draw(0..3, 0..1);
+                    self.draw_geometry(pass);
                 }
             }
             SkyboxMode::None => {}
@@ -685,6 +847,229 @@ impl SkyboxRenderer {
             .as_ref()
             .and_then(|c| c.description.as_deref())
     }
+}
+
+fn generate_sphere_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
+    const LATITUDE_SEGMENTS: usize = 32;
+    const LONGITUDE_SEGMENTS: usize = 64;
+
+    if LATITUDE_SEGMENTS < 2 || LONGITUDE_SEGMENTS < 3 {
+        return Err(anyhow!("天空盒球网格细分度必须至少为 2x3"));
+    }
+
+    let vertex_count = (LATITUDE_SEGMENTS + 1) * (LONGITUDE_SEGMENTS + 1);
+    let mut vertices = Vec::with_capacity(vertex_count);
+
+    for lat in 0..=LATITUDE_SEGMENTS {
+        let v = lat as f32 / LATITUDE_SEGMENTS as f32;
+        let theta = v * PI;
+        let sin_theta = theta.sin();
+        let cos_theta = theta.cos();
+
+        for lon in 0..=LONGITUDE_SEGMENTS {
+            let u = lon as f32 / LONGITUDE_SEGMENTS as f32;
+            let phi = u * 2.0 * PI;
+            let sin_phi = phi.sin();
+            let cos_phi = phi.cos();
+
+            let x = sin_theta * cos_phi;
+            let y = cos_theta;
+            let z = sin_theta * sin_phi;
+
+            vertices.push(SkyboxVertex {
+                position: [x, y, z],
+                uv: [u, 1.0 - v],
+            });
+        }
+    }
+
+    let mut indices = Vec::with_capacity(LATITUDE_SEGMENTS * LONGITUDE_SEGMENTS * 6);
+    let stride = LONGITUDE_SEGMENTS + 1;
+    for lat in 0..LATITUDE_SEGMENTS {
+        for lon in 0..LONGITUDE_SEGMENTS {
+            let current = lat * stride + lon;
+            let next = current + stride;
+            indices.extend_from_slice(&[
+                current as u32,
+                next as u32,
+                (current + 1) as u32,
+                (current + 1) as u32,
+                next as u32,
+                (next + 1) as u32,
+            ]);
+        }
+    }
+
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.skybox.sphere.vertex_buffer"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.skybox.sphere.index_buffer"),
+        contents: bytemuck::cast_slice(indices.as_slice()),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+
+    Ok(SkyboxMesh {
+        vertex_buffer,
+        index_buffer: Some(index_buffer),
+        index_count: indices.len() as u32,
+        vertex_count: vertices.len() as u32,
+        index_format: Some(wgpu::IndexFormat::Uint32),
+    })
+}
+
+fn generate_cube_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
+    const VERTICES: &[[f32; 3]] = &[
+        // +X
+        [1.0, -1.0, -1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [1.0, 1.0, 1.0],
+        // -X
+        [-1.0, -1.0, 1.0],
+        [-1.0, -1.0, -1.0],
+        [-1.0, 1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        // +Y
+        [-1.0, 1.0, -1.0],
+        [1.0, 1.0, -1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, 1.0, 1.0],
+        // -Y
+        [-1.0, -1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [-1.0, -1.0, -1.0],
+        [1.0, -1.0, -1.0],
+        // +Z
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, 1.0],
+        // -Z
+        [1.0, -1.0, -1.0],
+        [1.0, 1.0, -1.0],
+        [-1.0, -1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+    ];
+
+    const INDICES: &[u16] = &[
+        0, 1, 2, 2, 1, 3, // +X
+        4, 5, 6, 6, 5, 7, // -X
+        8, 9, 10, 10, 9, 11, // +Y
+        12, 13, 14, 14, 13, 15, // -Y
+        16, 17, 18, 18, 17, 19, // +Z
+        20, 21, 22, 22, 21, 23, // -Z
+    ];
+
+    let vertices: Vec<SkyboxVertex> = VERTICES
+        .iter()
+        .map(|position| SkyboxVertex {
+            position: *position,
+            uv: [0.0, 0.0],
+        })
+        .collect();
+
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.skybox.cube.vertex_buffer"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.skybox.cube.index_buffer"),
+        contents: bytemuck::cast_slice(INDICES),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+
+    Ok(SkyboxMesh {
+        vertex_buffer,
+        index_buffer: Some(index_buffer),
+        index_count: INDICES.len() as u32,
+        vertex_count: vertices.len() as u32,
+        index_format: Some(wgpu::IndexFormat::Uint16),
+    })
+}
+
+fn enviro_dome_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("arena/render_playground/assets/skybox/EnviroDome.glb")
+}
+
+fn load_enviro_dome_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
+    let path = enviro_dome_path();
+    let (document, buffers, _images) = gltf::import(&path)
+        .with_context(|| format!("无法加载 EnviroDome 模型：{}", path.display()))?;
+
+    let mesh = document
+        .meshes()
+        .next()
+        .context("EnviroDome 模型中未找到网格")?;
+    let primitive = mesh
+        .primitives()
+        .next()
+        .context("EnviroDome 模型中未找到 mesh primitive")?;
+
+    let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+
+    let positions: Vec<[f32; 3]> = reader
+        .read_positions()
+        .context("EnviroDome primitive 缺少 POSITION 属性")?
+        .collect();
+
+    let tex_coords: Vec<[f32; 2]> = reader
+        .read_tex_coords(0)
+        .map(|coords| coords.into_f32().collect())
+        .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
+
+    let indices: Vec<u32> = reader
+        .read_indices()
+        .map(|indices| indices.into_u32().collect())
+        .unwrap_or_else(|| (0..positions.len() as u32).collect());
+
+    let vertices: Vec<SkyboxVertex> = positions
+        .iter()
+        .enumerate()
+        .map(|(i, position)| SkyboxVertex {
+            position: *position,
+            uv: tex_coords.get(i).copied().unwrap_or([0.0, 0.0]),
+        })
+        .collect();
+
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.playground.skybox.enviro.vertex_buffer"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+
+    let (index_buffer, index_count) = if indices.is_empty() {
+        (None, vertices.len() as u32)
+    } else {
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.playground.skybox.enviro.index_buffer"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        (Some(buffer), indices.len() as u32)
+    };
+
+    let index_format = if index_buffer.is_some() {
+        Some(wgpu::IndexFormat::Uint32)
+    } else {
+        None
+    };
+
+    Ok(SkyboxMesh {
+        vertex_buffer,
+        index_buffer,
+        index_count,
+        vertex_count: vertices.len() as u32,
+        index_format,
+    })
 }
 
 fn write_texture_layer(

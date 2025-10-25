@@ -1,15 +1,19 @@
 use std::{env, fmt, path::PathBuf, sync::Arc, time::Instant};
 
-use crate::skybox_presets::{procedural_cubemap, procedural_hdr_equirect};
+use crate::skybox_presets::{
+    estimate_horizon_pitch_degrees, procedural_cubemap, procedural_hdr_equirect,
+};
 use animation::io::gltf::load_skins_from_file;
 use animation::skeletal::SkeletalAnimator;
-use eui::{Button, ButtonEvent, Label, Panel, SharedFontAtlas, UiFrame, UiRuntime, WidgetId};
+use eui::{
+    Button, ButtonEvent, Label, Panel, SharedFontAtlas, Slider, UiFrame, UiRuntime, WidgetId,
+};
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
 use math::{Point3, UiMesh, Vec2, Vec3};
 use render::core::context::RenderContext;
 use render::playground::{
-    CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMode,
+    CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMeshMode, SkyboxMode,
     SkyboxProjectionSettings,
 };
 use render::scene::Scene;
@@ -128,6 +132,13 @@ impl SkyboxSelection {
             Self::HdrModernEvening => "HDR：Modern Evening",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SkyboxEnvironmentPreset {
+    projection: SkyboxProjectionSettings,
+    mesh_mode: SkyboxMeshMode,
+    auto_pitch: bool,
 }
 
 #[derive(Debug)]
@@ -490,12 +501,12 @@ impl<'a> PlaygroundApp<'a> {
         if let (Some(context), Some(renderer)) = (self.context.as_ref(), self.renderer.as_mut()) {
             let mut label_override: Option<String> = None;
             let mut load_failed = false;
-            let mut projection_override: Option<SkyboxProjectionSettings> = None;
+            let mut loaded_asset_path: Option<PathBuf> = None;
+            let mut preset_target = self.skybox_selection;
             match self.skybox_selection {
                 SkyboxSelection::None => {
                     renderer.skybox_mut().clear();
                     renderer.set_skybox_mode(SkyboxMode::None);
-                    projection_override = Some(SkyboxProjectionSettings::default());
                 }
                 SkyboxSelection::CubemapDemo => {
                     let faces = procedural_cubemap(256);
@@ -517,7 +528,6 @@ impl<'a> PlaygroundApp<'a> {
                     ) {
                         Ok(()) => {
                             renderer.set_skybox_mode(SkyboxMode::Cubemap);
-                            projection_override = Some(SkyboxProjectionSettings::default());
                         }
                         Err(err) => {
                             load_failed = true;
@@ -530,57 +540,74 @@ impl<'a> PlaygroundApp<'a> {
                 SkyboxSelection::ProceduralHdr => {
                     if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
                     } else {
                         renderer.skybox_mut().clear();
+                        renderer.set_skybox_mode(SkyboxMode::None);
                         load_failed = true;
                     }
                 }
                 SkyboxSelection::HdrSunset => {
-                    if Self::load_hdr_asset(renderer, context, "sunset_puresky_1k.hdr") {
+                    if let Some(path) =
+                        Self::load_hdr_asset(renderer, context, "sunset_puresky_1k.hdr")
+                    {
                         label_override = Some("HDR：Sunset Pure Sky".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
+                        loaded_asset_path = Some(path);
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
+                        preset_target = SkyboxSelection::ProceduralHdr;
                     } else {
                         renderer.skybox_mut().clear();
+                        renderer.set_skybox_mode(SkyboxMode::None);
                         load_failed = true;
                     }
                 }
                 SkyboxSelection::HdrAristeaWreck => {
-                    if Self::load_hdr_asset(renderer, context, "aristea_wreck_puresky_1k.hdr") {
+                    if let Some(path) =
+                        Self::load_hdr_asset(renderer, context, "aristea_wreck_puresky_1k.hdr")
+                    {
                         label_override = Some("HDR：Aristea Wreck".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
+                        loaded_asset_path = Some(path);
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
+                        preset_target = SkyboxSelection::ProceduralHdr;
                     } else {
                         renderer.skybox_mut().clear();
+                        renderer.set_skybox_mode(SkyboxMode::None);
                         load_failed = true;
                     }
                 }
                 SkyboxSelection::HdrModernEvening => {
-                    if Self::load_hdr_asset(renderer, context, "modern_evening_street_1k.hdr") {
+                    if let Some(path) =
+                        Self::load_hdr_asset(renderer, context, "modern_evening_street_1k.hdr")
+                    {
                         label_override = Some("HDR：Modern Evening Street".to_string());
-                        projection_override = Some(
-                            Self::skybox_projection_preset(self.skybox_selection)
-                                .unwrap_or_else(SkyboxProjectionSettings::default),
-                        );
+                        loaded_asset_path = Some(path);
                     } else if Self::load_procedural_hdr(renderer, context) {
                         label_override = Some("程序化 HDR 全景".to_string());
-                        projection_override = Some(SkyboxProjectionSettings::default());
+                        preset_target = SkyboxSelection::ProceduralHdr;
                     } else {
                         renderer.skybox_mut().clear();
+                        renderer.set_skybox_mode(SkyboxMode::None);
                         load_failed = true;
                     }
                 }
             }
 
-            if let Some(settings) = projection_override {
-                renderer
-                    .skybox_mut()
-                    .set_projection_settings(context.queue(), settings);
+            if !load_failed {
+                if let Some(preset) = Self::skybox_environment_preset(preset_target) {
+                    let mut settings = preset.projection;
+                    if preset.auto_pitch {
+                        if let Some(path) = loaded_asset_path.as_ref() {
+                            if let Some(pitch) = estimate_horizon_pitch_degrees(path) {
+                                settings.rotation.x += pitch;
+                            }
+                        }
+                    }
+                    renderer.skybox_mut().set_mesh_mode(preset.mesh_mode);
+                    renderer
+                        .skybox_mut()
+                        .set_projection_settings(context.queue(), settings);
+                }
             }
 
             let mode = renderer.skybox_mode();
@@ -599,6 +626,10 @@ impl<'a> PlaygroundApp<'a> {
             if load_failed {
                 label = Some("加载失败".to_string());
             }
+
+            let snapshot = renderer.skybox().projection_settings();
+            self.ui
+                .set_projection_controls(snapshot.projection_center, snapshot.projection_size);
         }
 
         self.ui.set_skybox(self.skybox_selection, label.as_deref());
@@ -636,22 +667,44 @@ impl<'a> PlaygroundApp<'a> {
         self.orbit_controller.focus(center, distance);
     }
 
-    fn skybox_projection_preset(selection: SkyboxSelection) -> Option<SkyboxProjectionSettings> {
+    fn skybox_environment_preset(selection: SkyboxSelection) -> Option<SkyboxEnvironmentPreset> {
+        let mut preset = SkyboxEnvironmentPreset {
+            projection: SkyboxProjectionSettings::default(),
+            mesh_mode: SkyboxMeshMode::FullSphere,
+            auto_pitch: false,
+        };
+
         match selection {
-            SkyboxSelection::HdrModernEvening => {
-                // 参考 UE 中 size=500、projection point=(0,0,200)，
-                // 以 size 作为归一化因子换算到单位球上，避免引入过大位移。
-                let size = 500.0;
-                let offset = Vec3::new(0.0, 0.0, 200.0);
-                let mut settings = SkyboxProjectionSettings::default();
-                settings.projection_center = Vec3::new(
-                    offset.x / size,
-                    offset.y / size,
-                    offset.z / size,
-                );
-                Some(settings)
+            SkyboxSelection::None => None,
+            SkyboxSelection::CubemapDemo => {
+                preset.mesh_mode = SkyboxMeshMode::Cube;
+                Some(preset)
             }
-            _ => None,
+            SkyboxSelection::ProceduralHdr => Some(preset),
+            SkyboxSelection::HdrSunset => {
+                preset.mesh_mode = SkyboxMeshMode::FullSphere;
+                preset.auto_pitch = true;
+                preset.projection.projection_center = Vec3::new(0.0, -0.12, 0.02);
+                preset.projection.projection_size = Vec3::new(1.0, 0.94, 1.0);
+                preset.projection.dome_radius = 12.0;
+                Some(preset)
+            }
+            SkyboxSelection::HdrAristeaWreck => {
+                preset.mesh_mode = SkyboxMeshMode::FullSphere;
+                preset.auto_pitch = true;
+                preset.projection.projection_center = Vec3::new(0.02, -0.14, -0.04);
+                preset.projection.projection_size = Vec3::new(1.0, 0.92, 1.0);
+                preset.projection.dome_radius = 13.0;
+                Some(preset)
+            }
+            SkyboxSelection::HdrModernEvening => {
+                preset.mesh_mode = SkyboxMeshMode::FullSphere;
+                preset.auto_pitch = true;
+                preset.projection.projection_center = Vec3::new(0.0, -0.18, 0.12);
+                preset.projection.projection_size = Vec3::new(1.0, 0.9, 1.0);
+                preset.projection.dome_radius = 12.0;
+                Some(preset)
+            }
         }
     }
 
@@ -659,7 +712,7 @@ impl<'a> PlaygroundApp<'a> {
         renderer: &mut PlaygroundRenderer,
         context: &RenderContext,
         file_name: &str,
-    ) -> bool {
+    ) -> Option<PathBuf> {
         let asset_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("assets/skybox")
             .join(file_name);
@@ -670,11 +723,11 @@ impl<'a> PlaygroundApp<'a> {
         ) {
             Ok(()) => {
                 renderer.set_skybox_mode(SkyboxMode::Equirectangular);
-                true
+                Some(asset_path)
             }
             Err(err) => {
                 warn!("加载 HDR 天空盒失败（{}）：{err}", asset_path.display());
-                false
+                None
             }
         }
     }
@@ -796,6 +849,22 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_skybox {
                     self.cycle_skybox();
                 }
+                if ui_actions.projection_center.is_some() || ui_actions.projection_size.is_some() {
+                    if let (Some(context), Some(renderer)) =
+                        (self.context.as_ref(), self.renderer.as_mut())
+                    {
+                        if let Some(center) = ui_actions.projection_center {
+                            renderer
+                                .skybox_mut()
+                                .set_projection_center(context.queue(), center);
+                        }
+                        if let Some(size) = ui_actions.projection_size {
+                            renderer
+                                .skybox_mut()
+                                .set_projection_size(context.queue(), size);
+                        }
+                    }
+                }
                 let cursor_icon = ui_frame.cursor_icon;
                 let ui_mesh = if ui_actions.needs_rerender() {
                     self.ui.render(screen)
@@ -895,12 +964,20 @@ struct PlaygroundUi {
     render_mode_button: WidgetId,
     model_button: WidgetId,
     skybox_button: WidgetId,
+    center_labels: [WidgetId; 3],
+    center_sliders: [WidgetId; 3],
+    size_labels: [WidgetId; 3],
+    size_sliders: [WidgetId; 3],
     current_mode: ControllerMode,
     current_render_mode: RenderMode,
     current_model: ModelSelection,
     current_skybox: SkyboxSelection,
     current_skybox_label: Option<String>,
+    current_center: Vec3,
+    current_size: Vec3,
 }
+
+const AXIS_LABELS: [&str; 3] = ["X", "Y", "Z"];
 
 impl PlaygroundUi {
     fn new(
@@ -924,6 +1001,28 @@ impl PlaygroundUi {
         let model_button = panel.push(Button::new(""));
         let skybox_button = panel.push(Button::new(""));
 
+        panel.push(Label::new("投影中心调节"));
+        let center_labels =
+            AXIS_LABELS.map(|axis| panel.push(Label::new(format!("中心 {axis}：0.00"))));
+        let center_sliders = AXIS_LABELS.map(|_| {
+            let mut slider = Slider::new(-2.0, 2.0);
+            slider.set_step(Some(0.01));
+            slider.style_mut().preferred_size = Vec2::new(240.0, 28.0);
+            slider.set_value(0.0);
+            panel.push(slider)
+        });
+
+        panel.push(Label::new("投影尺寸调节"));
+        let size_labels =
+            AXIS_LABELS.map(|axis| panel.push(Label::new(format!("尺寸 {axis}：1.00"))));
+        let size_sliders = AXIS_LABELS.map(|_| {
+            let mut slider = Slider::new(0.2, 2.5);
+            slider.set_step(Some(0.01));
+            slider.style_mut().preferred_size = Vec2::new(240.0, 28.0);
+            slider.set_value(1.0);
+            panel.push(slider)
+        });
+
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
         let mut ui = Self {
             runtime,
@@ -932,16 +1031,23 @@ impl PlaygroundUi {
             render_mode_button,
             model_button,
             skybox_button,
+            center_labels,
+            center_sliders,
+            size_labels,
+            size_sliders,
             current_mode: initial_mode,
             current_render_mode: initial_render_mode,
             current_model: initial_model,
             current_skybox: initial_skybox,
             current_skybox_label: None,
+            current_center: Vec3::ZERO,
+            current_size: Vec3::splat(1.0),
         };
         ui.set_mode(initial_mode);
         ui.set_render_mode(initial_render_mode);
         ui.set_model(initial_model);
         ui.set_skybox(initial_skybox, None);
+        ui.set_projection_controls(Vec3::ZERO, Vec3::splat(1.0));
         ui
     }
 
@@ -976,6 +1082,38 @@ impl PlaygroundUi {
             } else if *id == self.skybox_button {
                 actions.cycle_skybox = true;
             }
+        }
+        let mut center_changed = false;
+        let mut size_changed = false;
+        for (id, response) in &frame.slider_events {
+            if !response.changed {
+                continue;
+            }
+            if let Some(axis) = self
+                .center_sliders
+                .iter()
+                .position(|slider_id| slider_id == id)
+            {
+                self.current_center[axis] = response.value;
+                center_changed = true;
+                self.refresh_projection_label(axis, true);
+            } else if let Some(axis) = self
+                .size_sliders
+                .iter()
+                .position(|slider_id| slider_id == id)
+            {
+                self.current_size[axis] = response.value;
+                size_changed = true;
+                self.refresh_projection_label(axis, false);
+            }
+        }
+        if center_changed {
+            actions.projection_center = Some(self.current_center);
+            actions.projection_changed = true;
+        }
+        if size_changed {
+            actions.projection_size = Some(self.current_size);
+            actions.projection_changed = true;
         }
         actions
     }
@@ -1032,6 +1170,71 @@ impl PlaygroundUi {
         self.update_skybox_button();
     }
 
+    fn set_projection_controls(&mut self, center: Vec3, size: Vec3) {
+        self.current_center = center;
+        self.current_size = size;
+        self.refresh_all_projection_widgets();
+    }
+
+    fn refresh_projection_label(&mut self, axis: usize, is_center: bool) {
+        let value = if is_center {
+            self.current_center[axis]
+        } else {
+            self.current_size[axis]
+        };
+        let prefix = if is_center { "中心" } else { "尺寸" };
+        let scene = self.runtime.scene_mut();
+        let panel = scene.root_mut();
+        let labels = if is_center {
+            &self.center_labels
+        } else {
+            &self.size_labels
+        };
+        Self::set_label_text(
+            panel,
+            labels[axis],
+            format!("{prefix} {}：{value:.2}", AXIS_LABELS[axis]),
+        );
+    }
+
+    fn refresh_all_projection_widgets(&mut self) {
+        let scene = self.runtime.scene_mut();
+        let panel = scene.root_mut();
+        for axis in 0..3 {
+            Self::set_label_text(
+                panel,
+                self.center_labels[axis],
+                format!(
+                    "中心 {}：{:.2}",
+                    AXIS_LABELS[axis], self.current_center[axis]
+                ),
+            );
+            Self::set_slider_value(panel, self.center_sliders[axis], self.current_center[axis]);
+            Self::set_label_text(
+                panel,
+                self.size_labels[axis],
+                format!("尺寸 {}：{:.2}", AXIS_LABELS[axis], self.current_size[axis]),
+            );
+            Self::set_slider_value(panel, self.size_sliders[axis], self.current_size[axis]);
+        }
+    }
+
+    fn set_label_text(panel: &mut Panel, id: WidgetId, text: String) {
+        if let Some(widget) = panel.child_mut(id) {
+            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                label.set_text(&text);
+            }
+        }
+    }
+
+    fn set_slider_value(panel: &mut Panel, id: WidgetId, value: f32) {
+        if let Some(widget) = panel.child_mut(id) {
+            if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
+                slider.set_value(value);
+            }
+        }
+    }
+
     fn update_render_mode_button(&mut self) {
         let text = match self.current_render_mode {
             RenderMode::Lit => "渲染模式：光照",
@@ -1086,11 +1289,18 @@ struct UiActions {
     toggle_render_mode: bool,
     cycle_model: bool,
     cycle_skybox: bool,
+    projection_center: Option<Vec3>,
+    projection_size: Option<Vec3>,
+    projection_changed: bool,
 }
 
 impl UiActions {
     fn needs_rerender(&self) -> bool {
-        self.toggle_controller || self.toggle_render_mode || self.cycle_model || self.cycle_skybox
+        self.toggle_controller
+            || self.toggle_render_mode
+            || self.cycle_model
+            || self.cycle_skybox
+            || self.projection_changed
     }
 }
 

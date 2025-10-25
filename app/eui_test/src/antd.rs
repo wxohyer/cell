@@ -1,13 +1,14 @@
 use crate::runtime::DemoUi;
 use eui::{
-    Button, ButtonEvent, ColorPicker, ColorPickerEvent, Divider, DividerOrientation, HBox, Icon,
-    IconStyle, InputNumber, InputNumberEvent, Label, Message, MessageEvent, MessageKind,
+    Button, ButtonEvent, ColorPicker, ColorPickerEvent, Divider, DividerOrientation, FontId, HBox,
+    Icon, IconStyle, InputNumber, InputNumberEvent, Label, Message, MessageEvent, MessageKind,
     MessageStyle, Panel, Popconfirm, PopconfirmEvent, Popover, PopoverEvent, Select, SelectEvent,
     Switch, SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, VBox, Widget, WidgetId, WrapBox,
 };
+use image::ImageFormat;
 use input::UiInputFrame;
 use math::{Color32, CornerRadii, UiMesh, Vec2};
-use std::time::Instant;
+use std::{cell::RefCell, path::Path, rc::Rc, time::Instant};
 
 const SECTION_SPACING: f32 = 18.0;
 const ROW_SPACING: f32 = 12.0;
@@ -38,8 +39,28 @@ pub struct AntdWidgetsUi {
 
 impl AntdWidgetsUi {
     pub fn new() -> Self {
-        let font =
+        let mut font_atlas =
             eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let icon_font_id = load_icon_font(&mut font_atlas);
+        let font = Rc::new(RefCell::new(font_atlas));
+        let images = eui::UiTextureAtlas::default_shared();
+        #[cfg(test)]
+        let icon_image_handle = {
+            let mut atlas = images.borrow_mut();
+            let pixels = [255u8, 255, 255, 255];
+            atlas.insert_rgba8(1, 1, &pixels)
+        };
+        #[cfg(not(test))]
+        let icon_image_handle = {
+            let mut atlas = images.borrow_mut();
+            let bytes = include_bytes!("../../eui_test/assets/test_image.png");
+            let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+                .expect("load embedded test image")
+                .to_rgba8();
+            let (w, h) = image.dimensions();
+            let pixels = image.into_raw();
+            atlas.insert_rgba8(w, h, &pixels)
+        };
 
         let mut root = Panel::new();
         root.set_padding(24.0);
@@ -60,7 +81,21 @@ impl AntdWidgetsUi {
 
         let mut icon_section = VBox::new();
         icon_section.set_spacing(ROW_SPACING);
-        icon_section.push(Text::new("Icon 图标", TextStyle::default()));
+        let icon_heading = if icon_font_id.is_some() {
+            "Icon 图标（多字体 + 图片）"
+        } else {
+            "Icon 图标（多字体 + 图片：未找到附加字体）"
+        };
+        icon_section.push(Text::new(icon_heading, TextStyle::default()));
+        if icon_font_id.is_none() {
+            let mut hint_style = TextStyle::default();
+            hint_style.font_size = 14.0;
+            hint_style.color = Color32::from_rgb(180, 186, 204);
+            icon_section.push(Text::new(
+                "请将图标字体放置到 app/eui_test/assets/fonts/antd_icons.ttf 以完整展示。",
+                hint_style,
+            ));
+        }
 
         let mut icon_wrap = WrapBox::new();
         icon_wrap.set_spacing(Vec2::new(12.0, 12.0));
@@ -70,11 +105,38 @@ impl AntdWidgetsUi {
         accent.border_color = Some(Color32::from_rgba_unmultiplied(120, 150, 220, 160));
         accent.size = 44.0;
         accent.font_size = 28.0;
+        let icon_font = icon_font_id.unwrap_or_default();
+        accent.font = icon_font;
         accent.corner_radii = CornerRadii::same(12.0);
         icon_wrap.push(Icon::with_style("★", accent));
-        icon_wrap.push(Icon::new("❤"));
-        icon_wrap.push(Icon::new("♫"));
-        icon_wrap.push(Icon::new("♻"));
+
+        let mut heart_style = IconStyle::default();
+        heart_style.font_size = 26.0;
+        heart_style.background_color = Some(Color32::from_rgb(40, 44, 58));
+        heart_style.font = icon_font;
+        icon_wrap.push(Icon::with_style("❤", heart_style));
+
+        let mut note_style = IconStyle::default();
+        note_style.font = icon_font;
+        note_style.font_size = 26.0;
+        note_style.background_color = Some(Color32::from_rgb(30, 36, 52));
+        icon_wrap.push(Icon::with_style("♫", note_style));
+
+        let mut recycle_style = IconStyle::default();
+        recycle_style.font_size = 26.0;
+        recycle_style.background_color = Some(Color32::from_rgb(28, 46, 40));
+        recycle_style.border_color = Some(Color32::from_rgba_unmultiplied(80, 160, 120, 150));
+        icon_wrap.push(Icon::with_style("♻", recycle_style));
+
+        let mut image_style = IconStyle::default();
+        image_style.size = 48.0;
+        image_style.font_size = 0.0;
+        image_style.background_color = Some(Color32::from_rgb(34, 40, 52));
+        image_style.border_color = Some(Color32::from_rgba_unmultiplied(120, 150, 220, 100));
+        image_style.image_tint = Color32::white();
+        image_style.stretch_image = false;
+        icon_wrap.push(Icon::image_with_style(icon_image_handle, image_style));
+
         icon_section.add_child(Box::new(icon_wrap));
         root.add_child(Box::new(icon_section));
 
@@ -113,7 +175,8 @@ impl AntdWidgetsUi {
         input_number.set_step(1.0);
         let input_number_id = input_number.id();
         input_row.push(input_number);
-        let input_number_status_label_id = input_row.push(Label::new("数值：0"));
+        let input_number_status_label_id =
+            input_row.push(Label::new("数值：0（聚焦后可用上下箭头调整）"));
         controls_section.add_child(Box::new(input_row));
 
         root.add_child(Box::new(controls_section));
@@ -201,7 +264,7 @@ impl AntdWidgetsUi {
 
         root.add_child(Box::new(color_section));
 
-        let scene = eui::UiScene::with_font(root, font);
+        let scene = eui::UiScene::with_shared_resources(root, font.clone(), images.clone());
         let runtime = UiRuntime::new(scene);
 
         Self {
@@ -506,6 +569,23 @@ impl DemoUi for AntdWidgetsUi {
             self.runtime.render(size)
         } else {
             frame.mesh
+        }
+    }
+}
+
+fn load_icon_font(atlas: &mut eui::FontAtlas) -> Option<FontId> {
+    let font_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/antd_icons.ttf");
+    match std::fs::read(&font_path) {
+        Ok(bytes) => match atlas.add_font_from_bytes(bytes.as_slice()) {
+            Ok(id) => Some(id),
+            Err(err) => {
+                eprintln!("加载图标字体失败（{}）：{err}", font_path.display());
+                None
+            }
+        },
+        Err(err) => {
+            eprintln!("未找到图标字体：{}（{err}）", font_path.display());
+            None
         }
     }
 }

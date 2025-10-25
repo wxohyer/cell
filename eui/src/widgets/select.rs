@@ -29,6 +29,7 @@ pub struct Select {
     selected: Option<usize>,
     open: bool,
     hovered: Option<usize>,
+    pointer_down: bool,
     dirty: bool,
 }
 
@@ -50,6 +51,7 @@ impl Select {
             selected: None,
             open: false,
             hovered: None,
+            pointer_down: false,
             dirty: true,
         }
     }
@@ -145,10 +147,22 @@ impl Select {
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SelectEvent {
         let mut event = SelectEvent::None;
         if let Some(pointer) = interaction.pointer {
-            if pointer.pressed {
-                if rect_contains(self.bounds, pointer.position) {
+            let just_pressed = pointer.pressed && !self.pointer_down;
+            let just_released = pointer.released;
+            self.pointer_down = pointer.pressed;
+
+            let in_field = rect_contains(self.bounds, pointer.position);
+            let hovered_index = self.hit_test(pointer.position);
+
+            if just_pressed {
+                if in_field {
                     self.open = !self.open;
                     self.update_dropdown_bounds();
+                    if !self.open {
+                        if self.hovered.take().is_some() {
+                            self.dirty = true;
+                        }
+                    }
                     self.dirty = true;
                     event = if self.open {
                         SelectEvent::Opened
@@ -156,9 +170,11 @@ impl Select {
                         SelectEvent::Closed
                     };
                 } else if self.open {
-                    if let Some(index) = self.hit_test(pointer.position) {
-                        self.hovered = Some(index);
-                        self.dirty = true;
+                    if let Some(index) = hovered_index {
+                        if self.hovered != Some(index) {
+                            self.hovered = Some(index);
+                            self.dirty = true;
+                        }
                     } else {
                         self.open = false;
                         self.update_dropdown_bounds();
@@ -168,25 +184,52 @@ impl Select {
                 }
             }
 
-            if pointer.released {
-                if self.open {
-                    if let Some(index) = self.hit_test(pointer.position) {
-                        if Some(index) != self.selected {
-                            self.selected = Some(index);
-                            self.dirty = true;
-                            event = SelectEvent::Changed(index);
-                        }
+            if self.open {
+                if self.hovered != hovered_index {
+                    self.hovered = hovered_index;
+                    self.dirty = true;
+                }
+            } else if self.hovered.take().is_some() {
+                self.dirty = true;
+            }
+
+            if just_released && self.open {
+                if let Some(index) = hovered_index {
+                    if Some(index) != self.selected {
+                        self.selected = Some(index);
+                        self.dirty = true;
+                        event = SelectEvent::Changed(index);
                     }
                     self.open = false;
                     self.update_dropdown_bounds();
+                    if self.hovered.take().is_some() {
+                        self.dirty = true;
+                    }
                     self.dirty = true;
                     if matches!(event, SelectEvent::None) {
                         event = SelectEvent::Closed;
                     }
+                } else if !in_field {
+                    self.open = false;
+                    self.update_dropdown_bounds();
+                    if self.hovered.take().is_some() {
+                        self.dirty = true;
+                    }
+                    self.dirty = true;
+                    event = SelectEvent::Closed;
                 }
             }
-        } else if self.open {
-            self.hovered = None;
+        } else {
+            if self.open {
+                if self.hovered.take().is_some() {
+                    self.dirty = true;
+                }
+            } else if self.hovered.take().is_some() {
+                self.dirty = true;
+            }
+            if self.pointer_down {
+                self.pointer_down = false;
+            }
         }
 
         event
@@ -347,4 +390,38 @@ impl Default for SelectStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::widget::{PointerState, WidgetInteraction};
+
+    #[test]
+    fn select_opens_only_once_per_press() {
+        let mut select = Select::new(vec!["A".into()]);
+        select.layout(Vec2::ZERO, Vec2::new(120.0, 36.0));
+
+        let first_press = WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(10.0, 10.0),
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(select.update_interaction(first_press), SelectEvent::Opened);
+        assert!(select.is_open());
+
+        let held_press = WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(10.0, 10.0),
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(select.update_interaction(held_press), SelectEvent::None);
+        assert!(select.is_open());
+    }
 }

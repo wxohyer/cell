@@ -28,6 +28,7 @@ pub struct TextLayout {
 /// 通过字形索引 + 像素大小作为缓存 key
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 struct GlyphKey {
+    font_id: u16,
     glyph_index: usize,
     px_key: u16,
 }
@@ -46,7 +47,7 @@ pub type SharedFontAtlas = Rc<RefCell<FontAtlas>>;
 
 /// 字体图集：负责字形栅格化、贴图管理以及文本布局
 pub struct FontAtlas {
-    font: Font,
+    fonts: Vec<Font>,
     atlas: Vec<u8>,
     width: u32,
     height: u32,
@@ -62,24 +63,19 @@ impl FontAtlas {
     pub fn from_bytes(bytes: &[u8]) -> Self {
         let font = Font::from_bytes(bytes, FontSettings::default())
             .expect("failed to load font from bytes");
-        let width = INITIAL_ATLAS_SIZE;
-        let height = INITIAL_ATLAS_SIZE;
-        Self {
-            font,
-            atlas: vec![0; (width * height) as usize],
-            width,
-            height,
-            cursor_x: 0,
-            cursor_y: 0,
-            row_height: 0,
-            glyphs: HashMap::new(),
-            dirty: true,
-        }
+        Self::from_font(font)
     }
 
     /// 生成一个共享引用，便于 UI 中多处同时使用
     pub fn default_shared() -> SharedFontAtlas {
         Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// 在图集中追加一套字体，返回对应的 FontId。
+    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, &'static str> {
+        let font = Font::from_bytes(bytes, FontSettings::default())?;
+        self.fonts.push(font);
+        Ok(FontId((self.fonts.len() - 1) as u16))
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
@@ -90,18 +86,34 @@ impl FontAtlas {
         origin: Vec2,
         max_width: Option<f32>,
     ) -> TextLayout {
+        self.layout_text_with_font(text, font_size, origin, max_width, FontId::default())
+    }
+
+    /// 使用指定字体布局文本。
+    pub fn layout_text_with_font(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        font_id: FontId,
+    ) -> TextLayout {
         let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
         layout.reset(&LayoutSettings {
             max_width,
             max_height: None,
             ..Default::default()
         });
+
+        let font_index = font_id.0 as usize;
+        let font_index = font_index.min(self.fonts.len().saturating_sub(1));
+        let fonts_refs: Vec<&Font> = self.fonts.iter().collect();
         layout.append(
-            &[&self.font],
+            &fonts_refs,
             &TextStyle {
                 text,
                 px: font_size,
-                font_index: 0,
+                font_index,
                 user_data: 0,
             },
         );
@@ -115,7 +127,7 @@ impl FontAtlas {
                 continue;
             }
 
-            let info = self.get_or_insert(glyph);
+            let info = self.get_or_insert(font_index as u16, glyph);
             let x = origin.x + glyph.x + info.bearing.x;
             let y = origin.y + glyph.y + info.bearing.y;
             let rect =
@@ -164,16 +176,16 @@ impl FontAtlas {
     }
 
     /// 获取或栅格化字形，保持缓存一致性
-    fn get_or_insert(&mut self, glyph: &GlyphPosition<usize>) -> &GlyphInfo {
+    fn get_or_insert(&mut self, font_id: u16, glyph: &GlyphPosition<usize>) -> &GlyphInfo {
         let key = GlyphKey {
+            font_id,
             glyph_index: glyph.key.glyph_index as usize,
             px_key: (glyph.key.px * 64.0).round() as u16,
         };
 
         if !self.glyphs.contains_key(&key) {
-            let (metrics, bitmap) = self
-                .font
-                .rasterize_indexed(glyph.key.glyph_index, glyph.key.px);
+            let (metrics, bitmap) =
+                self.fonts[font_id as usize].rasterize_indexed(glyph.key.glyph_index, glyph.key.px);
             self.insert_glyph(key, &metrics, &bitmap);
         }
 
@@ -257,5 +269,33 @@ impl FontAtlas {
 impl Default for FontAtlas {
     fn default() -> Self {
         Self::from_bytes(include_bytes!("../assets/fonts/simsun.ttf"))
+    }
+}
+
+impl FontAtlas {
+    fn from_font(font: Font) -> Self {
+        let width = INITIAL_ATLAS_SIZE;
+        let height = INITIAL_ATLAS_SIZE;
+        Self {
+            fonts: vec![font],
+            atlas: vec![0; (width * height) as usize],
+            width,
+            height,
+            cursor_x: 0,
+            cursor_y: 0,
+            row_height: 0,
+            glyphs: HashMap::new(),
+            dirty: true,
+        }
+    }
+}
+
+/// 字体句柄：引用 FontAtlas 中注册的字体。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FontId(pub u16);
+
+impl Default for FontId {
+    fn default() -> Self {
+        FontId(0)
     }
 }

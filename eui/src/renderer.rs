@@ -104,6 +104,29 @@ impl<'a> Renderer<'a> {
             .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
     }
 
+    /// 绘制凸多边形，支持填充与描边。
+    pub fn draw_polygon(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        if points.len() < 3 && stroke.is_none() {
+            return;
+        }
+
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        let clip = self.current_clip();
+        self.builder
+            .add_polygon_with_clip(points, fill, stroke, clip);
+    }
+
     /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
     pub fn draw_polyline(&mut self, points: &[Vec2], stroke: StrokeStyle, closed: bool) {
         if points.len() < 2 || stroke.width <= f32::EPSILON {

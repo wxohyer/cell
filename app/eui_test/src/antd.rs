@@ -125,14 +125,20 @@ impl AntdWidgetsUi {
 
         let mut popover_row = HBox::new();
         popover_row.set_spacing(16.0);
-        let popover_button = Button::new("切换 Popover");
-        let popover_toggle_button_id = popover_button.id();
-        popover_row.push(popover_button);
-        let mut popover = Popover::new("支持点击外部区域关闭的气泡卡片。");
-        popover.set_visible(true);
+
+        let mut popover_column = VBox::new();
+        popover_column.set_spacing(12.0);
+
+        let popover = Popover::new("Title\nContent\nContent\nContent");
         let popover_id = popover.id();
-        popover_row.push(popover);
-        let popover_status_label_id = popover_row.push(Label::new("Popover：已打开"));
+        popover_column.push(popover);
+
+        let popover_button = Button::new("Hover me");
+        let popover_toggle_button_id = popover_button.id();
+        popover_column.push(popover_button);
+
+        popover_row.add_child(Box::new(popover_column));
+        let popover_status_label_id = popover_row.push(Label::new("Popover：已关闭"));
         overlay_section.add_child(Box::new(popover_row));
 
         let mut popconfirm_row = HBox::new();
@@ -236,13 +242,25 @@ impl AntdWidgetsUi {
         true
     }
 
-    fn toggle_popover(&mut self) -> bool {
-        let Some(widget) = self.runtime.scene_mut().widget_mut(self.popover_id) else {
-            return false;
+    fn sync_popover_with_hover(&mut self) -> bool {
+        let hovered = {
+            let scene = self.runtime.scene_mut();
+            let Some(widget) = scene.widget_mut(self.popover_toggle_button_id) else {
+                return false;
+            };
+            let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
+            button.is_hovered()
         };
-        let popover = widget.as_any_mut().downcast_mut::<Popover>().unwrap();
-        let target = !popover.is_visible();
-        let event = popover.set_visible(target);
+
+        let event = {
+            let scene = self.runtime.scene_mut();
+            let Some(widget) = scene.widget_mut(self.popover_id) else {
+                return false;
+            };
+            let popover = widget.as_any_mut().downcast_mut::<Popover>().unwrap();
+            popover.set_visible(hovered)
+        };
+
         let mut changed = !matches!(event, PopoverEvent::None);
         changed |= self.handle_popover_event(event);
         changed
@@ -422,11 +440,7 @@ impl DemoUi for AntdWidgetsUi {
         let mut ui_changed = self.tick_message(delta.as_secs_f32());
 
         for (id, event) in &frame.button_events {
-            if *id == self.popover_toggle_button_id && matches!(event, ButtonEvent::Clicked) {
-                ui_changed |= self.toggle_popover();
-            } else if *id == self.popconfirm_trigger_button_id
-                && matches!(event, ButtonEvent::Clicked)
-            {
+            if *id == self.popconfirm_trigger_button_id && matches!(event, ButtonEvent::Clicked) {
                 ui_changed |= self.open_popconfirm();
             } else if *id == self.message_trigger_button_id && matches!(event, ButtonEvent::Clicked)
             {
@@ -459,6 +473,8 @@ impl DemoUi for AntdWidgetsUi {
                 ui_changed |= self.handle_popover_event(*event);
             }
         }
+
+        ui_changed |= self.sync_popover_with_hover();
 
         for (id, event) in &frame.popconfirm_events {
             if *id == self.popconfirm_id {

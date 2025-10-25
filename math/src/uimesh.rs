@@ -4,11 +4,36 @@ use std::path::Path as StdPath;
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
-use crate::path::Path;
+use crate::io::svg_icon::{SvgIcon, SvgIconError};
+use crate::path::{Path, PathBuilder, PathCommand};
 use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
+
+#[derive(Clone, Copy, Debug)]
+/// 控制将 SVG 图标转换为几何数据时的附加选项。
+pub struct SvgIconOptions {
+    /// 是否保持 SVG 的原始纵横比。若为 `false`，则会按目标矩形的宽高分别缩放。
+    pub preserve_aspect_ratio: bool,
+    /// 覆盖所有路径的填充颜色。如果为 `None`，则使用 SVG 中的 `fill` 属性。
+    pub fill: Option<Color32>,
+    /// 覆盖所有路径的描边颜色。如果为 `None`，则使用 SVG 中的 `stroke` 属性。
+    pub stroke_color: Option<Color32>,
+    /// 覆盖所有路径的描边宽度（像素）。如果为 `None`，则使用 SVG 中的 `stroke-width`。
+    pub stroke_width: Option<f32>,
+}
+
+impl Default for SvgIconOptions {
+    fn default() -> Self {
+        Self {
+            preserve_aspect_ratio: true,
+            fill: None,
+            stroke_color: None,
+            stroke_width: None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 网格中的单个顶点，包含绘制所需的所有属性。
@@ -181,6 +206,87 @@ impl UiMeshBuilder {
     pub fn with_tolerance(mut self, tolerance: f32) -> Self {
         self.tessellation_tolerance = tolerance.max(1.0e-4);
         self
+    }
+
+    /// 解析 SVG 文本并将其中的路径几何绘制到目标矩形内。
+    pub fn add_svg_icon_from_str(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        let icon = SvgIcon::from_str(svg)?;
+        self.add_svg_icon(&icon, rect, options)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内。
+    pub fn add_svg_icon(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return Ok(self);
+        }
+
+        let view_box = icon.view_box();
+        let view_size = view_box.size;
+        if view_size.x <= 0.0 || view_size.y <= 0.0 {
+            return Err(SvgIconError::InvalidViewBox);
+        }
+
+        let target_size = rect.size();
+        let mut scale = Vec2::new(target_size.x / view_size.x, target_size.y / view_size.y);
+        let offset = if options.preserve_aspect_ratio {
+            let uniform = scale.x.min(scale.y);
+            scale = Vec2::splat(uniform);
+            Vec2::new(
+                rect.min.x + (target_size.x - view_size.x * uniform) * 0.5,
+                rect.min.y + (target_size.y - view_size.y * uniform) * 0.5,
+            )
+        } else {
+            rect.min
+        };
+
+        let stroke_scale = if options.preserve_aspect_ratio {
+            scale.x.abs()
+        } else {
+            ((scale.x.abs() + scale.y.abs()) * 0.5).max(1.0e-6)
+        };
+
+        for svg_path in icon.paths() {
+            let transformed = transform_svg_path(svg_path.path(), view_box.min, scale, offset);
+
+            let fill_color = options.fill.or(svg_path.fill());
+            let stroke_info = svg_path.stroke().copied();
+            let path_stroke_color = stroke_info.map(|s| s.color);
+            let path_stroke_width = stroke_info.map(|s| s.width);
+            let path_line_cap = stroke_info.map(|s| s.line_cap);
+
+            let stroke_color = options.stroke_color.or(path_stroke_color);
+            let stroke_width = options.stroke_width.or(path_stroke_width);
+
+            let stroke = stroke_color.and_then(|color| {
+                let width = stroke_width.unwrap_or(1.0);
+                if width <= 0.0 {
+                    return None;
+                }
+                let mut stroke = Stroke::new(width * stroke_scale, color);
+                if let Some(line_cap) = path_line_cap {
+                    stroke.line_cap = line_cap;
+                }
+                Some(stroke)
+            });
+
+            if fill_color.is_none() && stroke.is_none() {
+                continue;
+            }
+
+            self.add_path(&transformed, fill_color, stroke);
+        }
+
+        Ok(self)
     }
 
     pub fn add_rect(
@@ -983,6 +1089,38 @@ fn normalize_polygon(points: &[Vec2]) -> Vec<Vec2> {
     result
 }
 
+fn transform_svg_path(path: &Path, view_min: Vec2, scale: Vec2, offset: Vec2) -> Path {
+    let mut builder = PathBuilder::new();
+    for command in path.commands() {
+        builder = match *command {
+            PathCommand::MoveTo(p) => {
+                builder.move_to(transform_svg_point(p, view_min, scale, offset))
+            }
+            PathCommand::LineTo(p) => {
+                builder.line_to(transform_svg_point(p, view_min, scale, offset))
+            }
+            PathCommand::QuadraticTo { ctrl, to } => builder.quadratic_to(
+                transform_svg_point(ctrl, view_min, scale, offset),
+                transform_svg_point(to, view_min, scale, offset),
+            ),
+            PathCommand::CubicTo { ctrl0, ctrl1, to } => builder.cubic_to(
+                transform_svg_point(ctrl0, view_min, scale, offset),
+                transform_svg_point(ctrl1, view_min, scale, offset),
+                transform_svg_point(to, view_min, scale, offset),
+            ),
+            PathCommand::Close => builder.close(),
+        };
+    }
+    builder.build()
+}
+
+fn transform_svg_point(point: Vec2, view_min: Vec2, scale: Vec2, offset: Vec2) -> Vec2 {
+    Vec2::new(
+        (point.x - view_min.x) * scale.x + offset.x,
+        (point.y - view_min.y) * scale.y + offset.y,
+    )
+}
+
 fn normalize_polyline(points: &[Vec2], closed: bool) -> Vec<Vec2> {
     let mut result = Vec::new();
     for &point in points {
@@ -1511,6 +1649,24 @@ mod tests {
         let mesh = mesh_builder.finish();
         mesh.write_obj(StdPath::new("assets/tests/composite_path_stroke.obj"))
             .expect("composite path stroke obj");
+        assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn svg_icon_paths_generate_geometry() {
+        let svg = r##"<svg viewBox="0 0 24 24" stroke="#112233" stroke-width="2" fill="none">
+            <path d="M4 12H20M12 4V20" />
+        </svg>"##;
+        let mut builder = UiMeshBuilder::new();
+        builder
+            .add_svg_icon_from_str(
+                svg,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(24.0)),
+                SvgIconOptions::default(),
+            )
+            .expect("svg icon");
+        let mesh = builder.finish();
+        assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
     }
 }

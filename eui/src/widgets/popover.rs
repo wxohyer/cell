@@ -122,7 +122,7 @@ impl Popover {
         (body.width() - self.style.padding.x * 2.0).max(0.0)
     }
 
-    fn contains_point(&self, point: Vec2) -> bool {
+    pub fn contains_point(&self, point: Vec2) -> bool {
         let body = self.body_rect();
         if rect_contains(body, point) {
             return true;

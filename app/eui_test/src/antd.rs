@@ -32,6 +32,7 @@ pub struct AntdWidgetsUi {
     color_picker_id: WidgetId,
     color_picker_status_label_id: WidgetId,
     select_options: Vec<String>,
+    pointer_position: Option<Vec2>,
     last_tick: Instant,
 }
 
@@ -223,6 +224,7 @@ impl AntdWidgetsUi {
             color_picker_id,
             color_picker_status_label_id,
             select_options,
+            pointer_position: None,
             last_tick: Instant::now(),
         }
     }
@@ -243,7 +245,7 @@ impl AntdWidgetsUi {
     }
 
     fn sync_popover_with_hover(&mut self) -> bool {
-        let hovered = {
+        let button_hovered = {
             let scene = self.runtime.scene_mut();
             let Some(widget) = scene.widget_mut(self.popover_toggle_button_id) else {
                 return false;
@@ -252,13 +254,18 @@ impl AntdWidgetsUi {
             button.is_hovered()
         };
 
+        let pointer = self.pointer_position;
+
         let event = {
             let scene = self.runtime.scene_mut();
             let Some(widget) = scene.widget_mut(self.popover_id) else {
                 return false;
             };
             let popover = widget.as_any_mut().downcast_mut::<Popover>().unwrap();
-            popover.set_visible(hovered)
+            let hovered_popover = pointer
+                .map(|position| popover.contains_point(position))
+                .unwrap_or(false);
+            popover.set_visible(button_hovered || hovered_popover)
         };
 
         let mut changed = !matches!(event, PopoverEvent::None);
@@ -425,6 +432,7 @@ impl DemoUi for AntdWidgetsUi {
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {
+        self.pointer_position = input.pointer_position;
         input.apply(&mut self.runtime);
     }
 

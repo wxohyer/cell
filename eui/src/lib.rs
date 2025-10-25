@@ -32,7 +32,7 @@ pub mod style;
 pub mod widgets;
 
 /// 字体资源相关的核心类型。
-pub use font::{FontAtlas, SharedFontAtlas};
+pub use font::{FontAtlas, FontId, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{Frame, Margin, Shadow};
 /// UI 图片图集相关的类型。

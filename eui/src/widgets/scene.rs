@@ -377,7 +377,7 @@ fn update_widget_interactions(
             pointer,
             focus: is_focused,
             activate: activate && is_focused,
-            text_edit: None,
+            text_edit: if is_focused { text_edit.cloned() } else { None },
         });
         if !matches!(event, InputNumberEvent::None) {
             frame.input_number_events.push((widget_id, event));

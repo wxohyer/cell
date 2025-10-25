@@ -51,7 +51,10 @@ pub fn procedural_hdr_equirect(width: u32, height: u32) -> Vec<f32> {
 
 /// 粗略估计等距矩形全景的地平线所在行，并返回需要的俯仰角（单位：度）。
 pub fn estimate_horizon_pitch_degrees(path: &Path) -> Option<f32> {
-    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
     let image = reader.decode().ok()?.into_rgba32f();
     let width = image.width() as usize;
     let height = image.height() as usize;
@@ -144,7 +147,7 @@ fn equirect_direction(x: u32, y: u32, width: u32, height: u32) -> Vec3 {
 mod tests {
     // 将生成的天空纹理写入文件，方便人工检查和回归测试。
     use super::{procedural_cubemap, procedural_hdr_equirect};
-    use image::{codecs::hdr::HdrEncoder, ColorType, Rgb};
+    use image::{ColorType, Rgb, codecs::hdr::HdrEncoder};
     use std::{
         fs::{self, File},
         io::{BufWriter, Write},
@@ -164,7 +167,8 @@ mod tests {
             .as_millis();
 
         dir.push(format!("{test_name}_{timestamp}"));
-        fs::create_dir_all(&dir).expect("failed to create output directory for skybox presets test");
+        fs::create_dir_all(&dir)
+            .expect("failed to create output directory for skybox presets test");
         dir
     }
 
@@ -216,9 +220,7 @@ mod tests {
         );
 
         let output_dir = create_output_dir("procedural_hdr_equirect");
-        let hdr_path = output_dir.join(format!(
-            "procedural_hdr_equirect_{width}x{height}.hdr"
-        ));
+        let hdr_path = output_dir.join(format!("procedural_hdr_equirect_{width}x{height}.hdr"));
 
         let file = File::create(&hdr_path).expect("failed to create HDR output file");
         let mut writer = BufWriter::new(file);
@@ -254,14 +256,8 @@ mod tests {
             dst[3] = 255;
         }
 
-        image::save_buffer(
-            &preview_path,
-            &preview,
-            width,
-            height,
-            ColorType::Rgba8,
-        )
-        .expect("failed to save HDR preview image");
+        image::save_buffer(&preview_path, &preview, width, height, ColorType::Rgba8)
+            .expect("failed to save HDR preview image");
 
         assert!(
             preview_path.exists(),
@@ -269,9 +265,6 @@ mod tests {
             preview_path.display()
         );
 
-        println!(
-            "procedural HDR panorama saved to: {}",
-            output_dir.display()
-        );
+        println!("procedural HDR panorama saved to: {}", output_dir.display());
     }
 }

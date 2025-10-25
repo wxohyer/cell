@@ -380,8 +380,8 @@ impl SkyboxRenderer {
 
         let sphere_mesh = generate_sphere_skybox_mesh(device)
             .expect("failed to create procedural sphere skybox mesh");
-        let cube_mesh =
-            generate_cube_skybox_mesh(device).expect("failed to create procedural cube skybox mesh");
+        let cube_mesh = generate_cube_skybox_mesh(device)
+            .expect("failed to create procedural cube skybox mesh");
         let enviro_dome_mesh = match load_enviro_dome_mesh(device) {
             Ok(mesh) => Some(mesh),
             Err(err) => {
@@ -883,8 +883,7 @@ fn generate_sphere_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
         }
     }
 
-    let mut indices =
-        Vec::with_capacity(LATITUDE_SEGMENTS * LONGITUDE_SEGMENTS * 6);
+    let mut indices = Vec::with_capacity(LATITUDE_SEGMENTS * LONGITUDE_SEGMENTS * 6);
     let stride = LONGITUDE_SEGMENTS + 1;
     for lat in 0..LATITUDE_SEGMENTS {
         for lon in 0..LONGITUDE_SEGMENTS {
@@ -957,9 +956,9 @@ fn generate_cube_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
     ];
 
     const INDICES: &[u16] = &[
-        0, 1, 2, 2, 1, 3,       // +X
-        4, 5, 6, 6, 5, 7,       // -X
-        8, 9, 10, 10, 9, 11,    // +Y
+        0, 1, 2, 2, 1, 3, // +X
+        4, 5, 6, 6, 5, 7, // -X
+        8, 9, 10, 10, 9, 11, // +Y
         12, 13, 14, 14, 13, 15, // -Y
         16, 17, 18, 18, 17, 19, // +Z
         20, 21, 22, 22, 21, 23, // -Z
@@ -1003,8 +1002,8 @@ fn enviro_dome_path() -> PathBuf {
 
 fn load_enviro_dome_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
     let path = enviro_dome_path();
-    let (document, buffers, _images) =
-        gltf::import(&path).with_context(|| format!("无法加载 EnviroDome 模型：{}", path.display()))?;
+    let (document, buffers, _images) = gltf::import(&path)
+        .with_context(|| format!("无法加载 EnviroDome 模型：{}", path.display()))?;
 
     let mesh = document
         .meshes()

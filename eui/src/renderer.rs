@@ -4,7 +4,7 @@ use math::{
 
 use crate::frame::Shadow;
 
-use crate::font::{FontAtlas, TextLayout};
+use crate::font::{FontAtlas, FontId, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder
@@ -187,6 +187,18 @@ impl<'a> Renderer<'a> {
         self.font.layout_text(text, font_size, origin, max_width)
     }
 
+    pub fn layout_text_with_font(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        font: FontId,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_font(text, font_size, origin, max_width, font)
+    }
+
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
     pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
@@ -218,7 +230,29 @@ impl<'a> Renderer<'a> {
             };
         }
 
-        let layout = self.layout_text(text, font_size, origin, max_width);
+        let layout =
+            self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_font(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+        font: FontId,
+    ) -> TextLayout {
+        if text.is_empty() {
+            return TextLayout {
+                bounds: Rect::from_min_max(origin, origin),
+                glyphs: Vec::new(),
+            };
+        }
+
+        let layout = self.layout_text_with_font(text, font_size, origin, max_width, font);
         self.draw_text_layout(&layout, color);
         layout
     }

@@ -849,9 +849,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_skybox {
                     self.cycle_skybox();
                 }
-                if ui_actions.projection_center.is_some()
-                    || ui_actions.projection_size.is_some()
-                {
+                if ui_actions.projection_center.is_some() || ui_actions.projection_size.is_some() {
                     if let (Some(context), Some(renderer)) =
                         (self.context.as_ref(), self.renderer.as_mut())
                     {
@@ -861,7 +859,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                                 .set_projection_center(context.queue(), center);
                         }
                         if let Some(size) = ui_actions.projection_size {
-                            renderer.skybox_mut().set_projection_size(context.queue(), size);
+                            renderer
+                                .skybox_mut()
+                                .set_projection_size(context.queue(), size);
                         }
                     }
                 }
@@ -1002,9 +1002,8 @@ impl PlaygroundUi {
         let skybox_button = panel.push(Button::new(""));
 
         panel.push(Label::new("投影中心调节"));
-        let center_labels = AXIS_LABELS.map(|axis| {
-            panel.push(Label::new(format!("中心 {axis}：0.00")))
-        });
+        let center_labels =
+            AXIS_LABELS.map(|axis| panel.push(Label::new(format!("中心 {axis}：0.00"))));
         let center_sliders = AXIS_LABELS.map(|_| {
             let mut slider = Slider::new(-2.0, 2.0);
             slider.set_step(Some(0.01));
@@ -1014,9 +1013,8 @@ impl PlaygroundUi {
         });
 
         panel.push(Label::new("投影尺寸调节"));
-        let size_labels = AXIS_LABELS.map(|axis| {
-            panel.push(Label::new(format!("尺寸 {axis}：1.00")))
-        });
+        let size_labels =
+            AXIS_LABELS.map(|axis| panel.push(Label::new(format!("尺寸 {axis}：1.00"))));
         let size_sliders = AXIS_LABELS.map(|_| {
             let mut slider = Slider::new(0.2, 2.5);
             slider.set_step(Some(0.01));
@@ -1215,10 +1213,7 @@ impl PlaygroundUi {
             Self::set_label_text(
                 panel,
                 self.size_labels[axis],
-                format!(
-                    "尺寸 {}：{:.2}",
-                    AXIS_LABELS[axis], self.current_size[axis]
-                ),
+                format!("尺寸 {}：{:.2}", AXIS_LABELS[axis], self.current_size[axis]),
             );
             Self::set_slider_value(panel, self.size_sliders[axis], self.current_size[axis]);
         }

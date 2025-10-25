@@ -1,9 +1,10 @@
 use crate::runtime::DemoUi;
 use eui::{
-    Button, ButtonEvent, ColorPicker, ColorPickerEvent, Divider, DividerOrientation, HBox, Icon,
-    IconStyle, InputNumber, InputNumberEvent, Label, Message, MessageEvent, MessageKind,
-    MessageStyle, Panel, Popconfirm, PopconfirmEvent, Popover, PopoverEvent, Select, SelectEvent,
-    Switch, SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, VBox, Widget, WidgetId, WrapBox,
+    Button, ButtonEvent, ButtonStyle, ColorPicker, ColorPickerEvent, Divider, DividerOrientation,
+    HBox, Icon, IconStyle, InputNumber, InputNumberEvent, Label, Message, MessageEvent,
+    MessageKind, MessageStyle, Panel, Popconfirm, PopconfirmEvent, Popover, PopoverEvent, Select,
+    SelectEvent, Switch, SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, VBox, Widget, WidgetId,
+    WrapBox,
 };
 use input::UiInputFrame;
 use math::{Color32, CornerRadii, UiMesh, Vec2};
@@ -15,8 +16,7 @@ const ROW_SPACING: f32 = 12.0;
 pub struct AntdWidgetsUi {
     runtime: UiRuntime,
     popover_id: WidgetId,
-    popover_toggle_button_id: WidgetId,
-    popover_status_label_id: WidgetId,
+    popover_trigger_button_id: WidgetId,
     popconfirm_id: WidgetId,
     popconfirm_trigger_button_id: WidgetId,
     popconfirm_status_label_id: WidgetId,
@@ -123,17 +123,39 @@ impl AntdWidgetsUi {
         overlay_section.set_spacing(ROW_SPACING);
         overlay_section.push(Text::new("浮层与确认", TextStyle::default()));
 
-        let mut popover_row = HBox::new();
-        popover_row.set_spacing(16.0);
-        let popover_button = Button::new("切换 Popover");
-        let popover_toggle_button_id = popover_button.id();
-        popover_row.push(popover_button);
-        let mut popover = Popover::new("支持点击外部区域关闭的气泡卡片。");
-        popover.set_visible(true);
+        let mut popover_demo = VBox::new();
+        popover_demo.set_spacing(8.0);
+        let popover = Popover::new("Title\nContent\nContent");
         let popover_id = popover.id();
-        popover_row.push(popover);
-        let popover_status_label_id = popover_row.push(Label::new("Popover：已打开"));
-        overlay_section.add_child(Box::new(popover_row));
+        popover_demo.push(popover);
+
+        let mut trigger_style = ButtonStyle::default();
+        trigger_style.normal.background = Color32::from_rgb(89, 132, 255);
+        trigger_style.normal.text_color = Color32::white();
+        trigger_style.normal.border_color = None;
+        trigger_style.hover.background = Color32::from_rgb(111, 156, 255);
+        trigger_style.hover.text_color = Color32::white();
+        trigger_style.hover.border_color = None;
+        trigger_style.focus.background = Color32::from_rgb(75, 118, 235);
+        trigger_style.focus.text_color = Color32::white();
+        trigger_style.focus.border_color = None;
+        trigger_style.pressed.background = Color32::from_rgb(67, 110, 224);
+        trigger_style.pressed.text_color = Color32::white();
+        trigger_style.pressed.border_color = None;
+        trigger_style.disabled.background = Color32::from_rgb(198, 206, 219);
+        trigger_style.disabled.text_color = Color32::from_rgb(255, 255, 255);
+        trigger_style.disabled.border_color = None;
+        trigger_style.border_width = 0.0;
+        trigger_style.corner_radii = CornerRadii::same(6.0);
+        trigger_style.shadow = None;
+        trigger_style.padding = Vec2::new(20.0, 10.0);
+        trigger_style.font_size = 16.0;
+        trigger_style.min_size = Vec2::new(120.0, 38.0);
+
+        let popover_button = Button::new("Hover me").with_style(trigger_style);
+        let popover_trigger_button_id = popover_button.id();
+        popover_demo.push(popover_button);
+        overlay_section.add_child(Box::new(popover_demo));
 
         let mut popconfirm_row = HBox::new();
         popconfirm_row.set_spacing(16.0);
@@ -200,8 +222,7 @@ impl AntdWidgetsUi {
         Self {
             runtime,
             popover_id,
-            popover_toggle_button_id,
-            popover_status_label_id,
+            popover_trigger_button_id,
             popconfirm_id,
             popconfirm_trigger_button_id,
             popconfirm_status_label_id,
@@ -236,16 +257,28 @@ impl AntdWidgetsUi {
         true
     }
 
-    fn toggle_popover(&mut self) -> bool {
+    fn is_popover_trigger_hovered(&self) -> bool {
+        let Some(widget) = self.runtime.scene().widget(self.popover_trigger_button_id) else {
+            return false;
+        };
+        widget
+            .as_any()
+            .downcast_ref::<Button>()
+            .map(|button| button.is_hovered())
+            .unwrap_or(false)
+    }
+
+    fn sync_popover_visibility(&mut self) -> bool {
+        let hovered = self.is_popover_trigger_hovered();
         let Some(widget) = self.runtime.scene_mut().widget_mut(self.popover_id) else {
             return false;
         };
         let popover = widget.as_any_mut().downcast_mut::<Popover>().unwrap();
-        let target = !popover.is_visible();
-        let event = popover.set_visible(target);
-        let mut changed = !matches!(event, PopoverEvent::None);
-        changed |= self.handle_popover_event(event);
-        changed
+        if hovered == popover.is_visible() {
+            return false;
+        }
+        let event = popover.set_visible(hovered);
+        !matches!(event, PopoverEvent::None)
     }
 
     fn open_popconfirm(&mut self) -> bool {
@@ -277,18 +310,6 @@ impl AntdWidgetsUi {
             return self.handle_message_event(event);
         }
         false
-    }
-
-    fn handle_popover_event(&mut self, event: PopoverEvent) -> bool {
-        match event {
-            PopoverEvent::Opened => {
-                self.set_label_text(self.popover_status_label_id, "Popover：已打开")
-            }
-            PopoverEvent::Closed => {
-                self.set_label_text(self.popover_status_label_id, "Popover：已关闭")
-            }
-            PopoverEvent::None => false,
-        }
     }
 
     fn handle_popconfirm_event(&mut self, event: PopconfirmEvent) -> bool {
@@ -422,11 +443,7 @@ impl DemoUi for AntdWidgetsUi {
         let mut ui_changed = self.tick_message(delta.as_secs_f32());
 
         for (id, event) in &frame.button_events {
-            if *id == self.popover_toggle_button_id && matches!(event, ButtonEvent::Clicked) {
-                ui_changed |= self.toggle_popover();
-            } else if *id == self.popconfirm_trigger_button_id
-                && matches!(event, ButtonEvent::Clicked)
-            {
+            if *id == self.popconfirm_trigger_button_id && matches!(event, ButtonEvent::Clicked) {
                 ui_changed |= self.open_popconfirm();
             } else if *id == self.message_trigger_button_id && matches!(event, ButtonEvent::Clicked)
             {
@@ -456,7 +473,7 @@ impl DemoUi for AntdWidgetsUi {
 
         for (id, event) in &frame.popover_events {
             if *id == self.popover_id {
-                ui_changed |= self.handle_popover_event(*event);
+                ui_changed |= !matches!(event, PopoverEvent::None);
             }
         }
 
@@ -477,6 +494,8 @@ impl DemoUi for AntdWidgetsUi {
                 ui_changed |= self.handle_color_picker_event(event);
             }
         }
+
+        ui_changed |= self.sync_popover_visibility();
 
         if ui_changed {
             self.runtime.render(size)

@@ -82,9 +82,10 @@ impl Popover {
     }
 
     fn update_text_origin(&mut self) {
+        let body = self.body_bounds();
         let origin = Vec2::new(
-            self.bounds.min.x + self.style.padding.x,
-            self.bounds.min.y + self.style.padding.y,
+            body.min.x + self.style.padding.x,
+            body.min.y + self.style.padding.y,
         );
         if (self.text_origin - origin).length_squared() > f32::EPSILON {
             self.text_origin = origin;
@@ -108,6 +109,50 @@ impl Popover {
 
         PopoverEvent::None
     }
+
+    fn body_bounds(&self) -> Rect {
+        let arrow_height = self.style.arrow_size.y.max(0.0);
+        let mut max = self.bounds.max;
+        max.y = (max.y - arrow_height).max(self.bounds.min.y);
+        Rect::from_min_max(self.bounds.min, max)
+    }
+
+    fn arrow_points(&self, body_bounds: &Rect) -> Option<[Vec2; 3]> {
+        let width = self.style.arrow_size.x;
+        let height = self.style.arrow_size.y;
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return None;
+        }
+
+        let body_width = body_bounds.width();
+        if body_width <= f32::EPSILON {
+            return None;
+        }
+
+        let radii = self.style.corner_radii.normalized(body_bounds.size());
+        let flat_left = body_bounds.min.x + radii.bottom_left;
+        let flat_right = body_bounds.max.x - radii.bottom_right;
+        if flat_right <= flat_left {
+            return None;
+        }
+
+        let half_width = (width * 0.5).min((flat_right - flat_left) * 0.5);
+        if half_width <= f32::EPSILON {
+            return None;
+        }
+
+        let desired_center = body_bounds.min.x + body_width * 0.5 + self.style.arrow_offset;
+        let clamped_center = desired_center
+            .max(flat_left + half_width)
+            .min(flat_right - half_width);
+        let base_y = body_bounds.max.y;
+
+        Some([
+            Vec2::new(clamped_center - half_width, base_y),
+            Vec2::new(clamped_center + half_width, base_y),
+            Vec2::new(clamped_center, base_y + height),
+        ])
+    }
 }
 
 impl Widget for Popover {
@@ -116,14 +161,22 @@ impl Widget for Popover {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.size
+        if self.visible {
+            self.style.size
+        } else {
+            Vec2::ZERO
+        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
-        );
+        let size = if self.visible {
+            Vec2::new(
+                self.style.size.x.min(max_size.x),
+                self.style.size.y.min(max_size.y),
+            )
+        } else {
+            Vec2::ZERO
+        };
         let new_bounds = Rect::from_min_max(origin, origin + size);
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
@@ -141,8 +194,9 @@ impl Widget for Popover {
             return;
         }
 
+        let body_bounds = self.body_bounds();
         renderer.draw_rounded_rect_with_shadow(
-            self.bounds,
+            body_bounds,
             self.style.corner_radii,
             Some(self.style.background_color),
             self.style
@@ -151,12 +205,28 @@ impl Widget for Popover {
             self.style.shadow,
         );
 
+        if let Some(points) = self.arrow_points(&body_bounds) {
+            renderer.draw_polygon(&points, Some(self.style.background_color), None);
+            if let Some(border_color) = self.style.border_color {
+                renderer.draw_polyline(
+                    &points,
+                    StrokeStyle::new(border_color, self.style.border_width),
+                    false,
+                );
+            }
+        }
+
+        let text_max_width = (body_bounds.width() - self.style.padding.x * 2.0).max(0.0);
         renderer.draw_text(
             self.text_origin,
             &self.content,
             self.style.text_color,
             self.style.font_size,
-            None,
+            if text_max_width > 0.0 {
+                Some(text_max_width)
+            } else {
+                None
+            },
         );
     }
 
@@ -188,25 +258,29 @@ pub struct PopoverStyle {
     pub border_width: f32,
     pub corner_radii: CornerRadii,
     pub shadow: Option<crate::frame::Shadow>,
+    pub arrow_size: Vec2,
+    pub arrow_offset: f32,
 }
 
 impl Default for PopoverStyle {
     fn default() -> Self {
         Self {
-            size: Vec2::new(220.0, 120.0),
-            padding: Vec2::new(16.0, 16.0),
-            background_color: Color32::from_rgb(40, 42, 54),
-            text_color: Color32::from_rgb(220, 224, 235),
-            font_size: 16.0,
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+            size: Vec2::new(200.0, 124.0),
+            padding: Vec2::new(16.0, 12.0),
+            background_color: Color32::from_rgb(255, 255, 255),
+            text_color: Color32::from_rgb(29, 33, 41),
+            font_size: 14.0,
+            border_color: Some(Color32::from_rgb(229, 231, 235)),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(10.0),
+            corner_radii: CornerRadii::same(6.0),
             shadow: Some(crate::frame::Shadow {
                 offset: Vec2::new(0.0, 8.0),
                 spread: 0.0,
                 blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 48),
             }),
+            arrow_size: Vec2::new(16.0, 8.0),
+            arrow_offset: 0.0,
         }
     }
 }

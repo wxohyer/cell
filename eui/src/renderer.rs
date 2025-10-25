@@ -116,6 +116,29 @@ impl<'a> Renderer<'a> {
             .add_polyline_with_clip(points, stroke, closed, clip);
     }
 
+    /// 绘制凸多边形，支持填充与描边。
+    pub fn draw_polygon(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        if points.len() < 3 {
+            return;
+        }
+
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        let clip = self.current_clip();
+        self.builder
+            .add_polygon_with_clip(points, fill, stroke, clip);
+    }
+
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
     pub fn draw_rounded_rect_with_shadow(
         &mut self,

@@ -11,6 +11,7 @@ struct CameraUniform {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) view_direction: vec3<f32>,
+    @location(1) uv: vec2<f32>,
 }
 
 @group(0) @binding(0)
@@ -25,25 +26,27 @@ struct SkyboxParams {
 @group(1) @binding(0)
 var<uniform> skybox_params: SkyboxParams;
 
+struct VertexInput {
+    @location(0) position: vec3<f32>,
+    @location(1) texcoord: vec2<f32>,
+}
+
 @vertex
-fn vs_fullscreen(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
-    var positions = array<vec2<f32>, 3>(
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>(3.0, -1.0),
-        vec2<f32>(-1.0, 3.0),
+fn vs_skybox_mesh(input: VertexInput) -> VertexOutput {
+    let rotation = mat3x3<f32>(
+        camera.view_inverse[0].xyz,
+        camera.view_inverse[1].xyz,
+        camera.view_inverse[2].xyz,
     );
-
-    let clip_xy = positions[vertex_index];
-    let clip = vec4<f32>(clip_xy, 1.0, 1.0);
-    let proj_inverse = camera.view * camera.view_proj_inverse;
-    let view_point = proj_inverse * clip;
-    let view_direction = normalize(view_point.xyz / view_point.w);
-    let world_direction = (camera.view_inverse * vec4<f32>(view_direction, 0.0)).xyz;
-    let direction = normalize(world_direction);
-
+    let dome_radius = max(skybox_params.projection_size.w, 1.0);
+    let local = input.position * dome_radius;
+    let world_offset = rotation * local;
+    let world_position = world_offset + camera.camera_position.xyz;
+    let clip = camera.view_proj * vec4<f32>(world_position, 1.0);
     var out: VertexOutput;
-    out.clip_position = vec4<f32>(clip_xy, 0.0, 1.0);
-    out.view_direction = direction;
+    out.clip_position = clip;
+    out.view_direction = normalize(world_offset);
+    out.uv = input.texcoord;
     return out;
 }
 

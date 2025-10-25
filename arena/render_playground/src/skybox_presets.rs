@@ -1,4 +1,5 @@
 use math::Vec3;
+use std::path::Path;
 
 const PI: f32 = std::f32::consts::PI;
 
@@ -47,6 +48,54 @@ pub fn procedural_hdr_equirect(width: u32, height: u32) -> Vec<f32> {
     }
     data
 }
+
+/// 粗略估计等距矩形全景的地平线所在行，并返回需要的俯仰角（单位：度）。
+pub fn estimate_horizon_pitch_degrees(path: &Path) -> Option<f32> {
+    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let image = reader.decode().ok()?.into_rgba32f();
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    if height < 2 || width == 0 {
+        return None;
+    }
+
+    let data = image.into_raw();
+    let row_stride = width * 4;
+    let mut strongest = 0.0f32;
+    let mut best_row = None;
+
+    for y in 0..height - 1 {
+        let row_start = y * row_stride;
+        let next_start = (y + 1) * row_stride;
+        let mut sum = 0.0f32;
+        for x in 0..width {
+            let idx = row_start + x * 4;
+            let idx_next = next_start + x * 4;
+            let l0 = luminance(&data[idx..idx + 3]);
+            let l1 = luminance(&data[idx_next..idx_next + 3]);
+            sum += (l0 - l1).abs();
+        }
+        let average = sum / width as f32;
+        if average > strongest {
+            strongest = average;
+            best_row = Some(y as f32 + 0.5);
+        }
+    }
+
+    let row = best_row?;
+    if strongest <= f32::EPSILON {
+        return None;
+    }
+
+    let v = row / height as f32;
+    let phi = (0.5 - v) * PI;
+    Some((-phi).to_degrees())
+}
+
+fn luminance(rgb: &[f32]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
 // 根据给定的方向向量计算天空颜色。
 fn sky_color(dir: Vec3) -> Vec3 {
     // 根据方向向量插值天空颜色：上半球趋向天顶色，下半球与地面色过渡。

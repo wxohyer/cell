@@ -33,7 +33,51 @@ pub enum ColorPickerPart {
     Palette,
     Hue,
     Alpha,
+    FormatDropdown,
+    FormatDropdownOption(usize),
     Preset(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorFormat {
+    Hex,
+    Hsb,
+    Rgb,
+}
+
+impl ColorFormat {
+    fn index(self) -> usize {
+        match self {
+            ColorFormat::Hex => 0,
+            ColorFormat::Hsb => 1,
+            ColorFormat::Rgb => 2,
+        }
+    }
+
+    fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(ColorFormat::Hex),
+            1 => Some(ColorFormat::Hsb),
+            2 => Some(ColorFormat::Rgb),
+            _ => None,
+        }
+    }
+
+    fn component_count(self) -> usize {
+        match self {
+            ColorFormat::Hex => 1,
+            ColorFormat::Hsb => 3,
+            ColorFormat::Rgb => 3,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            ColorFormat::Hex => ColorFormat::Hsb,
+            ColorFormat::Hsb => ColorFormat::Rgb,
+            ColorFormat::Rgb => ColorFormat::Hex,
+        }
+    }
 }
 
 /// 具有圆角、阴影与多区域的颜色选择器控件。
@@ -52,8 +96,12 @@ pub struct ColorPicker {
     preset_rects: Vec<Rect>,
     format_row_rect: Option<Rect>,
     format_dropdown_rect: Option<Rect>,
-    format_value_rect: Option<Rect>,
+    format_value_rects: Vec<Rect>,
     format_alpha_rect: Option<Rect>,
+    format_labels: [String; 3],
+    format_dropdown_popup_rect: Option<Rect>,
+    format_option_rects: Vec<Rect>,
+    format_dropdown_visible: bool,
     preset_colors: Vec<Color32>,
     selected_preset: Option<usize>,
     hue: f32,
@@ -65,6 +113,7 @@ pub struct ColorPicker {
     popup_visible: bool,
     trigger_hovered: bool,
     trigger_pressed: bool,
+    format: ColorFormat,
     dirty: bool,
 }
 
@@ -74,6 +123,11 @@ impl ColorPicker {
     }
 
     pub fn with_style(style: ColorPickerStyle) -> Self {
+        let format_labels = [
+            style.format_dropdown_label.to_string(),
+            "HSB".to_string(),
+            "RGB".to_string(),
+        ];
         Self {
             id: Uuid::new_v4(),
             style,
@@ -88,8 +142,12 @@ impl ColorPicker {
             preset_rects: Vec::new(),
             format_row_rect: None,
             format_dropdown_rect: None,
-            format_value_rect: None,
+            format_value_rects: Vec::new(),
             format_alpha_rect: None,
+            format_labels,
+            format_dropdown_popup_rect: None,
+            format_option_rects: Vec::new(),
+            format_dropdown_visible: false,
             preset_colors: Vec::new(),
             selected_preset: None,
             hue: 0.0,
@@ -101,6 +159,7 @@ impl ColorPicker {
             popup_visible: false,
             trigger_hovered: false,
             trigger_pressed: false,
+            format: ColorFormat::Hex,
             dirty: true,
         }
     }
@@ -152,12 +211,83 @@ impl ColorPicker {
         }
     }
 
+    fn format_component_count(&self) -> usize {
+        self.format.component_count()
+    }
+
+    fn set_format(&mut self, format: ColorFormat) {
+        if self.format == format {
+            return;
+        }
+        self.format = format;
+        self.dirty = true;
+        self.update_sub_rects();
+    }
+
+    fn format_component_values(&self) -> Vec<String> {
+        let current_color = self.color();
+        match self.format {
+            ColorFormat::Hex => vec![color_to_hex_string(current_color)],
+            ColorFormat::Hsb => {
+                let h = (self.hue * 360.0).round().rem_euclid(360.0);
+                let s = (self.saturation * 100.0).round().clamp(0.0, 100.0);
+                let v = (self.value * 100.0).round().clamp(0.0, 100.0);
+                vec![
+                    format!("{}", h as i32),
+                    format!("{}%", s as i32),
+                    format!("{}%", v as i32),
+                ]
+            }
+            ColorFormat::Rgb => {
+                let [r, g, b, _] = current_color.to_rgba();
+                vec![format!("{r}"), format!("{g}"), format!("{b}")]
+            }
+        }
+    }
+
+    fn format_alpha_value(&self) -> String {
+        format!(
+            "{}{}",
+            (self.alpha * 100.0).round().clamp(0.0, 100.0) as i32,
+            self.style.format_alpha_suffix
+        )
+    }
+
+    fn current_format_label(&self) -> &str {
+        &self.format_labels[self.format.index()]
+    }
+
+    fn cycle_format(&mut self) {
+        let next = self.format.next();
+        self.set_format(next);
+    }
+
+    pub fn set_format_labels<S>(&mut self, labels: [S; 3])
+    where
+        S: Into<String>,
+    {
+        for (dst, src) in self.format_labels.iter_mut().zip(labels.into_iter()) {
+            *dst = src.into();
+        }
+        self.dirty = true;
+        self.update_sub_rects();
+    }
+
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ColorPickerEvent {
         let mut event = ColorPickerEvent::default();
         let mut changed_part: Option<ColorPickerPart> = None;
 
         if let Some(pointer) = interaction.pointer {
             let over_trigger = rect_contains(self.trigger_rect, pointer.position);
+            let over_format_dropdown = self
+                .format_dropdown_rect
+                .map(|rect| rect_contains(rect, pointer.position))
+                .unwrap_or(false);
+            let over_format_popup = self.format_dropdown_visible
+                && self
+                    .format_dropdown_popup_rect
+                    .map(|rect| rect_contains(rect, pointer.position))
+                    .unwrap_or(false);
             if self.trigger_hovered != over_trigger {
                 self.trigger_hovered = over_trigger;
                 self.dirty = true;
@@ -207,6 +337,20 @@ impl ColorPicker {
                 }
             }
 
+            if pointer.pressed {
+                if self.format_dropdown_visible && !over_format_dropdown && !over_format_popup {
+                    self.format_dropdown_visible = false;
+                    if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
+                        self.hovered = None;
+                    }
+                    if matches!(self.dragging, Some(ColorPickerPart::FormatDropdownOption(_))) {
+                        self.dragging = None;
+                    }
+                    self.dirty = true;
+                    self.update_sub_rects();
+                }
+            }
+
             let allow_popup_interaction = self.popup_visible && !(pointer.pressed && over_trigger);
 
             if allow_popup_interaction {
@@ -219,7 +363,9 @@ impl ColorPicker {
                 if pointer.pressed {
                     if let Some(part) = hit {
                         match part {
-                            ColorPickerPart::Preset(_) => {
+                            ColorPickerPart::Preset(_)
+                            | ColorPickerPart::FormatDropdown
+                            | ColorPickerPart::FormatDropdownOption(_) => {
                                 if self.apply_pointer(part, pointer.position) {
                                     changed_part = Some(part);
                                 }
@@ -245,8 +391,14 @@ impl ColorPicker {
                     }
                 } else if pointer.released {
                     if let Some(part) = hit {
-                        if self.apply_pointer(part, pointer.position) {
-                            changed_part = Some(part);
+                        if !matches!(
+                            part,
+                            ColorPickerPart::FormatDropdown
+                                | ColorPickerPart::FormatDropdownOption(_)
+                        ) {
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
+                            }
                         }
                     }
                 }
@@ -301,6 +453,20 @@ impl ColorPicker {
         } else if rect_contains(self.hue_rect, position) {
             Some(ColorPickerPart::Hue)
         } else {
+            if self.format_dropdown_visible {
+                if let Some(popup_rect) = self.format_dropdown_popup_rect {
+                    if rect_contains(popup_rect, position) {
+                        if let Some((index, rect)) = self
+                            .format_option_rects
+                            .iter()
+                            .enumerate()
+                            .find(|(_, rect)| rect_contains(**rect, position))
+                        {
+                            return Some(ColorPickerPart::FormatDropdownOption(index));
+                        }
+                    }
+                }
+            }
             if let Some(alpha_rect) = self.alpha_rect {
                 if rect_contains(alpha_rect, position) {
                     return Some(ColorPickerPart::Alpha);
@@ -316,6 +482,11 @@ impl ColorPicker {
                     {
                         return Some(ColorPickerPart::Preset(index));
                     }
+                }
+            }
+            if let Some(dropdown_rect) = self.format_dropdown_rect {
+                if rect_contains(dropdown_rect, position) {
+                    return Some(ColorPickerPart::FormatDropdown);
                 }
             }
             None
@@ -375,6 +546,52 @@ impl ColorPicker {
                 }
                 changed
             }
+            ColorPickerPart::FormatDropdown => {
+                let new_visible = !self.format_dropdown_visible;
+                if self.format_dropdown_visible != new_visible {
+                    self.format_dropdown_visible = new_visible;
+                    if !new_visible {
+                        if matches!(
+                            self.hovered,
+                            Some(ColorPickerPart::FormatDropdownOption(_))
+                        ) {
+                            self.hovered = None;
+                        }
+                        if matches!(
+                            self.dragging,
+                            Some(ColorPickerPart::FormatDropdownOption(_))
+                        ) {
+                            self.dragging = None;
+                        }
+                    }
+                    self.dirty = true;
+                    self.update_sub_rects();
+                }
+                false
+            }
+            ColorPickerPart::FormatDropdownOption(index) => {
+                if let Some(format) = ColorFormat::from_index(index) {
+                    self.set_format(format);
+                }
+                if self.format_dropdown_visible {
+                    self.format_dropdown_visible = false;
+                    if matches!(
+                        self.hovered,
+                        Some(ColorPickerPart::FormatDropdownOption(_))
+                    ) {
+                        self.hovered = None;
+                    }
+                    if matches!(
+                        self.dragging,
+                        Some(ColorPickerPart::FormatDropdownOption(_))
+                    ) {
+                        self.dragging = None;
+                    }
+                    self.dirty = true;
+                    self.update_sub_rects();
+                }
+                false
+            }
             ColorPickerPart::Preset(index) => {
                 if let Some(color) = self.preset_colors.get(index).copied() {
                     self.set_color(color);
@@ -422,20 +639,23 @@ impl ColorPicker {
         let content_width = (body_rect.width() - padding.x * 2.0).max(1.0);
         let content_height = (body_rect.height() - padding.y * 2.0).max(1.0);
 
+        let slider_section_height = if self.style.hue_height <= f32::EPSILON {
+            0.0
+        } else if self.style.show_alpha {
+            self.style.hue_height + self.style.slider_vertical_spacing + self.style.alpha_height
+        } else {
+            self.style.hue_height
+        };
+
         let preview_visible = self.style.show_slider_preview
             && content_width
                 >= self.style.hue_min_width
                     + self.style.slider_preview_spacing
                     + self.style.slider_preview_min_width;
-        let slider_row_height = if preview_visible {
-            self.style.slider_preview_size.y.max(self.style.hue_height)
-        } else {
-            self.style.hue_height
-        };
 
-        let mut reserved_height = self.style.spacing + slider_row_height;
-        if self.style.show_alpha {
-            reserved_height += self.style.spacing + self.style.alpha_height;
+        let mut reserved_height = 0.0;
+        if slider_section_height > 0.0 {
+            reserved_height += self.style.spacing + slider_section_height;
         }
         if self.style.show_preview {
             reserved_height += self.style.preview_spacing + self.style.preview_height;
@@ -477,77 +697,91 @@ impl ColorPicker {
             self.dirty = true;
         }
 
-        current_y = palette_rect.max.y + self.style.spacing;
-        let mut hue_width = content_width;
-        let mut slider_preview_rect = None;
-        let slider_spacing = if preview_visible {
-            self.style.slider_preview_spacing
-        } else {
-            0.0
-        };
-        if preview_visible {
-            let max_preview_width = (content_width - self.style.hue_min_width - slider_spacing)
-                .max(self.style.slider_preview_min_width);
-            let preview_width = self
-                .style
-                .slider_preview_size
-                .x
-                .clamp(self.style.slider_preview_min_width, max_preview_width);
-            hue_width =
-                (content_width - preview_width - slider_spacing).max(self.style.hue_min_width);
-            let preview_height = self.style.slider_preview_size.y.min(slider_row_height);
-            let preview_top = current_y + (slider_row_height - preview_height) * 0.5;
-            let preview_left = body_rect.min.x + padding.x + hue_width + slider_spacing;
-            let preview_rect = Rect::from_min_max(
-                Vec2::new(preview_left, preview_top),
-                Vec2::new(preview_left + preview_width, preview_top + preview_height),
-            );
-            slider_preview_rect = Some(preview_rect);
-        }
+        current_y = palette_rect.max.y;
+        if slider_section_height > 0.0 {
+            current_y += self.style.spacing;
+            let slider_left = body_rect.min.x + padding.x;
+            let slider_spacing = if preview_visible {
+                self.style.slider_preview_spacing
+            } else {
+                0.0
+            };
+            let mut slider_width = content_width;
+            let mut preview_rect = None;
+            if preview_visible {
+                let max_preview_width = (content_width - self.style.hue_min_width - slider_spacing)
+                    .max(self.style.slider_preview_min_width);
+                let preview_width = self
+                    .style
+                    .slider_preview_size
+                    .x
+                    .clamp(self.style.slider_preview_min_width, max_preview_width);
+                slider_width =
+                    (content_width - preview_width - slider_spacing).max(self.style.hue_min_width);
+                let slider_top = current_y;
+                let slider_bottom = slider_top + slider_section_height.max(self.style.hue_height);
+                let preview_left = slider_left + slider_width + slider_spacing;
+                preview_rect = Some(Rect::from_min_max(
+                    Vec2::new(preview_left, slider_top),
+                    Vec2::new(preview_left + preview_width, slider_bottom),
+                ));
+            }
 
-        let hue_top = current_y + (slider_row_height - self.style.hue_height) * 0.5;
-        let hue_min = Vec2::new(body_rect.min.x + padding.x, hue_top);
-        let hue_max = Vec2::new(hue_min.x + hue_width, hue_top + self.style.hue_height);
-        let hue_rect = Rect::from_min_max(hue_min, hue_max);
-        if rect_changed(&self.hue_rect, &hue_rect) {
-            self.hue_rect = hue_rect;
-            self.dirty = true;
-        }
-
-        match (&self.slider_preview_rect, slider_preview_rect) {
-            (Some(current), Some(new)) if !rect_changed(current, &new) => {}
-            (_, Some(new)) => {
-                self.slider_preview_rect = Some(new);
+            let hue_min = Vec2::new(slider_left, current_y);
+            let hue_max = Vec2::new(hue_min.x + slider_width, hue_min.y + self.style.hue_height);
+            let hue_rect = Rect::from_min_max(hue_min, hue_max);
+            if rect_changed(&self.hue_rect, &hue_rect) {
+                self.hue_rect = hue_rect;
                 self.dirty = true;
             }
-            (Some(_), None) => {
-                self.slider_preview_rect = None;
+
+            let mut slider_bottom = hue_rect.max.y;
+            if self.style.show_alpha {
+                let alpha_top = hue_rect.max.y + self.style.slider_vertical_spacing;
+                let alpha_rect = Rect::from_min_max(
+                    Vec2::new(slider_left, alpha_top),
+                    Vec2::new(
+                        slider_left + slider_width,
+                        alpha_top + self.style.alpha_height,
+                    ),
+                );
+                match (&self.alpha_rect, &alpha_rect) {
+                    (Some(current), new) if !rect_changed(current, new) => {}
+                    _ => {
+                        self.alpha_rect = Some(alpha_rect);
+                        self.dirty = true;
+                    }
+                }
+                slider_bottom = alpha_rect.max.y;
+            } else if self.alpha_rect.take().is_some() {
                 self.dirty = true;
             }
-            (None, None) => {}
-        }
 
-        current_y += slider_row_height;
-        if self.style.show_alpha {
-            let alpha_min = Vec2::new(body_rect.min.x + padding.x, current_y + self.style.spacing);
-            let alpha_max = Vec2::new(
-                alpha_min.x + content_width,
-                alpha_min.y + self.style.alpha_height,
-            );
-            let alpha_rect = Rect::from_min_max(alpha_min, alpha_max);
-            match (&self.alpha_rect, &alpha_rect) {
-                (Some(current), new) if !rect_changed(current, new) => {}
-                _ => {
-                    self.alpha_rect = Some(alpha_rect);
+            match (&self.slider_preview_rect, preview_rect) {
+                (Some(current), Some(new)) if !rect_changed(current, &new) => {}
+                (_, Some(new)) => {
+                    self.slider_preview_rect = Some(new);
                     self.dirty = true;
                 }
+                (Some(_), None) => {
+                    self.slider_preview_rect = None;
+                    self.dirty = true;
+                }
+                (None, None) => {}
             }
-            current_y = alpha_rect.max.y;
+
+            current_y = slider_bottom;
         } else {
+            if self.hue_rect.min != Vec2::ZERO || self.hue_rect.max != Vec2::ZERO {
+                self.hue_rect = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+                self.dirty = true;
+            }
             if self.alpha_rect.take().is_some() {
                 self.dirty = true;
             }
-            current_y = hue_rect.max.y;
+            if self.slider_preview_rect.take().is_some() {
+                self.dirty = true;
+            }
         }
 
         if self.style.show_preview {
@@ -588,37 +822,47 @@ impl ColorPicker {
 
             let spacing = self.style.format_field_spacing;
             let dropdown_width = self.style.format_dropdown_width.min(content_width);
-            let available = (content_width - dropdown_width - spacing * 2.0).max(0.0);
-            let mut value_width = 0.0;
+            let component_count = self.format_component_count();
+            let field_count = component_count + 1;
+            let total_spacing = spacing * field_count as f32;
+            let available = (content_width - dropdown_width - total_spacing).max(0.0);
+            let component_min_total =
+                component_count as f32 * self.style.format_value_min_width.max(0.0);
+            let alpha_min = self.style.format_alpha_min_width.max(0.0);
+            let min_total = component_min_total + alpha_min;
+            let mut component_widths = vec![0.0; component_count];
             let mut alpha_width = 0.0;
-            if available > 0.0 {
-                let total_weight = self.style.format_value_weight + self.style.format_alpha_weight;
-                if total_weight > f32::EPSILON {
-                    value_width = available * (self.style.format_value_weight / total_weight);
-                }
-                alpha_width = available - value_width;
 
-                if value_width < self.style.format_value_min_width {
-                    let deficit = self.style.format_value_min_width - value_width;
-                    value_width = self.style.format_value_min_width;
-                    alpha_width = (alpha_width - deficit).max(0.0);
-                }
-                if alpha_width < self.style.format_alpha_min_width {
-                    let deficit = self.style.format_alpha_min_width - alpha_width;
-                    alpha_width = self.style.format_alpha_min_width;
-                    value_width = (value_width - deficit).max(0.0);
-                }
-                let overshoot = value_width + alpha_width - available;
-                if overshoot > f32::EPSILON {
-                    let reduce_value =
-                        (value_width - self.style.format_value_min_width).min(overshoot);
-                    value_width -= reduce_value;
-                    let remaining = overshoot - reduce_value;
-                    if remaining > f32::EPSILON {
-                        let reduce_alpha =
-                            (alpha_width - self.style.format_alpha_min_width).min(remaining);
-                        alpha_width -= reduce_alpha;
+            if available > 0.0 && field_count > 0 {
+                if available < min_total && min_total > f32::EPSILON {
+                    let scale = (available / min_total).clamp(0.0, 1.0);
+                    for width in component_widths.iter_mut() {
+                        *width = self.style.format_value_min_width * scale;
                     }
+                    alpha_width = self.style.format_alpha_min_width * scale;
+                } else {
+                    let extra = (available - min_total).max(0.0);
+                    let component_weight_total =
+                        self.style.format_value_weight.max(0.0) * component_count as f32;
+                    let alpha_weight = self.style.format_alpha_weight.max(0.0);
+                    let total_weight = component_weight_total + alpha_weight;
+                    let component_share_total = if total_weight > f32::EPSILON {
+                        extra * (component_weight_total / total_weight)
+                    } else if field_count > 0 {
+                        extra * (component_count as f32 / field_count as f32)
+                    } else {
+                        0.0
+                    };
+                    let per_component_share = if component_count > 0 {
+                        component_share_total / component_count as f32
+                    } else {
+                        0.0
+                    };
+                    for width in component_widths.iter_mut() {
+                        *width = self.style.format_value_min_width + per_component_share;
+                    }
+                    alpha_width =
+                        self.style.format_alpha_min_width + (extra - component_share_total);
                 }
             }
 
@@ -628,11 +872,32 @@ impl ColorPicker {
                 Vec2::new(field_x + dropdown_width, row_max.y),
             );
             field_x += dropdown_width + spacing;
-            let value_rect = Rect::from_min_max(
-                Vec2::new(field_x, row_min.y),
-                Vec2::new(field_x + value_width, row_max.y),
-            );
-            field_x += value_width + spacing;
+
+            if self.format_value_rects.len() != component_count {
+                self.format_value_rects
+                    .resize(component_count, Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+                self.dirty = true;
+            }
+
+            for (index, width) in component_widths.iter().enumerate() {
+                let rect = Rect::from_min_max(
+                    Vec2::new(field_x, row_min.y),
+                    Vec2::new(field_x + *width, row_max.y),
+                );
+                if self
+                    .format_value_rects
+                    .get(index)
+                    .map(|current| rect_changed(current, &rect))
+                    .unwrap_or(true)
+                {
+                    if let Some(current) = self.format_value_rects.get_mut(index) {
+                        *current = rect;
+                    }
+                    self.dirty = true;
+                }
+                field_x += *width + spacing;
+            }
+
             let alpha_rect = Rect::from_min_max(
                 Vec2::new(field_x, row_min.y),
                 Vec2::new(field_x + alpha_width, row_max.y),
@@ -645,17 +910,71 @@ impl ColorPicker {
                     self.dirty = true;
                 }
             }
-            match (&self.format_value_rect, &value_rect) {
-                (Some(current), new) if !rect_changed(current, new) => {}
-                _ => {
-                    self.format_value_rect = Some(value_rect);
-                    self.dirty = true;
-                }
+            if component_count == 0 && !self.format_value_rects.is_empty() {
+                self.format_value_rects.clear();
+                self.dirty = true;
             }
             match (&self.format_alpha_rect, &alpha_rect) {
                 (Some(current), new) if !rect_changed(current, new) => {}
                 _ => {
                     self.format_alpha_rect = Some(alpha_rect);
+                    self.dirty = true;
+                }
+            }
+
+            if self.format_dropdown_visible {
+                if let Some(dropdown_rect) = self.format_dropdown_rect {
+                    let padding = self.style.format_dropdown_popup_padding;
+                    let offset = self.style.format_dropdown_popup_offset;
+                    let option_count = self.format_labels.len();
+                    let option_height = self.style.format_option_height.max(1.0);
+                    let spacing = self.style.format_option_spacing.max(0.0);
+                    let popup_width = dropdown_rect.width() + padding.x * 2.0;
+                    let options_height = option_count as f32 * option_height
+                        + (option_count.saturating_sub(1)) as f32 * spacing;
+                    let popup_height = options_height + padding.y * 2.0;
+                    let popup_min = Vec2::new(
+                        dropdown_rect.min.x + offset.x,
+                        dropdown_rect.max.y + offset.y,
+                    );
+                    let popup_max =
+                        Vec2::new(popup_min.x + popup_width, popup_min.y + popup_height);
+                    let popup_rect = Rect::from_min_max(popup_min, popup_max);
+                    match (&self.format_dropdown_popup_rect, &popup_rect) {
+                        (Some(current), new) if !rect_changed(current, new) => {}
+                        _ => {
+                            self.format_dropdown_popup_rect = Some(popup_rect);
+                            self.dirty = true;
+                        }
+                    }
+
+                    self.format_option_rects.resize(
+                        option_count,
+                        Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                    );
+                    let mut option_top = popup_rect.min.y + padding.y;
+                    let option_width = (popup_rect.width() - padding.x * 2.0).max(0.0);
+                    for (index, rect) in self.format_option_rects.iter_mut().enumerate() {
+                        let option_rect = Rect::from_min_max(
+                            Vec2::new(popup_rect.min.x + padding.x, option_top),
+                            Vec2::new(
+                                popup_rect.min.x + padding.x + option_width,
+                                option_top + option_height,
+                            ),
+                        );
+                        if rect_changed(rect, &option_rect) {
+                            *rect = option_rect;
+                            self.dirty = true;
+                        }
+                        option_top += option_height + spacing;
+                    }
+                }
+            } else {
+                if self.format_dropdown_popup_rect.take().is_some() {
+                    self.dirty = true;
+                }
+                if !self.format_option_rects.is_empty() {
+                    self.format_option_rects.clear();
                     self.dirty = true;
                 }
             }
@@ -668,10 +987,22 @@ impl ColorPicker {
             if self.format_dropdown_rect.take().is_some() {
                 self.dirty = true;
             }
-            if self.format_value_rect.take().is_some() {
+            if !self.format_value_rects.is_empty() {
+                self.format_value_rects.clear();
                 self.dirty = true;
             }
             if self.format_alpha_rect.take().is_some() {
+                self.dirty = true;
+            }
+            if self.format_dropdown_popup_rect.take().is_some() {
+                self.dirty = true;
+            }
+            if !self.format_option_rects.is_empty() {
+                self.format_option_rects.clear();
+                self.dirty = true;
+            }
+            if self.format_dropdown_visible {
+                self.format_dropdown_visible = false;
                 self.dirty = true;
             }
         }
@@ -944,7 +1275,12 @@ impl Widget for ColorPicker {
             hue_inner.min.x + hue_inner.width() * self.hue,
             self.hue_rect.min.y + self.hue_rect.height() * 0.5,
         );
-        draw_bar_handle(renderer, hue_center, &self.style);
+        draw_bar_handle(
+            renderer,
+            hue_center,
+            self.is_active(ColorPickerPart::Hue),
+            &self.style,
+        );
 
         if let Some(preview_rect) = self.slider_preview_rect {
             if preview_rect.width() > f32::EPSILON && preview_rect.height() > f32::EPSILON {
@@ -1012,7 +1348,12 @@ impl Widget for ColorPicker {
                 alpha_inner.min.x + alpha_inner.width() * self.alpha,
                 alpha_rect.min.y + alpha_rect.height() * 0.5,
             );
-            draw_bar_handle(renderer, alpha_center, &self.style);
+            draw_bar_handle(
+                renderer,
+                alpha_center,
+                self.is_active(ColorPickerPart::Alpha),
+                &self.style,
+            );
         }
 
         if let Some(preview_rect) = self.preview_rect {
@@ -1072,32 +1413,22 @@ impl Widget for ColorPicker {
                             renderer,
                             dropdown_rect,
                             &self.style,
-                            self.style.format_dropdown_label,
+                            self.current_format_label(),
                             true,
                         );
                     }
                 }
 
-                if let Some(value_rect) = self.format_value_rect {
-                    if value_rect.width() > f32::EPSILON && value_rect.height() > f32::EPSILON {
-                        let color_text = color_to_hex_string(current_color);
-                        draw_format_field(
-                            renderer,
-                            value_rect,
-                            &self.style,
-                            color_text.as_str(),
-                            false,
-                        );
+                let component_values = self.format_component_values();
+                for (rect, value) in self.format_value_rects.iter().zip(component_values.iter()) {
+                    if rect.width() > f32::EPSILON && rect.height() > f32::EPSILON {
+                        draw_format_field(renderer, *rect, &self.style, value.as_str(), false);
                     }
                 }
 
                 if let Some(alpha_rect) = self.format_alpha_rect {
                     if alpha_rect.width() > f32::EPSILON && alpha_rect.height() > f32::EPSILON {
-                        let alpha_value = format!(
-                            "{:>3}{}",
-                            (self.alpha * 100.0).round().clamp(0.0, 100.0) as i32,
-                            self.style.format_alpha_suffix,
-                        );
+                        let alpha_value = self.format_alpha_value();
                         draw_format_field(
                             renderer,
                             alpha_rect,
@@ -1106,6 +1437,61 @@ impl Widget for ColorPicker {
                             false,
                         );
                     }
+                }
+            }
+        }
+
+        if self.format_dropdown_visible {
+            if let Some(popup_rect) = self.format_dropdown_popup_rect {
+                renderer.draw_rounded_rect_with_shadow(
+                    popup_rect,
+                    self.style.format_dropdown_popup_corner_radii,
+                    Some(self.style.format_dropdown_popup_background_color),
+                    self.style.format_dropdown_popup_border_color.map(|color| {
+                        StrokeStyle::new(color, self.style.format_dropdown_popup_border_width)
+                    }),
+                    self.style.format_dropdown_popup_shadow,
+                );
+
+                for (index, rect) in self.format_option_rects.iter().enumerate() {
+                    let label = self
+                        .format_labels
+                        .get(index)
+                        .map(|s| s.as_str())
+                        .unwrap_or_default();
+                    let mut background = self.style.format_option_background_color;
+                    let mut text_color = self.style.format_option_text_color;
+                    if self.format.index() == index {
+                        background = self.style.format_option_selected_background_color;
+                    }
+                    if matches!(
+                        self.hovered,
+                        Some(ColorPickerPart::FormatDropdownOption(i)) if i == index
+                    ) {
+                        background = self.style.format_option_hover_background_color;
+                        text_color = adjust_luminance(text_color, 12);
+                    }
+                    renderer.draw_rounded_rect(
+                        *rect,
+                        self.style.format_option_corner_radii,
+                        Some(background),
+                        self.style.format_option_border_color.map(|color| {
+                            StrokeStyle::new(color, self.style.format_option_border_width)
+                        }),
+                    );
+                    let text_origin = Vec2::new(
+                        rect.min.x + self.style.format_option_padding.x,
+                        rect.min.y + self.style.format_option_padding.y,
+                    );
+                    let max_width =
+                        rect.width() - self.style.format_option_padding.x * 2.0;
+                    renderer.draw_text(
+                        text_origin,
+                        label,
+                        text_color,
+                        self.style.format_option_font_size,
+                        Some(max_width.max(0.0)),
+                    );
                 }
             }
         }
@@ -1246,6 +1632,11 @@ pub struct ColorPickerStyle {
     pub bar_handle_inner_radius: f32,
     pub bar_handle_inner_color: Option<Color32>,
     pub bar_inner_padding: f32,
+    pub bar_handle_active_ring_color: Option<Color32>,
+    pub bar_handle_active_ring_width: f32,
+    pub bar_handle_active_ring_offset: f32,
+    pub bar_handle_active_luminance_offset: i32,
+    pub slider_vertical_spacing: f32,
     pub show_alpha: bool,
     pub alpha_height: f32,
     pub alpha_background_color: Color32,
@@ -1282,6 +1673,24 @@ pub struct ColorPickerStyle {
     pub format_value_min_width: f32,
     pub format_alpha_min_width: f32,
     pub format_alpha_suffix: &'static str,
+    pub format_dropdown_popup_offset: Vec2,
+    pub format_dropdown_popup_padding: Vec2,
+    pub format_dropdown_popup_background_color: Color32,
+    pub format_dropdown_popup_corner_radii: CornerRadii,
+    pub format_dropdown_popup_border_color: Option<Color32>,
+    pub format_dropdown_popup_border_width: f32,
+    pub format_dropdown_popup_shadow: Option<Shadow>,
+    pub format_option_height: f32,
+    pub format_option_spacing: f32,
+    pub format_option_corner_radii: CornerRadii,
+    pub format_option_padding: Vec2,
+    pub format_option_background_color: Color32,
+    pub format_option_hover_background_color: Color32,
+    pub format_option_selected_background_color: Color32,
+    pub format_option_text_color: Color32,
+    pub format_option_font_size: f32,
+    pub format_option_border_color: Option<Color32>,
+    pub format_option_border_width: f32,
     pub show_preview: bool,
     pub preview_height: f32,
     pub preview_background_color: Color32,
@@ -1335,7 +1744,7 @@ impl Default for ColorPickerStyle {
             trigger_font_size: 16.0,
             trigger_show_value: true,
             trigger_show_alpha: true,
-            preferred_size: Vec2::new(360.0, 492.0),
+            preferred_size: Vec2::new(360.0, 420.0),
             padding: Vec2::new(16.0, 16.0),
             spacing: 14.0,
             background_color: Color32::from_rgb(34, 36, 44),
@@ -1350,7 +1759,7 @@ impl Default for ColorPickerStyle {
             border_width: 1.0,
             palette_background_color: Color32::from_rgb(40, 44, 56),
             palette_corner_radii: CornerRadii::same(12.0),
-            palette_min_height: 160.0,
+            palette_min_height: 200.0,
             palette_height: 260.0,
             palette_border_color: Some(Color32::from_rgb(72, 80, 96)),
             palette_border_width: 1.0,
@@ -1369,9 +1778,9 @@ impl Default for ColorPickerStyle {
             selector_inner_color: Color32::from_rgb(255, 255, 255),
             selector_inner_width: 2.0,
             show_slider_preview: true,
-            slider_preview_size: Vec2::new(76.0, 44.0),
-            slider_preview_min_width: 52.0,
-            slider_preview_spacing: 16.0,
+            slider_preview_size: Vec2::new(72.0, 64.0),
+            slider_preview_min_width: 48.0,
+            slider_preview_spacing: 14.0,
             slider_preview_corner_radii: CornerRadii::same(10.0),
             slider_preview_background_color: Color32::from_rgb(38, 40, 50),
             slider_preview_border_color: Some(Color32::from_rgb(68, 72, 86)),
@@ -1386,22 +1795,27 @@ impl Default for ColorPickerStyle {
                 255, 255, 255, 30,
             )),
             slider_preview_color_border_width: 1.0,
-            hue_min_width: 180.0,
-            hue_height: 18.0,
+            hue_min_width: 220.0,
+            hue_height: 14.0,
             hue_background_color: Color32::from_rgb(38, 40, 50),
             hue_corner_radii: CornerRadii::same(9.0),
             hue_border_color: Some(Color32::from_rgb(68, 72, 86)),
             hue_border_width: 1.0,
             hue_segments: 36,
-            bar_handle_radius: 9.0,
+            bar_handle_radius: 8.0,
             bar_handle_fill: Color32::from_rgb(255, 255, 255),
             bar_handle_border_color: Some(Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
             bar_handle_border_width: 1.0,
             bar_handle_inner_radius: 3.5,
             bar_handle_inner_color: Some(Color32::from_rgb(88, 140, 255)),
-            bar_inner_padding: 4.0,
+            bar_inner_padding: 5.0,
+            bar_handle_active_ring_color: Some(Color32::from_rgba_unmultiplied(58, 132, 255, 160)),
+            bar_handle_active_ring_width: 2.5,
+            bar_handle_active_ring_offset: 3.0,
+            bar_handle_active_luminance_offset: 24,
+            slider_vertical_spacing: 10.0,
             show_alpha: true,
-            alpha_height: 18.0,
+            alpha_height: 14.0,
             alpha_background_color: Color32::from_rgb(38, 40, 50),
             alpha_corner_radii: CornerRadii::same(9.0),
             alpha_border_color: Some(Color32::from_rgb(68, 72, 86)),
@@ -1411,8 +1825,8 @@ impl Default for ColorPickerStyle {
             alpha_checker_dark: Color32::from_rgb(150, 150, 160),
             alpha_checker_size: 10.0,
             show_format_row: true,
-            format_row_height: 44.0,
-            format_row_spacing: 20.0,
+            format_row_height: 42.0,
+            format_row_spacing: 18.0,
             format_row_background_color: Some(Color32::from_rgb(36, 38, 48)),
             format_row_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
             format_row_border_width: 1.0,
@@ -1421,11 +1835,11 @@ impl Default for ColorPickerStyle {
             format_field_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
             format_field_border_width: 1.0,
             format_field_corner_radii: CornerRadii::same(8.0),
-            format_field_padding: Vec2::new(12.0, 9.0),
-            format_field_spacing: 12.0,
+            format_field_padding: Vec2::new(10.0, 8.0),
+            format_field_spacing: 10.0,
             format_text_color: Color32::from_rgb(220, 224, 235),
-            format_font_size: 15.0,
-            format_dropdown_width: 88.0,
+            format_font_size: 14.0,
+            format_dropdown_width: 76.0,
             format_dropdown_label: "HEX",
             format_dropdown_icon_size: Vec2::new(10.0, 6.0),
             format_dropdown_icon_spacing: 10.0,
@@ -1433,10 +1847,37 @@ impl Default for ColorPickerStyle {
             format_dropdown_icon_stroke_width: 1.5,
             format_value_weight: 2.0,
             format_alpha_weight: 1.0,
-            format_value_min_width: 124.0,
-            format_alpha_min_width: 84.0,
+            format_value_min_width: 60.0,
+            format_alpha_min_width: 60.0,
             format_alpha_suffix: "%",
-            show_preview: true,
+            format_dropdown_popup_offset: Vec2::new(0.0, 4.0),
+            format_dropdown_popup_padding: Vec2::new(6.0, 6.0),
+            format_dropdown_popup_background_color: Color32::from_rgb(44, 46, 58),
+            format_dropdown_popup_corner_radii: CornerRadii::same(8.0),
+            format_dropdown_popup_border_color: Some(Color32::from_rgba_unmultiplied(
+                255, 255, 255, 24,
+            )),
+            format_dropdown_popup_border_width: 1.0,
+            format_dropdown_popup_shadow: Some(Shadow {
+                offset: Vec2::new(0.0, 8.0),
+                spread: 0.0,
+                blur: 24.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+            }),
+            format_option_height: 30.0,
+            format_option_spacing: 6.0,
+            format_option_corner_radii: CornerRadii::same(6.0),
+            format_option_padding: Vec2::new(10.0, 6.0),
+            format_option_background_color: Color32::from_rgb(44, 46, 58),
+            format_option_hover_background_color: Color32::from_rgb(60, 64, 86),
+            format_option_selected_background_color: Color32::from_rgb(62, 120, 200),
+            format_option_text_color: Color32::from_rgb(220, 224, 235),
+            format_option_font_size: 14.0,
+            format_option_border_color: Some(Color32::from_rgba_unmultiplied(
+                255, 255, 255, 16,
+            )),
+            format_option_border_width: 1.0,
+            show_preview: false,
             preview_height: 56.0,
             preview_background_color: Color32::from_rgb(40, 42, 52),
             preview_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
@@ -1447,7 +1888,7 @@ impl Default for ColorPickerStyle {
             preview_font_size: 15.0,
             preview_value_spacing: 16.0,
             preview_spacing: 18.0,
-            show_presets: true,
+            show_presets: false,
             preset_section_spacing: 16.0,
             preset_columns: 6,
             preset_item_size: Vec2::new(32.0, 32.0),
@@ -1521,14 +1962,36 @@ fn draw_selector(renderer: &mut Renderer, center: Vec2, style: &ColorPickerStyle
     }
 }
 
-fn draw_bar_handle(renderer: &mut Renderer, center: Vec2, style: &ColorPickerStyle) {
+fn draw_bar_handle(renderer: &mut Renderer, center: Vec2, active: bool, style: &ColorPickerStyle) {
     if style.bar_handle_radius <= f32::EPSILON {
         return;
     }
-    if let Some(fill) = Some(style.bar_handle_fill).filter(|color| color.a() > 0) {
+    if active {
+        if let Some(color) = style.bar_handle_active_ring_color {
+            if style.bar_handle_active_ring_width > f32::EPSILON {
+                let radius = style.bar_handle_radius + style.bar_handle_active_ring_offset.max(0.0);
+                renderer.draw_circle(
+                    center,
+                    radius,
+                    None,
+                    Some(StrokeStyle::new(color, style.bar_handle_active_ring_width)),
+                );
+            }
+        }
+    }
+    let mut fill = style.bar_handle_fill;
+    if active && style.bar_handle_active_luminance_offset != 0 {
+        fill = adjust_luminance(fill, style.bar_handle_active_luminance_offset);
+    }
+    if let Some(fill) = Some(fill).filter(|color| color.a() > 0) {
         renderer.draw_circle(center, style.bar_handle_radius, Some(fill), None);
     }
     if let Some(border_color) = style.bar_handle_border_color {
+        let mut border_color = border_color;
+        if active && style.bar_handle_active_luminance_offset != 0 {
+            border_color =
+                adjust_luminance(border_color, style.bar_handle_active_luminance_offset / 2);
+        }
         if style.bar_handle_border_width > f32::EPSILON {
             renderer.draw_circle(
                 center,

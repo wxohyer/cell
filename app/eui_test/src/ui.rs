@@ -1004,6 +1004,8 @@ impl TestUi {
                     Some(ColorPickerPart::Palette) => "色盘",
                     Some(ColorPickerPart::Hue) => "色相",
                     Some(ColorPickerPart::Alpha) => "透明度",
+                    Some(ColorPickerPart::FormatDropdown)
+                    | Some(ColorPickerPart::FormatDropdownOption(_)) => "格式切换",
                     Some(ColorPickerPart::Preset(_)) => "预设颜色",
                     None => "外部设置",
                 };
@@ -1151,6 +1153,8 @@ impl TestUi {
             Some(ColorPickerPart::Palette) => "（来源：色盘）",
             Some(ColorPickerPart::Hue) => "（来源：色相）",
             Some(ColorPickerPart::Alpha) => "（来源：透明度）",
+            Some(ColorPickerPart::FormatDropdown)
+            | Some(ColorPickerPart::FormatDropdownOption(_)) => "（来源：格式切换）",
             Some(ColorPickerPart::Preset(_)) => "（来源：预设颜色）",
             None => "（来源：初始值）",
         };

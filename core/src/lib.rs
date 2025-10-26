@@ -1,15 +1,7 @@
-//! Bevy-inspired lightweight ECS core used across the workspace.
-//!
-//! The `core` crate provides a minimal, composable framework with the
-//! following building blocks:
-//! - [`App`]: the application entry point that owns the [`World`] and [`Schedule`].
-//! - [`World`]: entity/component storage plus shared resources.
-//! - [`System`] and [`SystemStage`]: logic units scheduled each frame.
-//! - [`Plugin`]: modular configuration that extends the [`App`].
-//!
-//! The design mirrors the architecture of the Bevy game engine, but keeps the
-//! implementation compact so that other crates in this repository can quickly
-//! bootstrap interactive demos and tooling.
+// Bevy-inspired lightweight ECS core used across the workspace. The crate
+// exposes a tiny set of building blocks (`App`, `World`, `System`, `Plugin`,
+// `Schedule`) that mirror Bevy’s architecture while remaining easy to reason
+// about for editor utilities.
 
 pub mod core;
 

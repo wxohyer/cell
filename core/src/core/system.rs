@@ -1,6 +1,6 @@
 use super::world::World;
 
-/// Executable unit that mutates the [`World`].
+// Executable unit that mutates the world.
 pub trait System: Send {
     fn run(&mut self, world: &mut World);
 }
@@ -14,7 +14,7 @@ where
     }
 }
 
-/// Lifecycle stages executed each frame in the order returned by [`SystemStage::ordered`].
+// Lifecycle stages executed each frame in the order returned by `SystemStage::ordered`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SystemStage {
     PreUpdate,

@@ -5,7 +5,7 @@ use super::{
     world::World,
 };
 
-/// Holds startup and runtime systems for an [`App`](super::app::App).
+// Holds startup and runtime systems for an app.
 #[derive(Default)]
 pub struct Schedule {
     startup: Vec<Box<dyn System>>,

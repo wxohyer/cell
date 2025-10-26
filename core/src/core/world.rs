@@ -8,35 +8,35 @@ use super::{
 
 type ComponentMap = HashMap<Entity, Box<dyn Any + Send + Sync>>;
 
-/// Storage for entities, their components, and global resources.
+// Storage for entities, their components, and global resources.
 #[derive(Default)]
 pub struct World {
     next_entity: u64,
     components: HashMap<TypeId, ComponentMap>,
-    resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    resources: HashMap<TypeId, Box<dyn Any>>,
 }
 
 impl World {
-    /// Create an empty world.
+    // Create an empty world.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Spawn a new entity and return its identifier.
+    // Spawn a new entity and return its identifier.
     pub fn spawn(&mut self) -> Entity {
         let entity = Entity(self.next_entity);
         self.next_entity += 1;
         entity
     }
 
-    /// Remove an entity and all associated components.
+    // Remove an entity and all associated components.
     pub fn despawn(&mut self, entity: Entity) {
         for storage in self.components.values_mut() {
             storage.remove(&entity);
         }
     }
 
-    /// Attach (or replace) a component on an entity.
+    // Attach (or replace) a component on an entity.
     pub fn insert_component<T: Component>(&mut self, entity: Entity, component: T) {
         self.components
             .entry(TypeId::of::<T>())
@@ -44,7 +44,7 @@ impl World {
             .insert(entity, Box::new(component));
     }
 
-    /// Immutable lookup of a component value.
+    // Immutable lookup of a component value.
     pub fn get_component<T: Component>(&self, entity: Entity) -> Option<&T> {
         self.components
             .get(&TypeId::of::<T>())
@@ -52,7 +52,7 @@ impl World {
             .and_then(|value| value.downcast_ref::<T>())
     }
 
-    /// Mutable lookup of a component value.
+    // Mutable lookup of a component value.
     pub fn get_component_mut<T: Component>(&mut self, entity: Entity) -> Option<&mut T> {
         self.components
             .get_mut(&TypeId::of::<T>())
@@ -60,7 +60,7 @@ impl World {
             .and_then(|value| value.downcast_mut::<T>())
     }
 
-    /// Iterate over all entities that contain component `T`.
+    // Iterate over all entities that contain component `T`.
     pub fn query<T: Component>(&self) -> Vec<(Entity, &T)> {
         self.components
             .get(&TypeId::of::<T>())
@@ -77,7 +77,7 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// Iterate over all entities that contain both components `A` and `B`.
+    // Iterate over all entities that contain both components `A` and `B`.
     pub fn query2<A: Component, B: Component>(&self) -> Vec<(Entity, &A, &B)> {
         let storage_a = match self.components.get(&TypeId::of::<A>()) {
             Some(storage) => storage,
@@ -101,12 +101,12 @@ impl World {
             .collect()
     }
 
-    /// Insert or replace a resource.
+    // Insert or replace a resource.
     pub fn insert_resource<R: Resource>(&mut self, resource: R) {
         self.resources.insert(TypeId::of::<R>(), Box::new(resource));
     }
 
-    /// Remove and return a resource.
+    // Remove and return a resource.
     pub fn remove_resource<R: Resource>(&mut self) -> Option<R> {
         self.resources
             .remove(&TypeId::of::<R>())
@@ -114,14 +114,14 @@ impl World {
             .map(|boxed| *boxed)
     }
 
-    /// Immutable resource lookup.
+    // Immutable resource lookup.
     pub fn resource<R: Resource>(&self) -> Option<&R> {
         self.resources
             .get(&TypeId::of::<R>())
             .and_then(|value| value.downcast_ref::<R>())
     }
 
-    /// Mutable resource lookup.
+    // Mutable resource lookup.
     pub fn resource_mut<R: Resource>(&mut self) -> Option<&mut R> {
         self.resources
             .get_mut(&TypeId::of::<R>())

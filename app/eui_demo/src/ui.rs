@@ -2,8 +2,9 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use core::{App as EcsApp, Entity, Plugin, SystemStage, World};
 use eui::{
-    Button, ButtonEvent, HBox, Label, Panel, Switch, SwitchEvent, Text, TextStyle, UiFrame,
-    UiRuntime, UiScene, VBox, Widget, WidgetId,
+    Button, ButtonEvent, HBox, Label, Panel, SharedFontAtlas, SharedImageAtlas, Switch,
+    SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, UiScene, UiTextureAtlas, VBox, Widget,
+    WidgetId,
 };
 use eui_test::runtime::DemoUi;
 use math::{Color32, UiMesh, Vec2};
@@ -48,6 +49,21 @@ struct Position {
 struct Velocity {
     vx: f32,
     vy: f32,
+}
+
+#[derive(Clone)]
+struct UiAssets {
+    font_atlas: SharedFontAtlas,
+    image_atlas: SharedImageAtlas,
+}
+
+impl UiAssets {
+    fn new(font_atlas: SharedFontAtlas, image_atlas: SharedImageAtlas) -> Self {
+        Self {
+            font_atlas,
+            image_atlas,
+        }
+    }
 }
 
 struct UiLog {
@@ -142,6 +158,8 @@ struct DemoWorldPlugin;
 
 impl Plugin for DemoWorldPlugin {
     fn build(&mut self, app: &mut EcsApp) {
+        app.add_startup_system(setup_ui_resources);
+
         if app.world().resource::<TimeState>().is_none() {
             app.insert_resource(TimeState::default());
         }
@@ -165,6 +183,17 @@ impl Plugin for DemoWorldPlugin {
     }
 }
 
+fn setup_ui_resources(world: &mut World) {
+    if world.resource::<UiAssets>().is_some() {
+        return;
+    }
+    let font_atlas = Rc::new(RefCell::new(eui::FontAtlas::from_bytes(include_bytes!(
+        "../../../eui/assets/fonts/simsun.ttf"
+    ))));
+    let image_atlas = UiTextureAtlas::default_shared();
+    world.insert_resource(UiAssets::new(font_atlas, image_atlas));
+}
+
 // === Demo UI implementation ===
 
 pub struct EcsDemoUi {
@@ -184,10 +213,19 @@ pub struct EcsDemoUi {
 
 impl DemoUi for EcsDemoUi {
     fn init() -> Self {
-        let font_atlas =
-            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
-        let font_atlas = Rc::new(RefCell::new(font_atlas));
-        let image_atlas = eui::UiTextureAtlas::default_shared();
+        let mut ecs_app = EcsApp::new();
+        ecs_app
+            .add_plugin(DemoWorldPlugin)
+            .add_plugin(input::UiInputPlugin);
+        ecs_app.update();
+
+        let assets = ecs_app
+            .world()
+            .resource::<UiAssets>()
+            .expect("UI assets must be loaded during startup")
+            .clone();
+        let font_atlas = assets.font_atlas.clone();
+        let image_atlas = assets.image_atlas.clone();
 
         let mut root = Panel::new();
         root.set_padding(24.0);
@@ -234,9 +272,6 @@ impl DemoUi for EcsDemoUi {
         let scene = UiScene::with_shared_resources(root, font_atlas.clone(), image_atlas.clone());
         let runtime = UiRuntime::new(scene);
 
-        let mut ecs_app = EcsApp::new();
-        ecs_app.add_plugin(DemoWorldPlugin);
-
         Self {
             runtime,
             font_atlas,
@@ -262,6 +297,13 @@ impl DemoUi for EcsDemoUi {
     }
 
     fn apply_input(&mut self, input: &input::UiInputFrame) {
+        if let Some(frame) = self
+            .ecs_app
+            .world_mut()
+            .resource_mut::<input::UiInputFrame>()
+        {
+            *frame = input.clone();
+        }
         input.apply(&mut self.runtime);
     }
 

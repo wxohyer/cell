@@ -4,12 +4,12 @@ use super::{
     world::World,
 };
 
-/// Pluggable configuration unit used to extend an [`App`].
+// Pluggable configuration unit used to extend an app.
 pub trait Plugin {
     fn build(&mut self, app: &mut App);
 }
 
-/// Application orchestrator that owns a [`World`] and executes the registered schedule.
+// Application orchestrator that owns a world and executes the registered schedule.
 pub struct App {
     world: World,
     schedule: Schedule,

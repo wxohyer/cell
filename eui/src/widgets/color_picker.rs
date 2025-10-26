@@ -70,14 +70,6 @@ impl ColorFormat {
             ColorFormat::Rgb => 3,
         }
     }
-
-    fn next(self) -> Self {
-        match self {
-            ColorFormat::Hex => ColorFormat::Hsb,
-            ColorFormat::Hsb => ColorFormat::Rgb,
-            ColorFormat::Rgb => ColorFormat::Hex,
-        }
-    }
 }
 
 /// 具有圆角、阴影与多区域的颜色选择器控件。
@@ -224,6 +216,31 @@ impl ColorPicker {
         self.update_sub_rects();
     }
 
+    fn close_popup(&mut self) {
+        if self.popup_visible {
+            self.popup_visible = false;
+        }
+        if self.hovered.take().is_some() {
+            self.dirty = true;
+        }
+        if self.dragging.take().is_some() {
+            self.dirty = true;
+        }
+        if self.format_dropdown_visible {
+            self.format_dropdown_visible = false;
+            self.update_sub_rects();
+        } else {
+            if self.format_dropdown_popup_rect.take().is_some() {
+                self.dirty = true;
+            }
+            if !self.format_option_rects.is_empty() {
+                self.format_option_rects.clear();
+                self.dirty = true;
+            }
+        }
+        self.dirty = true;
+    }
+
     fn format_component_values(&self) -> Vec<String> {
         let current_color = self.color();
         match self.format {
@@ -257,11 +274,6 @@ impl ColorPicker {
         &self.format_labels[self.format.index()]
     }
 
-    fn cycle_format(&mut self) {
-        let next = self.format.next();
-        self.set_format(next);
-    }
-
     pub fn set_format_labels<S>(&mut self, labels: [S; 3])
     where
         S: Into<String>,
@@ -293,7 +305,8 @@ impl ColorPicker {
                 self.dirty = true;
             }
 
-            let over_popup = self.popup_visible && rect_contains(self.popup_rect, pointer.position);
+            let over_popup_core = rect_contains(self.popup_rect, pointer.position);
+            let over_popup = self.popup_visible && (over_popup_core || over_format_popup);
 
             if pointer.pressed {
                 if over_trigger {
@@ -307,10 +320,7 @@ impl ColorPicker {
                         self.dirty = true;
                     }
                     if self.popup_visible && !over_popup {
-                        self.popup_visible = false;
-                        self.hovered = None;
-                        self.dragging = None;
-                        self.dirty = true;
+                        self.close_popup();
                     }
                 }
             }
@@ -323,17 +333,22 @@ impl ColorPicker {
                 }
                 if trigger_click {
                     let new_visible = !self.popup_visible;
-                    if self.popup_visible != new_visible {
-                        self.popup_visible = new_visible;
-                        self.hovered = None;
-                        self.dragging = None;
-                        self.dirty = true;
+                    if new_visible {
+                        if !self.popup_visible {
+                            self.popup_visible = true;
+                            if self.hovered.take().is_some() {
+                                self.dirty = true;
+                            }
+                            if self.dragging.take().is_some() {
+                                self.dirty = true;
+                            }
+                            self.dirty = true;
+                        }
+                    } else if self.popup_visible {
+                        self.close_popup();
                     }
                 } else if self.popup_visible && !over_popup && !over_trigger {
-                    self.popup_visible = false;
-                    self.hovered = None;
-                    self.dragging = None;
-                    self.dirty = true;
+                    self.close_popup();
                 }
             }
 
@@ -343,7 +358,10 @@ impl ColorPicker {
                     if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
                         self.hovered = None;
                     }
-                    if matches!(self.dragging, Some(ColorPickerPart::FormatDropdownOption(_))) {
+                    if matches!(
+                        self.dragging,
+                        Some(ColorPickerPart::FormatDropdownOption(_))
+                    ) {
                         self.dragging = None;
                     }
                     self.dirty = true;
@@ -363,9 +381,14 @@ impl ColorPicker {
                 if pointer.pressed {
                     if let Some(part) = hit {
                         match part {
-                            ColorPickerPart::Preset(_)
-                            | ColorPickerPart::FormatDropdown
+                            ColorPickerPart::FormatDropdown
                             | ColorPickerPart::FormatDropdownOption(_) => {
+                                if self.dragging != Some(part) {
+                                    self.dragging = Some(part);
+                                    self.dirty = true;
+                                }
+                            }
+                            ColorPickerPart::Preset(_) => {
                                 if self.apply_pointer(part, pointer.position) {
                                     changed_part = Some(part);
                                 }
@@ -391,13 +414,17 @@ impl ColorPicker {
                     }
                 } else if pointer.released {
                     if let Some(part) = hit {
-                        if !matches!(
-                            part,
+                        match part {
                             ColorPickerPart::FormatDropdown
-                                | ColorPickerPart::FormatDropdownOption(_)
-                        ) {
-                            if self.apply_pointer(part, pointer.position) {
-                                changed_part = Some(part);
+                            | ColorPickerPart::FormatDropdownOption(_) => {
+                                if self.apply_pointer(part, pointer.position) {
+                                    changed_part = Some(part);
+                                }
+                            }
+                            _ => {
+                                if self.apply_pointer(part, pointer.position) {
+                                    changed_part = Some(part);
+                                }
                             }
                         }
                     }
@@ -456,7 +483,7 @@ impl ColorPicker {
             if self.format_dropdown_visible {
                 if let Some(popup_rect) = self.format_dropdown_popup_rect {
                     if rect_contains(popup_rect, position) {
-                        if let Some((index, rect)) = self
+                        if let Some((index, _)) = self
                             .format_option_rects
                             .iter()
                             .enumerate()
@@ -551,10 +578,7 @@ impl ColorPicker {
                 if self.format_dropdown_visible != new_visible {
                     self.format_dropdown_visible = new_visible;
                     if !new_visible {
-                        if matches!(
-                            self.hovered,
-                            Some(ColorPickerPart::FormatDropdownOption(_))
-                        ) {
+                        if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
                             self.hovered = None;
                         }
                         if matches!(
@@ -575,10 +599,7 @@ impl ColorPicker {
                 }
                 if self.format_dropdown_visible {
                     self.format_dropdown_visible = false;
-                    if matches!(
-                        self.hovered,
-                        Some(ColorPickerPart::FormatDropdownOption(_))
-                    ) {
+                    if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
                         self.hovered = None;
                     }
                     if matches!(
@@ -948,13 +969,11 @@ impl ColorPicker {
                         }
                     }
 
-                    self.format_option_rects.resize(
-                        option_count,
-                        Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                    );
+                    self.format_option_rects
+                        .resize(option_count, Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
                     let mut option_top = popup_rect.min.y + padding.y;
                     let option_width = (popup_rect.width() - padding.x * 2.0).max(0.0);
-                    for (index, rect) in self.format_option_rects.iter_mut().enumerate() {
+                    for rect in self.format_option_rects.iter_mut() {
                         let option_rect = Rect::from_min_max(
                             Vec2::new(popup_rect.min.x + padding.x, option_top),
                             Vec2::new(
@@ -1483,8 +1502,7 @@ impl Widget for ColorPicker {
                         rect.min.x + self.style.format_option_padding.x,
                         rect.min.y + self.style.format_option_padding.y,
                     );
-                    let max_width =
-                        rect.width() - self.style.format_option_padding.x * 2.0;
+                    let max_width = rect.width() - self.style.format_option_padding.x * 2.0;
                     renderer.draw_text(
                         text_origin,
                         label,
@@ -1873,9 +1891,7 @@ impl Default for ColorPickerStyle {
             format_option_selected_background_color: Color32::from_rgb(62, 120, 200),
             format_option_text_color: Color32::from_rgb(220, 224, 235),
             format_option_font_size: 14.0,
-            format_option_border_color: Some(Color32::from_rgba_unmultiplied(
-                255, 255, 255, 16,
-            )),
+            format_option_border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
             format_option_border_width: 1.0,
             show_preview: false,
             preview_height: 56.0,

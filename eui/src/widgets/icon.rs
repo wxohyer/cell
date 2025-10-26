@@ -1,4 +1,6 @@
-use math::{Color32, CornerRadii, Rect, Vec2};
+use std::sync::Arc;
+
+use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId};
@@ -12,6 +14,8 @@ pub struct Icon {
     id: WidgetId,
     symbol: String,
     image: Option<ImageHandle>,
+    svg: Option<Arc<SvgIcon>>,
+    svg_options: SvgIconOptions,
     content: IconContent,
     style: IconStyle,
     bounds: Rect,
@@ -22,6 +26,7 @@ pub struct Icon {
 enum IconContent {
     Glyph,
     Image,
+    Svg,
 }
 
 impl Icon {
@@ -34,6 +39,8 @@ impl Icon {
             id: Uuid::new_v4(),
             symbol: symbol.into(),
             image: None,
+            svg: None,
+            svg_options: SvgIconOptions::default(),
             content: IconContent::Glyph,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -50,7 +57,27 @@ impl Icon {
             id: Uuid::new_v4(),
             symbol: String::new(),
             image: Some(handle),
+            svg: None,
+            svg_options: SvgIconOptions::default(),
             content: IconContent::Image,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: true,
+        }
+    }
+
+    pub fn from_svg(icon: Arc<SvgIcon>) -> Self {
+        Self::svg_with_style(icon, IconStyle::default())
+    }
+
+    pub fn svg_with_style(icon: Arc<SvgIcon>, style: IconStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            symbol: String::new(),
+            image: None,
+            svg: Some(icon),
+            svg_options: SvgIconOptions::default(),
+            content: IconContent::Svg,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
@@ -73,6 +100,8 @@ impl Icon {
         }
         if !self.symbol.is_empty() {
             self.content = IconContent::Glyph;
+            self.image = None;
+            self.svg = None;
         }
     }
 
@@ -90,6 +119,47 @@ impl Icon {
         } else {
             IconContent::Glyph
         };
+        if self.content == IconContent::Image {
+            self.svg = None;
+            if !self.symbol.is_empty() {
+                self.symbol.clear();
+            }
+        }
+    }
+
+    pub fn svg_icon(&self) -> Option<&Arc<SvgIcon>> {
+        self.svg.as_ref()
+    }
+
+    pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
+        match icon {
+            Some(svg) => {
+                self.svg = Some(svg);
+                self.image = None;
+                if !self.symbol.is_empty() {
+                    self.symbol.clear();
+                }
+                self.content = IconContent::Svg;
+            }
+            None => {
+                self.svg = None;
+                self.content = if self.image.is_some() {
+                    IconContent::Image
+                } else {
+                    IconContent::Glyph
+                };
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub fn svg_options(&self) -> SvgIconOptions {
+        self.svg_options
+    }
+
+    pub fn set_svg_options(&mut self, options: SvgIconOptions) {
+        self.svg_options = options;
+        self.dirty = true;
     }
 
     pub fn style(&self) -> &IconStyle {
@@ -198,6 +268,16 @@ impl Widget for Icon {
                 );
                 let rect = Rect::from_min_max(min, min + draw_size);
                 renderer.draw_image_quad(rect, info.uv_min, info.uv_max, self.style.image_tint);
+            }
+            IconContent::Svg => {
+                let Some(svg) = self.svg.as_ref() else {
+                    return;
+                };
+                let mut options = self.svg_options;
+                if options.fill.is_none() && options.stroke_color.is_none() {
+                    options.fill = Some(self.style.color);
+                }
+                let _ = renderer.draw_svg_icon(svg, self.bounds, options);
             }
         }
     }

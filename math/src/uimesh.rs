@@ -215,8 +215,18 @@ impl UiMeshBuilder {
         rect: Rect,
         options: SvgIconOptions,
     ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_from_str_with_clip(svg, rect, options, None)
+    }
+
+    pub fn add_svg_icon_from_str_with_clip(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
+    ) -> Result<&mut Self, SvgIconError> {
         let icon = SvgIcon::from_str(svg)?;
-        self.add_svg_icon(&icon, rect, options)
+        self.add_svg_icon_with_clip(&icon, rect, options, clip)
     }
 
     /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内。
@@ -225,6 +235,17 @@ impl UiMeshBuilder {
         icon: &SvgIcon,
         rect: Rect,
         options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_with_clip(icon, rect, options, None)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内，并应用可选裁剪。
+    pub fn add_svg_icon_with_clip(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
     ) -> Result<&mut Self, SvgIconError> {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return Ok(self);
@@ -283,7 +304,7 @@ impl UiMeshBuilder {
                 continue;
             }
 
-            self.add_path(&transformed, fill_color, stroke);
+            self.add_path_with_clip(&transformed, fill_color, stroke, clip);
         }
 
         Ok(self)
@@ -669,15 +690,27 @@ impl UiMeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
     ) -> &mut Self {
+        self.add_path_with_clip(path, fill, stroke, None)
+    }
+
+    pub fn add_path_with_clip(
+        &mut self,
+        path: &Path,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         let contours = path.contours(self.tessellation_tolerance);
+        let fill_color = fill;
+        let stroke = stroke.filter(|s| s.is_visible());
         for contour in contours {
-            if contour.closed
-                && let Some(color) = fill
-            {
-                self.tessellate_convex_polygon(&contour.points, color, None);
+            if contour.closed {
+                if let Some(color) = fill_color {
+                    self.tessellate_convex_polygon(&contour.points, color, clip);
+                }
             }
-            if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, None);
+            if let Some(stroke) = stroke {
+                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, clip);
             }
         }
         self

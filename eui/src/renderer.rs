@@ -1,5 +1,6 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
+    SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
 };
 
 use crate::frame::Shadow;
@@ -224,6 +225,18 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
+    }
+
+    pub fn draw_svg_icon(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<(), SvgIconError> {
+        let clip = self.current_clip();
+        self.builder
+            .add_svg_icon_with_clip(icon, rect, options, clip)
+            .map(|_| ())
     }
 
     pub fn layout_text(

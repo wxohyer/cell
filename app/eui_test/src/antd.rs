@@ -7,8 +7,8 @@ use eui::{
 };
 use image::ImageFormat;
 use input::UiInputFrame;
-use math::{Color32, CornerRadii, UiMesh, Vec2};
-use std::{cell::RefCell, path::Path, rc::Rc, time::Instant};
+use math::{Color32, CornerRadii, SvgIcon, UiMesh, Vec2};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Instant};
 
 const SECTION_SPACING: f32 = 18.0;
 const ROW_SPACING: f32 = 12.0;
@@ -61,6 +61,11 @@ impl AntdWidgetsUi {
             let pixels = image.into_raw();
             atlas.insert_rgba8(w, h, &pixels)
         };
+
+        let svg_icon = Arc::new(
+            SvgIcon::from_str(include_str!("../assets/icons/rocket.svg"))
+                .expect("load embedded svg icon"),
+        );
 
         let mut root = Panel::new();
         root.set_padding(24.0);
@@ -136,6 +141,20 @@ impl AntdWidgetsUi {
         image_style.image_tint = Color32::white();
         image_style.stretch_image = false;
         icon_wrap.push(Icon::image_with_style(icon_image_handle, image_style));
+
+        let mut svg_style = IconStyle::default();
+        svg_style.size = 48.0;
+        svg_style.font_size = 0.0;
+        svg_style.background_color = Some(Color32::from_rgb(28, 36, 50));
+        svg_style.border_color = Some(Color32::from_rgba_unmultiplied(108, 184, 255, 120));
+        svg_style.corner_radii = CornerRadii::same(12.0);
+        let mut svg_widget = Icon::svg_with_style(svg_icon.clone(), svg_style);
+        let mut svg_options = svg_widget.svg_options();
+        svg_options.fill = Some(Color32::from_rgb(134, 196, 255));
+        svg_options.stroke_color = Some(Color32::from_rgb(16, 84, 148));
+        svg_options.stroke_width = Some(1.5);
+        svg_widget.set_svg_options(svg_options);
+        icon_wrap.push(svg_widget);
 
         icon_section.add_child(Box::new(icon_wrap));
         root.add_child(Box::new(icon_section));

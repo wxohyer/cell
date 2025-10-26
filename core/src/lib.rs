@@ -1,14 +1,16 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Bevy-inspired lightweight ECS core used across the workspace.
+//!
+//! The `core` crate provides a minimal, composable framework with the
+//! following building blocks:
+//! - [`App`]: the application entry point that owns the [`World`] and [`Schedule`].
+//! - [`World`]: entity/component storage plus shared resources.
+//! - [`System`] and [`SystemStage`]: logic units scheduled each frame.
+//! - [`Plugin`]: modular configuration that extends the [`App`].
+//!
+//! The design mirrors the architecture of the Bevy game engine, but keeps the
+//! implementation compact so that other crates in this repository can quickly
+//! bootstrap interactive demos and tooling.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod core;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use core::{App, Component, Entity, Plugin, Resource, Schedule, System, SystemStage, World};

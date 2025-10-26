@@ -1,0 +1,17 @@
+[package]
+name = "eui_demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+log = "0.4"
+env_logger = "0.11"
+pollster = "0.3"
+wgpu = { version = "27", features = ["wgsl"] }
+winit = { workspace = true }
+eui = { path = "../../eui" }
+math = { path = "../../math" }
+input = { path = "../../input" }
+render = { path = "../../render" }
+core = { path = "../../core" }
+eui_test = { path = "../eui_test" }

@@ -11,6 +11,7 @@ members = [
     "app/eui_test",
     "app/web_eui_test",
     "app/wasm_debug_demo",
+    "app/eui_demo",
     "arena/sdf",
     "arena/altas",
     "arena/console",

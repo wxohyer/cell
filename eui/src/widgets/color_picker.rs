@@ -738,28 +738,29 @@ impl ColorPicker {
             } else {
                 0.0
             };
+            let slider_top = current_y;
+            let slider_height = slider_section_height.max(self.style.hue_height);
             let mut slider_width = content_width;
             let mut preview_rect = None;
             if preview_visible {
                 let max_preview_width = (content_width - self.style.hue_min_width - slider_spacing)
                     .max(self.style.slider_preview_min_width);
-                let preview_width = self
-                    .style
-                    .slider_preview_size
-                    .x
+                let desired_preview_width = slider_height;
+                let preview_width = desired_preview_width
                     .clamp(self.style.slider_preview_min_width, max_preview_width);
                 slider_width =
                     (content_width - preview_width - slider_spacing).max(self.style.hue_min_width);
-                let slider_top = current_y;
-                let slider_bottom = slider_top + slider_section_height.max(self.style.hue_height);
+                let preview_height = preview_width.min(slider_height);
+                let preview_top = slider_top + (slider_height - preview_height) * 0.5;
                 let preview_left = slider_left + slider_width + slider_spacing;
                 preview_rect = Some(Rect::from_min_max(
-                    Vec2::new(preview_left, slider_top),
-                    Vec2::new(preview_left + preview_width, slider_bottom),
+                    Vec2::new(preview_left, preview_top),
+                    Vec2::new(preview_left + preview_width, preview_top + preview_height),
                 ));
             }
 
-            let hue_min = Vec2::new(slider_left, current_y);
+            let hue_top = slider_top + (slider_height - self.style.hue_height) * 0.5;
+            let hue_min = Vec2::new(slider_left, hue_top);
             let hue_max = Vec2::new(hue_min.x + slider_width, hue_min.y + self.style.hue_height);
             let hue_rect = Rect::from_min_max(hue_min, hue_max);
             if rect_changed(&self.hue_rect, &hue_rect) {
@@ -1807,8 +1808,8 @@ impl Default for ColorPickerStyle {
             selector_inner_color: Color32::from_rgb(255, 255, 255),
             selector_inner_width: 2.0,
             show_slider_preview: true,
-            slider_preview_size: Vec2::new(72.0, 64.0),
-            slider_preview_min_width: 48.0,
+            slider_preview_size: Vec2::new(48.0, 64.0),
+            slider_preview_min_width: 32.0,
             slider_preview_spacing: 14.0,
             slider_preview_corner_radii: CornerRadii::same(10.0),
             slider_preview_background_color: Color32::from_rgb(38, 40, 50),
@@ -1825,7 +1826,7 @@ impl Default for ColorPickerStyle {
             )),
             slider_preview_color_border_width: 1.0,
             hue_min_width: 220.0,
-            hue_height: 14.0,
+            hue_height: 16.0,
             hue_background_color: Color32::from_rgb(38, 40, 50),
             hue_corner_radii: CornerRadii::same(9.0),
             hue_border_color: Some(Color32::from_rgb(68, 72, 86)),
@@ -1844,7 +1845,7 @@ impl Default for ColorPickerStyle {
             bar_handle_active_luminance_offset: 24,
             slider_vertical_spacing: 10.0,
             show_alpha: true,
-            alpha_height: 14.0,
+            alpha_height: 16.0,
             alpha_background_color: Color32::from_rgb(38, 40, 50),
             alpha_corner_radii: CornerRadii::same(9.0),
             alpha_border_color: Some(Color32::from_rgb(68, 72, 86)),

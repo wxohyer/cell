@@ -405,10 +405,21 @@ impl ColorPicker {
                         }
                     }
                 } else if let Some(part) = self.dragging {
-                    if self.apply_pointer(part, pointer.position) {
-                        changed_part = Some(part);
+                    let skip_drag_apply = matches!(
+                        part,
+                        ColorPickerPart::FormatDropdown | ColorPickerPart::FormatDropdownOption(_)
+                    );
+                    if !skip_drag_apply {
+                        if self.apply_pointer(part, pointer.position) {
+                            changed_part = Some(part);
+                        }
                     }
                     if pointer.released {
+                        if skip_drag_apply {
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
+                            }
+                        }
                         self.dragging = None;
                         self.dirty = true;
                     }

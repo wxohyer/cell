@@ -507,10 +507,25 @@ fn parse_fill_attribute(value: &str, fill: &mut FillAttributes) -> Result<(), Sv
         fill.disabled = true;
         return Ok(());
     }
+    if value.eq_ignore_ascii_case("transparent") {
+        fill.color = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
+        fill.disabled = false;
+        return Ok(());
+    }
+    if value.eq_ignore_ascii_case("currentColor") {
+        fill.color = Some(Color32::white());
+        fill.disabled = false;
+        return Ok(());
+    }
     if value.is_empty() {
         return Ok(());
     }
-    let color = Color32::from_hex_str(value)?;
+    let color = match Color32::from_hex_str(value) {
+        Ok(color) => color,
+        Err(err) => {
+            return Err(err.into());
+        }
+    };
     fill.color = Some(color);
     fill.disabled = false;
     Ok(())
@@ -523,10 +538,25 @@ fn parse_stroke_attribute(value: &str, stroke: &mut StrokeAttributes) -> Result<
         stroke.disabled = true;
         return Ok(());
     }
+    if value.eq_ignore_ascii_case("transparent") {
+        stroke.color = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
+        stroke.disabled = false;
+        return Ok(());
+    }
+    if value.eq_ignore_ascii_case("currentColor") {
+        stroke.color = Some(Color32::white());
+        stroke.disabled = false;
+        return Ok(());
+    }
     if value.is_empty() {
         return Ok(());
     }
-    let color = Color32::from_hex_str(value)?;
+    let color = match Color32::from_hex_str(value) {
+        Ok(color) => color,
+        Err(err) => {
+            return Err(err.into());
+        }
+    };
     stroke.color = Some(color);
     stroke.disabled = false;
     Ok(())

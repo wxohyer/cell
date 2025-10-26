@@ -593,7 +593,8 @@ impl DemoUi for AntdWidgetsUi {
 }
 
 fn load_icon_font(atlas: &mut eui::FontAtlas) -> Option<FontId> {
-    let font_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/antd_icons.ttf");
+    let font_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/Simple-Line-Icons.ttf");
     match std::fs::read(&font_path) {
         Ok(bytes) => match atlas.add_font_from_bytes(bytes.as_slice()) {
             Ok(id) => Some(id),

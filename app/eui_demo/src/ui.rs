@@ -1,12 +1,16 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
+use crate::runtime::DemoUi;
 use core::{App as EcsApp, Entity, Plugin, SystemStage, World};
 use eui::{
     Button, ButtonEvent, HBox, Label, Panel, SharedFontAtlas, SharedImageAtlas, Switch,
     SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, UiScene, UiTextureAtlas, VBox, Widget,
     WidgetId,
 };
-use eui_test::runtime::DemoUi;
+use input::{
+    ActionConfig, ActionKind, BindingConfig, ContextConfig, InputContext, InputFrame, InputManager,
+    UiInputFrame,
+};
 use math::{Color32, UiMesh, Vec2};
 
 const EMPTY_LOG_MESSAGE: &str = "日志：暂无事件";
@@ -109,8 +113,24 @@ impl Default for UiLog {
     }
 }
 
-// === ECS systems ===
+#[derive(Clone, Default)]
+struct UiPanelText {
+    frame: String,
+    counter: String,
+    auto_status: String,
+    entity: String,
+    log: String,
+    auto_enabled: bool,
+}
 
+#[derive(Default)]
+struct PanelRequests {
+    increment: bool,
+    set_auto: Option<bool>,
+}
+
+// === ECS systems ===
+/// Advance the time state by one frame.
 fn advance_time(world: &mut World) {
     if let Some(time) = world.resource_mut::<TimeState>() {
         time.frame = time.frame.saturating_add(1);
@@ -152,6 +172,137 @@ fn auto_increment_counter(world: &mut World) {
     }
 }
 
+fn log_ui_pointer_events(world: &mut World) {
+    let (pressed, released, position) = match world.resource::<UiInputFrame>() {
+        Some(frame) => (
+            frame.pointer_pressed(),
+            frame.pointer_released(),
+            frame.pointer_position,
+        ),
+        None => return,
+    };
+    if !pressed && !released {
+        return;
+    }
+    let Some(log) = world.resource_mut::<UiLog>() else {
+        return;
+    };
+    if pressed {
+        if let Some(pos) = position {
+            log.push(format!("指针按下：({:.0}, {:.0})", pos.x, pos.y));
+        } else {
+            log.push("指针按下".to_string());
+        }
+    }
+    if released {
+        if let Some(pos) = position {
+            log.push(format!("指针抬起：({:.0}, {:.0})", pos.x, pos.y));
+        } else {
+            log.push("指针抬起".to_string());
+        }
+    }
+}
+
+fn handle_input_actions(world: &mut World) {
+    let should_toggle = world
+        .resource::<InputFrame>()
+        .map(|frame| frame.triggered("toggle_auto"))
+        .unwrap_or(false);
+    if !should_toggle {
+        return;
+    }
+
+    let mut toggled = None;
+    if let Some(counter) = world.resource_mut::<CounterState>() {
+        counter.auto_increment = !counter.auto_increment;
+        toggled = Some(counter.auto_increment);
+    }
+
+    if let Some(new_state) = toggled {
+        if let Some(requests) = world.resource_mut::<PanelRequests>() {
+            requests.set_auto = Some(new_state);
+        }
+    }
+}
+
+fn apply_panel_requests(world: &mut World) {
+    let (increment, set_auto) = match world.resource_mut::<PanelRequests>() {
+        Some(requests) => {
+            let increment = requests.increment;
+            let set_auto = requests.set_auto.take();
+            requests.increment = false;
+            (increment, set_auto)
+        }
+        None => return,
+    };
+
+    if increment {
+        if let Some(counter) = world.resource_mut::<CounterState>() {
+            counter.value = counter.value.saturating_add(1);
+            let value = counter.value;
+            if let Some(log) = world.resource_mut::<UiLog>() {
+                log.push(format!("手动计数 -> {}", value));
+            }
+        }
+    }
+
+    if let Some(enabled) = set_auto {
+        if let Some(counter) = world.resource_mut::<CounterState>() {
+            counter.auto_increment = enabled;
+        }
+        if let Some(log) = world.resource_mut::<UiLog>() {
+            if enabled {
+                log.push("已启用自动增长");
+            } else {
+                log.push("已关闭自动增长");
+            }
+        }
+    }
+}
+
+fn update_ui_text_state(world: &mut World) {
+    let time_info = world
+        .resource::<TimeState>()
+        .map(|time| (time.frame, time.elapsed));
+    let counter_info = world
+        .resource::<CounterState>()
+        .map(|counter| (counter.value, counter.auto_increment));
+    let entity_info = world
+        .query2::<Name, Position>()
+        .into_iter()
+        .next()
+        .map(|(_, name, position)| (name.0.clone(), position.x, position.y));
+    let log_text = world
+        .resource::<UiLog>()
+        .map(|log| log.formatted())
+        .unwrap_or_else(|| EMPTY_LOG_MESSAGE.to_string());
+
+    let Some(panel) = world.resource_mut::<UiPanelText>() else {
+        return;
+    };
+
+    panel.frame = time_info
+        .map(|(frame, elapsed)| format!("帧：{}  (累计 {:.2} 秒)", frame, elapsed))
+        .unwrap_or_else(|| "帧：--".to_string());
+
+    let (counter_text, auto_enabled) = counter_info
+        .map(|(value, enabled)| (format!("计数器：{}", value), enabled))
+        .unwrap_or_else(|| ("计数器：--".to_string(), false));
+    panel.counter = counter_text;
+    panel.auto_enabled = auto_enabled;
+    panel.auto_status = if auto_enabled {
+        "自动增长：开启".to_string()
+    } else {
+        "自动增长：关闭".to_string()
+    };
+
+    panel.entity = entity_info
+        .map(|(name, x, y)| format!("{} @ ({:.1}, {:.1})", name, x, y))
+        .unwrap_or_else(|| "实体：无".to_string());
+
+    panel.log = log_text;
+}
+
 // === Plugin wiring ===
 
 struct DemoWorldPlugin;
@@ -169,6 +320,12 @@ impl Plugin for DemoWorldPlugin {
         if app.world().resource::<UiLog>().is_none() {
             app.insert_resource(UiLog::default());
         }
+        if app.world().resource::<UiPanelText>().is_none() {
+            app.insert_resource(UiPanelText::default());
+        }
+        if app.world().resource::<PanelRequests>().is_none() {
+            app.insert_resource(PanelRequests::default());
+        }
 
         app.add_startup_system(|world: &mut World| {
             let entity = world.spawn();
@@ -176,10 +333,15 @@ impl Plugin for DemoWorldPlugin {
             world.insert_component(entity, Position { x: 0.0, y: 0.0 });
             world.insert_component(entity, Velocity { vx: 0.35, vy: 0.15 });
         });
+        app.add_startup_system(setup_input_context);
 
         app.add_system(SystemStage::PreUpdate, advance_time);
+        app.add_system(SystemStage::PreUpdate, log_ui_pointer_events);
+        app.add_system(SystemStage::PreUpdate, handle_input_actions);
         app.add_system(SystemStage::Update, integrate_velocity);
         app.add_system(SystemStage::Update, auto_increment_counter);
+        app.add_system(SystemStage::Update, apply_panel_requests);
+        app.add_system(SystemStage::PostUpdate, update_ui_text_state);
     }
 }
 
@@ -192,6 +354,34 @@ fn setup_ui_resources(world: &mut World) {
     ))));
     let image_atlas = UiTextureAtlas::default_shared();
     world.insert_resource(UiAssets::new(font_atlas, image_atlas));
+}
+
+fn setup_input_context(world: &mut World) {
+    let Some(manager) = world.resource_mut::<InputManager>() else {
+        return;
+    };
+    if manager.set_context_enabled("ui_demo", true) {
+        return;
+    }
+
+    let context = ContextConfig {
+        name: "ui_demo".to_string(),
+        priority: 100,
+        enabled: true,
+        actions: vec![ActionConfig {
+            name: "toggle_auto".to_string(),
+            kind: ActionKind::Digital,
+            consume: true,
+            bindings: vec![BindingConfig::Keyboard {
+                key: "KeyT".to_string(),
+                scale: 1.0,
+            }],
+        }],
+    };
+
+    if let Ok(context) = InputContext::from_config(&context) {
+        manager.add_context(context);
+    }
 }
 
 // === Demo UI implementation ===
@@ -296,15 +486,14 @@ impl DemoUi for EcsDemoUi {
         self.image_atlas.clone()
     }
 
-    fn apply_input(&mut self, input: &input::UiInputFrame) {
-        if let Some(frame) = self
-            .ecs_app
-            .world_mut()
-            .resource_mut::<input::UiInputFrame>()
-        {
-            *frame = input.clone();
+    fn apply_input(&mut self, input: &InputFrame) {
+        if let Some(frame) = self.ecs_app.world_mut().resource_mut::<UiInputFrame>() {
+            *frame = input.ui().clone();
         }
-        input.apply(&mut self.runtime);
+        if let Some(snapshot) = self.ecs_app.world_mut().resource_mut::<InputFrame>() {
+            *snapshot = input.clone();
+        }
+        input.ui().apply(&mut self.runtime);
     }
 
     fn update(&mut self, size: Vec2) -> UiFrame {
@@ -314,24 +503,31 @@ impl DemoUi for EcsDemoUi {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {
-        let mut actions_triggered = false;
+        let mut request_generated = false;
 
         for (id, event) in &frame.button_events {
             if *id == self.increment_button && matches!(event, ButtonEvent::Clicked) {
-                actions_triggered |= self.increment_counter();
+                if let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>() {
+                    requests.increment = true;
+                    request_generated = true;
+                }
             }
         }
 
         for (id, event) in &frame.switch_events {
             if *id == self.auto_switch {
                 if let SwitchEvent::Toggled(state) = event {
-                    actions_triggered |= self.set_auto_mode(*state);
+                    if let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>()
+                    {
+                        requests.set_auto = Some(*state);
+                        request_generated = true;
+                    }
                 }
             }
         }
 
-        if actions_triggered {
-            self.ui_dirty |= self.sync_ui_from_world();
+        if request_generated {
+            self.ui_dirty = true;
         }
 
         if self.ui_dirty {
@@ -346,92 +542,18 @@ impl DemoUi for EcsDemoUi {
 
 impl EcsDemoUi {
     fn sync_ui_from_world(&mut self) -> bool {
-        let world = self.ecs_app.world();
-        let time_info = world
-            .resource::<TimeState>()
-            .map(|time| (time.frame, time.elapsed));
-        let counter_info = world
-            .resource::<CounterState>()
-            .map(|counter| (counter.value, counter.auto_increment));
-        let entity_info = world
-            .query2::<Name, Position>()
-            .into_iter()
-            .next()
-            .map(|(_, name, position)| (name.0.clone(), position.x, position.y));
-        let log_text = world.resource::<UiLog>().map(|log| log.formatted());
+        let panel = match self.ecs_app.world().resource::<UiPanelText>() {
+            Some(panel) => panel.clone(),
+            None => return false,
+        };
 
         let mut changed = false;
-
-        if let Some((frame, elapsed)) = time_info {
-            changed |= self.set_label_text(
-                self.frame_label,
-                format!("帧：{}  (累计 {:.2} 秒)", frame, elapsed),
-            );
-        }
-
-        if let Some((value, auto)) = counter_info {
-            changed |= self.set_label_text(self.counter_label, format!("计数器：{}", value));
-            changed |= self.set_label_text(
-                self.auto_status_label,
-                if auto {
-                    "自动增长：开启"
-                } else {
-                    "自动增长：关闭"
-                },
-            );
-            changed |= self.set_switch_state(self.auto_switch, auto);
-        }
-
-        if let Some((name, x, y)) = entity_info {
-            changed |= self.set_label_text(self.entity_label, format!("{name} @ ({x:.1}, {y:.1})"));
-        }
-
-        if let Some(text) = log_text {
-            changed |= self.set_label_text(self.log_label, text);
-        }
-
-        changed
-    }
-
-    fn increment_counter(&mut self) -> bool {
-        let world = self.ecs_app.world_mut();
-        let mut updated = false;
-        let mut new_value = None;
-        {
-            if let Some(counter) = world.resource_mut::<CounterState>() {
-                counter.value = counter.value.saturating_add(1);
-                new_value = Some(counter.value);
-                updated = true;
-            }
-        }
-        if let Some(value) = new_value {
-            if let Some(log) = world.resource_mut::<UiLog>() {
-                log.push(format!("手动计数 -> {}", value));
-            }
-        }
-        updated
-    }
-
-    fn set_auto_mode(&mut self, enabled: bool) -> bool {
-        let world = self.ecs_app.world_mut();
-        let mut changed = false;
-        {
-            if let Some(counter) = world.resource_mut::<CounterState>() {
-                if counter.auto_increment != enabled {
-                    counter.auto_increment = enabled;
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            if let Some(log) = world.resource_mut::<UiLog>() {
-                if enabled {
-                    log.push("已启用自动增长");
-                } else {
-                    log.push("已关闭自动增长");
-                }
-            }
-        }
+        changed |= self.set_label_text(self.frame_label, panel.frame);
+        changed |= self.set_label_text(self.counter_label, panel.counter);
+        changed |= self.set_label_text(self.auto_status_label, panel.auto_status);
+        changed |= self.set_switch_state(self.auto_switch, panel.auto_enabled);
+        changed |= self.set_label_text(self.entity_label, panel.entity);
+        changed |= self.set_label_text(self.log_label, panel.log);
         changed
     }
 

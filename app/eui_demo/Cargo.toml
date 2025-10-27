@@ -14,4 +14,3 @@ math = { path = "../../math" }
 input = { path = "../../input" }
 render = { path = "../../render" }
 core = { path = "../../core" }
-eui_test = { path = "../eui_test" }

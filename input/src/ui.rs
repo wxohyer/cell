@@ -72,6 +72,7 @@ impl UiInputFrame {
     }
 }
 
+// Collector that accumulates input events for the UI system.
 #[derive(Default)]
 pub struct UiInputCollector {
     pointer_position: Option<Vec2>,

@@ -5,6 +5,7 @@ use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
+    dpi::LogicalSize,
     event::*,
     event_loop::{ActiveEventLoop, EventLoop},
     window::Window,
@@ -643,7 +644,10 @@ impl App {
 impl ApplicationHandler<State> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[allow(unused_mut)]
-        let mut window_attributes = Window::default_attributes();
+        let mut window_attributes = Window::default_attributes()
+            .with_title("Cell App")
+            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_visible(true);
 
         #[cfg(target_arch = "wasm32")]
         {

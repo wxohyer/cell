@@ -39,14 +39,21 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         .create_surface(window)
         .map_err(BootstrapError::CreateSurface)?;
 
-    let adapter = instance
-        .request_adapter(&RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        })
-        .await
-        .map_err(|_| BootstrapError::RequestAdapter)?;
+    let adapter_options = RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: Some(&surface),
+        force_fallback_adapter: false,
+    };
+    let adapter = match instance.request_adapter(&adapter_options).await {
+        Ok(adapter) => adapter,
+        Err(_) => instance
+            .request_adapter(&RequestAdapterOptions {
+                force_fallback_adapter: true,
+                ..adapter_options
+            })
+            .await
+            .map_err(|_| BootstrapError::RequestAdapter)?,
+    };
 
     let adapter_features = adapter.features();
     let mut required_features = wgpu::Features::empty();

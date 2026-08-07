@@ -1,14 +1,16 @@
+#[cfg(feature = "eui")]
 use eui::UiRuntime;
 use math::Vec2;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::NamedKey;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
     pub pointer_position: Option<Vec2>,
     pointer_left: bool,
     pointer_pressed: bool,
     pointer_released: bool,
+    pointer_down: bool,
     activate: bool,
     submit_text: bool,
     inserted_text: String,
@@ -21,6 +23,7 @@ pub struct UiInputFrame {
 }
 
 impl UiInputFrame {
+    #[cfg(feature = "eui")]
     pub fn apply(&self, runtime: &mut UiRuntime) {
         match (self.pointer_left, self.pointer_position) {
             (true, _) => runtime.pointer_left(),
@@ -67,8 +70,56 @@ impl UiInputFrame {
         self.pointer_pressed
     }
 
+    pub fn pointer_position(&self) -> Option<Vec2> {
+        self.pointer_position
+    }
+
     pub fn pointer_released(&self) -> bool {
         self.pointer_released
+    }
+
+    pub fn pointer_down(&self) -> bool {
+        self.pointer_down
+    }
+
+    pub fn pointer_left(&self) -> bool {
+        self.pointer_left
+    }
+
+    pub fn activate_requested(&self) -> bool {
+        self.activate
+    }
+
+    pub fn text_submitted(&self) -> bool {
+        self.submit_text
+    }
+
+    pub fn inserted_text(&self) -> &str {
+        &self.inserted_text
+    }
+
+    pub fn backspace_count(&self) -> u32 {
+        self.backspace
+    }
+
+    pub fn delete_count(&self) -> u32 {
+        self.delete
+    }
+
+    pub fn move_left_count(&self) -> u32 {
+        self.move_left
+    }
+
+    pub fn move_right_count(&self) -> u32 {
+        self.move_right
+    }
+
+    pub fn move_to_start_requested(&self) -> bool {
+        self.move_to_start
+    }
+
+    pub fn move_to_end_requested(&self) -> bool {
+        self.move_to_end
     }
 }
 
@@ -153,9 +204,9 @@ impl UiInputCollector {
 
     pub fn focus_lost(&mut self) {
         self.pointer_position = None;
+        self.pointer_released |= self.pointer_down;
         self.pointer_down = false;
         self.pointer_pressed = false;
-        self.pointer_released = false;
         self.pointer_left = true;
     }
 
@@ -169,9 +220,10 @@ impl UiInputCollector {
             pointer_left: self.pointer_left,
             pointer_pressed: self.pointer_pressed,
             pointer_released: self.pointer_released,
+            pointer_down: self.pointer_down,
             activate: self.activate,
             submit_text: self.submit_text,
-            inserted_text: self.inserted_text.clone(),
+            inserted_text: std::mem::take(&mut self.inserted_text),
             backspace: self.backspace,
             delete: self.delete,
             move_left: self.move_left,
@@ -184,7 +236,6 @@ impl UiInputCollector {
         self.pointer_released = false;
         self.activate = false;
         self.submit_text = false;
-        self.inserted_text.clear();
         self.backspace = 0;
         self.delete = 0;
         self.move_left = 0;
@@ -199,5 +250,41 @@ impl UiInputCollector {
         if !filtered.is_empty() {
             self.inserted_text.push_str(&filtered);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_ui_events_are_emitted_once() {
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(Vec2::new(10.0, 20.0));
+        collector.primary_pressed();
+        collector.commit_text("你\n好");
+
+        let frame = collector.next_frame(None);
+        assert!(frame.pointer_pressed());
+        assert!(frame.pointer_down());
+        assert_eq!(frame.inserted_text(), "你好");
+
+        let next = collector.next_frame(None);
+        assert!(!next.pointer_pressed());
+        assert!(next.pointer_down());
+        assert!(next.inserted_text().is_empty());
+    }
+
+    #[test]
+    fn focus_loss_releases_a_held_pointer() {
+        let mut collector = UiInputCollector::default();
+        collector.primary_pressed();
+        let _ = collector.next_frame(None);
+        collector.focus_lost();
+
+        let frame = collector.next_frame(None);
+        assert!(frame.pointer_left());
+        assert!(frame.pointer_released());
+        assert!(!frame.pointer_down());
     }
 }

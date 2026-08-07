@@ -2,12 +2,19 @@
 name = "input"
 version = "0.1.0"
 edition = "2024"
+description = "Semantic input actions and prioritized mapping contexts for Cell"
+readme = "README.md"
+
+[features]
+default = ["ecs", "eui"]
+ecs = ["dep:ecs_core"]
+eui = ["dep:eui"]
 
 [dependencies]
 math = { path = "../math" }
-eui = { path = "../eui" }
-winit = { workspace = true }
+eui = { path = "../eui", optional = true }
+winit = { workspace = true, features = ["serde"] }
 serde = { workspace = true }
 ron = "0.8.1"
 thiserror = { workspace = true }
-ecs_core = { path = "../core", package = "core" }
+ecs_core = { path = "../core", package = "core", optional = true }

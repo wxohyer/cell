@@ -206,7 +206,7 @@ fn log_ui_pointer_events(world: &mut World) {
 fn handle_input_actions(world: &mut World) {
     let should_toggle = world
         .resource::<InputFrame>()
-        .map(|frame| frame.triggered("toggle_auto"))
+        .map(|frame| frame.just_triggered("toggle_auto"))
         .unwrap_or(false);
     if !should_toggle {
         return;
@@ -379,9 +379,11 @@ fn setup_input_context(world: &mut World) {
         }],
     };
 
-    if let Ok(context) = InputContext::from_config(&context) {
-        manager.add_context(context);
-    }
+    let context = InputContext::from_config(&context)
+        .expect("ui_demo input context configuration should be valid");
+    manager
+        .add_context(context)
+        .expect("ui_demo input context should be compatible");
 }
 
 // === Demo UI implementation ===

@@ -5,9 +5,10 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 use crate::action::{ActionKind, ActionValue};
+use crate::event::InputEvent;
 
 #[derive(Clone, Debug)]
-pub enum BindingDefinition {
+pub(crate) enum BindingDefinition {
     Keyboard {
         key: KeyCode,
         scale: f32,
@@ -22,340 +23,303 @@ pub enum BindingDefinition {
         sensitivity: f32,
         button: Option<MouseButton>,
     },
-    // 触控板捏合手势，输出 1D 缩放值
     TouchpadPinch {
         sensitivity: f32,
     },
-    // 触控板旋转手势，输出 1D 旋转增量
     TouchpadRotate {
         sensitivity: f32,
     },
-    // 触控板滑动手势，输出 2D 平移向量
     TouchpadSwipe {
         sensitivity: f32,
     },
 }
 
+impl BindingDefinition {
+    pub(crate) const fn supports(&self, kind: ActionKind) -> bool {
+        matches!(
+            (self, kind),
+            (
+                Self::Keyboard { .. },
+                ActionKind::Digital | ActionKind::Axis1D
+            ) | (Self::MouseButton { .. }, ActionKind::Digital)
+                | (Self::MouseWheel { .. }, ActionKind::Axis1D)
+                | (Self::PointerDelta { .. }, ActionKind::Axis2D)
+                | (Self::TouchpadPinch { .. }, ActionKind::Axis1D)
+                | (Self::TouchpadRotate { .. }, ActionKind::Axis1D)
+                | (Self::TouchpadSwipe { .. }, ActionKind::Axis2D)
+        )
+    }
+
+    pub(crate) const fn name(&self) -> &'static str {
+        match self {
+            Self::Keyboard { .. } => "keyboard",
+            Self::MouseButton { .. } => "mouse_button",
+            Self::MouseWheel { .. } => "mouse_wheel",
+            Self::PointerDelta { .. } => "pointer_delta",
+            Self::TouchpadPinch { .. } => "touchpad_pinch",
+            Self::TouchpadRotate { .. } => "touchpad_rotate",
+            Self::TouchpadSwipe { .. } => "touchpad_swipe",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
-pub enum BindingState {
-    Digital { pressed: bool },
-    Axis1D { value: f32 },
-    Axis2D { value: Vec2 },
-    Inactive,
+enum BindingState {
+    Digital(bool),
+    Axis1D(f32),
+    Axis2D(Vec2),
 }
 
 impl BindingState {
-    pub fn digital() -> Self {
-        Self::Digital { pressed: false }
+    fn zero(kind: ActionKind) -> Self {
+        match kind {
+            ActionKind::Digital => Self::Digital(false),
+            ActionKind::Axis1D => Self::Axis1D(0.0),
+            ActionKind::Axis2D => Self::Axis2D(Vec2::ZERO),
+        }
+    }
+}
+
+/// 单个底层事件对一个 Binding 的处理结果。
+///
+/// `matched` 与 `changed` 分开记录：重复按键虽然不改变值，仍应被高优先级
+/// Context 消费，避免同一个物理输入泄漏到低优先级 Context。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BindingEventResult {
+    pub(crate) matched: bool,
+    pub(crate) changed: bool,
+}
+
+impl BindingEventResult {
+    const fn ignored() -> Self {
+        Self {
+            matched: false,
+            changed: false,
+        }
     }
 
-    pub fn axis1d() -> Self {
-        Self::Axis1D { value: 0.0 }
-    }
-
-    pub fn axis2d() -> Self {
-        Self::Axis2D { value: Vec2::ZERO }
+    const fn matched(changed: bool) -> Self {
+        Self {
+            matched: true,
+            changed,
+        }
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct BindingRuntime {
+pub(crate) struct BindingRuntime {
     definition: BindingDefinition,
     state: BindingState,
 }
 
 impl BindingRuntime {
-    pub fn new(definition: BindingDefinition, kind: ActionKind) -> Self {
-        let state = match kind {
-            ActionKind::Digital => BindingState::digital(),
-            ActionKind::Axis1D => BindingState::axis1d(),
-            ActionKind::Axis2D => BindingState::axis2d(),
-        };
-        Self { definition, state }
+    pub(crate) fn new(definition: BindingDefinition, kind: ActionKind) -> Self {
+        debug_assert!(definition.supports(kind));
+        Self {
+            definition,
+            state: BindingState::zero(kind),
+        }
     }
 
-    pub fn handle_keyboard(&mut self, key: KeyCode, state: ElementState, kind: ActionKind) -> bool {
-        match (&self.definition, kind) {
+    pub(crate) fn handle_event(
+        &mut self,
+        event: InputEvent,
+        pressed_mouse_buttons: &HashSet<MouseButton>,
+        kind: ActionKind,
+    ) -> BindingEventResult {
+        match (&self.definition, event, kind) {
             (
                 BindingDefinition::Keyboard {
                     key: binding_key, ..
                 },
+                InputEvent::Keyboard { key, state },
                 ActionKind::Digital,
             ) if *binding_key == key => {
                 let pressed = state == ElementState::Pressed;
-                match &mut self.state {
-                    BindingState::Digital { pressed: stored } => {
-                        if *stored != pressed {
-                            *stored = pressed;
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    _ => {
-                        self.state = BindingState::Digital { pressed };
-                        true
-                    }
-                }
+                BindingEventResult::matched(self.set_digital(pressed))
             }
             (
                 BindingDefinition::Keyboard {
                     key: binding_key,
                     scale,
                 },
+                InputEvent::Keyboard { key, state },
                 ActionKind::Axis1D,
             ) if *binding_key == key => {
-                let pressed = state == ElementState::Pressed;
-                let value = if pressed { *scale } else { 0.0 };
-                match &mut self.state {
-                    BindingState::Axis1D { value: stored } => {
-                        if (*stored - value).abs() > f32::EPSILON {
-                            *stored = value;
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    _ => {
-                        self.state = BindingState::Axis1D { value };
-                        true
-                    }
-                }
+                let value = if state == ElementState::Pressed {
+                    *scale
+                } else {
+                    0.0
+                };
+                BindingEventResult::matched(self.set_axis1d(value))
             }
-            _ => false,
-        }
-    }
-
-    pub fn handle_mouse_button(
-        &mut self,
-        button: MouseButton,
-        state: ElementState,
-        kind: ActionKind,
-    ) -> bool {
-        match (&self.definition, kind) {
             (
                 BindingDefinition::MouseButton {
                     button: binding_button,
                 },
+                InputEvent::MouseButton { button, state },
                 ActionKind::Digital,
             ) if *binding_button == button => {
                 let pressed = state == ElementState::Pressed;
-                match &mut self.state {
-                    BindingState::Digital { pressed: stored } => {
-                        if *stored != pressed {
-                            *stored = pressed;
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    _ => {
-                        self.state = BindingState::Digital { pressed };
-                        true
-                    }
-                }
+                BindingEventResult::matched(self.set_digital(pressed))
             }
-            _ => false,
-        }
-    }
-
-    pub fn handle_pointer_delta(
-        &mut self,
-        delta: Vec2,
-        pressed_buttons: &HashSet<MouseButton>,
-        kind: ActionKind,
-    ) -> bool {
-        match (&self.definition, kind) {
             (
                 BindingDefinition::PointerDelta {
                     sensitivity,
                     button,
                 },
+                InputEvent::PointerDelta(delta),
                 ActionKind::Axis2D,
-            ) => {
-                if let Some(required) = button {
-                    if !pressed_buttons.contains(required) {
-                        return false;
-                    }
-                }
-                let scaled = Vec2::new(delta.x * *sensitivity, delta.y * *sensitivity);
-                match &mut self.state {
-                    BindingState::Axis2D { value } => {
-                        *value += scaled;
-                        true
-                    }
-                    _ => {
-                        self.state = BindingState::Axis2D { value: scaled };
-                        true
-                    }
-                }
+            ) if button
+                .as_ref()
+                .is_none_or(|required| pressed_mouse_buttons.contains(required)) =>
+            {
+                let scaled = delta * *sensitivity;
+                BindingEventResult::matched(self.add_axis2d(scaled))
             }
-            _ => false,
+            (
+                BindingDefinition::MouseWheel { scale },
+                InputEvent::MouseWheel(delta),
+                ActionKind::Axis1D,
+            ) => BindingEventResult::matched(self.add_axis1d(delta * *scale)),
+            (
+                BindingDefinition::TouchpadPinch { sensitivity },
+                InputEvent::TouchpadPinch(delta),
+                ActionKind::Axis1D,
+            ) => BindingEventResult::matched(self.add_axis1d(delta * *sensitivity)),
+            (
+                BindingDefinition::TouchpadRotate { sensitivity },
+                InputEvent::TouchpadRotate(delta),
+                ActionKind::Axis1D,
+            ) => BindingEventResult::matched(self.add_axis1d(delta * *sensitivity)),
+            (
+                BindingDefinition::TouchpadSwipe { sensitivity },
+                InputEvent::TouchpadSwipe(delta),
+                ActionKind::Axis2D,
+            ) => BindingEventResult::matched(self.add_axis2d(delta * *sensitivity)),
+            _ => BindingEventResult::ignored(),
         }
     }
 
-    pub fn handle_wheel(&mut self, delta: f32, kind: ActionKind) -> bool {
-        match (&self.definition, kind) {
-            (BindingDefinition::MouseWheel { scale }, ActionKind::Axis1D) => {
-                let contribution = delta * *scale;
-                match &mut self.state {
-                    BindingState::Axis1D { value } => {
-                        *value += contribution;
-                        true
-                    }
-                    _ => {
-                        self.state = BindingState::Axis1D {
-                            value: contribution,
-                        };
-                        true
-                    }
-                }
-            }
-            _ => false,
-        }
+    pub(crate) fn reset(&mut self, kind: ActionKind) {
+        self.state = BindingState::zero(kind);
     }
 
-    /// 处理触控板捏合手势，返回是否更新绑定状态
-    pub fn handle_touchpad_pinch(&mut self, delta: f32, kind: ActionKind) -> bool {
-        match (&self.definition, kind) {
-            (BindingDefinition::TouchpadPinch { sensitivity }, ActionKind::Axis1D) => {
-                let contribution = delta * *sensitivity;
-                match &mut self.state {
-                    BindingState::Axis1D { value } => {
-                        *value += contribution;
-                        true
-                    }
-                    _ => {
-                        self.state = BindingState::Axis1D {
-                            value: contribution,
-                        };
-                        true
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
-    /// 处理触控板旋转手势，返回是否更新绑定状态
-    pub fn handle_touchpad_rotate(&mut self, delta: f32, kind: ActionKind) -> bool {
-        match (&self.definition, kind) {
-            (BindingDefinition::TouchpadRotate { sensitivity }, ActionKind::Axis1D) => {
-                let contribution = delta * *sensitivity;
-                match &mut self.state {
-                    BindingState::Axis1D { value } => {
-                        *value += contribution;
-                        true
-                    }
-                    _ => {
-                        self.state = BindingState::Axis1D {
-                            value: contribution,
-                        };
-                        true
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
-    /// 处理触控板滑动手势，返回是否更新绑定状态
-    pub fn handle_touchpad_swipe(&mut self, delta: Vec2, kind: ActionKind) -> bool {
-        match (&self.definition, kind) {
-            (BindingDefinition::TouchpadSwipe { sensitivity }, ActionKind::Axis2D) => {
-                let scaled = Vec2::new(delta.x * *sensitivity, delta.y * *sensitivity);
-                match &mut self.state {
-                    BindingState::Axis2D { value } => {
-                        *value += scaled;
-                        true
-                    }
-                    _ => {
-                        self.state = BindingState::Axis2D { value: scaled };
-                        true
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        match &mut self.state {
-            BindingState::Digital { pressed } => *pressed = false,
-            BindingState::Axis1D { value } => *value = 0.0,
-            BindingState::Axis2D { value } => *value = Vec2::ZERO,
-            BindingState::Inactive => {}
-        }
-    }
-
-    pub fn post_frame(&mut self) {
+    pub(crate) fn post_frame(&mut self) {
         match (&self.definition, &mut self.state) {
-            (BindingDefinition::PointerDelta { .. }, BindingState::Axis2D { value }) => {
-                *value = Vec2::ZERO;
-            }
-            (BindingDefinition::MouseWheel { .. }, BindingState::Axis1D { value }) => {
-                *value = 0.0;
-            }
-            (BindingDefinition::TouchpadPinch { .. }, BindingState::Axis1D { value }) => {
-                *value = 0.0;
-            }
-            (BindingDefinition::TouchpadRotate { .. }, BindingState::Axis1D { value }) => {
-                *value = 0.0;
-            }
-            (BindingDefinition::TouchpadSwipe { .. }, BindingState::Axis2D { value }) => {
-                *value = Vec2::ZERO;
-            }
+            (
+                BindingDefinition::PointerDelta { .. } | BindingDefinition::TouchpadSwipe { .. },
+                BindingState::Axis2D(value),
+            ) => *value = Vec2::ZERO,
+            (
+                BindingDefinition::MouseWheel { .. }
+                | BindingDefinition::TouchpadPinch { .. }
+                | BindingDefinition::TouchpadRotate { .. },
+                BindingState::Axis1D(value),
+            ) => *value = 0.0,
             _ => {}
         }
     }
 
-    pub fn digital_pressed(&self) -> bool {
-        matches!(self.state, BindingState::Digital { pressed: true })
+    fn set_digital(&mut self, value: bool) -> bool {
+        match &mut self.state {
+            BindingState::Digital(stored) => {
+                let changed = *stored != value;
+                *stored = value;
+                changed
+            }
+            _ => unreachable!("binding state is validated when the context is built"),
+        }
     }
 
-    pub fn axis1d_value(&self) -> f32 {
+    fn set_axis1d(&mut self, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        match &mut self.state {
+            BindingState::Axis1D(stored) => {
+                let changed = (*stored - value).abs() > f32::EPSILON;
+                *stored = value;
+                changed
+            }
+            _ => unreachable!("binding state is validated when the context is built"),
+        }
+    }
+
+    fn add_axis1d(&mut self, delta: f32) -> bool {
+        if !delta.is_finite() || delta.abs() <= f32::EPSILON {
+            return false;
+        }
+        match &mut self.state {
+            BindingState::Axis1D(value) => {
+                let next = *value + delta;
+                if !next.is_finite() {
+                    return false;
+                }
+                *value = next;
+                true
+            }
+            _ => unreachable!("binding state is validated when the context is built"),
+        }
+    }
+
+    fn add_axis2d(&mut self, delta: Vec2) -> bool {
+        if !delta.x.is_finite() || !delta.y.is_finite() || delta.length_squared() <= 1.0e-6 {
+            return false;
+        }
+        match &mut self.state {
+            BindingState::Axis2D(value) => {
+                let next = *value + delta;
+                if !next.x.is_finite() || !next.y.is_finite() {
+                    return false;
+                }
+                *value = next;
+                true
+            }
+            _ => unreachable!("binding state is validated when the context is built"),
+        }
+    }
+
+    fn digital_pressed(&self) -> bool {
+        matches!(self.state, BindingState::Digital(true))
+    }
+
+    fn axis1d_value(&self) -> f32 {
         match self.state {
-            BindingState::Axis1D { value } => value,
+            BindingState::Axis1D(value) => value,
             _ => 0.0,
         }
     }
 
-    pub fn axis2d_value(&self) -> Vec2 {
+    fn axis2d_value(&self) -> Vec2 {
         match self.state {
-            BindingState::Axis2D { value } => value,
+            BindingState::Axis2D(value) => value,
             _ => Vec2::ZERO,
         }
     }
 }
 
-impl BindingDefinition {
-    pub fn expected_state(&self, kind: ActionKind) -> BindingState {
-        match kind {
-            ActionKind::Digital => BindingState::digital(),
-            ActionKind::Axis1D => BindingState::axis1d(),
-            ActionKind::Axis2D => BindingState::axis2d(),
+pub(crate) fn aggregate_value(kind: ActionKind, bindings: &[BindingRuntime]) -> ActionValue {
+    match kind {
+        ActionKind::Digital => {
+            ActionValue::Bool(bindings.iter().any(BindingRuntime::digital_pressed))
+        }
+        ActionKind::Axis1D => ActionValue::Axis1D(bindings.iter().fold(0.0, |value, binding| {
+            finite_add(value, binding.axis1d_value())
+        })),
+        ActionKind::Axis2D => {
+            ActionValue::Axis2D(bindings.iter().fold(Vec2::ZERO, |value, binding| {
+                let contribution = binding.axis2d_value();
+                Vec2::new(
+                    finite_add(value.x, contribution.x),
+                    finite_add(value.y, contribution.y),
+                )
+            }))
         }
     }
 }
 
-pub fn aggregate_value(kind: ActionKind, bindings: &[BindingRuntime]) -> ActionValue {
-    match kind {
-        ActionKind::Digital => {
-            let active = bindings.iter().any(|binding| binding.digital_pressed());
-            ActionValue::Bool(active)
-        }
-        ActionKind::Axis1D => {
-            let value = bindings
-                .iter()
-                .map(|binding| binding.axis1d_value())
-                .sum::<f32>();
-            ActionValue::Axis1D(value)
-        }
-        ActionKind::Axis2D => {
-            let value = bindings
-                .iter()
-                .fold(Vec2::ZERO, |acc, binding| acc + binding.axis2d_value());
-            ActionValue::Axis2D(value)
-        }
-    }
+fn finite_add(left: f32, right: f32) -> f32 {
+    let value = left as f64 + right as f64;
+    value.clamp(f32::MIN as f64, f32::MAX as f64) as f32
 }

@@ -1,6 +1,6 @@
 //! 多边形偏移（缓冲）算法。
 
-use crate::core::{Point2, Polygon2d, Vec2};
+use crate::{Point2, Polygon2d, Vec2};
 
 use super::geometry::{cross, outward_normal};
 
@@ -70,11 +70,11 @@ pub fn offset_single_polygon(
             next_shift_end - next_shift_start,
         )
         .unwrap_or(curr + prev_normal * distance);
-        if let Some(last) = last_point {
-            if (last.x - intersection.x).abs() < 1.0e-4 && (last.y - intersection.y).abs() < 1.0e-4
-            {
-                continue;
-            }
+        if let Some(last) = last_point
+            && (last.x - intersection.x).abs() < 1.0e-4
+            && (last.y - intersection.y).abs() < 1.0e-4
+        {
+            continue;
         }
         match options.join_type {
             OffsetJoin::Round => {

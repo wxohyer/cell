@@ -40,7 +40,7 @@ impl Quat {
         let qy = Self::from_axis_angle(Vec3::Y, yaw);
         let qx = Self::from_axis_angle(Vec3::X, pitch);
         let qz = Self::from_axis_angle(Vec3::Z, roll);
-        qy.mul(qx).mul(qz).normalize()
+        (qy * qx * qz).normalize()
     }
 
     pub fn dot(self, rhs: Self) -> f32 {
@@ -80,7 +80,7 @@ impl Quat {
         }
     }
 
-    pub fn mul(self, rhs: Self) -> Self {
+    fn hamilton_product(self, rhs: Self) -> Self {
         Self::new(
             self.w * rhs.x + self.x * rhs.w + self.y * rhs.z - self.z * rhs.y,
             self.w * rhs.y - self.x * rhs.z + self.y * rhs.w + self.z * rhs.x,
@@ -213,7 +213,7 @@ impl std::ops::Mul<Self> for Quat {
     type Output = Self;
 
     fn mul(self, rhs: Self) -> Self::Output {
-        self.mul(rhs)
+        self.hamilton_product(rhs)
     }
 }
 
@@ -253,7 +253,7 @@ impl std::ops::SubAssign for Quat {
 
 impl std::ops::MulAssign<Self> for Quat {
     fn mul_assign(&mut self, rhs: Self) {
-        *self = self.mul(rhs);
+        *self = *self * rhs;
     }
 }
 

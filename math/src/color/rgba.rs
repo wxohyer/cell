@@ -14,7 +14,6 @@ impl Rgba {
         let r = r.max(0.0);
         let g = g.max(0.0);
         let b = b.max(0.0);
-        let a = a;
         Self([r, g, b, a])
     }
 

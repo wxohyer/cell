@@ -17,7 +17,7 @@ impl<P: CurvePoint> CatmullRomSpline<P> {
 
     fn evaluate_segment_vector(&self, center: usize, t: f32) -> P::Vector {
         if self.points.len() < 2 {
-            return self.points.get(0).map(|p| p.to_vec()).unwrap_or_default();
+            return self.points.first().map(|p| p.to_vec()).unwrap_or_default();
         }
         let count = self.points.len();
         let index = |offset: isize| -> usize {
@@ -59,7 +59,7 @@ impl<P: CurvePoint> CatmullRomSpline<P> {
 
     fn evaluate_vector(&self, t: f32) -> P::Vector {
         if self.points.len() < 2 {
-            return self.points.get(0).map(|p| p.to_vec()).unwrap_or_default();
+            return self.points.first().map(|p| p.to_vec()).unwrap_or_default();
         }
         let interior = (self.points.len() - 2).max(1);
         let t = self.clamp_t(t);

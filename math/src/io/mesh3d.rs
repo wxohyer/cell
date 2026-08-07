@@ -24,10 +24,10 @@ impl Mesh3d {
         let path = path.as_ref();
         let raw = fs::read_to_string(path)?;
         let mut mesh = parse_obj(&raw, path.parent())?;
-        if mesh.name.is_empty() {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                mesh.name = stem.to_owned();
-            }
+        if mesh.name.is_empty()
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            mesh.name = stem.to_owned();
         }
         Ok(mesh)
     }
@@ -284,10 +284,10 @@ impl Mesh3d {
             primitive.insert("attributes".to_string(), Value::Object(attributes));
             primitive.insert("indices".to_string(), json!(accessor_index));
             primitive.insert("mode".to_string(), json!(4));
-            if let Some(material_index) = submesh.material {
-                if material_index < self.materials.len() {
-                    primitive.insert("material".to_string(), json!(material_index));
-                }
+            if let Some(material_index) = submesh.material
+                && material_index < self.materials.len()
+            {
+                primitive.insert("material".to_string(), json!(material_index));
             }
             primitives.push(Value::Object(primitive));
         }
@@ -326,13 +326,13 @@ impl Mesh3d {
             );
             pbr.insert("metallicFactor".to_string(), json!(material.metallic));
             pbr.insert("roughnessFactor".to_string(), json!(material.roughness));
-            if let Some(texture_index) = material.base_color_texture {
-                if texture_index < self.textures.len() {
-                    pbr.insert(
-                        "baseColorTexture".to_string(),
-                        json!({ "index": texture_index }),
-                    );
-                }
+            if let Some(texture_index) = material.base_color_texture
+                && texture_index < self.textures.len()
+            {
+                pbr.insert(
+                    "baseColorTexture".to_string(),
+                    json!({ "index": texture_index }),
+                );
             }
 
             let mut material_object = Map::new();
@@ -453,10 +453,10 @@ impl Mesh3d {
             if !submesh.name.is_empty() {
                 writeln!(output, "g {}", submesh.name).ok();
             }
-            if let Some(material_index) = submesh.material {
-                if let Some(material) = self.materials.get(material_index) {
-                    writeln!(output, "usemtl {}", material.name).ok();
-                }
+            if let Some(material_index) = submesh.material
+                && let Some(material) = self.materials.get(material_index)
+            {
+                writeln!(output, "usemtl {}", material.name).ok();
             }
             for face in submesh.indices.chunks(3) {
                 if face.len() < 3 {
@@ -498,10 +498,10 @@ impl Mesh3d {
             writeln!(output, "d {}", material.base_color.w).ok();
             let shininess = (1.0 - material.roughness).clamp(0.0, 1.0) * 1000.0;
             writeln!(output, "Ns {}", shininess).ok();
-            if let Some(texture_index) = material.base_color_texture {
-                if let Some(texture) = self.textures.get(texture_index) {
-                    writeln!(output, "map_Kd {}", texture.uri).ok();
-                }
+            if let Some(texture_index) = material.base_color_texture
+                && let Some(texture) = self.textures.get(texture_index)
+            {
+                writeln!(output, "map_Kd {}", texture.uri).ok();
             }
             output.push('\n');
         }
@@ -614,8 +614,7 @@ fn parse_obj(data: &str, base_dir: Option<&Path>) -> io::Result<Mesh3d> {
                         normal,
                     };
                     let entry = vertex_lookup.entry(key).or_insert_with(|| {
-                        let mut vertex = Vertex3d::default();
-                        vertex.position = positions[position];
+                        let mut vertex = Vertex3d::new(positions[position]);
                         if let Some(tex) = texcoord {
                             vertex.uv0 = texcoords[tex];
                         }
@@ -735,10 +734,10 @@ fn parse_mtl_file(
                 } else {
                     &name
                 }));
-                if let Some(current_material) = current.as_mut() {
-                    if !name.is_empty() {
-                        current_material.name = name;
-                    }
+                if let Some(current_material) = current.as_mut()
+                    && !name.is_empty()
+                {
+                    current_material.name = name;
                 }
             }
             "Kd" => {
@@ -762,12 +761,11 @@ fn parse_mtl_file(
                 }
             }
             "map_Kd" => {
-                if let Some(material) = current.as_mut() {
-                    if let Some(path_str) = parts.next() {
-                        let texture_index =
-                            get_or_insert_texture(path_str, textures, texture_lookup);
-                        material.base_color_texture = Some(texture_index);
-                    }
+                if let Some(material) = current.as_mut()
+                    && let Some(path_str) = parts.next()
+                {
+                    let texture_index = get_or_insert_texture(path_str, textures, texture_lookup);
+                    material.base_color_texture = Some(texture_index);
                 }
             }
             _ => {}
@@ -800,7 +798,7 @@ fn get_or_insert_texture(
 }
 
 fn align_buffer(buffer: &mut Vec<u8>) {
-    while buffer.len() % 4 != 0 {
+    while !buffer.len().is_multiple_of(4) {
         buffer.push(0);
     }
 }

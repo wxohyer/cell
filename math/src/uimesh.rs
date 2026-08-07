@@ -5,11 +5,18 @@ use std::path::Path as StdPath;
 use crate::color::color32::Color32;
 use crate::core::Vec2;
 use crate::io::svg_icon::{SvgIcon, SvgIconError};
-use crate::path::{Path, PathBuilder, PathCommand};
+use crate::path::Path;
 use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
+
+mod geometry;
+
+use geometry::{
+    RoundCap, add_round_cap, normalize_polygon, normalize_polyline, offset_polygon,
+    transform_svg_path,
+};
 
 #[derive(Clone, Copy, Debug)]
 /// 控制将 SVG 图标转换为几何数据时的附加选项。
@@ -225,7 +232,7 @@ impl UiMeshBuilder {
         options: SvgIconOptions,
         clip: Option<Rect>,
     ) -> Result<&mut Self, SvgIconError> {
-        let icon = SvgIcon::from_str(svg)?;
+        let icon = SvgIcon::parse(svg)?;
         self.add_svg_icon_with_clip(&icon, rect, options, clip)
     }
 
@@ -704,10 +711,10 @@ impl UiMeshBuilder {
         let fill_color = fill;
         let stroke = stroke.filter(|s| s.is_visible());
         for contour in contours {
-            if contour.closed {
-                if let Some(color) = fill_color {
-                    self.tessellate_convex_polygon(&contour.points, color, clip);
-                }
+            if contour.closed
+                && let Some(color) = fill_color
+            {
+                self.tessellate_convex_polygon(&contour.points, color, clip);
             }
             if let Some(stroke) = stroke {
                 self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, clip);
@@ -919,29 +926,32 @@ impl UiMeshBuilder {
             }
         }
 
-        if stroke.line_cap == LineCap::Round && !dirs.is_empty() {
-            let start_dir = -dirs[0];
+        if stroke.line_cap == LineCap::Round
+            && let (Some(start_direction), Some(end_direction)) = (dirs.first(), dirs.last())
+        {
             add_round_cap(
                 &mut self.mesh,
-                points[0],
-                start_dir,
-                half_width,
-                feather,
-                stroke.color,
-                true,
-                clip,
+                RoundCap {
+                    center: points[0],
+                    direction: -*start_direction,
+                    radius: half_width,
+                    feather,
+                    color: stroke.color,
+                    start: true,
+                    clip,
+                },
             );
-            let end_dir = *dirs.last().unwrap();
-            let end_point = *points.last().unwrap();
             add_round_cap(
                 &mut self.mesh,
-                end_point,
-                end_dir,
-                half_width,
-                feather,
-                stroke.color,
-                false,
-                clip,
+                RoundCap {
+                    center: *points.last().expect("a stroked polyline has an endpoint"),
+                    direction: *end_direction,
+                    radius: half_width,
+                    feather,
+                    color: stroke.color,
+                    start: false,
+                    clip,
+                },
             );
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
@@ -1069,174 +1079,6 @@ impl UiMeshBuilder {
             }
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
-    }
-}
-
-fn offset_polygon(points: &[Vec2], offset: f32) -> Vec<Vec2> {
-    if points.len() < 3 || offset.abs() <= f32::EPSILON {
-        return points.to_vec();
-    }
-
-    let orientation = if polygon_signed_area(points) >= 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
-
-    let mut result = Vec::with_capacity(points.len());
-    for i in 0..points.len() {
-        let current = points[i];
-        let prev = points[(i + points.len() - 1) % points.len()];
-        let next = points[(i + 1) % points.len()];
-
-        let dir_prev = (current - prev).normalize_or_zero();
-        let dir_next = (next - current).normalize_or_zero();
-
-        let normal_prev = dir_prev.perp() * orientation;
-        let normal_next = dir_next.perp() * orientation;
-
-        let mut miter = (normal_prev + normal_next).normalize_or_zero();
-        if miter.length_squared() == 0.0 {
-            miter = normal_prev;
-        }
-
-        let denom = miter.dot(normal_prev).abs().max(1.0e-3);
-        let limit = offset.abs() * 8.0;
-        let miter_length = (offset / denom).clamp(-limit, limit);
-        result.push(current + miter * miter_length);
-    }
-
-    result
-}
-
-fn normalize_polygon(points: &[Vec2]) -> Vec<Vec2> {
-    let mut result = Vec::new();
-    for &point in points {
-        if result.last().copied() != Some(point) {
-            result.push(point);
-        }
-    }
-    if result.len() >= 2 && result.first() == result.last() {
-        result.pop();
-    }
-    result
-}
-
-fn transform_svg_path(path: &Path, view_min: Vec2, scale: Vec2, offset: Vec2) -> Path {
-    let mut builder = PathBuilder::new();
-    for command in path.commands() {
-        builder = match *command {
-            PathCommand::MoveTo(p) => {
-                builder.move_to(transform_svg_point(p, view_min, scale, offset))
-            }
-            PathCommand::LineTo(p) => {
-                builder.line_to(transform_svg_point(p, view_min, scale, offset))
-            }
-            PathCommand::QuadraticTo { ctrl, to } => builder.quadratic_to(
-                transform_svg_point(ctrl, view_min, scale, offset),
-                transform_svg_point(to, view_min, scale, offset),
-            ),
-            PathCommand::CubicTo { ctrl0, ctrl1, to } => builder.cubic_to(
-                transform_svg_point(ctrl0, view_min, scale, offset),
-                transform_svg_point(ctrl1, view_min, scale, offset),
-                transform_svg_point(to, view_min, scale, offset),
-            ),
-            PathCommand::Close => builder.close(),
-        };
-    }
-    builder.build()
-}
-
-fn transform_svg_point(point: Vec2, view_min: Vec2, scale: Vec2, offset: Vec2) -> Vec2 {
-    Vec2::new(
-        (point.x - view_min.x) * scale.x + offset.x,
-        (point.y - view_min.y) * scale.y + offset.y,
-    )
-}
-
-fn normalize_polyline(points: &[Vec2], closed: bool) -> Vec<Vec2> {
-    let mut result = Vec::new();
-    for &point in points {
-        if result.last().copied() != Some(point) {
-            result.push(point);
-        }
-    }
-    if closed
-        && let (Some(first), Some(last)) = (result.first().copied(), result.last().copied())
-        && first != last
-    {
-        result.push(first);
-    }
-    result
-}
-
-fn polygon_signed_area(points: &[Vec2]) -> f32 {
-    if points.len() < 3 {
-        return 0.0;
-    }
-    let mut area = 0.0;
-    for i in 0..points.len() {
-        let p0 = points[i];
-        let p1 = points[(i + 1) % points.len()];
-        area += p0.x * p1.y - p1.x * p0.y;
-    }
-    area * 0.5
-}
-
-fn add_round_cap(
-    mesh: &mut UiMesh,
-    center: Vec2,
-    dir: Vec2,
-    radius: f32,
-    feather: f32,
-    color: Color32,
-    start: bool,
-    clip: Option<Rect>,
-) {
-    let angle = dir.y.atan2(dir.x);
-    let (start_angle, end_angle) = if start {
-        (angle + PI / 2.0, angle - PI / 2.0)
-    } else {
-        (angle - PI / 2.0, angle + PI / 2.0)
-    };
-    let steps = 12;
-    let transparent = color.with_alpha(0);
-    let inner_radius = (radius - feather).max(0.0);
-
-    if inner_radius <= f32::EPSILON {
-        let center_index = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
-        let mut outer_indices = Vec::with_capacity(steps + 1);
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let ang = start_angle + (end_angle - start_angle) * t;
-            let offset = Vec2::new(ang.cos(), ang.sin()) * radius;
-            outer_indices
-                .push(mesh.push_vertex(Vertex::new(center + offset, transparent).with_clip(clip)));
-        }
-        for i in 0..steps {
-            mesh.push_triangle(center_index, outer_indices[i], outer_indices[i + 1]);
-        }
-        return;
-    }
-
-    let center_index = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
-    let mut inner_indices = Vec::with_capacity(steps + 1);
-    let mut outer_indices = Vec::with_capacity(steps + 1);
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let ang = start_angle + (end_angle - start_angle) * t;
-        let dir_vec = Vec2::new(ang.cos(), ang.sin());
-        inner_indices.push(
-            mesh.push_vertex(Vertex::new(center + dir_vec * inner_radius, color).with_clip(clip)),
-        );
-        outer_indices.push(
-            mesh.push_vertex(Vertex::new(center + dir_vec * radius, transparent).with_clip(clip)),
-        );
-    }
-    for i in 0..steps {
-        mesh.push_triangle(center_index, inner_indices[i], inner_indices[i + 1]);
-        mesh.push_triangle(inner_indices[i], outer_indices[i], inner_indices[i + 1]);
-        mesh.push_triangle(inner_indices[i + 1], outer_indices[i], outer_indices[i + 1]);
     }
 }
 

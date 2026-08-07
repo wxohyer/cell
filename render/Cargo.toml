@@ -5,14 +5,14 @@ edition = "2024"
 
 [dependencies]
 math = { path = "../math" }
-wgpu = { version = "27", features = ["wgsl"] }
-winit = "0.30"
-bytemuck = { version = "1.14", features = ["derive"] }
+wgpu = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
 eui = { path = "../eui" }
 input = { path = "../input" }
-anyhow = "1.0"
-thiserror = "1.0"
-gltf = { version = "1.4", features = [
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+gltf = { workspace = true, features = [
     "import",
     "extras",
     "names",
@@ -22,14 +22,14 @@ gltf = { version = "1.4", features = [
     "KHR_materials_emissive_strength",
 ] }
 gldf-rs = "0.2.3"
-image = { version = "0.25.5", default-features = false, features = [
+image = { workspace = true, features = [
     "png",
     "jpeg",
     "hdr",
 ] }
-half = "2.4"
-flume = "0.11.0"
-ahash = "0.8.11"
+half = "2.7.1"
+flume = "0.11.1"
+ahash = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]

@@ -14,7 +14,7 @@ impl<P: CurvePoint> BSplineCurve<P> {
     }
 
     pub fn with_custom_knots(points: Vec<P>, degree: usize, knots: Vec<f32>) -> Self {
-        assert!(points.len() >= degree + 1, "需要至少 degree + 1 个控制点");
+        assert!(points.len() > degree, "需要至少 degree + 1 个控制点");
         assert_eq!(points.len() + degree + 1, knots.len(), "节点向量长度不匹配");
         Self {
             control_points: points,
@@ -24,7 +24,7 @@ impl<P: CurvePoint> BSplineCurve<P> {
     }
 
     fn uniform_knots(control_count: usize, degree: usize) -> Vec<f32> {
-        assert!(control_count >= degree + 1, "需要至少 degree + 1 个控制点");
+        assert!(control_count > degree, "需要至少 degree + 1 个控制点");
         let knot_count = control_count + degree + 1;
         let mut knots = vec![0.0; knot_count];
         let interior = control_count.saturating_sub(degree + 1);
@@ -34,8 +34,8 @@ impl<P: CurvePoint> BSplineCurve<P> {
                 knots[degree + 1 + i] = (i + 1) as f32 / denom;
             }
         }
-        for i in control_count..knot_count {
-            knots[i] = 1.0;
+        for knot in &mut knots[control_count..] {
+            *knot = 1.0;
         }
         knots
     }

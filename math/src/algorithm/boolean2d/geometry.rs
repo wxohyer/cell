@@ -1,6 +1,6 @@
 //! 几何基础工具函数：线段交点、点在多边形内判定等。
 
-use crate::core::{Point2, Polygon2d, Vec2};
+use crate::{Point2, Polygon2d, Vec2};
 
 /// 计算两线段的交点，返回 (t, u, point)，其中 t、u 分别是参数化位置。
 pub fn segment_intersection(
@@ -26,15 +26,15 @@ pub fn segment_intersection(
         let t0 = dot(diff, r) / r_len_sq;
         let t1 = t0 + dot(s, r) / r_len_sq;
         let (t_min, t_max) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
-        let t_clamp = t_min.max(0.0).min(1.0);
-        let t_clamp_max = t_max.max(0.0).min(1.0);
-        if t_clamp_max < 0.0 || t_clamp > 1.0 || t_clamp > t_clamp_max {
+        let overlap_start = t_min.max(0.0);
+        let overlap_end = t_max.min(1.0);
+        if overlap_start > overlap_end {
             return None;
         }
-        let t = if (t_clamp - t_clamp_max).abs() < f32::EPSILON {
-            t_clamp
+        let t = if (overlap_start - overlap_end).abs() < f32::EPSILON {
+            overlap_start
         } else {
-            0.5 * (t_clamp + t_clamp_max)
+            0.5 * (overlap_start + overlap_end)
         };
         let point = Point2::new(a0.x + r.x * t, a0.y + r.y * t);
         let u = project_param(point, b0, b1);
@@ -42,7 +42,7 @@ pub fn segment_intersection(
     }
     let t = cross(diff, s) / denom;
     let u = cross(diff, r) / denom;
-    if t >= -1.0e-4 && t <= 1.0 + 1.0e-4 && u >= -1.0e-4 && u <= 1.0 + 1.0e-4 {
+    if (-1.0e-4..=1.0 + 1.0e-4).contains(&t) && (-1.0e-4..=1.0 + 1.0e-4).contains(&u) {
         let point = Point2::new(a0.x + r.x * t, a0.y + r.y * t);
         return Some((t.clamp(0.0, 1.0), u.clamp(0.0, 1.0), point));
     }
@@ -117,4 +117,36 @@ pub fn outward_normal(edge: Vec2, orientation: f32) -> Vec2 {
         return Vec2::ZERO;
     }
     normal / len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collinear_segments_report_their_overlap_midpoint() {
+        let intersection = segment_intersection(
+            Point2::new(0.0, 0.0),
+            Point2::new(4.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(6.0, 0.0),
+        )
+        .expect("segments overlap");
+
+        assert!((intersection.0 - 0.75).abs() < 1.0e-6);
+        assert_eq!(intersection.2, Point2::new(3.0, 0.0));
+    }
+
+    #[test]
+    fn disjoint_collinear_segments_do_not_intersect() {
+        assert!(
+            segment_intersection(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(2.0, 0.0),
+                Point2::new(3.0, 0.0),
+            )
+            .is_none()
+        );
+    }
 }

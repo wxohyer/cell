@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-log = "0.4"
-env_logger = "0.11"
-pollster = "0.3"
-wgpu = { version = "27", features = ["wgsl"] }
+log = { workspace = true }
+env_logger = { workspace = true }
+pollster = { workspace = true }
+wgpu = { workspace = true }
 winit = { workspace = true }
 eui = { path = "../../eui" }
 math = { path = "../../math" }

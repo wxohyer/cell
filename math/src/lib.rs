@@ -1,3 +1,9 @@
+//! Lightweight `f32` math, geometry, color, mesh, and serialization utilities.
+//!
+//! The crate is organized in layers: [`core`] contains dependency-free numeric
+//! primitives, [`geometry`] and [`shape2d`] model geometry, [`algorithm`]
+//! operates on those types, and [`io`] contains file-format adapters.
+
 pub mod algorithm;
 pub mod color;
 pub mod core;
@@ -14,8 +20,8 @@ pub use color::{
     hsv_from_rgb, linear_f32_from_gamma_u8, linear_f32_from_linear_u8, linear_from_gamma,
     linear_u8_from_linear_f32, rgb_from_hsv,
 };
-pub use core::{Box2d, Box3d, Loop, Point2, Point3, Polygon2d, Polygon3d, Vec2, Vec3, Vec4};
-pub use geometry::{Line2, Line3};
+pub use core::{Box2d, Box3d, Point2, Point3, Vec2, Vec3, Vec4};
+pub use geometry::{Line2, Line3, Loop, Polygon2d, Polygon3d};
 pub use io::svg_icon::{SvgIcon, SvgIconError};
 pub use mesh3d::{Material, Mesh3d, SubMesh, Texture, Vertex3d};
 pub use path::{Path, PathBuilder, PathCommand};

@@ -4,12 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-serde = { version = "1.0", features = ["derive"], optional = true }
-bytemuck = { version = "1.9", optional = true }
 color-hex = "0.2.0"
-clipper2 = { version = "0.5.3", optional = true }
-serde_json = "1.0"
-quick-xml = "0.36"
+clipper2 = { version = "0.5.4", optional = true }
+serde_json = { workspace = true }
+quick-xml = "0.41.0"
 svgtypes = "0.13"
 
 [dev-dependencies]

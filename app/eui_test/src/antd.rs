@@ -63,7 +63,7 @@ impl AntdWidgetsUi {
         };
 
         let svg_icon = Arc::new(
-            SvgIcon::from_str(include_str!("../assets/icons/rocket.svg"))
+            SvgIcon::parse(include_str!("../assets/icons/rocket.svg"))
                 .expect("load embedded svg icon"),
         );
 

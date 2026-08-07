@@ -13,7 +13,7 @@ mod offset;
 use boolean_ops::{BooleanOp, apply_boolean};
 pub use offset::{OffsetJoin, OffsetOptions, offset_single_polygon};
 
-use crate::core::{Box2d, Point2, Polygon2d};
+use crate::{Box2d, Point2, Polygon2d};
 
 /// 多边形整体偏移。
 pub fn offset_polygons_with_options(
@@ -37,8 +37,7 @@ pub fn offset_polygons(polygons: &[Polygon2d], distance: f32) -> Vec<Polygon2d> 
 
 /// 偏移单个多边形并返回面积最大的结果。
 pub fn offset_polygon(polygon: &Polygon2d, distance: f32) -> Polygon2d {
-    let result = offset_single_polygon(polygon, distance, OffsetOptions::default());
-    result
+    offset_single_polygon(polygon, distance, OffsetOptions::default())
 }
 
 /// 内缩多边形的便捷函数。
@@ -203,7 +202,7 @@ mod tests {
             Point2::new(3.0, 1.0),
             Point2::new(2.0, 1.0),
         ]);
-        let result = union_polygons(&[left.clone()], &[right.clone()]);
+        let result = union_polygons(std::slice::from_ref(&left), std::slice::from_ref(&right));
         assert_eq!(result.len(), 2);
         assert!(
             result
@@ -270,10 +269,13 @@ mod tests {
                 Point2::new(6.0, 3.0),
                 Point2::new(2.0, 3.0),
             ]);
-            let ours = union_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let ours = union_polygons(
+                std::slice::from_ref(&subject),
+                std::slice::from_ref(&clip_poly),
+            );
             let theirs = union::<clipper2::Centi>(
-                polygons_to_paths(&[subject.clone()]),
-                polygons_to_paths(&[clip_poly.clone()]),
+                polygons_to_paths(std::slice::from_ref(&subject)),
+                polygons_to_paths(std::slice::from_ref(&clip_poly)),
                 FillRule::NonZero,
             )
             .unwrap();
@@ -295,10 +297,13 @@ mod tests {
                 Point2::new(6.0, 3.0),
                 Point2::new(2.0, 3.0),
             ]);
-            let ours = intersect_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let ours = intersect_polygons(
+                std::slice::from_ref(&subject),
+                std::slice::from_ref(&clip_poly),
+            );
             let theirs = intersect::<clipper2::Centi>(
-                polygons_to_paths(&[subject.clone()]),
-                polygons_to_paths(&[clip_poly.clone()]),
+                polygons_to_paths(std::slice::from_ref(&subject)),
+                polygons_to_paths(std::slice::from_ref(&clip_poly)),
                 FillRule::NonZero,
             )
             .unwrap();
@@ -320,10 +325,13 @@ mod tests {
                 Point2::new(3.0, 3.0),
                 Point2::new(1.0, 3.0),
             ]);
-            let ours = difference_polygons(&[subject.clone()], &[clip_poly.clone()]);
+            let ours = difference_polygons(
+                std::slice::from_ref(&subject),
+                std::slice::from_ref(&clip_poly),
+            );
             let theirs = difference::<clipper2::Centi>(
-                polygons_to_paths(&[subject.clone()]),
-                polygons_to_paths(&[clip_poly.clone()]),
+                polygons_to_paths(std::slice::from_ref(&subject)),
+                polygons_to_paths(std::slice::from_ref(&clip_poly)),
                 FillRule::NonZero,
             )
             .unwrap();

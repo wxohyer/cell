@@ -51,7 +51,7 @@ impl Euler {
 
         let mut q = Quat::IDENTITY;
         for axis in order {
-            q = q.mul(rot(axis, angles(axis)));
+            q *= rot(axis, angles(axis));
         }
         q.normalize()
     }

@@ -14,6 +14,6 @@ pollster = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 animation = { path = "../../animation" }
-image = { version = "0.25.5", default-features = false, features = ["png", "hdr"] }
+image = { workspace = true, features = ["png", "hdr"] }
 
 [dev-dependencies]

@@ -1,8 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 use svgtypes::{PathParser, PathSegment};
 
 use crate::color::Color32;
@@ -17,7 +17,7 @@ pub struct SvgIcon {
 }
 
 impl SvgIcon {
-    pub fn from_str(source: &str) -> Result<Self, SvgIconError> {
+    pub fn parse(source: &str) -> Result<Self, SvgIconError> {
         let mut reader = Reader::from_str(source);
         reader.config_mut().trim_text(true);
         let mut buf = Vec::new();
@@ -39,17 +39,17 @@ impl SvgIcon {
                             &mut defaults,
                             &e,
                         )?;
-                    } else if e.name().as_ref() == b"path" {
-                        if let Some(path) = parse_path_element(&e, &defaults)? {
-                            paths.push(path);
-                        }
+                    } else if e.name().as_ref() == b"path"
+                        && let Some(path) = parse_path_element(&e, &defaults)?
+                    {
+                        paths.push(path);
                     }
                 }
                 Ok(Event::Empty(e)) => {
-                    if e.name().as_ref() == b"path" {
-                        if let Some(path) = parse_path_element(&e, &defaults)? {
-                            paths.push(path);
-                        }
+                    if e.name().as_ref() == b"path"
+                        && let Some(path) = parse_path_element(&e, &defaults)?
+                    {
+                        paths.push(path);
                     }
                 }
                 Ok(Event::Eof) => break,
@@ -90,6 +90,14 @@ impl SvgIcon {
     }
 }
 
+impl FromStr for SvgIcon {
+    type Err = SvgIconError;
+
+    fn from_str(source: &str) -> Result<Self, Self::Err> {
+        Self::parse(source)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SvgViewBox {
     pub min: Vec2,
@@ -127,7 +135,6 @@ pub struct SvgStroke {
 #[derive(Debug)]
 pub enum SvgIconError {
     Xml(quick_xml::Error),
-    Utf8(std::str::Utf8Error),
     ParseFloat(std::num::ParseFloatError),
     Hex(crate::color::HexColorError),
     Path(svgtypes::Error),
@@ -139,7 +146,6 @@ impl fmt::Display for SvgIconError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SvgIconError::Xml(err) => write!(f, "XML parse error: {err}"),
-            SvgIconError::Utf8(err) => write!(f, "UTF-8 decode error: {err}"),
             SvgIconError::ParseFloat(err) => write!(f, "Float parse error: {err}"),
             SvgIconError::Hex(err) => write!(f, "Color parse error: {err}"),
             SvgIconError::Path(err) => write!(f, "Path parse error: {err}"),
@@ -152,12 +158,6 @@ impl fmt::Display for SvgIconError {
 }
 
 impl std::error::Error for SvgIconError {}
-
-impl From<std::str::Utf8Error> for SvgIconError {
-    fn from(value: std::str::Utf8Error) -> Self {
-        Self::Utf8(value)
-    }
-}
 
 impl From<std::num::ParseFloatError> for SvgIconError {
     fn from(value: std::num::ParseFloatError) -> Self {
@@ -209,7 +209,9 @@ fn parse_svg_attributes(
     for attr in element.attributes() {
         let attr = attr.map_err(|err| SvgIconError::Xml(err.into()))?;
         let key = attr.key.as_ref();
-        let value = attr.unescape_value().map_err(SvgIconError::Xml)?;
+        let value = attr
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(SvgIconError::Xml)?;
         let value = value.as_ref();
         match key {
             b"viewBox" => {
@@ -253,7 +255,9 @@ fn parse_path_element(
     for attr in element.attributes() {
         let attr = attr.map_err(|err| SvgIconError::Xml(err.into()))?;
         let key = attr.key.as_ref();
-        let value = attr.unescape_value().map_err(SvgIconError::Xml)?;
+        let value = attr
+            .normalized_value(XmlVersion::Implicit1_0)
+            .map_err(SvgIconError::Xml)?;
         let value = value.as_ref();
         match key {
             b"d" => data = Some(value.to_owned()),
@@ -575,7 +579,7 @@ fn resolve_fill(fill: &FillAttributes, defaults: &FillAttributes) -> Option<Colo
     if fill.disabled {
         return None;
     }
-    let mut color = fill.color.or_else(|| {
+    let mut color = fill.color.or({
         if defaults.disabled {
             None
         } else {
@@ -595,7 +599,7 @@ fn resolve_stroke(stroke: &StrokeAttributes, defaults: &StrokeAttributes) -> Opt
     if stroke.disabled {
         return None;
     }
-    let color = stroke.color.or_else(|| {
+    let color = stroke.color.or({
         if defaults.disabled {
             None
         } else {
@@ -753,7 +757,7 @@ mod tests {
         let svg = r##"<svg viewBox='0 0 24 24' stroke="#000000" stroke-width="2" fill="none">
             <path d="M5 12h14M12 5v14" />
         </svg>"##;
-        let icon = SvgIcon::from_str(svg).expect("parse svg");
+        let icon = SvgIcon::parse(svg).expect("parse svg");
         assert_eq!(icon.paths.len(), 1);
         let path = &icon.paths[0];
         assert!(path.fill.is_none());
@@ -767,7 +771,7 @@ mod tests {
         let svg = r##"<svg width="16" height="16">
             <path d="M0 0 L16 0 L16 16 L0 16Z" fill="#ff0000" />
         </svg>"##;
-        let icon = SvgIcon::from_str(svg).expect("parse svg");
+        let icon = SvgIcon::parse(svg).expect("parse svg");
         assert_eq!(icon.view_box.size, Vec2::new(16.0, 16.0));
         assert_eq!(icon.paths.len(), 1);
         assert!(icon.paths[0].fill.is_some());

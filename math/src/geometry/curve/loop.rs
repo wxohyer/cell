@@ -9,7 +9,7 @@ use crate::core::Point2;
 use super::Polygon2d;
 
 /// 表示一个闭合的二维环。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Loop {
     vertices: Vec<Point2>,
 }
@@ -20,10 +20,11 @@ impl Loop {
     /// 当提供的顶点少于两个时不会追加闭合点，以保持输入不变。
     pub fn new(vertices: Vec<Point2>) -> Self {
         let mut vertices = vertices;
-        if vertices.len() >= 2 && vertices.first() != vertices.last() {
-            if let Some(first) = vertices.first().copied() {
-                vertices.push(first);
-            }
+        if vertices.len() >= 2
+            && vertices.first() != vertices.last()
+            && let Some(first) = vertices.first().copied()
+        {
+            vertices.push(first);
         }
         Self { vertices }
     }
@@ -81,14 +82,6 @@ impl Loop {
             }
         } else if let Some(point) = closing_point {
             self.vertices.push(point);
-        }
-    }
-}
-
-impl Default for Loop {
-    fn default() -> Self {
-        Self {
-            vertices: Vec::new(),
         }
     }
 }

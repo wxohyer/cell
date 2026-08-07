@@ -35,5 +35,3 @@ pub use util::*;
 pub use vec2::Vec2;
 pub use vec3::Vec3;
 pub use vec4::Vec4;
-
-pub use crate::geometry::curve::{Loop, Polygon2d, Polygon3d};

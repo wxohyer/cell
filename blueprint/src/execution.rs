@@ -245,8 +245,10 @@ impl<'a> Executor<'a> {
             NodeKind::Add => {
                 let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
                 let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
-                    Ok(Value::Int(lhs.as_i64().unwrap() + rhs.as_i64().unwrap()))
+                if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                    a.checked_add(b)
+                        .map(Value::Int)
+                        .ok_or_else(|| "integer addition overflow".into())
                 } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
                     Ok(Value::Float(a + b))
                 } else {
@@ -256,8 +258,10 @@ impl<'a> Executor<'a> {
             NodeKind::Mul => {
                 let lhs = self.read_input(node, "lhs", ctx, inspected_inputs)?;
                 let rhs = self.read_input(node, "rhs", ctx, inspected_inputs)?;
-                if lhs.as_i64().is_some() && rhs.as_i64().is_some() {
-                    Ok(Value::Int(lhs.as_i64().unwrap() * rhs.as_i64().unwrap()))
+                if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                    a.checked_mul(b)
+                        .map(Value::Int)
+                        .ok_or_else(|| "integer multiplication overflow".into())
                 } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
                     Ok(Value::Float(a * b))
                 } else {

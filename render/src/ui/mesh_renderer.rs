@@ -2,10 +2,10 @@ use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat, PolygonMode,
-    RenderPassColorAttachment, RenderPassDescriptor, SurfaceError, Texture, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
-    util::DeviceExt,
+    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
+    IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, util::DeviceExt,
 };
 
 use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
@@ -246,8 +246,12 @@ impl UiMeshRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.pipeline.layout"),
-            bind_group_layouts: &[&uniform_layout, &glyph_layout, &image_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[
+                Some(&uniform_layout),
+                Some(&glyph_layout),
+                Some(&image_layout),
+            ],
+            immediate_size: 0,
         });
 
         let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -272,7 +276,7 @@ impl UiMeshRenderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -304,8 +308,8 @@ impl UiMeshRenderer {
         let wireframe_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.pipeline.layout"),
-                bind_group_layouts: &[&wireframe_uniform_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&wireframe_uniform_layout)],
+                immediate_size: 0,
             });
 
         let polygon_mode = if wireframe_supported {
@@ -340,7 +344,7 @@ impl UiMeshRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -369,8 +373,8 @@ impl UiMeshRenderer {
         let overlay_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.overlay.pipeline.layout"),
-                bind_group_layouts: &[&overlay_uniform_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&overlay_uniform_layout)],
+                immediate_size: 0,
             });
 
         let pipeline_wireframe_overlay =
@@ -396,7 +400,7 @@ impl UiMeshRenderer {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
 
@@ -471,7 +475,7 @@ impl UiMeshRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -513,7 +517,7 @@ impl UiMeshRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -847,7 +851,7 @@ impl UiMeshRenderer {
         &self,
         ctx: &RenderContext,
         clear_color: Color,
-    ) -> Result<(), SurfaceError> {
+    ) -> Result<(), CurrentSurfaceTexture> {
         self.render_to_surface_with_grid(ctx, clear_color, None)
     }
 
@@ -856,11 +860,15 @@ impl UiMeshRenderer {
         ctx: &RenderContext,
         clear_color: Color,
         grid: Option<&UiGridRenderer>,
-    ) -> Result<(), SurfaceError> {
+    ) -> Result<(), CurrentSurfaceTexture> {
         let surface = ctx
             .surface()
             .expect("UiMeshRenderer requires an active surface");
-        let output = surface.get_current_texture()?;
+        let output = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => return Err(error),
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -901,6 +909,7 @@ impl UiMeshRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             if let Some(grid_renderer) = grid {

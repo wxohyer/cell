@@ -41,7 +41,7 @@ Cell 以“编辑器—语言核心—运行时—渲染”的流水线组织功
 - 核心语言：Rust（2024 edition）。
 - 渲染与窗口：`wgpu`、`winit`，计划纳入 `egui` 提供编辑器 UI。
 - Web 目标：`wasm-bindgen` 及相关工具链（`wasm-pack`、`trunk` 等）。
-- 调试与日志：`tracing` 体系提供结构化日志与性能分析。
+- 调试与日志：`log` + `env_logger` 提供分级日志与运行时过滤。
 
 ## 工作区导览
 - `blueprint/`：语言与执行引擎。
@@ -55,9 +55,9 @@ Cell 以“编辑器—语言核心—运行时—渲染”的流水线组织功
 
 ## 快速开始
 1. 安装 Rust 稳定版，并添加 `wasm32-unknown-unknown` 目标（针对 Web 构建）。
-2. 在项目根目录执行 `cargo run -p app` 体验桌面端示例（默认展示旋转立方体）。
+2. 在项目根目录执行 `cargo run -p cell_app` 体验桌面端示例（默认展示旋转立方体）。
 3. 设置环境变量 `RUST_LOG=info` 以启用结构化日志，辅助调试。
-4. 如需构建 Web 版本，准备 `wasm-bindgen`/`trunk` 等工具链，后续文档将提供完整流程。
+4. 安装 Trunk 后运行 `./scripts/serve_web_eui_test.sh`，再用 Chrome 打开 <http://127.0.0.1:8080/>，即可在 WebGPU 环境运行与桌面版相同的 EUI 测试界面。详见 [`app/web_eui_test/README.md`](app/web_eui_test/README.md)。
 
 ## 近期路线图
 - [ ] 完成 `doc` 模块的数据模型与持久化格式，实现可靠的工程存储。

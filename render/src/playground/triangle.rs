@@ -19,8 +19,8 @@ impl TriangleRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.playground.triangle_pipeline_layout"),
-            bind_group_layouts: &[camera_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(camera_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -48,7 +48,7 @@ impl TriangleRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 

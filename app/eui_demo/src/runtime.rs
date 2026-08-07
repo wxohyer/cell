@@ -5,7 +5,7 @@ use input::{InputFrame, InputManager};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
 use render::{UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer};
-use wgpu::SurfaceError;
+use wgpu::CurrentSurfaceTexture;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{Event, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -70,8 +70,7 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
                             WindowEvent::RedrawRequested => {
                                 if let Err(err) = state.render() {
                                     match err {
-                                        SurfaceError::Lost => state.reconfigure_surface(),
-                                        SurfaceError::OutOfMemory => target.exit(),
+                                        CurrentSurfaceTexture::Lost => state.reconfigure_surface(),
                                         other => eprintln!("render error: {other:?}"),
                                     }
                                 }
@@ -231,7 +230,7 @@ impl<'a, U: DemoUi> State<'a, U> {
         }
     }
 
-    fn render(&mut self) -> Result<(), SurfaceError> {
+    fn render(&mut self) -> Result<(), CurrentSurfaceTexture> {
         let grid = if self.grid_enabled {
             Some(&self.grid_renderer)
         } else {

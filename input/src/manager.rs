@@ -17,11 +17,20 @@ pub struct InputManager {
     cursor_position: Option<Vec2>,
     pressed_mouse_buttons: HashSet<MouseButton>,
     ui: UiInputCollector,
+    pointer_scale_factor: f32,
 }
 
 impl InputManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_pointer_scale_factor(&mut self, scale_factor: f32) {
+        self.pointer_scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
     }
 
     pub fn add_context(&mut self, context: InputContext) {
@@ -35,12 +44,15 @@ impl InputManager {
     }
 
     pub fn apply_config(&mut self, config: InputConfig) -> Result<(), InputConfigError> {
-        self.contexts.clear();
-        for context_config in &config.contexts {
-            self.contexts
-                .push(InputContext::from_config(context_config)?);
-        }
-        self.contexts.sort();
+        // Build the replacement first so a malformed binding cannot leave the
+        // manager empty or partially updated.
+        let mut contexts = config
+            .contexts
+            .iter()
+            .map(InputContext::from_config)
+            .collect::<Result<Vec<_>, _>>()?;
+        contexts.sort();
+        self.contexts = contexts;
         Ok(())
     }
 
@@ -66,7 +78,12 @@ impl InputManager {
                 self.ui.commit_text(text);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let new_pos = Vec2::new(position.x as f32, position.y as f32);
+                let scale = if self.pointer_scale_factor > 0.0 {
+                    self.pointer_scale_factor
+                } else {
+                    1.0
+                };
+                let new_pos = Vec2::new(position.x as f32 / scale, position.y as f32 / scale);
                 if let Some(previous) = self.cursor_position {
                     let delta = Vec2::new(new_pos.x - previous.x, new_pos.y - previous.y);
                     if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
@@ -488,5 +505,34 @@ mod tests {
         assert!(next.axis1d("gesture.pinch").abs() < 1.0e-6);
         assert!(next.axis1d("gesture.rotate").abs() < 1.0e-6);
         assert!(next.axis2d("gesture.swipe").length_squared() < 1.0e-6);
+    }
+
+    #[test]
+    fn invalid_config_does_not_replace_active_contexts() {
+        let mut manager = build_manager();
+        let invalid = InputConfig {
+            contexts: vec![ContextConfig {
+                name: "replacement".into(),
+                priority: 0,
+                enabled: true,
+                actions: vec![ActionConfig {
+                    name: "invalid".into(),
+                    kind: ActionKind::Digital,
+                    consume: false,
+                    bindings: vec![BindingConfig::Keyboard {
+                        key: "NotAKey".into(),
+                        scale: 1.0,
+                    }],
+                }],
+            }],
+        };
+
+        assert!(manager.apply_config(invalid).is_err());
+
+        manager.dispatch_keyboard(KeyCode::KeyD, ElementState::Pressed);
+        assert!(
+            manager.next_frame().bool("action"),
+            "the previous configuration must remain active after validation fails"
+        );
     }
 }

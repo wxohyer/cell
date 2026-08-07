@@ -50,10 +50,12 @@ pub struct ProjectSaver;
 impl ProjectSaver {
     pub fn save(project: &Project, root: impl AsRef<Path>) -> Result<(), DocError> {
         let root = root.as_ref();
-        if !root.exists() {
-            fs::create_dir_all(root)?;
-        }
-        let tmp_dir = TempDir::new_in(root.parent().unwrap_or_else(|| Path::new(".")))?;
+        let parent = root
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        let tmp_dir = TempDir::new_in(parent)?;
         let tmp_root = tmp_dir.path().to_path_buf();
         fs::create_dir_all(tmp_root.join(DOCS_DIR))?;
 
@@ -94,16 +96,39 @@ impl ProjectSaver {
         let manifest_string = ron::ser::to_string_pretty(&manifest, pretty)?;
         manifest_file.write_all(manifest_string.as_bytes())?;
 
-        // Remove existing docs directory to avoid stale files
-        if root.exists() {
-            fs::remove_dir_all(root)?;
-        }
-        fs::create_dir_all(root.parent().unwrap_or_else(|| Path::new(".")))?;
-        #[allow(deprecated)]
-        let persistent_tmp = tmp_dir.into_path();
-        fs::rename(&persistent_tmp, root)?;
+        install_project_directory(&tmp_dir, root, parent)?;
         Ok(())
     }
+}
+
+fn install_project_directory(staged: &TempDir, root: &Path, parent: &Path) -> Result<(), DocError> {
+    if !root.exists() {
+        fs::rename(staged.path(), root)?;
+        return Ok(());
+    }
+
+    // Keep the previous project on the same filesystem until the staged
+    // replacement is installed successfully. This makes ordinary rename
+    // failures recoverable instead of deleting the last good copy first.
+    let backup_dir = TempDir::new_in(parent)?;
+    let previous_root = backup_dir.path().join("previous");
+    fs::rename(root, &previous_root)?;
+
+    if let Err(install_error) = fs::rename(staged.path(), root) {
+        if let Err(restore_error) = fs::rename(&previous_root, root) {
+            return Err(std::io::Error::new(
+                install_error.kind(),
+                format!(
+                    "failed to install staged project ({install_error}); \
+                     failed to restore previous project ({restore_error})"
+                ),
+            )
+            .into());
+        }
+        return Err(install_error.into());
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]

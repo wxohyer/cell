@@ -50,21 +50,37 @@ impl ProjectRepository {
     }
 
     pub fn undo(&mut self) -> Result<bool, DocError> {
-        if let Some(previous) = self.history.undo(&self.project) {
-            self.project = previous;
-            ProjectSaver::save(&self.project, &self.root)?;
-            return Ok(true);
+        let Some(previous) = self.history.undo(&self.project) else {
+            return Ok(false);
+        };
+        self.project = previous;
+
+        if let Err(error) = ProjectSaver::save(&self.project, &self.root) {
+            self.project = self
+                .history
+                .redo(&self.project)
+                .expect("a failed undo must be reversible");
+            return Err(error);
         }
-        Ok(false)
+
+        Ok(true)
     }
 
     pub fn redo(&mut self) -> Result<bool, DocError> {
-        if let Some(next) = self.history.redo(&self.project) {
-            self.project = next;
-            ProjectSaver::save(&self.project, &self.root)?;
-            return Ok(true);
+        let Some(next) = self.history.redo(&self.project) else {
+            return Ok(false);
+        };
+        self.project = next;
+
+        if let Err(error) = ProjectSaver::save(&self.project, &self.root) {
+            self.project = self
+                .history
+                .undo(&self.project)
+                .expect("a failed redo must be reversible");
+            return Err(error);
         }
-        Ok(false)
+
+        Ok(true)
     }
 }
 
@@ -117,6 +133,7 @@ mod tests {
     use super::*;
     use crate::model::{Canvas, Document, Node, NodeKind, Point};
     use serde_json::json;
+    use std::fs;
     use tempfile::tempdir;
 
     #[test]
@@ -192,5 +209,51 @@ mod tests {
 
         let doc = repo.project().get_document(&doc_id).unwrap();
         assert!(doc.description.is_none());
+    }
+
+    #[test]
+    fn failed_undo_and_redo_restore_repository_state() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("project.cell");
+        let blocked_parent = tmp.path().join("not-a-directory");
+
+        let mut project = Project::new("Failure rollback");
+        let doc = Document::new("Doc");
+        let doc_id = doc.id;
+        project.add_document(doc);
+
+        let mut repo = ProjectRepository::create(&root, project).unwrap();
+        {
+            let mut tx = repo.transaction();
+            tx.project_mut()
+                .get_document_mut(&doc_id)
+                .unwrap()
+                .description = Some("committed".into());
+            tx.commit().unwrap();
+        }
+
+        let committed = repo.project().clone();
+        fs::write(&blocked_parent, "block project directory creation").unwrap();
+        repo.root = blocked_parent.join("project.cell");
+
+        assert!(matches!(repo.undo(), Err(DocError::Io(_))));
+        assert_eq!(repo.project(), &committed);
+        assert!(repo.history.can_undo());
+        assert!(!repo.history.can_redo());
+
+        repo.root = root.clone();
+        assert!(repo.undo().unwrap());
+
+        let undone = repo.project().clone();
+        repo.root = blocked_parent.join("project.cell");
+
+        assert!(matches!(repo.redo(), Err(DocError::Io(_))));
+        assert_eq!(repo.project(), &undone);
+        assert!(!repo.history.can_undo());
+        assert!(repo.history.can_redo());
+
+        repo.root = root;
+        assert!(repo.redo().unwrap());
+        assert_eq!(repo.project(), &committed);
     }
 }

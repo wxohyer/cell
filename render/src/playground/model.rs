@@ -126,8 +126,13 @@ impl ModelRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.playground.model_pipeline_layout"),
-            bind_group_layouts: &[camera_layout, light_layout, material_layout, options_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[
+                Some(camera_layout),
+                Some(light_layout),
+                Some(material_layout),
+                Some(options_layout),
+            ],
+            immediate_size: 0,
         });
 
         let pipeline_lit = create_pipeline(
@@ -222,12 +227,12 @@ impl ModelRenderer {
                 device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("render.playground.model_skinned_pipeline_layout"),
                     bind_group_layouts: &[
-                        camera_layout,
-                        light_layout,
-                        material_layout,
-                        &skin_bind_group_layout,
+                        Some(camera_layout),
+                        Some(light_layout),
+                        Some(material_layout),
+                        Some(&skin_bind_group_layout),
                     ],
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
 
             let pipeline_lit = create_pipeline(
@@ -1379,13 +1384,13 @@ fn create_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState::default(),
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }

@@ -166,6 +166,10 @@ impl Mat4 {
     }
 
     pub fn try_inverse(self) -> Option<Self> {
+        if !self.is_finite() {
+            return None;
+        }
+
         let mut m = self.to_rows_array();
         let mut inv = Self::IDENTITY.to_rows_array();
 
@@ -509,6 +513,15 @@ mod tests {
         let recovered_vec: Vec3 = recovered.into();
         let original_vec = Vec3::new(1.0, 2.0, -3.0);
         assert!((recovered_vec - original_vec).length() < 1.0e-4);
+    }
+
+    #[test]
+    fn mat4_inverse_rejects_non_finite_input() {
+        for value in [f32::NAN, f32::INFINITY] {
+            let mut matrix = Mat4::IDENTITY;
+            matrix.cols[0].x = value;
+            assert!(matrix.try_inverse().is_none());
+        }
     }
 
     #[test]

@@ -156,10 +156,10 @@ mod tests {
     };
 
     fn create_output_dir(test_name: &str) -> PathBuf {
-        // 为当前测试构建唯一输出目录，用于保存生成的纹理文件。
-        let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        dir.push("captures");
-        dir.push("skybox_presets");
+        // Keep generated verification assets outside the source tree so a
+        // normal test run never dirties the worktree.
+        let mut dir = std::env::temp_dir();
+        dir.push("cell_render_playground");
 
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -202,10 +202,7 @@ mod tests {
             );
         }
 
-        println!(
-            "procedural cubemap faces saved to: {}",
-            output_dir.display()
-        );
+        fs::remove_dir_all(&output_dir).expect("failed to remove cubemap test output");
     }
 
     #[test]
@@ -265,6 +262,6 @@ mod tests {
             preview_path.display()
         );
 
-        println!("procedural HDR panorama saved to: {}", output_dir.display());
+        fs::remove_dir_all(&output_dir).expect("failed to remove HDR test output");
     }
 }

@@ -266,15 +266,23 @@ impl SkyboxRenderer {
         let cubemap_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.playground.skybox.cubemap_pipeline_layout"),
-                bind_group_layouts: &[camera_layout, &params_layout, &cubemap_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[
+                    Some(camera_layout),
+                    Some(&params_layout),
+                    Some(&cubemap_layout),
+                ],
+                immediate_size: 0,
             });
 
         let equirect_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.playground.skybox.equirect_pipeline_layout"),
-                bind_group_layouts: &[camera_layout, &params_layout, &equirect_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[
+                    Some(camera_layout),
+                    Some(&params_layout),
+                    Some(&equirect_layout),
+                ],
+                immediate_size: 0,
             });
 
         let vertex_layout = wgpu::VertexBufferLayout {
@@ -313,8 +321,8 @@ impl SkyboxRenderer {
 
         let depth_state = Some(wgpu::DepthStencilState {
             format: depth_format,
-            depth_write_enabled: false,
-            depth_compare: wgpu::CompareFunction::LessEqual,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         });
@@ -336,7 +344,7 @@ impl SkyboxRenderer {
             primitive: primitive_state,
             depth_stencil: depth_state.clone(),
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -357,7 +365,7 @@ impl SkyboxRenderer {
             primitive: primitive_state,
             depth_stencil: depth_state,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -683,7 +691,7 @@ impl SkyboxRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
 
@@ -805,7 +813,7 @@ impl SkyboxRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
 

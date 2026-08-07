@@ -60,7 +60,8 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
     let hue = fract(h);
     let c = v * s;
     let h6 = hue * 6.0;
-    let x = c * (1.0 - abs(h6 % 2.0 - 1.0));
+    let h6_mod_2 = h6 - 2.0 * floor(h6 / 2.0);
+    let x = c * (1.0 - abs(h6_mod_2 - 1.0));
     var rgb = vec3<f32>(0.0, 0.0, 0.0);
     if (h6 < 1.0) {
         rgb = vec3<f32>(c, x, 0.0);
@@ -89,7 +90,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode > 4.5) {
-        let sampled = textureSample(image_texture, image_sampler, input.uv);
+        let sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         let tint = input.color;
         let rgb = sampled.rgb * tint.rgb;
         let alpha = sampled.a * tint.a;
@@ -118,7 +119,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode > 0.5) {
-        let alpha = textureSample(glyph_texture, glyph_sampler, input.uv).r;
+        let alpha = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
         return vec4<f32>(input.color.rgb, input.color.a * alpha);
     }
     return input.color;

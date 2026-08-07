@@ -915,11 +915,13 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                         let queue = ctx.queue();
 
                         let frame = match surface.get_current_texture() {
-                            Ok(frame) => frame,
-                            Err(err) => {
+                            wgpu::CurrentSurfaceTexture::Success(frame)
+                            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+                            err => {
                                 if matches!(
                                     err,
-                                    wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost
+                                    wgpu::CurrentSurfaceTexture::Outdated
+                                        | wgpu::CurrentSurfaceTexture::Lost
                                 ) {
                                     if let Some(config) = self.surface_config.clone() {
                                         ctx.configure_surface(config);

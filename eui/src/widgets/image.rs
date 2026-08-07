@@ -542,8 +542,8 @@ impl Image {
             return;
         }
 
-        let start_x = bounds.min.x - tiling.offset.x;
-        let start_y = bounds.min.y - tiling.offset.y;
+        let start_x = bounds.min.x - tiling.offset.x.rem_euclid(step_x);
+        let start_y = bounds.min.y - tiling.offset.y.rem_euclid(step_y);
 
         let base_u_min = info.uv_min.x;
         let base_u_max = info.uv_max.x;
@@ -727,5 +727,28 @@ mod tests {
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.indices.len(), 54);
         assert_eq!(mesh.vertices.len(), 36);
+    }
+
+    #[test]
+    fn tiled_offset_repeats_with_the_tile_step() {
+        let mut atlas = UiTextureAtlas::new(16, 16);
+        let pixels = vec![255u8; 4 * 4 * 4];
+        let handle = atlas.insert_rgba8(4, 4, &pixels);
+        let source = ImageSource::new(handle, Vec2::new(4.0, 4.0));
+        let mut image = Image::new(Some(source));
+        image.style.draw = ImageDrawType::Tiled(ImageTiling {
+            tile_size: Some(Vec2::new(4.0, 4.0)),
+            spacing: Vec2::ZERO,
+            offset: Vec2::new(-40.0, -40.0),
+        });
+        image.layout(Vec2::ZERO, Vec2::new(4.0, 4.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, Some(&atlas));
+        image.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.indices.len(), 6);
+        assert_eq!(mesh.vertices.len(), 4);
     }
 }

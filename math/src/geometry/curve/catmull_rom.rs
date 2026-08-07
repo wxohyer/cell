@@ -32,15 +32,16 @@ impl<P: CurvePoint> CatmullRomSpline<P> {
 
         let t0 = 0.0;
         let mut t1 = t0 + (p1 - p0).length().powf(alpha);
-        let mut t2 = t1 + (p2 - p1).length().powf(alpha);
-        let mut t3 = t2 + (p3 - p2).length().powf(alpha);
-
         if t1 == t0 {
             t1 = t0 + 1.0;
         }
+
+        let mut t2 = t1 + (p2 - p1).length().powf(alpha);
         if t2 == t1 {
             t2 = t1 + 1.0;
         }
+
+        let mut t3 = t2 + (p3 - p2).length().powf(alpha);
         if t3 == t2 {
             t3 = t2 + 1.0;
         }
@@ -155,5 +156,14 @@ mod tests {
         assert!((tangent.x - numerical.x).abs() < 1e-3);
         assert!((tangent.y - numerical.y).abs() < 1e-3);
         assert!((tangent.z - numerical.z).abs() < 1e-3);
+    }
+
+    #[test]
+    fn catmull_rom_handles_coincident_control_points() {
+        let point = Point2::new(2.0, -3.0);
+        let spline = CatmullRomSpline::new_2d(vec![point; 4]);
+
+        let evaluated = spline.point_at(0.5);
+        assert_eq!(evaluated, point);
     }
 }

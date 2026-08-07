@@ -32,7 +32,14 @@ pub enum BootstrapError {
 
 /// Initialize the render context and configure the surface for the given window.
 pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, BootstrapError> {
-    let instance = Arc::new(Instance::new(&InstanceDescriptor::default()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let instance_descriptor = InstanceDescriptor::new_without_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    let instance_descriptor = InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..InstanceDescriptor::new_without_display_handle()
+    };
+    let instance = Arc::new(Instance::new(instance_descriptor));
     let size = window.inner_size();
 
     let surface = instance
@@ -54,6 +61,13 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
             .await
             .map_err(|_| BootstrapError::RequestAdapter)?,
     };
+
+    #[cfg(target_arch = "wasm32")]
+    assert_eq!(
+        adapter.get_info().backend,
+        wgpu::Backend::BrowserWebGpu,
+        "render bootstrap requires the browser WebGPU backend"
+    );
 
     let adapter_features = adapter.features();
     let mut required_features = wgpu::Features::empty();

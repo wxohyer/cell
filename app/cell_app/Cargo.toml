@@ -7,12 +7,6 @@ edition = "2024"
 name = "cell_app_lib"
 crate-type = ["cdylib", "rlib"]
 
-[profile.dev]
-debug = 2
-
-[profile.release]
-debug = 2
-
 [dependencies]
 anyhow = { workspace = true }
 bytemuck = { workspace = true }

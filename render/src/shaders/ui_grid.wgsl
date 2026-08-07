@@ -52,14 +52,6 @@ fn axis_highlight(distance: f32, derivative: f32, width: f32) -> f32 {
 fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let viewport_min = grid.viewport_min;
     let viewport_max = viewport_min + grid.viewport_size;
-    if frag_coord.x < viewport_min.x
-        || frag_coord.y < viewport_min.y
-        || frag_coord.x > viewport_max.x
-        || frag_coord.y > viewport_max.y
-    {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
-    }
-
     let zoom = max(grid.params0.z, 1e-4);
     let local = frag_coord.xy - viewport_min;
     let world = grid.view_origin + local / zoom;
@@ -76,6 +68,14 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let axis_width_world = grid.params0.w / zoom;
     let axis_x = axis_highlight(abs(world.x), fwidth(world.x), axis_width_world);
     let axis_y = axis_highlight(abs(world.y), fwidth(world.y), axis_width_world);
+
+    if frag_coord.x < viewport_min.x
+        || frag_coord.y < viewport_min.y
+        || frag_coord.x > viewport_max.x
+        || frag_coord.y > viewport_max.y
+    {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
 
     let background_color = vec3<f32>(0.060, 0.074, 0.096);
     let minor_color = vec3<f32>(0.190, 0.230, 0.300);

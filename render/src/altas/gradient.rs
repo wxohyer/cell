@@ -201,8 +201,8 @@ pub async fn generate_gradients() -> anyhow::Result<()> {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gradient-pipeline-layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -232,9 +232,9 @@ pub async fn generate_gradients() -> anyhow::Result<()> {
 
 async fn select_adapter() -> anyhow::Result<Option<wgpu::Adapter>> {
     // 仅使用计算能力，不绑定窗口表面，避免多次创建 EventLoop 的限制。
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
-        ..Default::default()
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
 
     let request_variants = [

@@ -3,6 +3,8 @@ pub mod dock;
 pub mod grid_canvas;
 pub mod runtime;
 pub mod ui;
+#[cfg(target_arch = "wasm32")]
+pub mod web_runtime;
 
 #[cfg(test)]
 mod tests {

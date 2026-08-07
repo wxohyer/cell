@@ -5,6 +5,7 @@ use eui::{
     MessageStyle, Panel, Popconfirm, PopconfirmEvent, Popover, PopoverEvent, Select, SelectEvent,
     Switch, SwitchEvent, Text, TextStyle, UiFrame, UiRuntime, VBox, Widget, WidgetId, WrapBox,
 };
+#[cfg(not(test))]
 use image::ImageFormat;
 use input::UiInputFrame;
 use math::{Color32, CornerRadii, SvgIcon, UiMesh, Vec2};

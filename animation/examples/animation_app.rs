@@ -15,7 +15,7 @@ use input::{InputFrame, InputManager, UiInputFrame};
 use math::{Color32, CornerRadii, Hsva, UiMesh, Vec2};
 use render::UiMeshRenderer;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use wgpu::{Color, SurfaceError};
+use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
@@ -367,7 +367,7 @@ impl<'a> AnimationApp<'a> {
         self.ui.update_progress(progress, preset)
     }
 
-    fn render(&mut self) -> Result<(), SurfaceError> {
+    fn render(&mut self) -> Result<(), CurrentSurfaceTexture> {
         self.ui_renderer
             .render_to_surface(&self.bootstrap.context, self.clear_color)
     }
@@ -1106,8 +1106,7 @@ fn main() {
                             WindowEvent::RedrawRequested => {
                                 if let Err(err) = app.render() {
                                     match err {
-                                        SurfaceError::Lost => app.reconfigure_surface(),
-                                        SurfaceError::OutOfMemory => target.exit(),
+                                        CurrentSurfaceTexture::Lost => app.reconfigure_surface(),
                                         other => {
                                             log::error!("render error: {other:?}");
                                         }

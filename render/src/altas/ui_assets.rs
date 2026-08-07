@@ -111,9 +111,9 @@ pub async fn generate_ui_assets_into(output_dir: &Path) -> anyhow::Result<UiAtla
 }
 
 async fn request_device() -> anyhow::Result<Option<(wgpu::Device, wgpu::Queue)>> {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
-        ..Default::default()
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
 
     let request_variants = [

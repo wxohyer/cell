@@ -16,7 +16,9 @@ members = [
     "arena/altas",
     "arena/console",
     "arena/render_demo",
-    "arena/render_playground", "animation", "core",
+    "arena/render_playground",
+    "animation",
+    "core",
 ]
 resolver = "3"
 
@@ -33,5 +35,21 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.19"
 uuid = "1.24.0"
-wgpu = { version = "27.0.1", features = ["wgsl"] }
+wgpu = { version = "29.0.4", features = ["wgsl"] }
 winit = "0.30.13"
+
+# Profiles belong to the workspace root. Package overrides preserve the
+# application-specific debug/size settings without silently being ignored.
+[profile.dev.package.cell_app]
+debug = 2
+
+[profile.release.package.cell_app]
+debug = 2
+
+[profile.dev.package.wasm_debug_demo]
+opt-level = 0
+debug = true
+
+[profile.release.package.wasm_debug_demo]
+opt-level = "z"
+debug = true

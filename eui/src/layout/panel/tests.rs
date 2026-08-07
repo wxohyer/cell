@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use super::Panel;
 use crate::widgets::widget::Widget;
 use crate::widgets::{

@@ -1,22 +1,25 @@
+//! Cross-platform Cell Blueprint editor application.
+
+mod layout;
+mod runtime;
+mod shape;
+mod ui;
+
 use anyhow::Result;
 
+/// Start the desktop or Web blueprint editor.
 pub fn run() -> Result<()> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        env_logger::init();
-        log::info!("cell_blueprint desktop bootstrap started");
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        console_log::init_with_level(log::Level::Info).unwrap();
-        log::info!("cell_blueprint web bootstrap started");
-    }
-
-    log::info!("cell_blueprint ready");
-    Ok(())
+    runtime::run()
 }
 
 pub fn blueprint_status() -> &'static str {
-    "cell_blueprint initialized"
+    "cell_blueprint editor ready"
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start_web() {
+    if let Err(error) = run() {
+        log::error!("failed to start cell_blueprint: {error:#}");
+    }
 }

@@ -372,6 +372,7 @@ fn setup_input_context(world: &mut World) {
             name: "toggle_auto".to_string(),
             kind: ActionKind::Digital,
             consume: true,
+            triggers: Vec::new(),
             bindings: vec![BindingConfig::Keyboard {
                 key: "KeyT".to_string(),
                 scale: 1.0,

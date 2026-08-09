@@ -51,13 +51,47 @@ input.apply_config(config).expect("应用输入配置");
 ```
 
 `apply_config` 是原子的：校验或编译失败时，Manager 继续使用上一份 Context。完整 RON
-字段、7 类 Binding、类型矩阵和错误列表见[配置参考](configuration.md)。
+字段、7 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
+
+一个可直接加载的 Tap + Hold/Chord 配置如下：
+
+```ron
+(
+    contexts: [(
+        name: "gameplay",
+        priority: 100,
+        actions: [
+            (
+                name: "player.aim",
+                kind: digital,
+                bindings: [(type: "mouse_button", button: "Right")],
+            ),
+            (
+                name: "player.dodge",
+                kind: digital,
+                triggers: [(type: "tap", max_duration: 0.2)],
+                bindings: [(type: "keyboard", key: "Space")],
+            ),
+            (
+                name: "player.charged_shot",
+                kind: digital,
+                triggers: [
+                    (type: "hold", duration: 0.5),
+                    (type: "chord", action: "player.aim"),
+                ],
+                bindings: [(type: "mouse_button", button: "Left")],
+            ),
+        ],
+    )],
+)
+```
 
 也可以用 Rust API 构建同样的配置：
 
 ```rust
 use input::{
     ActionConfig, ActionKind, BindingConfig, ContextConfig, InputConfig, InputManager,
+    TriggerConfig,
 };
 
 let config = InputConfig {
@@ -70,6 +104,7 @@ let config = InputConfig {
                         key: "Space".to_owned(),
                         scale: 1.0,
                     })
+                    .with_trigger(TriggerConfig::Tap { max_duration: 0.2 })
                     .consuming(),
             ),
     ],
@@ -87,6 +122,9 @@ Context，后者再检查它与现有 Context 的同名 Action 类型。`add_con
 的旧 Action 会在下一份快照得到 `Completed`；本帧已经发生但尚未取样的边缘也会保留。
 如果同一 Action 仍处于活动状态或有待交付边缘，则不能在这次重载中改变它的 `kind`；
 先交付旧生命周期快照后再重载即可。
+
+Chord 需要按完整 Action 集合校验依赖。跨 Context 引用应使用 `apply_config`；单独调用
+`InputContext::from_config` 时，被引用 Action 必须也在该 Context 中。
 
 ## 3. 接入 Winit 事件循环
 
@@ -133,15 +171,19 @@ EUI 主指针也会得到 release。禁用、移除、替换 Context 或成功�
 
 ## 4. 每个应用帧生成一次快照
 
-同一应用帧的全部窗口事件投递完后调用一次 `next_frame`：
+同一应用帧的全部窗口事件投递完后生成一次快照。使用 Hold/Tap 时，把该应用帧的秒数
+传给 `next_frame_with_delta`：
 
 ```rust
 use input::{InputFrame, InputManager};
 
-fn begin_update(input: &mut InputManager) -> InputFrame {
-    input.next_frame()
+fn begin_update(input: &mut InputManager, delta_seconds: f32) -> InputFrame {
+    input.next_frame_with_delta(delta_seconds)
 }
 ```
+
+`next_frame()` 保留给旧调用方，等价于 `next_frame_with_delta(0.0)`：它仍会取样和清空
+瞬时 Binding，但不会推进 Hold/Tap 计时。无效或负 delta 也按零处理。
 
 把返回的同一个 `InputFrame` 传给游戏逻辑、相机、UI 和 ECS。不要让不同子系统各自
 调用 `next_frame`，因为该调用会清空滚轮、pointer delta 和触控板手势等瞬时值。
@@ -193,7 +235,8 @@ assert_eq!(frame.try_bool("missing.action"), None); // Action 不存在
 | 方法 | 结果 |
 | --- | --- |
 | `action(id)` | `Option<&InputActionSnapshot>`，可读取完整公开快照 |
-| `triggered(id)` / `active(id)` | 当前数值是否激活；缺失时为 `false` |
+| `triggered(id)` / `active(id)` | Trigger 条件当前是否满足；缺失时为 `false` |
+| `action(id).trigger_state()` | `None` / `Ongoing` / `Triggered` |
 | `just_triggered(id)` | 本帧是否出现开始边缘 |
 | `just_released(id)` | 本帧是否出现完成边缘 |
 | `phase(id)` | `Option<ActionPhase>` |
@@ -201,8 +244,10 @@ assert_eq!(frame.try_bool("missing.action"), None); // Action 不存在
 | `len()` / `is_empty()` | Action 快照数量 |
 | `pointer_position()` | 最后已知的逻辑像素光标位置 |
 
-`triggered` 代表“当前值激活”，不是 UE Trigger 已满足。Axis1D 以非零值激活，Axis2D
-以非零向量激活。
+未配置 Trigger 时，`triggered` 保持原来的值驱动语义：Digital 为 `true`、Axis1D
+非零或 Axis2D 非零向量即触发。配置 Trigger 后，它代表组合条件已满足；原始值仍由
+`bool` / `axis1d` / `axis2d` 读取。Tap 在 release 快照中常见
+`triggered("player.dodge") == true` 而 `bool("player.dodge") == false`。
 
 ## 6. ActionPhase 和同帧快速点击
 
@@ -229,8 +274,10 @@ assert!(frame.just_released("player.jump"));
 assert_eq!(frame.phase("player.jump"), Some(ActionPhase::Completed));
 ```
 
-这只是防止快速点击在帧采样时完全消失，不会判断按住时间，也不构成 Tap Trigger。
-当前没有完整的 Modifier / Trigger / Hold / Tap / Chord 实现。
+上例只适用于未配置 Trigger 的兼容行为。配置 Tap 后，状态机会使用
+`max_duration` 判断 release 是否满足条件；成功时 release 快照为 `Triggered`，下一帧
+产生 `Completed`。Hold 在阈值前的 `phase` 为 `Ongoing`，达到阈值时为 `Started`；
+Chord 在自身原始值激活但依赖 Action 未触发时也是 `Ongoing`。
 
 ## 7. Context 优先级与消费
 
@@ -376,13 +423,14 @@ if let Err(error) = input.load_config_file("assets/input.ron") {
 ```
 
 错误会区分文件 I/O、RON 语法、未知键盘/鼠标标识、空或重复 Context/Action 名称、
-跨 Context 的同名 Action 类型冲突、Binding 与 Action 类型不兼容，以及非有限的
-`scale` / `sensitivity`。具体约束和默认值见[配置参考](configuration.md#错误与校验)。
+跨 Context 的同名 Action 类型/Trigger 冲突、生命周期中动态更换 Trigger、Binding 与 Action 类型不兼容、非法
+Trigger 时间、Chord 缺失或循环，以及非有限的 `scale` / `sensitivity`。具体约束和
+默认值见[配置参考](configuration.md#错误与校验)。
 
 ## 12. UE 概念说明
 
-本模块只借鉴 UE Enhanced Input 的 Input Action、Input Mapping Context、Input
-Modifier、Input Trigger 四个概念边界。目前没有通用 Modifier 管线或 Trigger 状态机，
-也没有完整 Hold、Tap、Chord 识别；`scale` / `sensitivity` 与 `ActionPhase` 不应被误
-当成这些功能。参见
+本模块借鉴 UE Enhanced Input 的 Input Action、Input Mapping Context 和 Input
+Trigger 概念，并实现了范围明确的 Hold、Tap、Chord 状态机；多个 Trigger 使用 AND
+语义。它不是 UE API 兼容层，也尚无通用 Modifier 管线或 UE 的完整 Trigger 分类与
+事件模型。参见
 [UE Enhanced Input 官方文档](https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine)。

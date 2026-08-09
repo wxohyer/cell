@@ -1,6 +1,6 @@
 # 输入配置参考
 
-`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 7 类 Binding：
+`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 7 类 Binding 和 3 类 Trigger：
 
 ```ron
 (
@@ -14,10 +14,25 @@
                     name: "player.jump",
                     kind: digital,
                     consume: false,
+                    triggers: [(type: "tap", max_duration: 0.2)],
                     bindings: [
                         (type: "keyboard", key: "Space"),
                         (type: "mouse_button", button: "Left"),
                     ],
+                ),
+                (
+                    name: "player.aim",
+                    kind: digital,
+                    bindings: [(type: "mouse_button", button: "Right")],
+                ),
+                (
+                    name: "player.charged_shot",
+                    kind: digital,
+                    triggers: [
+                        (type: "hold", duration: 0.5),
+                        (type: "chord", action: "player.aim"),
+                    ],
+                    bindings: [(type: "mouse_button", button: "Left")],
                 ),
                 (
                     name: "player.move_x",
@@ -98,6 +113,7 @@
 | `actions[].name` | `String` | 无，必填 | 同一 Context 内唯一；跨 Context 可同名 |
 | `actions[].kind` | `ActionKind` | `digital` | `digital` / `axis1d` / `axis2d` |
 | `actions[].consume` | `bool` | `false` | 命中后阻止 press/瞬时事件下传给低优先级 Context |
+| `actions[].triggers` | `Vec<TriggerConfig>` | `[]` | Hold/Tap/Chord 条件；多项按 AND 组合 |
 | `actions[].bindings` | `Vec<BindingConfig>` | `[]` | 该 Action 的底层 Binding |
 
 跨 Context 的同名 Action 必须使用相同 `kind`。一个 Action 有多个 Binding 时：
@@ -107,6 +123,55 @@
 - `axis2d` 对向量贡献求和。
 
 轴值不会自动限幅、归一化或应用死区。
+
+## 3 类 Trigger
+
+Trigger 采用与 Binding 相同的字符串内部标签写法。没有 `triggers` 的 Action 保持原有
+值驱动行为：原始值激活时状态就是 `Triggered`。
+
+### `hold`
+
+```ron
+triggers: [(type: "hold", duration: 0.5)]
+```
+
+按住期间先为 `Ongoing`；累计时间达到非负、有限的 `duration`（秒）后变为
+`Triggered`，并保持到原始输入释放。时间由 `next_frame_with_delta` 推进。
+
+### `tap`
+
+```ron
+triggers: [(type: "tap", max_duration: 0.2)]
+```
+
+按下后为 `Ongoing`。若在 `max_duration` 秒内释放，则 release 所在快照为
+`Triggered`，下一快照转为 `None`；超时释放不会触发。触发快照的原始数字值已经是
+`false`，应使用 `triggered` / `just_triggered` 查询 Tap，而不是 `bool`。
+
+### `chord`
+
+```ron
+triggers: [(type: "chord", action: "player.aim")]
+```
+
+当前 Action 的原始值激活且引用的语义 Action 处于 `Triggered` 时才触发。引用按 Action
+名称解析，不是物理键；因此被引用 Action 自己也可以有 Hold 或其它 Chord。不存在的
+引用、自引用和间接循环会在配置校验时失败。
+
+多个 Trigger 是 AND 关系。例如以下 Action 必须按住左键 0.5 秒，并且
+`player.aim` 同时已触发：
+
+```ron
+(
+    name: "player.charged_shot",
+    kind: digital,
+    triggers: [
+        (type: "hold", duration: 0.5),
+        (type: "chord", action: "player.aim"),
+    ],
+    bindings: [(type: "mouse_button", button: "Left")],
+)
+```
 
 ## 7 类 Binding
 
@@ -261,6 +326,10 @@ keyboard/mouse-button release 是例外：即使被消费也继续广播到低�
 | `ConflictingActionKind` | 跨 Context 的同名 Action 使用不同 `kind`，或在旧生命周期交付前动态换型 |
 | `IncompatibleBinding` | Binding 不支持 Action 的 `kind` |
 | `NonFiniteParameter` | `scale` 或 `sensitivity` 是 NaN / 正负无穷 |
+| `InvalidTriggerDuration` | Hold/Tap 时间为负数、NaN 或无穷 |
+| `UnknownChordAction` | Chord 引用的 Action 不存在或名称为空 |
+| `ChordCycle` | Chord 引用形成自循环或间接循环 |
+| `ConflictingActionTriggers` | 跨 Context 的同名 Action 使用不同 Trigger 列表，或在旧生命周期交付前动态更换 Trigger |
 
 名称的空白检查只用于判空；名称不会自动 trim 或做大小写归一化。`scale` 和
 `sensitivity` 可以为零或负数，但必须是有限值。
@@ -273,8 +342,7 @@ Context；因此可以安全地实现运行时重载，并在失败时只记录�
 
 ## 当前不支持的配置概念
 
-配置没有通用 Modifier / Trigger 列表，也没有 Hold、Tap、Chord、死区、曲线、平滑
-或依赖其它 Action 的触发条件。`scale` / `sensitivity` 只是特定 Binding 的参数，
-`ActionPhase` 也只是值驱动的帧状态。相关概念仅借鉴自
+配置尚无通用 Modifier、死区、曲线、平滑或 UE 的完整 Trigger 分类/事件模型。
+`scale` / `sensitivity` 仍只是特定 Binding 的参数。相关概念仅借鉴自
 [UE Enhanced Input 官方文档](https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine)，
 不是对 UE 行为的完整实现。

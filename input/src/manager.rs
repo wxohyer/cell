@@ -7,10 +7,11 @@ use math::Vec2;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
-use crate::action::{ActionId, ActionPhase, ActionValue, InputActionSnapshot};
-use crate::config::{InputConfig, InputConfigError};
+use crate::action::{ActionId, ActionPhase, ActionValue, InputActionSnapshot, TriggerState};
+use crate::config::{InputConfig, InputConfigError, TriggerConfig};
 use crate::context::{ActionSample, InputContext};
 use crate::event::InputEvent;
+use crate::trigger::{ActionTriggerRuntime, TriggerInput, evaluate_triggers};
 use crate::ui::{UiInputCollector, UiInputFrame};
 
 pub struct InputManager {
@@ -21,6 +22,8 @@ pub struct InputManager {
     live_actions: HashMap<ActionId, PreviousAction>,
     live_action_owners: HashMap<ActionId, Arc<str>>,
     pending_edges: HashMap<ActionId, PendingEdges>,
+    trigger_runtimes: HashMap<ActionId, ActionTriggerRuntime>,
+    previous_trigger_states: HashMap<ActionId, TriggerState>,
     ui: UiInputCollector,
     pointer_scale_factor: f32,
 }
@@ -35,6 +38,8 @@ impl Default for InputManager {
             live_actions: HashMap::new(),
             live_action_owners: HashMap::new(),
             pending_edges: HashMap::new(),
+            trigger_runtimes: HashMap::new(),
+            previous_trigger_states: HashMap::new(),
             ui: UiInputCollector::default(),
             pointer_scale_factor: 1.0,
         }
@@ -79,27 +84,34 @@ impl InputManager {
             .position(|current| current.matches(context.name()));
         let definitions = context
             .action_definitions()
-            .map(|(id, kind)| (id.clone(), kind))
+            .map(|(id, kind, triggers)| (id.clone(), kind, triggers.to_vec()))
             .collect::<Vec<_>>();
 
-        for (id, kind) in &definitions {
+        for (id, kind, triggers) in &definitions {
             self.validate_tracked_action_kind(id, *kind)?;
+            self.validate_tracked_action_triggers(id, triggers)?;
             for (index, existing) in self.contexts.iter().enumerate() {
                 // 同名 Context 是原子替换；它自身的旧定义不应与新定义
                 // 互相冲突，但其它 Context 中的同名 Action 仍必须同类型。
                 if replacement_index == Some(index) {
                     continue;
                 }
-                if let Some((_, first)) = existing
+                if let Some((_, first, first_triggers)) = existing
                     .action_definitions()
-                    .find(|(existing_id, _)| *existing_id == id)
-                    && first != *kind
+                    .find(|(existing_id, _, _)| *existing_id == id)
                 {
-                    return Err(InputConfigError::ConflictingActionKind {
-                        action: id.to_string(),
-                        first,
-                        second: *kind,
-                    });
+                    if first != *kind {
+                        return Err(InputConfigError::ConflictingActionKind {
+                            action: id.to_string(),
+                            first,
+                            second: *kind,
+                        });
+                    }
+                    if first_triggers != triggers.as_slice() {
+                        return Err(InputConfigError::ConflictingActionTriggers {
+                            action: id.to_string(),
+                        });
+                    }
                 }
             }
         }
@@ -116,6 +128,7 @@ impl InputManager {
             None
         };
         self.sort_contexts();
+        self.sync_trigger_runtimes();
         let after = self.current_action_samples();
         self.record_lifecycle_action_states(&before, &after, &replacement_owner);
         Ok(replaced)
@@ -129,6 +142,7 @@ impl InputManager {
         let owner = Arc::<str>::from(self.contexts[index].name());
         let before = self.current_action_samples();
         let mut removed = self.contexts.remove(index);
+        self.sync_trigger_runtimes();
         let after = self.current_action_samples();
         self.record_lifecycle_action_states(&before, &after, &owner);
         removed.reset();
@@ -153,23 +167,31 @@ impl InputManager {
         let mut contexts = config
             .contexts
             .iter()
-            .map(InputContext::from_config)
+            .map(InputContext::from_validated_config)
             .collect::<Result<Vec<_>, _>>()?;
         contexts.sort_by_key(|context| Reverse(context.priority()));
 
         // 活动/待交付的 Action 在快照交付前不能换类型，否则同一 ID
         // 的旧生命周期边沿和新值无法用一份强类型快照表达。
         for context in &contexts {
-            for (id, kind) in context.action_definitions() {
+            for (id, kind, triggers) in context.action_definitions() {
                 self.validate_tracked_action_kind(id, kind)?;
+                self.validate_tracked_action_triggers(id, triggers)?;
             }
         }
 
         self.contexts = contexts;
         let current = self.current_action_samples();
+        // Reconcile while the old trigger runtimes are still available, so an
+        // action removed by the reload keeps its original lifecycle semantics.
+        self.reconcile_all_action_states(&current);
+        self.trigger_runtimes = self
+            .trigger_definitions()
+            .into_iter()
+            .map(|(id, triggers)| (id, ActionTriggerRuntime::new(triggers)))
+            .collect();
         // 整组替换是一次明确的生命周期切换：旧配置中仍活动的
         // Action 会在下一快照得到 Completed，本帧已产生的边沿也不会丢失。
-        self.reconcile_all_action_states(&current);
         Ok(())
     }
 
@@ -308,6 +330,17 @@ impl InputManager {
 
     /// 生成本应用帧唯一的一份输入快照，并清空 delta 类瞬时输入。
     pub fn next_frame(&mut self) -> InputFrame {
+        self.next_frame_with_delta(0.0)
+    }
+
+    /// Generate a frame and advance timed Hold/Tap triggers by `delta_seconds`.
+    /// Invalid or negative deltas are treated as zero.
+    pub fn next_frame_with_delta(&mut self, delta_seconds: f32) -> InputFrame {
+        let delta_seconds = if delta_seconds.is_finite() && delta_seconds >= 0.0 {
+            delta_seconds
+        } else {
+            0.0
+        };
         let mut samples = Vec::new();
         for context in &mut self.contexts {
             context.collect_samples(&mut samples);
@@ -328,6 +361,23 @@ impl InputManager {
             });
         }
 
+        let trigger_inputs = selected
+            .iter()
+            .map(|(id, sample)| {
+                let edges = self.pending_edges.get(id.as_str());
+                (
+                    id.clone(),
+                    TriggerInput {
+                        active: sample.value.is_active(sample.kind),
+                        started: edges.is_some_and(|edges| edges.started),
+                        completed: edges.is_some_and(|edges| edges.completed),
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let trigger_states =
+            evaluate_triggers(&mut self.trigger_runtimes, &trigger_inputs, delta_seconds);
+
         let mut next_actions = HashMap::with_capacity(selected.len());
         let mut next_owners = HashMap::with_capacity(selected.len());
         let actions = selected
@@ -335,6 +385,30 @@ impl InputManager {
             .map(|(id, sample)| {
                 let active = sample.value.is_active(sample.kind);
                 let edges = self.pending_edges.get(id.as_str());
+                let trigger_state = trigger_states
+                    .get(id.as_str())
+                    .copied()
+                    .unwrap_or(TriggerState::None);
+                let trigger_active = trigger_state == TriggerState::Triggered;
+                let plain = self
+                    .trigger_runtimes
+                    .get(id.as_str())
+                    .is_some_and(ActionTriggerRuntime::is_plain)
+                    || edges.is_some_and(|edges| edges.plain);
+                let previous_triggered = self
+                    .previous_trigger_states
+                    .get(id.as_str())
+                    .is_some_and(|state| *state == TriggerState::Triggered);
+                let just_triggered = if plain {
+                    edges.is_some_and(|edges| edges.started)
+                } else {
+                    trigger_active && !previous_triggered
+                };
+                let just_released = if plain {
+                    edges.is_some_and(|edges| edges.completed)
+                } else {
+                    !trigger_active && previous_triggered
+                };
                 if let Some(owner) = sample.owner.as_ref() {
                     next_owners.insert(id.clone(), Arc::clone(owner));
                 }
@@ -351,9 +425,10 @@ impl InputManager {
                         id,
                         kind: sample.kind,
                         value: sample.value,
-                        triggered: active,
-                        just_triggered: edges.is_some_and(|edges| edges.started),
-                        just_released: edges.is_some_and(|edges| edges.completed),
+                        trigger_state,
+                        triggered: trigger_active,
+                        just_triggered,
+                        just_released,
                     },
                 )
             })
@@ -361,6 +436,7 @@ impl InputManager {
         self.previous_actions = next_actions.clone();
         self.live_actions = next_actions;
         self.live_action_owners = next_owners;
+        self.previous_trigger_states = trigger_states;
         self.pending_edges.clear();
 
         InputFrame {
@@ -388,6 +464,32 @@ impl InputManager {
     fn sort_contexts(&mut self) {
         self.contexts
             .sort_by_key(|context| Reverse(context.priority()));
+    }
+
+    fn trigger_definitions(&self) -> HashMap<ActionId, Vec<TriggerConfig>> {
+        let mut definitions = HashMap::new();
+        for context in &self.contexts {
+            for (id, _, triggers) in context.action_definitions() {
+                definitions
+                    .entry(id.clone())
+                    .or_insert_with(|| triggers.to_vec());
+            }
+        }
+        definitions
+    }
+
+    fn sync_trigger_runtimes(&mut self) {
+        let definitions = self.trigger_definitions();
+        self.trigger_runtimes.retain(|id, runtime| {
+            definitions
+                .get(id.as_str())
+                .is_some_and(|triggers| runtime.matches(triggers))
+        });
+        for (id, triggers) in definitions {
+            self.trigger_runtimes
+                .entry(id)
+                .or_insert_with(|| ActionTriggerRuntime::new(triggers));
+        }
     }
 
     fn current_action_samples(&self) -> HashMap<ActionId, ActionSample> {
@@ -513,6 +615,10 @@ impl InputManager {
                     .expect("an active Action must have a previous state")
                     .kind
             };
+            let plain = self
+                .trigger_runtimes
+                .get(id.as_str())
+                .is_none_or(ActionTriggerRuntime::is_plain);
             let edges = self
                 .pending_edges
                 .entry(id.clone())
@@ -520,6 +626,7 @@ impl InputManager {
                     kind,
                     started: false,
                     completed: false,
+                    plain,
                 });
             debug_assert_eq!(edges.kind, kind);
             if active {
@@ -574,6 +681,33 @@ impl InputManager {
         }
         Ok(())
     }
+
+    fn validate_tracked_action_triggers(
+        &self,
+        id: &ActionId,
+        triggers: &[TriggerConfig],
+    ) -> Result<(), InputConfigError> {
+        let tracked = self.pending_edges.contains_key(id.as_str())
+            || self
+                .live_actions
+                .get(id.as_str())
+                .is_some_and(|state| state.active)
+            || self
+                .previous_trigger_states
+                .get(id.as_str())
+                .is_some_and(|state| *state != TriggerState::None);
+        if tracked
+            && self
+                .trigger_runtimes
+                .get(id.as_str())
+                .is_some_and(|runtime| !runtime.matches(triggers))
+        {
+            return Err(InputConfigError::ConflictingActionTriggers {
+                action: id.to_string(),
+            });
+        }
+        Ok(())
+    }
 }
 
 fn resolve_action_samples(samples: Vec<ActionSample>) -> HashMap<ActionId, ActionSample> {
@@ -616,6 +750,7 @@ struct PendingEdges {
     kind: crate::ActionKind,
     started: bool,
     completed: bool,
+    plain: bool,
 }
 
 fn should_process_touchpad_axis(amount: f32, phase: TouchPhase) -> bool {
@@ -725,7 +860,7 @@ impl InputFrame {
 mod tests {
     use super::*;
     use crate::ActionKind;
-    use crate::config::{ActionConfig, BindingConfig, ContextConfig};
+    use crate::config::{ActionConfig, BindingConfig, ContextConfig, TriggerConfig};
     use winit::keyboard::KeyCode;
 
     fn keyboard(key: &str) -> BindingConfig {
@@ -1444,5 +1579,115 @@ mod tests {
         assert!(manager.next_frame().just_released("action"));
         manager.add_context(removed).unwrap();
         assert!(!manager.next_frame().active("action"));
+    }
+
+    fn triggered_action(name: &str, key: &str, trigger: TriggerConfig) -> ActionConfig {
+        ActionConfig::new(name, ActionKind::Digital)
+            .with_binding(keyboard(key))
+            .with_trigger(trigger)
+    }
+
+    #[test]
+    fn hold_is_ongoing_until_its_duration_then_completes_on_release() {
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(InputConfig {
+                contexts: vec![ContextConfig::new("game").with_action(triggered_action(
+                    "charge",
+                    "KeyH",
+                    TriggerConfig::Hold { duration: 0.5 },
+                ))],
+            })
+            .unwrap();
+
+        manager.handle_input_event(key_event(KeyCode::KeyH, ElementState::Pressed));
+        let ongoing = manager.next_frame_with_delta(0.2);
+        assert_eq!(
+            ongoing.action("charge").unwrap().trigger_state(),
+            TriggerState::Ongoing
+        );
+        assert!(!ongoing.triggered("charge"));
+
+        let triggered = manager.next_frame_with_delta(0.3);
+        assert!(triggered.just_triggered("charge"));
+        assert_eq!(
+            triggered.action("charge").unwrap().trigger_state(),
+            TriggerState::Triggered
+        );
+
+        manager.handle_input_event(key_event(KeyCode::KeyH, ElementState::Released));
+        let completed = manager.next_frame_with_delta(0.1);
+        assert!(completed.just_released("charge"));
+        assert_eq!(completed.phase("charge"), Some(ActionPhase::Completed));
+    }
+
+    #[test]
+    fn tap_only_triggers_when_released_within_the_window() {
+        let config = InputConfig {
+            contexts: vec![ContextConfig::new("game").with_action(triggered_action(
+                "tap",
+                "KeyT",
+                TriggerConfig::Tap { max_duration: 0.25 },
+            ))],
+        };
+        let mut quick = InputManager::new();
+        quick.apply_config(config.clone()).unwrap();
+        quick.handle_input_event(key_event(KeyCode::KeyT, ElementState::Pressed));
+        assert_eq!(
+            quick
+                .next_frame_with_delta(0.1)
+                .action("tap")
+                .unwrap()
+                .trigger_state(),
+            TriggerState::Ongoing
+        );
+        quick.handle_input_event(key_event(KeyCode::KeyT, ElementState::Released));
+        let tapped = quick.next_frame_with_delta(0.1);
+        assert!(tapped.triggered("tap"));
+        assert!(tapped.just_triggered("tap"));
+        assert!(!tapped.bool("tap"));
+        assert!(quick.next_frame_with_delta(0.0).just_released("tap"));
+
+        let mut slow = InputManager::new();
+        slow.apply_config(config).unwrap();
+        slow.handle_input_event(key_event(KeyCode::KeyT, ElementState::Pressed));
+        slow.next_frame_with_delta(0.3);
+        slow.handle_input_event(key_event(KeyCode::KeyT, ElementState::Released));
+        assert!(!slow.next_frame_with_delta(0.0).triggered("tap"));
+    }
+
+    #[test]
+    fn chord_requires_the_referenced_action_to_be_triggered() {
+        let context = ContextConfig::new("game")
+            .with_action(
+                ActionConfig::new("aim", ActionKind::Digital).with_binding(keyboard("ShiftLeft")),
+            )
+            .with_action(triggered_action(
+                "special",
+                "KeyE",
+                TriggerConfig::Chord {
+                    action: "aim".into(),
+                },
+            ));
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(InputConfig {
+                contexts: vec![context],
+            })
+            .unwrap();
+
+        manager.handle_input_event(key_event(KeyCode::KeyE, ElementState::Pressed));
+        assert_eq!(
+            manager
+                .next_frame()
+                .action("special")
+                .unwrap()
+                .trigger_state(),
+            TriggerState::Ongoing
+        );
+        manager.handle_input_event(key_event(KeyCode::ShiftLeft, ElementState::Pressed));
+        let chorded = manager.next_frame();
+        assert!(chorded.just_triggered("special"));
+        assert!(chorded.triggered("special"));
     }
 }

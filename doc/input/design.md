@@ -13,11 +13,11 @@
 | Input Action | `ActionId`、`ActionKind`、`ActionValue` 和逐帧快照 |
 | Input Mapping Context | `InputContext`，支持优先级和运行时启停 |
 | Input Modifier | 当前没有通用 Modifier 管线；只有 Binding 自带的 `scale` / `sensitivity` |
-| Input Trigger | 当前没有可组合 Trigger 状态机；`ActionPhase` 只是值驱动的生命周期 |
+| Input Trigger | Hold、Tap、Chord 条件与 `None / Ongoing / Triggered` 状态 |
 
-因此，本项目不是 UE Enhanced Input 的兼容实现，也没有完整的 Hold、Tap、Chord 等
-Trigger。所谓“同帧 tap”只是保存一次按下边缘和一次释放边缘，不会计算按住时长或
-识别 Tap 条件。概念来源见
+因此，本项目不是 UE Enhanced Input 的兼容实现；它只实现范围明确的 Hold、Tap、
+Chord，并以 AND 组合同一 Action 的多个条件。通用 Modifier 管线和 UE 的完整 Trigger
+分类/事件模型不在当前范围。概念来源见
 [UE 官方文档](https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine)。
 
 ## 模块结构
@@ -30,6 +30,7 @@ input/src
 ├── context.rs  # InputContext 与 Context 内的 Action 运行时
 ├── event.rs    # 可直接构造的底层 InputEvent
 ├── manager.rs  # Winit 适配、Context 调度和 InputFrame
+├── trigger.rs  # Hold/Tap/Chord 运行时与依赖求值
 ├── ui.rs       # EUI 所需的输入收集与 UiInputFrame
 ├── plugin.rs   # ecs feature 下的 UiInputPlugin
 └── lib.rs      # 稳定的公开接口
@@ -123,6 +124,22 @@ WindowEvent ── handle_window_event ─┬─> UiInputCollector
 当前真正提供同名 Action 的 Context；禁用或移除一个空闲的同名 Context，不会错误地
 打断另一个 Context 的连续输入。
 
+## Trigger 求值
+
+Manager 先按既有 Context 优先级解析原始 `ActionValue`，再在帧边界统一求值 Trigger。
+这让 Chord 引用的是全局解析后的语义 Action，而不是某个物理 Binding。依赖图在配置
+阶段检查缺失节点和循环；运行时按依赖递归求值并在同一帧缓存结果。
+
+- 无 Trigger：原始值激活即 `Triggered`，保持旧行为；
+- Hold：原始值激活后累计显式 frame delta，阈值前 `Ongoing`，阈值后 `Triggered`；
+- Tap：press 后 `Ongoing`，时限内 release 产生一帧 `Triggered`；
+- Chord：自身原始值激活但依赖未触发时 `Ongoing`，依赖触发后 `Triggered`；
+- 多条件：全部为 `Triggered` 才得到组合 `Triggered`。
+
+`next_frame_with_delta(seconds)` 是计时入口；`next_frame()` 使用零 delta 兼容旧调用方。
+快照保留原始 `value`，而 `triggered` 和生命周期边缘描述组合 Trigger 结果。因此 Tap
+触发帧可以同时具有 `Bool(false)` 原始值和 `triggered == true`。
+
 ## 持续输入、瞬时输入与边缘
 
 Binding 分为两种生命周期：
@@ -142,7 +159,8 @@ Manager 在每个底层事件之后先完成 Context 优先级与同名 Action �
 - `just_released == true`；
 - `phase == ActionPhase::Completed`，因为阶段判定中 `Completed` 优先于 `Started`。
 
-这保证快速点击不会完全丢失，但不是 Tap Trigger。瞬时 Binding 在快照后内部清零，
+这保证未配置 Trigger 的快速点击不会完全丢失；配置 Tap 时则由 Tap 状态机和时间窗口
+决定是否触发。瞬时 Binding 在快照后内部清零，
 清零本身不作为新的用户输入边缘：没有新增量时，下一个快照因上一帧激活而变为
 `Completed`，随后回到 `Idle`；如果每帧持续有增量，则第一帧为 `Started`，中间帧为
 `Ongoing`，不会反复产生开始/完成边缘。同一帧内增量先使值激活又抵消为零时，仍可能
@@ -159,7 +177,9 @@ Manager 在每个底层事件之后先完成 Context 优先级与同名 Action �
 | `Ongoing` | 无上述边缘，当前值仍激活 |
 | `Idle` | 当前未激活且无边缘 |
 
-`ActionPhase` 不是 UE Trigger 的状态机；它不表达触发器条件、持续时间或触发器组合。
+`ActionPhase` 是面向调用方的生命周期投影：Trigger 条件满足的边缘为 `Started`，条件
+保持满足为 `Ongoing`，离开 `Triggered` 为 `Completed`；Trigger 自身的完整当前状态由
+`InputActionSnapshot::trigger_state()` 返回。
 
 ## Winit、DPI 与焦点
 
@@ -195,12 +215,13 @@ release。禁用或移除 Context 时，此前因此消失的激活 Action 同�
 操作或整组重载切换 `ActionKind`；这类切换会返回 `ConflictingActionKind`。先让旧
 Action 完成一份快照后即可应用新类型。
 
-校验覆盖空名称、重复名称、跨 Context 的 Action 类型冲突、Binding/Action 类型不
-兼容、未知键盘/鼠标标识，以及非有限的 `scale` / `sensitivity`。详见
+校验覆盖空名称、重复名称、跨 Context 的 Action 类型/Trigger 冲突、Binding/Action
+类型不兼容、未知键盘/鼠标标识、非法 Trigger 时间、Chord 缺失/循环，以及非有限的
+`scale` / `sensitivity`。详见
 [配置参考](configuration.md#错误与校验)。
 
 ## 后续扩展原则
 
-可以在保持 `InputFrame` 查询面稳定的前提下继续增加设备或 Binding。若未来实现
-Modifier / Trigger，应把它们设计成明确的可组合阶段，并另行定义 Hold、Tap、Chord
-等时间与依赖语义，而不是把现有 `ActionPhase` 或同帧边缘重命名成 UE 概念。
+可以在保持 `InputFrame` 查询面稳定的前提下继续增加设备、Binding 或 Trigger。新的
+Trigger 应保持显式 frame-time、配置期依赖校验和确定性状态转换；Modifier 则应作为
+独立的值变换阶段加入，不与现有 Trigger 生命周期混合。

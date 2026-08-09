@@ -11,10 +11,15 @@ mod event;
 mod manager;
 #[cfg(feature = "ecs")]
 mod plugin;
+mod trigger;
 mod ui;
 
-pub use action::{ActionId, ActionKind, ActionPhase, ActionValue, InputActionSnapshot};
-pub use config::{ActionConfig, BindingConfig, ContextConfig, InputConfig, InputConfigError};
+pub use action::{
+    ActionId, ActionKind, ActionPhase, ActionValue, InputActionSnapshot, TriggerState,
+};
+pub use config::{
+    ActionConfig, BindingConfig, ContextConfig, InputConfig, InputConfigError, TriggerConfig,
+};
 pub use context::InputContext;
 pub use event::InputEvent;
 pub use manager::{InputFrame, InputManager};

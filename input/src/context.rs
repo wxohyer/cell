@@ -6,7 +6,7 @@ use winit::event::MouseButton;
 
 use crate::action::{ActionId, ActionKind, ActionValue};
 use crate::binding::{BindingDefinition, BindingRuntime, aggregate_value};
-use crate::config::{ActionConfig, ContextConfig, InputConfig, InputConfigError};
+use crate::config::{ActionConfig, ContextConfig, InputConfig, InputConfigError, TriggerConfig};
 use crate::event::InputEvent;
 
 /// 一个已编译的输入映射 Context。
@@ -26,6 +26,10 @@ impl InputContext {
             contexts: vec![config.clone()],
         }
         .validate()?;
+        Self::from_validated_config(config)
+    }
+
+    pub(crate) fn from_validated_config(config: &ContextConfig) -> Result<Self, InputConfigError> {
         let actions = config
             .actions
             .iter()
@@ -66,8 +70,12 @@ impl InputContext {
         self.name.as_ref() == name
     }
 
-    pub(crate) fn action_definitions(&self) -> impl Iterator<Item = (&ActionId, ActionKind)> {
-        self.actions.iter().map(|action| (&action.id, action.kind))
+    pub(crate) fn action_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&ActionId, ActionKind, &[TriggerConfig])> {
+        self.actions
+            .iter()
+            .map(|action| (&action.id, action.kind, action.triggers.as_slice()))
     }
 
     pub(crate) fn handle_event(
@@ -162,6 +170,7 @@ struct ActionRuntime {
     id: ActionId,
     kind: ActionKind,
     consume: bool,
+    triggers: Vec<TriggerConfig>,
     value: ActionValue,
     bindings: Vec<BindingRuntime>,
 }
@@ -184,6 +193,7 @@ impl ActionRuntime {
             id: config.id(),
             kind: config.kind,
             consume: config.consume,
+            triggers: config.triggers.clone(),
             value: ActionValue::zero(config.kind),
             bindings,
         })

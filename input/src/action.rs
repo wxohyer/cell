@@ -151,10 +151,7 @@ impl Default for ActionValue {
     }
 }
 
-/// 简单值驱动 Action 的逐帧生命周期。
-///
-/// 该状态描述的是数值是否越过激活阈值，并不等同于 UE Enhanced Input
-/// 中可组合的 Trigger 状态机。
+/// Action Trigger 结果投影出的逐帧生命周期。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActionPhase {
     #[default]
@@ -164,16 +161,27 @@ pub enum ActionPhase {
     Completed,
 }
 
+/// A trigger state evaluated at the application-frame boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TriggerState {
+    #[default]
+    None,
+    Ongoing,
+    Triggered,
+}
+
 #[derive(Clone, Debug)]
 pub struct InputActionSnapshot {
     pub id: ActionId,
     pub kind: ActionKind,
     pub value: ActionValue,
-    /// 当前值是否处于激活状态。
+    /// Combined state of the Action's configured triggers.
+    pub trigger_state: TriggerState,
+    /// 当前 Action 的 Trigger 条件是否满足。
     pub triggered: bool,
-    /// 本帧是否从未激活变为激活。
+    /// 本帧是否进入 `Triggered`；无 Trigger 的 Action 保持值驱动边缘语义。
     pub just_triggered: bool,
-    /// 本帧是否从激活变为未激活。
+    /// 本帧是否离开 `Triggered`；无 Trigger 的 Action 保持值驱动边缘语义。
     pub just_released: bool,
 }
 
@@ -183,7 +191,7 @@ impl InputActionSnapshot {
             ActionPhase::Completed
         } else if self.just_triggered {
             ActionPhase::Started
-        } else if self.triggered {
+        } else if self.triggered || self.trigger_state == TriggerState::Ongoing {
             ActionPhase::Ongoing
         } else {
             ActionPhase::Idle
@@ -196,6 +204,10 @@ impl InputActionSnapshot {
 
     pub fn is_triggered(&self) -> bool {
         self.triggered
+    }
+
+    pub fn trigger_state(&self) -> TriggerState {
+        self.trigger_state
     }
 
     pub fn value(&self) -> ActionValue {

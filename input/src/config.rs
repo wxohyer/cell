@@ -48,6 +48,19 @@ pub enum InputConfigError {
         field: &'static str,
         value: f32,
     },
+    #[error("Action `{action}` 的 `{trigger}.{field}` 必须是有限且非负的数值，实际为 {value}")]
+    InvalidTriggerDuration {
+        action: String,
+        trigger: &'static str,
+        field: &'static str,
+        value: f32,
+    },
+    #[error("Action `{action}` 引用了不存在的 Chord Action `{chord}`")]
+    UnknownChordAction { action: String, chord: String },
+    #[error("Chord Trigger 形成循环依赖: {0}")]
+    ChordCycle(String),
+    #[error("同名 Action `{action}` 在不同 Context 中使用了不同的 Trigger 配置")]
+    ConflictingActionTriggers { action: String },
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -75,7 +88,19 @@ pub struct ActionConfig {
     #[serde(default)]
     pub consume: bool,
     #[serde(default)]
+    pub triggers: Vec<TriggerConfig>,
+    #[serde(default)]
     pub bindings: Vec<BindingConfig>,
+}
+
+/// UE Enhanced Input-inspired trigger conditions. Multiple entries on one Action
+/// are combined with AND semantics.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TriggerConfig {
+    Hold { duration: f32 },
+    Tap { max_duration: f32 },
+    Chord { action: String },
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -135,6 +160,7 @@ impl InputConfig {
     pub fn validate(&self) -> Result<(), InputConfigError> {
         let mut context_names = HashSet::new();
         let mut action_kinds = HashMap::<&str, ActionKind>::new();
+        let mut action_triggers = HashMap::<&str, &[TriggerConfig]>::new();
 
         for context in &self.contexts {
             if context.name.trim().is_empty() {
@@ -166,6 +192,34 @@ impl InputConfig {
                         second: action.kind,
                     });
                 }
+                if let Some(first) = action_triggers.insert(action.name.as_str(), &action.triggers)
+                    && first != action.triggers.as_slice()
+                {
+                    return Err(InputConfigError::ConflictingActionTriggers {
+                        action: action.name.clone(),
+                    });
+                }
+
+                for trigger in &action.triggers {
+                    match trigger {
+                        TriggerConfig::Hold { duration } => {
+                            ensure_trigger_duration(&action.name, "hold", "duration", *duration)?
+                        }
+                        TriggerConfig::Tap { max_duration } => ensure_trigger_duration(
+                            &action.name,
+                            "tap",
+                            "max_duration",
+                            *max_duration,
+                        )?,
+                        TriggerConfig::Chord { action: chord } if chord.trim().is_empty() => {
+                            return Err(InputConfigError::UnknownChordAction {
+                                action: action.name.clone(),
+                                chord: chord.clone(),
+                            });
+                        }
+                        TriggerConfig::Chord { .. } => {}
+                    }
+                }
 
                 for binding in &action.bindings {
                     let definition = binding.to_definition_for(&action.name)?;
@@ -179,6 +233,7 @@ impl InputConfig {
                 }
             }
         }
+        validate_chords(&action_triggers)?;
         Ok(())
     }
 }
@@ -214,6 +269,7 @@ impl ActionConfig {
             name: name.into(),
             kind,
             consume: false,
+            triggers: Vec::new(),
             bindings: Vec::new(),
         }
     }
@@ -224,6 +280,11 @@ impl ActionConfig {
 
     pub fn with_binding(mut self, binding: BindingConfig) -> Self {
         self.bindings.push(binding);
+        self
+    }
+
+    pub fn with_trigger(mut self, trigger: TriggerConfig) -> Self {
+        self.triggers.push(trigger);
         self
     }
 
@@ -320,6 +381,70 @@ fn ensure_finite(
             value,
         })
     }
+}
+
+fn ensure_trigger_duration(
+    action: &str,
+    trigger: &'static str,
+    field: &'static str,
+    value: f32,
+) -> Result<(), InputConfigError> {
+    if value.is_finite() && value >= 0.0 {
+        Ok(())
+    } else {
+        Err(InputConfigError::InvalidTriggerDuration {
+            action: action.to_owned(),
+            trigger,
+            field,
+            value,
+        })
+    }
+}
+
+fn validate_chords(actions: &HashMap<&str, &[TriggerConfig]>) -> Result<(), InputConfigError> {
+    for (&action, triggers) in actions {
+        for trigger in *triggers {
+            if let TriggerConfig::Chord { action: chord } = trigger
+                && !actions.contains_key(chord.as_str())
+            {
+                return Err(InputConfigError::UnknownChordAction {
+                    action: action.to_owned(),
+                    chord: chord.clone(),
+                });
+            }
+        }
+    }
+
+    fn visit<'a>(
+        action: &'a str,
+        actions: &HashMap<&'a str, &'a [TriggerConfig]>,
+        visiting: &mut HashSet<&'a str>,
+        visited: &mut HashSet<&'a str>,
+    ) -> Result<(), InputConfigError> {
+        if visited.contains(action) {
+            return Ok(());
+        }
+        if !visiting.insert(action) {
+            return Err(InputConfigError::ChordCycle(action.to_owned()));
+        }
+        if let Some(triggers) = actions.get(action) {
+            for trigger in *triggers {
+                if let TriggerConfig::Chord { action: chord } = trigger {
+                    visit(chord, actions, visiting, visited)?;
+                }
+            }
+        }
+        visiting.remove(action);
+        visited.insert(action);
+        Ok(())
+    }
+
+    let mut visiting = HashSet::new();
+    let mut visited = HashSet::new();
+    for &action in actions.keys() {
+        visit(action, actions, &mut visiting, &mut visited)?;
+    }
+    Ok(())
 }
 
 const fn default_scale() -> f32 {
@@ -421,5 +546,51 @@ mod tests {
             let config = InputConfig::load_from_file(root.join(relative));
             assert!(config.is_ok(), "{relative}: {config:?}");
         }
+    }
+
+    #[test]
+    fn parses_and_validates_trigger_configuration() {
+        let source = r#"(
+            contexts: [(name: "game", actions: [
+                (name: "modifier", bindings: [(type: "keyboard", key: "ShiftLeft")]),
+                (name: "hold", triggers: [(type: "hold", duration: 0.5)]),
+                (name: "tap", triggers: [(type: "tap", max_duration: 0.2)]),
+                (name: "chord", triggers: [(type: "chord", action: "modifier")]),
+            ])],
+        )"#;
+        assert!(InputConfig::from_ron_str(source).is_ok());
+
+        let missing = source.replace("action: \"modifier\"", "action: \"missing\"");
+        assert!(matches!(
+            InputConfig::from_ron_str(&missing),
+            Err(InputConfigError::UnknownChordAction { .. })
+        ));
+
+        let cycle = r#"(contexts: [(name: "game", actions: [
+            (name: "a", triggers: [(type: "chord", action: "b")]),
+            (name: "b", triggers: [(type: "chord", action: "a")]),
+        ])])"#;
+        assert!(matches!(
+            InputConfig::from_ron_str(cycle),
+            Err(InputConfigError::ChordCycle(_))
+        ));
+    }
+
+    #[test]
+    fn chord_can_reference_an_action_in_another_context() {
+        let config = InputConfig::from_ron_str(
+            r#"(contexts: [
+                (name: "modifier", actions: [
+                    (name: "aim", bindings: [(type: "keyboard", key: "ShiftLeft")]),
+                ]),
+                (name: "game", actions: [
+                    (name: "shot",
+                     triggers: [(type: "chord", action: "aim")],
+                     bindings: [(type: "keyboard", key: "KeyE")]),
+                ]),
+            ])"#,
+        )
+        .unwrap();
+        assert!(crate::InputManager::new().apply_config(config).is_ok());
     }
 }

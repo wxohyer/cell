@@ -10,6 +10,7 @@
 - `digital`、`axis1d`、`axis2d` 三种 Action；
 - 键盘、鼠标键、滚轮、指针位移、触控板捏合/旋转/滑动共 7 类 Binding；
 - 可启停且有优先级的 Context，以及阻止事件下传的 `consume`；
+- UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
 - Winit 适配、`InputEvent` 直注入、逻辑像素指针坐标和 EUI 输入收集；
 - RON 解析、完整校验，以及可选的 `eui` / `ecs` 集成。
@@ -29,7 +30,22 @@
                 (
                     name: "player.jump",
                     kind: digital,
+                    triggers: [(type: "tap", max_duration: 0.2)],
                     bindings: [(type: "keyboard", key: "Space")],
+                ),
+                (
+                    name: "player.aim",
+                    kind: digital,
+                    bindings: [(type: "mouse_button", button: "Right")],
+                ),
+                (
+                    name: "player.charged_shot",
+                    kind: digital,
+                    triggers: [
+                        (type: "hold", duration: 0.5),
+                        (type: "chord", action: "player.aim"),
+                    ],
+                    bindings: [(type: "mouse_button", button: "Left")],
                 ),
                 (
                     name: "camera.look",
@@ -64,8 +80,8 @@ fn handle_event(input: &mut InputManager, event: &WindowEvent) -> bool {
     input.handle_window_event(event)
 }
 
-fn update(input: &mut InputManager) {
-    let frame: InputFrame = input.next_frame();
+fn update(input: &mut InputManager, delta_seconds: f32) {
+    let frame: InputFrame = input.next_frame_with_delta(delta_seconds);
 
     if frame.just_triggered("player.jump") {
         // 跳跃一次
@@ -75,7 +91,9 @@ fn update(input: &mut InputManager) {
 }
 ```
 
-`bool` / `axis1d` / `axis2d` 是兼容旧调用方的宽松 getter：Action 存在时会做跨类型
+`triggered` / `just_triggered` 查询 Trigger 的语义结果；`bool` / `axis1d` / `axis2d`
+始终读取原始 Action 值。因此 Tap 在 release 帧可以是 `triggered == true`、
+`bool == false`。宽松 getter 在 Action 存在时会做跨类型
 转换，缺失时返回零值。需要发现配置或调用错误时，请使用严格查询 `try_bool` /
 `try_axis1d` / `try_axis2d`；Action 不存在或类型不符时它们会返回 `None`。
 
@@ -112,12 +130,14 @@ input = { path = "../input", default-features = false }
 
 ## 与 UE Enhanced Input 的关系
 
-本 crate 只借鉴 UE Enhanced Input 文档中的四类设计概念：Input Action、Input
-Mapping Context、Input Modifier 和 Input Trigger；它不是 UE API 的复刻。当前真正
-实现的是 Action、Context、Binding 以及 Binding 自带的简单 `scale` /
-`sensitivity`。尚无可组合的 Modifier 管线或 Trigger 状态机，也没有完整的 Hold、
-Tap、Chord 识别。`ActionPhase` 只是按数值是否激活推导出的逐帧生命周期；同帧快速
-按下再释放只会保留两条边缘，并不等于实现了 Tap Trigger。
+本 crate 借鉴 UE Enhanced Input 的 Action、Mapping Context 和 Trigger 概念，但不是
+UE API 的复刻。Action 可配置多个 Trigger，它们按 AND 组合；当前支持按住达到阈值的
+Hold、在时限内释放的 Tap，以及要求另一个语义 Action 已 Triggered 的 Chord。状态为
+`TriggerState::None / Ongoing / Triggered`。通用 Modifier 管线尚未实现，只有 Binding
+自带的 `scale` / `sensitivity`。
+
+计时必须由宿主显式提供：每帧调用 `next_frame_with_delta(delta_seconds)`。兼容接口
+`next_frame()` 等价于传入 `0.0`，所以不会凭墙钟时间推进 Hold/Tap。
 
 参考：[Enhanced Input in Unreal Engine](https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine)。
 

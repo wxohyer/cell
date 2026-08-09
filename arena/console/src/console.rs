@@ -67,8 +67,8 @@ impl Console {
             "loglevel",
             "loglevel <trace|debug|info|warn|error>",
             |args, ctx| {
-                if let Some(v) = args.get(0) {
-                    if let Some(level) = LogLevel::from_str(v) {
+                if let Some(v) = args.first() {
+                    if let Ok(level) = v.parse::<LogLevel>() {
                         ctx.set_log_filter(level);
                         ctx.write_line(&format!("log level set to {}", level.as_str()));
                         Ok(())
@@ -87,7 +87,7 @@ impl Console {
             "history [n]: show recent commands",
             |args, ctx| {
                 let mut n = 10usize;
-                if let Some(a0) = args.get(0) {
+                if let Some(a0) = args.first() {
                     if let Ok(v) = a0.parse::<usize>() {
                         n = v;
                     }
@@ -110,7 +110,7 @@ impl Console {
 
         self.registry
             .register("fps", "fps [on|off]: toggle fps in prompt", |args, ctx| {
-                if let Some(a0) = args.get(0) {
+                if let Some(a0) = args.first() {
                     match a0.to_ascii_lowercase().as_str() {
                         "on" => ctx.show_fps = true,
                         "off" => ctx.show_fps = false,

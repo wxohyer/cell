@@ -40,7 +40,7 @@ impl World {
     pub fn insert_component<T: Component>(&mut self, entity: Entity, component: T) {
         self.components
             .entry(TypeId::of::<T>())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .insert(entity, Box::new(component));
     }
 

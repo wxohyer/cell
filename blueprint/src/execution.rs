@@ -170,31 +170,29 @@ impl<'a> Executor<'a> {
                     StepAction::Out(target) => depth_before < *target,
                 };
             }
-            if should_pause {
-                if let Some(dbg) = self.debugger {
-                    loop {
-                        match dbg.on_paused(node_id, ctx) {
-                            DebugDecision::Continue => {
-                                self.step_action = None;
-                                break;
-                            }
-                            DebugDecision::StepInto => {
-                                self.step_action = Some(StepAction::PauseNext);
-                                break;
-                            }
-                            DebugDecision::StepOver => {
-                                self.step_action = Some(StepAction::Over(depth_before));
-                                break;
-                            }
-                            DebugDecision::StepOut => {
-                                self.step_action = Some(StepAction::Out(depth_before));
-                                break;
-                            }
-                            DebugDecision::PrintLocals => continue,
-                            DebugDecision::Quit => {
-                                self.want_quit = true;
-                                return Err("user quit".into());
-                            }
+            if should_pause && let Some(dbg) = self.debugger {
+                loop {
+                    match dbg.on_paused(node_id, ctx) {
+                        DebugDecision::Continue => {
+                            self.step_action = None;
+                            break;
+                        }
+                        DebugDecision::StepInto => {
+                            self.step_action = Some(StepAction::PauseNext);
+                            break;
+                        }
+                        DebugDecision::StepOver => {
+                            self.step_action = Some(StepAction::Over(depth_before));
+                            break;
+                        }
+                        DebugDecision::StepOut => {
+                            self.step_action = Some(StepAction::Out(depth_before));
+                            break;
+                        }
+                        DebugDecision::PrintLocals => continue,
+                        DebugDecision::Quit => {
+                            self.want_quit = true;
+                            return Err("user quit".into());
                         }
                     }
                 }
@@ -314,9 +312,8 @@ impl<'a> Executor<'a> {
                 let mut sub_executor = Executor::new(graph.as_ref());
                 let value = sub_executor.eval_node(entry, &mut sub_ctx)?;
                 // Propagate log for replay
-                ctx.log.extend(sub_ctx.log.into_iter());
-                ctx.console_messages
-                    .extend(sub_ctx.console_messages.into_iter());
+                ctx.log.extend(sub_ctx.log);
+                ctx.console_messages.extend(sub_ctx.console_messages);
                 Ok(value)
             }
             NodeKind::Output { name, .. } => {
@@ -355,12 +352,10 @@ impl<'a> Executor<'a> {
                     expected, node.id, pin
                 )
             })?
+        } else if expected == ValueType::Any {
+            Value::None
         } else {
-            if expected == ValueType::Any {
-                Value::None
-            } else {
-                return Err(format!("pin '{}' not connected on node {}", pin, node.id));
-            }
+            return Err(format!("pin '{}' not connected on node {}", pin, node.id));
         };
         inspected_inputs.insert(pin.to_string(), value.clone());
         Ok(value)

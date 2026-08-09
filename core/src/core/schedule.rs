@@ -28,10 +28,7 @@ impl Schedule {
     where
         S: System + 'static,
     {
-        self.stages
-            .entry(stage)
-            .or_insert_with(Vec::new)
-            .push(Box::new(system));
+        self.stages.entry(stage).or_default().push(Box::new(system));
     }
 
     pub fn run_startup(&mut self, world: &mut World) {

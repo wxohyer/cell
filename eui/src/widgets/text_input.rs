@@ -194,11 +194,19 @@ impl TextInput {
     }
 
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
-        let char_width = (self.style.font_size * 0.6).max(1.0);
         let padding_x = self.style.padding.x;
         let local_x = (position.x - (self.bounds.min.x + padding_x)).max(0.0);
-        let char_index = (local_x / char_width).round() as usize;
-        byte_index_from_char_index(&self.text, char_index)
+        let mut previous_width = 0.0;
+        for (byte, ch) in self.text.char_indices() {
+            let next = byte + ch.len_utf8();
+            let width =
+                super::widget::estimate_text_size(&self.text[..next], self.style.font_size).x;
+            if local_x < (previous_width + width) * 0.5 {
+                return byte;
+            }
+            previous_width = width;
+        }
+        self.text.len()
     }
 
     fn layout_text_at_field(
@@ -436,12 +444,12 @@ pub struct TextInputStyle {
 impl Default for TextInputStyle {
     fn default() -> Self {
         Self {
-            font_size: 18.0,
-            padding: Vec2::new(8.0, 6.0),
-            min_size: Vec2::new(220.0, 36.0),
-            background: Color32::from_rgb(42, 42, 48),
-            background_hover: Color32::from_rgb(52, 52, 58),
-            background_focus: Color32::from_rgb(58, 90, 150),
+            font_size: 15.0,
+            padding: Vec2::new(8.0, 5.0),
+            min_size: Vec2::new(220.0, 32.0),
+            background: Color32::from_rgb(36, 39, 46),
+            background_hover: Color32::from_rgb(43, 47, 55),
+            background_focus: Color32::from_rgb(38, 43, 53),
             border_color: Color32::from_rgb(72, 72, 80),
             border_focus: Color32::from_rgb(110, 160, 255),
             border_width: 1.0,
@@ -480,18 +488,4 @@ fn clamp_byte_index(text: &str, index: usize) -> usize {
         last_boundary = byte_index;
     }
     last_boundary
-}
-
-fn byte_index_from_char_index(text: &str, char_index: usize) -> usize {
-    if char_index == 0 {
-        return 0;
-    }
-    let mut count = 0;
-    for (byte, _) in text.char_indices() {
-        if count == char_index {
-            return byte;
-        }
-        count += 1;
-    }
-    text.len()
 }

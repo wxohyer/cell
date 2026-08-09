@@ -45,6 +45,7 @@ pub struct UiScene {
     dirty: bool,
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
+    pointer_capture: Option<Vec<WidgetId>>,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -54,6 +55,8 @@ pub struct UiInput {
     pub pointer_pressed: bool,
     pub activate: bool,
     pub text_edit: Option<TextEditState>,
+    /// Logical-pixel scroll delta. Positive values move content right/down.
+    pub scroll_delta: Vec2,
 }
 
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
@@ -132,6 +135,7 @@ impl UiScene {
             dirty: true,
             last_size: None,
             last_pointer_position: None,
+            pointer_capture: None,
         }
     }
 
@@ -218,15 +222,28 @@ impl UiScene {
 
         if let Some(pointer) = input.pointer {
             if input.pointer_pressed {
-                dispatch_pointer_event(
+                let path = pointer_event_path(self.root(), pointer.position);
+                dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
                     PointerEventKind::Down,
+                    &path,
                     &mut frame,
                 );
+                self.pointer_capture = Some(path);
             }
             if pointer.released {
-                dispatch_pointer_event(self.root_mut(), pointer, PointerEventKind::Up, &mut frame);
+                let path = self
+                    .pointer_capture
+                    .take()
+                    .unwrap_or_else(|| pointer_event_path(self.root(), pointer.position));
+                dispatch_pointer_event_on_path(
+                    self.root_mut(),
+                    pointer,
+                    PointerEventKind::Up,
+                    &path,
+                    &mut frame,
+                );
             }
 
             let moved = self
@@ -234,16 +251,34 @@ impl UiScene {
                 .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                 .unwrap_or(true);
             if moved {
-                dispatch_pointer_event(
+                let path = self
+                    .pointer_capture
+                    .clone()
+                    .unwrap_or_else(|| pointer_event_path(self.root(), pointer.position));
+                dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
                     PointerEventKind::Move,
+                    &path,
                     &mut frame,
                 );
             }
             self.last_pointer_position = Some(pointer.position);
         } else {
             self.last_pointer_position = None;
+            if !input.pointer_pressed {
+                self.pointer_capture = None;
+            }
+        }
+
+        if input.scroll_delta.length_squared() > f32::EPSILON {
+            let position = input
+                .pointer
+                .map(|pointer| pointer.position)
+                .or(self.last_pointer_position);
+            if let Some(position) = position {
+                scroll_at_position(self.root_mut(), position, input.scroll_delta);
+            }
         }
 
         let mut cursor_icon = None;
@@ -1132,27 +1167,46 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
-fn dispatch_pointer_event(
-    root: &mut dyn Widget,
-    pointer: PointerState,
-    kind: PointerEventKind,
-    frame: &mut UiFrame,
-) {
-    let mut path = hit_test_path(root, pointer.position).unwrap_or_else(|| vec![root.id()]);
+fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
+    let mut path = hit_test_path(root, position).unwrap_or_else(|| vec![root.id()]);
     if path.is_empty() {
         path.push(root.id());
     }
+    path
+}
 
+fn dispatch_pointer_event_on_path(
+    root: &mut dyn Widget,
+    pointer: PointerState,
+    kind: PointerEventKind,
+    path: &[WidgetId],
+    frame: &mut UiFrame,
+) {
     let event = UiEvent {
         kind: UiEventKind::Pointer(PointerEvent {
             kind,
             position: pointer.position,
             pressed: pointer.pressed,
         }),
-        target: *path.last().unwrap(),
+        target: *path.last().expect("pointer path always contains the root"),
     };
 
-    dispatch_event_along_path(root, &path, &event, frame);
+    dispatch_event_along_path(root, path, &event, frame);
+}
+
+fn scroll_at_position(root: &mut dyn Widget, position: Vec2, delta: Vec2) -> bool {
+    let path = pointer_event_path(root, position);
+    for id in path.into_iter().rev() {
+        let Some(widget) = find_widget_mut(root, id) else {
+            continue;
+        };
+        if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>()
+            && panel.scroll_by(delta)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn dispatch_event_along_path(
@@ -1617,6 +1671,7 @@ mod tests {
                 pointer_pressed: true,
                 activate: false,
                 text_edit: None,
+                scroll_delta: Vec2::ZERO,
             },
         );
 
@@ -1660,6 +1715,7 @@ mod tests {
                 pointer_pressed: true,
                 activate: false,
                 text_edit: None,
+                scroll_delta: Vec2::ZERO,
             },
         );
 
@@ -1704,6 +1760,7 @@ mod tests {
                 pointer_pressed: true,
                 activate: false,
                 text_edit: None,
+                scroll_delta: Vec2::ZERO,
             },
         );
 
@@ -1729,6 +1786,96 @@ mod tests {
         assert_eq!(down_events[3].phase, UiEventPhase::Bubble);
         assert_eq!(down_events[3].widget, interceptor_id);
         assert!(down_events[3].propagation_stopped);
+    }
+
+    #[test]
+    fn pointer_capture_keeps_drag_target_until_release() {
+        let mut root = Panel::new();
+        let leaf = TestLeaf::default();
+        let leaf_id = leaf.id();
+        root.add_child(Box::new(leaf));
+        let mut scene = UiScene::new(root);
+
+        scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        let moved = scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(180.0, 180.0),
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(moved.ui_events.iter().any(|record| {
+            record.event.target == leaf_id
+                && matches!(
+                    record.event.kind,
+                    UiEventKind::Pointer(PointerEvent {
+                        kind: PointerEventKind::Move,
+                        ..
+                    })
+                )
+        }));
+
+        let released = scene.update(
+            Vec2::new(200.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(180.0, 180.0),
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(released.ui_events.iter().any(|record| {
+            record.event.target == leaf_id
+                && matches!(
+                    record.event.kind,
+                    UiEventKind::Pointer(PointerEvent {
+                        kind: PointerEventKind::Up,
+                        ..
+                    })
+                )
+        }));
+    }
+
+    #[test]
+    fn wheel_scrolls_the_panel_below_the_pointer() {
+        let mut root = Panel::new();
+        for index in 0..20 {
+            root.push(crate::widgets::Label::new(format!("row {index}")));
+        }
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+        assert_eq!(scene.root().vertical_scroll_offset(), 0.0);
+
+        scene.update(
+            Vec2::new(160.0, 100.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: false,
+                    released: false,
+                }),
+                scroll_delta: Vec2::new(0.0, 48.0),
+                ..Default::default()
+            },
+        );
+        assert!(scene.root().vertical_scroll_offset() > 0.0);
     }
 
     struct TestLeaf {

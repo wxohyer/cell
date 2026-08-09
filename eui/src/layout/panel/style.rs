@@ -16,15 +16,15 @@ pub struct PanelStyle {
 impl Default for PanelStyle {
     fn default() -> Self {
         Self {
-            background: Some(Color32::from_rgb(32, 32, 36)),
-            border_color: Some(Color32::from_rgb(64, 64, 72)),
+            background: Some(Color32::from_rgb(28, 30, 36)),
+            border_color: Some(Color32::from_rgb(55, 58, 68)),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(12.0),
+            corner_radii: CornerRadii::same(6.0),
             shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 6.0),
+                offset: Vec2::new(0.0, 3.0),
                 spread: 0.0,
-                blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
+                blur: 10.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 72),
             }),
             scrollbar: ScrollbarStyle::default(),
         }
@@ -49,15 +49,15 @@ pub struct ScrollbarStyle {
 impl Default for ScrollbarStyle {
     fn default() -> Self {
         Self {
-            thickness: 12.0,
-            padding: 6.0,
-            min_thumb_size: 28.0,
-            track_color: Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-            thumb_color: Color32::from_rgba_unmultiplied(200, 200, 210, 180),
-            thumb_hover_color: Color32::from_rgba_unmultiplied(220, 220, 230, 210),
-            thumb_pressed_color: Color32::from_rgba_unmultiplied(180, 180, 190, 220),
-            track_corner_radii: CornerRadii::same(6.0),
-            thumb_corner_radii: CornerRadii::same(6.0),
+            thickness: 8.0,
+            padding: 3.0,
+            min_thumb_size: 24.0,
+            track_color: Color32::from_rgba_unmultiplied(255, 255, 255, 8),
+            thumb_color: Color32::from_rgba_unmultiplied(170, 176, 190, 150),
+            thumb_hover_color: Color32::from_rgba_unmultiplied(195, 202, 218, 205),
+            thumb_pressed_color: Color32::from_rgb(104, 150, 235),
+            track_corner_radii: CornerRadii::same(4.0),
+            thumb_corner_radii: CornerRadii::same(4.0),
             border_color: None,
             border_width: 0.0,
         }

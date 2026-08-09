@@ -16,6 +16,7 @@ pub struct UiRuntime {
     activate_requested: bool,
     text_edit_state: TextEditState,
     text_edit_pending: bool,
+    scroll_delta: Vec2,
 }
 
 impl UiRuntime {
@@ -30,6 +31,7 @@ impl UiRuntime {
             activate_requested: false,
             text_edit_state: TextEditState::default(),
             text_edit_pending: false,
+            scroll_delta: Vec2::ZERO,
         }
     }
 
@@ -73,6 +75,13 @@ impl UiRuntime {
     pub fn pointer_released(&mut self) {
         self.pointer_down = false;
         self.pointer_released_event = true;
+    }
+
+    /// Accumulate a logical-pixel scroll delta for the next UI frame.
+    pub fn scroll(&mut self, delta: Vec2) {
+        if delta.x.is_finite() && delta.y.is_finite() {
+            self.scroll_delta += delta;
+        }
     }
 
     /// 请求触发激活事件（通常对应 Space/Enter）。
@@ -154,6 +163,7 @@ impl UiRuntime {
                 pointer_pressed: self.pointer_pressed_event,
                 activate: self.activate_requested,
                 text_edit,
+                scroll_delta: self.scroll_delta,
             },
         );
 
@@ -162,6 +172,7 @@ impl UiRuntime {
         self.activate_requested = false;
         self.text_edit_state = TextEditState::default();
         self.text_edit_pending = false;
+        self.scroll_delta = Vec2::ZERO;
 
         frame
     }

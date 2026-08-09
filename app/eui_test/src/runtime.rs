@@ -55,7 +55,10 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let window_attributes = WindowAttributes::default()
         .with_title(title)
-        .with_inner_size(PhysicalSize::new(window_size.0, window_size.1));
+        // Demo sizes are UI/logical pixels. Using PhysicalSize here made the
+        // interface half-sized on a 2x Retina display while input and layout
+        // correctly used logical coordinates.
+        .with_inner_size(LogicalSize::new(window_size.0, window_size.1));
     #[allow(deprecated)]
     let window = event_loop
         .create_window(window_attributes)
@@ -82,8 +85,15 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
                             WindowEvent::RedrawRequested => {
                                 if let Err(err) = state.render() {
                                     match err {
-                                        CurrentSurfaceTexture::Lost => state.reconfigure_surface(),
-                                        other => eprintln!("render error: {other:?}"),
+                                        CurrentSurfaceTexture::Lost
+                                        | CurrentSurfaceTexture::Outdated => {
+                                            state.reconfigure_surface()
+                                        }
+                                        CurrentSurfaceTexture::Timeout
+                                        | CurrentSurfaceTexture::Occluded
+                                        | CurrentSurfaceTexture::Validation => {}
+                                        CurrentSurfaceTexture::Success(_)
+                                        | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
                                     }
                                 }
                             }

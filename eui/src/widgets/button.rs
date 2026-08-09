@@ -368,24 +368,24 @@ impl ButtonStyle {
 impl Default for ButtonStyle {
     fn default() -> Self {
         let normal = ButtonVisual::new(
-            Color32::from_rgb(65, 105, 225),
-            Color32::white(),
-            Some(Color32::from_rgb(40, 60, 160)),
+            Color32::from_rgb(53, 57, 66),
+            Color32::from_rgb(226, 229, 236),
+            Some(Color32::from_rgb(72, 77, 89)),
         );
         let hover = ButtonVisual::new(
-            Color32::from_rgb(80, 125, 245),
+            Color32::from_rgb(64, 69, 80),
             Color32::white(),
-            Some(Color32::from_rgb(60, 90, 190)),
+            Some(Color32::from_rgb(92, 130, 205)),
         );
         let focus = ButtonVisual::new(
-            Color32::from_rgb(55, 95, 205),
+            Color32::from_rgb(56, 64, 80),
             Color32::white(),
             Some(Color32::from_rgb(90, 140, 255)),
         );
         let pressed = ButtonVisual::new(
-            Color32::from_rgb(35, 75, 185),
+            Color32::from_rgb(43, 47, 56),
             Color32::white(),
-            Some(Color32::from_rgb(20, 45, 135)),
+            Some(Color32::from_rgb(100, 148, 238)),
         );
         let disabled = ButtonVisual::new(
             Color32::from_rgb(70, 70, 80),
@@ -399,15 +399,15 @@ impl Default for ButtonStyle {
             pressed,
             disabled,
             border_width: 1.0,
-            padding: Vec2::new(16.0, 8.0),
-            font_size: 18.0,
-            min_size: Vec2::new(100.0, 32.0),
-            corner_radii: CornerRadii::same(8.0),
+            padding: Vec2::new(12.0, 5.0),
+            font_size: 15.0,
+            min_size: Vec2::new(72.0, 30.0),
+            corner_radii: CornerRadii::same(5.0),
             shadow: Some(Shadow {
                 offset: Vec2::new(0.0, 2.0),
                 spread: 0.0,
-                blur: 8.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
+                blur: 4.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 70),
             }),
         }
     }

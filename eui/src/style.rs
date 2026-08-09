@@ -31,9 +31,9 @@ pub struct Spacing {
 impl Default for Spacing {
     fn default() -> Self {
         Self {
-            group_inner_margin: Margin::symmetric(8.0, 6.0),
+            group_inner_margin: Margin::symmetric(8.0, 5.0),
             group_outer_margin: Margin::same(4.0),
-            window_inner_margin: Margin::symmetric(12.0, 12.0),
+            window_inner_margin: Margin::symmetric(10.0, 10.0),
             window_outer_margin: Margin::same(6.0),
             canvas_margin: Margin::same(0.0),
         }
@@ -54,21 +54,21 @@ impl Default for Visuals {
         Self {
             none: FrameVisuals::none(),
             group: FrameVisuals {
-                fill: Some(Color32::from_rgb(42, 46, 52)),
+                fill: Some(Color32::from_rgb(37, 40, 46)),
                 stroke: Some(Stroke::new(
                     1.0,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 25),
                 )),
-                rounding: CornerRadii::same(6.0),
+                rounding: CornerRadii::same(5.0),
                 shadow: Shadow::NONE,
             },
             window: FrameVisuals {
-                fill: Some(Color32::from_rgb(30, 34, 42)),
+                fill: Some(Color32::from_rgb(28, 30, 36)),
                 stroke: Some(Stroke::new(
                     1.0,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 45),
                 )),
-                rounding: CornerRadii::same(8.0),
+                rounding: CornerRadii::same(6.0),
                 shadow: Shadow {
                     offset: Vec2::new(6.0, 6.0),
                     spread: 6.0,

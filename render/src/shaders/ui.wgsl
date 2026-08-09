@@ -119,7 +119,11 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode > 0.5) {
-        let alpha = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
+        // Fontdue stores linear grayscale coverage. A light gamma lift keeps
+        // thin strokes legible on both dark and light panels without changing
+        // layout metrics or artificially expanding glyph geometry.
+        let coverage = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
+        let alpha = pow(clamp(coverage, 0.0, 1.0), 0.72);
         return vec4<f32>(input.color.rgb, input.color.a * alpha);
     }
     return input.color;

@@ -160,8 +160,8 @@ impl Default for LabelStyle {
             background: None,
             border_color: None,
             border_width: 1.0,
-            padding: Vec2::new(8.0, 4.0),
-            font_size: 16.0,
+            padding: Vec2::new(6.0, 3.0),
+            font_size: 15.0,
             min_size: None,
         }
     }

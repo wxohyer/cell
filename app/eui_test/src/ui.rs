@@ -166,7 +166,7 @@ impl TestUi {
         photo_block.set_spacing(6.0);
         photo_block.push(Label::new("等比缩放"));
         let mut photo_style = ImageStyle::default();
-        photo_style.desired_size = Some(Vec2::new(220.0, 160.0));
+        photo_style.desired_size = Some(Vec2::new(180.0, 130.0));
         photo_style.draw = ImageDrawType::Simple(ImageFit::Contain);
         photo_style.background = Some(Color32::from_rgb(26, 30, 42));
         let photo_image = Image::with_style(
@@ -180,7 +180,7 @@ impl TestUi {
         nine_block.set_spacing(6.0);
         nine_block.push(Label::new("九宫格填充"));
         let mut nine_style = ImageStyle::default();
-        nine_style.desired_size = Some(Vec2::new(220.0, 140.0));
+        nine_style.desired_size = Some(Vec2::new(180.0, 120.0));
         nine_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
             left: 18.0,
             right: 18.0,
@@ -200,7 +200,7 @@ impl TestUi {
         nine_outline_block.set_spacing(6.0);
         nine_outline_block.push(Label::new("九宫格边框"));
         let mut nine_outline_style = ImageStyle::default();
-        nine_outline_style.desired_size = Some(Vec2::new(220.0, 140.0));
+        nine_outline_style.desired_size = Some(Vec2::new(180.0, 120.0));
         nine_outline_style.draw = ImageDrawType::NineSlice(ImageNineSlice {
             left: 18.0,
             right: 18.0,
@@ -221,7 +221,7 @@ impl TestUi {
         tiled_block.set_spacing(6.0);
         tiled_block.push(Label::new("平铺纹理"));
         let mut tiled_style = ImageStyle::default();
-        tiled_style.desired_size = Some(Vec2::new(220.0, 96.0));
+        tiled_style.desired_size = Some(Vec2::new(180.0, 84.0));
         tiled_style.draw = ImageDrawType::Tiled(ImageTiling {
             tile_size: None,
             spacing: Vec2::new(4.0, 4.0),
@@ -1590,6 +1590,15 @@ impl DemoUi for TestUi {
 
     fn ui_debug_mode(&self) -> UiDebugMode {
         self.render_mode_selected
+    }
+
+    fn handle_wheel_input(&mut self, delta: f32, _cursor: Option<Vec2>) {
+        let logical_pixels = if delta.abs() <= 10.0 {
+            delta * 36.0
+        } else {
+            delta
+        };
+        self.runtime.scroll(Vec2::new(0.0, -logical_pixels));
     }
 }
 

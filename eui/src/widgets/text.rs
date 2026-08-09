@@ -108,7 +108,7 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             color: Color32::white(),
-            font_size: 16.0,
+            font_size: 15.0,
         }
     }
 }

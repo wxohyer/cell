@@ -257,9 +257,9 @@ pub struct SwitchStyle {
 impl Default for SwitchStyle {
     fn default() -> Self {
         Self {
-            size: Vec2::new(56.0, 28.0),
+            size: Vec2::new(44.0, 24.0),
             padding: Vec2::splat(2.0),
-            corner_radii: CornerRadii::same(14.0),
+            corner_radii: CornerRadii::same(12.0),
             background_on: Color32::from_rgb(52, 213, 135),
             background_on_hover: Color32::from_rgb(62, 223, 145),
             background_off: Color32::from_rgb(72, 76, 88),

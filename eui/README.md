@@ -3,6 +3,17 @@
 
 当前桌面端入口基于 eframe/egui 的立即模式 UI，仅承担示例用途，正好为我们提供替换为自研保留模式系统的落脚点。
 
+2026 UI 质量基线
+----------------
+
+本轮借鉴 egui 的紧凑间距、清晰状态层级和“按下后持续捕获指针”的交互原则，统一了 EUI 的基础体验：
+
+* 文本以字体逻辑行高参与 measure，glyph 直接采用字体引擎定位，避免 bearing 重复叠加；字体图集扩容会保持旧 glyph UV 对应的 texel，并在 shader 中对灰度 coverage 做轻量 gamma 修正，提高中英文细笔画可读性。
+* Button、Checkbox、Radio、Slider、TextInput、Switch、Segmented、Panel 与 Scrollbar 使用更紧凑的默认尺寸、更克制的阴影以及一致的 hover/focus/pressed 色阶。
+* UiScene 在 pointer down 后捕获命中路径，直到 pointer up；滑杆、窗口与滚动条拖出原边界后仍能连续响应并可靠释放。
+* `UiRuntime::scroll(Vec2)` 以逻辑像素接收滚动量，优先滚动指针下方最内层可滚动 Panel；滚轮与高 DPI 坐标统一使用逻辑像素。
+* 文本输入按实际字体测量结果定位光标，不再用固定的 `font_size * 0.6` 猜测字符宽度，因此中文和比例字体点击定位更准确。
+
 MVP 分层与职责拆解
 Model（数据/资源层）
 以 doc 模块规划的 Document/Canvas/Node 数据模型为蓝本，新增 UI 资源类型（Widget Blueprint、样式表、动画数据等），支持读写、版本管理与后续协作需要。

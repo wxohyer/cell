@@ -9,5 +9,5 @@ mod model;
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, CanvasView, CompileError,
     CompiledBlueprint, ConnectionError, NodeCategory, NodeId, NodeProperty, NodeTemplate,
-    PinDefinition, PinDirection, PinType, RunState,
+    PinDefinition, PinDirection, PinType, PrintStringColor, PrintStringProperty, RunState,
 };

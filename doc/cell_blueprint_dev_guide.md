@@ -21,8 +21,11 @@
 - macOS 双指滚动平移、捏合缩放；鼠标中/右键拖动和滚轮作为兼容操作
 - Shape 层统一绘制节点、端口、选中发光与类型着色贝塞尔线
 - 节点选择/拖动、节点库拖放、端口拖线和连接类型检查
+- UE 风格 Alt + 左键点击端口断开该端口全部连线
 - 顶部执行/终止工具栏、右侧可编辑属性面板、底部状态反馈
 - BeginPlay、Branch、Delay 和 PrintString 的显式执行 pin 编译与逐帧运行
+- Print String 的屏幕/日志路由、颜色、显示时长与同 Key 消息替换
+- UE Pin 视觉语义：执行箭头、连接状态填充，以及 Boolean/Float/String/Color/Name 类型线色
 - 桌面和 Web 共用 `editor` 状态模型及应用 UI
 
 当前运行按钮要求一个 BeginPlay 入口，将数据依赖和执行线一并编译成 `blueprint::Graph`。Branch 只运行条件选中的路径；Delay 通过可恢复状态在后续帧从 `completed` pin 继续，不阻塞 wasm 主线程。编译器会拒绝多入口、执行输出多目标、缺失必需输出和可达执行环。长任务取消和持久化仍属于下一阶段。

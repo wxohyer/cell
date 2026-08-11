@@ -33,6 +33,7 @@ pub enum NodeKind {
     ConsoleLog {
         prefix: Option<String>,
     },
+    PrintString,
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -119,6 +120,16 @@ impl Node {
             NodeKind::ConsoleLog { .. } => {
                 input_types.insert("in".into(), ValueType::Any);
                 output_types.insert("out".into(), ValueType::Any);
+                vec!["out".into()]
+            }
+            NodeKind::PrintString => {
+                input_types.insert("in".into(), ValueType::Str);
+                input_types.insert("print_to_screen".into(), ValueType::Bool);
+                input_types.insert("print_to_log".into(), ValueType::Bool);
+                input_types.insert("text_color".into(), ValueType::Color);
+                input_types.insert("duration".into(), ValueType::Float);
+                input_types.insert("key".into(), ValueType::Name);
+                output_types.insert("out".into(), ValueType::Str);
                 vec!["out".into()]
             }
             NodeKind::SubGraph {
@@ -240,12 +251,15 @@ impl Graph {
 
 impl NodeKind {
     pub fn has_execution_input(&self) -> bool {
-        matches!(self, Self::Branch | Self::Delay | Self::ConsoleLog { .. })
+        matches!(
+            self,
+            Self::Branch | Self::Delay | Self::ConsoleLog { .. } | Self::PrintString
+        )
     }
 
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
-            Self::BeginPlay | Self::ConsoleLog { .. } => pin == "then",
+            Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
             Self::Delay => pin == "completed",
             _ => false,

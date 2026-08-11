@@ -7,12 +7,12 @@ pub type NodeId = u64;
 
 const BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "then",
-    "执行",
+    "",
     PinType::Flow,
     PinDirection::Output,
 )];
 const BRANCH_PINS: [PinDefinition; 4] = [
-    PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
     PinDefinition::new("condition", "条件", PinType::Boolean, PinDirection::Input),
     PinDefinition::new("true", "True", PinType::Flow, PinDirection::Output),
     PinDefinition::new("false", "False", PinType::Flow, PinDirection::Output),
@@ -28,10 +28,30 @@ const MATH_PINS: [PinDefinition; 3] = [
     PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
     PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
 ];
-const PRINT_PINS: [PinDefinition; 3] = [
-    PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
-    PinDefinition::new("value", "内容", PinType::String, PinDirection::Input),
-    PinDefinition::new("then", "然后", PinType::Flow, PinDirection::Output),
+const PRINT_PINS: [PinDefinition; 8] = [
+    PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
+    PinDefinition::new("value", "In String", PinType::String, PinDirection::Input),
+    PinDefinition::new(
+        "print_to_screen",
+        "Print to Screen",
+        PinType::Boolean,
+        PinDirection::Input,
+    ),
+    PinDefinition::new(
+        "print_to_log",
+        "Print to Log",
+        PinType::Boolean,
+        PinDirection::Input,
+    ),
+    PinDefinition::new(
+        "text_color",
+        "Text Color",
+        PinType::Color,
+        PinDirection::Input,
+    ),
+    PinDefinition::new("duration", "Duration", PinType::Number, PinDirection::Input),
+    PinDefinition::new("key", "Key", PinType::Name, PinDirection::Input),
+    PinDefinition::new("then", "", PinType::Flow, PinDirection::Output),
 ];
 const DELAY_PINS: [PinDefinition; 3] = [
     PinDefinition::new("exec", "执行", PinType::Flow, PinDirection::Input),
@@ -92,12 +112,12 @@ impl NodeTemplate {
 
     pub const fn title(self) -> &'static str {
         match self {
-            Self::BeginPlay => "事件 BeginPlay",
+            Self::BeginPlay => "Event BeginPlay",
             Self::Branch => "分支",
             Self::Float => "浮点常量",
             Self::Add => "浮点 + 浮点",
             Self::Multiply => "浮点 × 浮点",
-            Self::PrintString => "打印字符串",
+            Self::PrintString => "Print String",
             Self::Delay => "延迟",
         }
     }
@@ -109,7 +129,7 @@ impl NodeTemplate {
             Self::Float => "提供一个浮点数值",
             Self::Add => "将两个数值相加",
             Self::Multiply => "将两个数值相乘",
-            Self::PrintString => "向运行日志写入一条消息",
+            Self::PrintString => "向屏幕和运行日志输出调试字符串",
             Self::Delay => "等待指定秒数后继续执行",
         }
     }
@@ -130,7 +150,7 @@ impl NodeTemplate {
             Self::Branch => Vec2::new(220.0, 166.0),
             Self::Float => Vec2::new(200.0, 118.0),
             Self::Add | Self::Multiply => Vec2::new(210.0, 152.0),
-            Self::PrintString => Vec2::new(230.0, 154.0),
+            Self::PrintString => Vec2::new(240.0, 250.0),
             Self::Delay => Vec2::new(210.0, 142.0),
         }
     }
@@ -159,6 +179,8 @@ pub enum PinType {
     Boolean,
     Number,
     String,
+    Color,
+    Name,
     Any,
 }
 
@@ -169,6 +191,8 @@ impl PinType {
             Self::Boolean => "布尔",
             Self::Number => "浮点",
             Self::String => "字符串",
+            Self::Color => "颜色",
+            Self::Name => "名称",
             Self::Any => "任意",
         }
     }
@@ -177,7 +201,10 @@ impl PinType {
         self == other
             || matches!(self, Self::Any)
             || matches!(other, Self::Any)
-            || matches!((self, other), (Self::String, Self::Number | Self::Boolean))
+            || matches!(
+                (self, other),
+                (Self::String, Self::Number | Self::Boolean | Self::Name)
+            )
     }
 }
 
@@ -211,7 +238,85 @@ pub enum NodeProperty {
     Text(String),
     Boolean(bool),
     Duration(f64),
+    PrintString(PrintStringProperty),
     None,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrintStringColor {
+    Cyan,
+    Yellow,
+    Red,
+    White,
+}
+
+impl PrintStringColor {
+    pub const fn rgba(self) -> [f32; 4] {
+        match self {
+            Self::Cyan => [0.0, 0.66, 1.0, 1.0],
+            Self::Yellow => [1.0, 0.82, 0.2, 1.0],
+            Self::Red => [1.0, 0.22, 0.25, 1.0],
+            Self::White => [1.0, 1.0, 1.0, 1.0],
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Cyan => "青色",
+            Self::Yellow => "黄色",
+            Self::Red => "红色",
+            Self::White => "白色",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Cyan => Self::Yellow,
+            Self::Yellow => Self::Red,
+            Self::Red => Self::White,
+            Self::White => Self::Cyan,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrintStringProperty {
+    pub text: String,
+    pub print_to_screen: bool,
+    pub print_to_log: bool,
+    pub color: PrintStringColor,
+    pub duration: f64,
+    pub key: String,
+}
+
+impl Default for PrintStringProperty {
+    fn default() -> Self {
+        Self {
+            text: "Hello Cell".into(),
+            print_to_screen: true,
+            print_to_log: true,
+            color: PrintStringColor::Cyan,
+            duration: 2.0,
+            key: String::new(),
+        }
+    }
+}
+
+impl PrintStringProperty {
+    pub fn display_summary(&self) -> String {
+        format!(
+            "screen={} log={} duration={:.1}s color={} key={}",
+            self.print_to_screen,
+            self.print_to_log,
+            self.duration,
+            self.color.label(),
+            if self.key.is_empty() {
+                "None"
+            } else {
+                &self.key
+            }
+        )
+    }
 }
 
 impl NodeProperty {
@@ -221,6 +326,7 @@ impl NodeProperty {
             Self::Text(value) => value.clone(),
             Self::Boolean(value) => value.to_string(),
             Self::Duration(value) => format!("{value:.2} s"),
+            Self::PrintString(settings) => settings.text.clone(),
             Self::None => "—".into(),
         }
     }
@@ -228,7 +334,7 @@ impl NodeProperty {
     fn for_template(template: NodeTemplate) -> Self {
         match template {
             NodeTemplate::Float => Self::Float(1.0),
-            NodeTemplate::PrintString => Self::Text("Hello Cell".into()),
+            NodeTemplate::PrintString => Self::PrintString(PrintStringProperty::default()),
             NodeTemplate::Branch => Self::Boolean(true),
             NodeTemplate::Delay => Self::Duration(0.2),
             _ => Self::None,
@@ -505,6 +611,30 @@ impl BlueprintEditor {
         Ok(())
     }
 
+    /// Removes every connection attached to one pin, matching Unreal's
+    /// Alt+left-click "Break All Connections" action.
+    pub fn disconnect_pin(
+        &mut self,
+        node_id: NodeId,
+        pin_index: usize,
+    ) -> Result<usize, ConnectionError> {
+        let pin = self
+            .node(node_id)
+            .ok_or(ConnectionError::NodeNotFound)?
+            .pin(pin_index)
+            .ok_or(ConnectionError::PinNotFound)?;
+        let before = self.connections.len();
+        match pin.direction {
+            PinDirection::Input => self.connections.retain(|connection| {
+                connection.to_node != node_id || connection.to_pin != pin_index
+            }),
+            PinDirection::Output => self.connections.retain(|connection| {
+                connection.from_node != node_id || connection.from_pin != pin_index
+            }),
+        }
+        Ok(before - self.connections.len())
+    }
+
     pub fn begin_run(&mut self) {
         self.run_state = RunState::Running;
     }
@@ -542,33 +672,45 @@ impl BlueprintEditor {
                 },
                 NodeTemplate::Add => RuntimeNodeKind::Add,
                 NodeTemplate::Multiply => RuntimeNodeKind::Mul,
-                NodeTemplate::PrintString => RuntimeNodeKind::ConsoleLog {
-                    prefix: Some("Blueprint: ".into()),
+                NodeTemplate::PrintString => match &node.property {
+                    NodeProperty::PrintString(settings)
+                        if settings.duration.is_finite() && settings.duration >= 0.0 =>
+                    {
+                        RuntimeNodeKind::PrintString
+                    }
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
                 },
             };
             let mut runtime_node = Node::new(&runtime_id, runtime_kind);
             runtime_node.label = Some(node.title.clone());
             graph.add_node(runtime_node);
 
-            let default_value = match (&node.template, &node.property) {
-                (NodeTemplate::PrintString, NodeProperty::Text(value)) => {
-                    Some(("in", Value::Str(value.clone())))
+            let default_values = match (&node.template, &node.property) {
+                (NodeTemplate::PrintString, NodeProperty::PrintString(settings)) => {
+                    vec![
+                        ("in", Value::Str(settings.text.clone())),
+                        ("print_to_screen", Value::Bool(settings.print_to_screen)),
+                        ("print_to_log", Value::Bool(settings.print_to_log)),
+                        ("text_color", Value::Color(settings.color.rgba())),
+                        ("duration", Value::Float(settings.duration)),
+                        ("key", Value::Name(settings.key.clone())),
+                    ]
                 }
                 (NodeTemplate::Branch, NodeProperty::Boolean(value)) => {
-                    Some(("condition", Value::Bool(*value)))
+                    vec![("condition", Value::Bool(*value))]
                 }
                 (NodeTemplate::Delay, NodeProperty::Duration(value))
                     if value.is_finite() && *value >= 0.0 =>
                 {
-                    Some(("duration", Value::Float(*value)))
+                    vec![("duration", Value::Float(*value))]
                 }
                 (NodeTemplate::PrintString | NodeTemplate::Branch | NodeTemplate::Delay, _) => {
                     return Err(CompileError::InvalidProperty(node.id));
                 }
-                _ => None,
+                _ => Vec::new(),
             };
-            if let Some((input_pin, value)) = default_value {
-                let default_id = format!("{runtime_id}_default");
+            for (input_pin, value) in default_values {
+                let default_id = format!("{runtime_id}_{input_pin}_default");
                 graph.add_node(Node::new(&default_id, RuntimeNodeKind::Const { value }));
                 graph
                     .connect(&default_id, "out", &runtime_id, input_pin)
@@ -692,7 +834,7 @@ fn validate_control_flow(graph: &Graph, entry: &str) -> Result<(), CompileError>
             RuntimeNodeKind::BeginPlay => &["then"],
             RuntimeNodeKind::Branch => &["true", "false"],
             RuntimeNodeKind::Delay => &["completed"],
-            RuntimeNodeKind::ConsoleLog { .. } => &[],
+            RuntimeNodeKind::ConsoleLog { .. } | RuntimeNodeKind::PrintString => &[],
             _ => {
                 return Err(CompileError::InvalidControlFlow(format!(
                     "node {node_id} cannot be reached by an execution wire"
@@ -736,6 +878,11 @@ fn runtime_input_pin(template: NodeTemplate, pin: usize) -> Option<&'static str>
         (NodeTemplate::Add | NodeTemplate::Multiply, 0) => Some("lhs"),
         (NodeTemplate::Add | NodeTemplate::Multiply, 1) => Some("rhs"),
         (NodeTemplate::PrintString, 1) => Some("in"),
+        (NodeTemplate::PrintString, 2) => Some("print_to_screen"),
+        (NodeTemplate::PrintString, 3) => Some("print_to_log"),
+        (NodeTemplate::PrintString, 4) => Some("text_color"),
+        (NodeTemplate::PrintString, 5) => Some("duration"),
+        (NodeTemplate::PrintString, 6) => Some("key"),
         (NodeTemplate::Branch, 1) => Some("condition"),
         (NodeTemplate::Delay, 1) => Some("duration"),
         _ => None,
@@ -744,7 +891,7 @@ fn runtime_input_pin(template: NodeTemplate, pin: usize) -> Option<&'static str>
 
 fn runtime_execution_output_pin(template: NodeTemplate, pin: usize) -> Option<&'static str> {
     match (template, pin) {
-        (NodeTemplate::BeginPlay, 0) | (NodeTemplate::PrintString, 2) => Some("then"),
+        (NodeTemplate::BeginPlay, 0) | (NodeTemplate::PrintString, 7) => Some("then"),
         (NodeTemplate::Branch, 2) => Some("true"),
         (NodeTemplate::Branch, 3) => Some("false"),
         (NodeTemplate::Delay, 2) => Some("completed"),
@@ -800,11 +947,60 @@ mod tests {
     }
 
     #[test]
+    fn print_string_exposes_ue_typed_pins() {
+        let pins = NodeTemplate::PrintString.pins();
+        assert_eq!(pins.len(), 8);
+        assert_eq!(
+            pins.iter().map(|pin| pin.data_type).collect::<Vec<_>>(),
+            vec![
+                PinType::Flow,
+                PinType::String,
+                PinType::Boolean,
+                PinType::Boolean,
+                PinType::Color,
+                PinType::Number,
+                PinType::Name,
+                PinType::Flow,
+            ]
+        );
+        assert_eq!(pins[0].direction, PinDirection::Input);
+        assert_eq!(pins[7].direction, PinDirection::Output);
+    }
+
+    #[test]
     fn default_graph_contains_typed_connections() {
         let editor = BlueprintEditor::default();
         assert_eq!(editor.nodes.len(), 5);
         assert_eq!(editor.connections.len(), 4);
         assert!(editor.selected_node().is_some());
+    }
+
+    #[test]
+    fn disconnect_pin_removes_all_links_from_output_pin() {
+        let mut editor = BlueprintEditor::new();
+        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let first = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        let second = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        editor.connect(begin, 0, first, 0).unwrap();
+        editor.connect(begin, 0, second, 0).unwrap();
+
+        assert_eq!(editor.disconnect_pin(begin, 0), Ok(2));
+        assert!(editor.connections.is_empty());
+        assert_eq!(editor.disconnect_pin(begin, 0), Ok(0));
+    }
+
+    #[test]
+    fn disconnect_pin_only_removes_selected_input_link() {
+        let mut editor = BlueprintEditor::new();
+        let first = editor.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let second = editor.add_node(NodeTemplate::Float, Vec2::ZERO);
+        let add = editor.add_node(NodeTemplate::Add, Vec2::ZERO);
+        editor.connect(first, 0, add, 0).unwrap();
+        editor.connect(second, 0, add, 1).unwrap();
+
+        assert_eq!(editor.disconnect_pin(add, 0), Ok(1));
+        assert_eq!(editor.connections.len(), 1);
+        assert_eq!(editor.connections[0].to_pin, 1);
     }
 
     #[test]
@@ -820,8 +1016,23 @@ mod tests {
         let status = Executor::new(&compiled.graph)
             .advance_flow(&mut execution, &mut context, Duration::ZERO)
             .unwrap();
-        assert_eq!(status, FlowStatus::Complete(Value::Float(3.0)));
-        assert_eq!(context.console_messages, vec!["Blueprint: 3"]);
+        assert_eq!(status, FlowStatus::Complete(Value::Str("3".into())));
+        assert_eq!(context.console_messages, vec!["3"]);
+        assert_eq!(context.screen_messages[0].text, "3");
+        let print = compiled
+            .graph
+            .nodes
+            .values()
+            .find(|node| matches!(&node.kind, RuntimeNodeKind::PrintString))
+            .unwrap();
+        assert_eq!(print.inputs.len(), 6);
+        assert_eq!(
+            print.input_type("print_to_screen"),
+            blueprint::ValueType::Bool
+        );
+        assert_eq!(print.input_type("text_color"), blueprint::ValueType::Color);
+        assert_eq!(print.input_type("duration"), blueprint::ValueType::Float);
+        assert_eq!(print.input_type("key"), blueprint::ValueType::Name);
     }
 
     #[test]
@@ -836,8 +1047,16 @@ mod tests {
         let true_print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
         let false_print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
         editor.node_mut(branch).unwrap().property = NodeProperty::Boolean(false);
-        editor.node_mut(true_print).unwrap().property = NodeProperty::Text("true".into());
-        editor.node_mut(false_print).unwrap().property = NodeProperty::Text("false".into());
+        if let NodeProperty::PrintString(settings) =
+            &mut editor.node_mut(true_print).unwrap().property
+        {
+            settings.text = "true".into();
+        }
+        if let NodeProperty::PrintString(settings) =
+            &mut editor.node_mut(false_print).unwrap().property
+        {
+            settings.text = "false".into();
+        }
         editor.connect(begin, 0, branch, 0).unwrap();
         editor.connect(branch, 2, true_print, 0).unwrap();
         editor.connect(branch, 3, false_print, 0).unwrap();
@@ -850,7 +1069,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(status, FlowStatus::Complete(Value::Str("false".into())));
-        assert_eq!(context.console_messages, vec!["Blueprint: false"]);
+        assert_eq!(context.console_messages, vec!["false"]);
         assert_eq!(
             context.flow_trace,
             vec![
@@ -872,7 +1091,9 @@ mod tests {
         let delay = editor.add_node(NodeTemplate::Delay, Vec2::ZERO);
         let print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
         editor.node_mut(delay).unwrap().property = NodeProperty::Duration(0.5);
-        editor.node_mut(print).unwrap().property = NodeProperty::Text("continued".into());
+        if let NodeProperty::PrintString(settings) = &mut editor.node_mut(print).unwrap().property {
+            settings.text = "continued".into();
+        }
         editor.connect(begin, 0, delay, 0).unwrap();
         editor.connect(delay, 2, print, 0).unwrap();
 
@@ -899,7 +1120,7 @@ mod tests {
                 .unwrap(),
             FlowStatus::Complete(Value::Str("continued".into()))
         );
-        assert_eq!(context.console_messages, vec!["Blueprint: continued"]);
+        assert_eq!(context.console_messages, vec!["continued"]);
     }
 
     #[test]

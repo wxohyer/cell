@@ -19,6 +19,14 @@ pub struct ExecutionRecord {
     pub output: Value,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenMessage {
+    pub text: String,
+    pub color: [f32; 4],
+    pub duration: Duration,
+    pub key: Option<String>,
+}
+
 /// 运行时值推送接口，供编辑器显示 Live Values。
 pub trait LiveValueListener: Send + Sync {
     fn on_value(&self, run_id: u64, node_id: &NodeId, pin: &str, value: &Value);
@@ -42,6 +50,7 @@ pub struct ExecutionContext {
     pub flow_trace: Vec<NodeId>,
     /// Delays requested by the graph, retained for diagnostics and tests.
     pub scheduled_delays: Vec<Duration>,
+    pub screen_messages: Vec<ScreenMessage>,
 }
 
 impl ExecutionContext {
@@ -60,6 +69,7 @@ impl ExecutionContext {
             console_messages: Vec::new(),
             flow_trace: Vec::new(),
             scheduled_delays: Vec::new(),
+            screen_messages: Vec::new(),
         }
     }
 
@@ -69,6 +79,19 @@ impl ExecutionContext {
 
     pub fn push_async_result(&mut self, key: impl Into<String>, value: Value) {
         self.async_inbox.insert(key.into(), value);
+    }
+
+    fn push_screen_message(&mut self, message: ScreenMessage) {
+        if let Some(key) = message.key.as_deref()
+            && let Some(existing) = self
+                .screen_messages
+                .iter_mut()
+                .find(|existing| existing.key.as_deref() == Some(key))
+        {
+            *existing = message;
+            return;
+        }
+        self.screen_messages.push(message);
     }
 }
 
@@ -232,7 +255,7 @@ impl<'a> Executor<'a> {
                     }
                     continue;
                 }
-                NodeKind::ConsoleLog { .. } => {
+                NodeKind::ConsoleLog { .. } | NodeKind::PrintString => {
                     execution.last_value = self.eval_node(&node_id, ctx)?;
                     "then"
                 }
@@ -425,6 +448,7 @@ impl<'a> Executor<'a> {
                 // Propagate log for replay
                 ctx.log.extend(sub_ctx.log);
                 ctx.console_messages.extend(sub_ctx.console_messages);
+                ctx.screen_messages.extend(sub_ctx.screen_messages);
                 Ok(value)
             }
             NodeKind::Output { name, .. } => {
@@ -442,6 +466,57 @@ impl<'a> Executor<'a> {
                 writeln!(stdout, "{}", msg).ok();
                 stdout.flush().ok();
                 ctx.console_messages.push(msg);
+                Ok(value)
+            }
+            NodeKind::PrintString => {
+                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                let message = value.to_string_lossy();
+                let print_to_screen = self
+                    .read_input(node, "print_to_screen", ctx, inspected_inputs)?
+                    .cast_to(ValueType::Bool);
+                let print_to_log = self
+                    .read_input(node, "print_to_log", ctx, inspected_inputs)?
+                    .cast_to(ValueType::Bool);
+                let text_color = self.read_input(node, "text_color", ctx, inspected_inputs)?;
+                let duration = self
+                    .read_input(node, "duration", ctx, inspected_inputs)?
+                    .as_f64()
+                    .ok_or_else(|| {
+                        format!("Print String expects number on {}.duration", node.id)
+                    })?;
+                let key = self.read_input(node, "key", ctx, inspected_inputs)?;
+                let print_to_screen = matches!(print_to_screen, Some(Value::Bool(true)));
+                let print_to_log = matches!(print_to_log, Some(Value::Bool(true)));
+                let Value::Color(text_color) = text_color else {
+                    return Err(format!(
+                        "Print String expects color on {}.text_color",
+                        node.id
+                    ));
+                };
+                let key = match key {
+                    Value::Name(key) | Value::Str(key) if !key.is_empty() => Some(key),
+                    Value::Name(_) | Value::Str(_) => None,
+                    _ => return Err(format!("Print String expects name on {}.key", node.id)),
+                };
+                if print_to_log {
+                    let mut stdout = io::stdout();
+                    writeln!(stdout, "{}", message).ok();
+                    stdout.flush().ok();
+                    ctx.console_messages.push(message.clone());
+                }
+                if print_to_screen {
+                    let seconds = if duration.is_finite() && duration >= 0.0 {
+                        duration
+                    } else {
+                        2.0
+                    };
+                    ctx.push_screen_message(ScreenMessage {
+                        text: message,
+                        color: text_color,
+                        duration: Duration::from_secs_f64(seconds),
+                        key,
+                    });
+                }
                 Ok(value)
             }
         }
@@ -753,5 +828,43 @@ mod tests {
         assert_eq!(value, Value::Int(11));
         assert_eq!(ctx.outputs.get("result"), Some(&Value::Int(11)));
         assert_eq!(ctx.console_messages, vec!["Value: 11".to_string()]);
+    }
+
+    #[test]
+    fn print_string_routes_log_and_replaces_screen_message_by_key() {
+        let mut graph = Graph::new();
+        for (id, text) in [("first", "Health: 100"), ("second", "Health: 90")] {
+            let value_id = format!("{id}_value");
+            graph.add_node(Node::new(
+                &value_id,
+                NodeKind::Const {
+                    value: Value::Str(text.into()),
+                },
+            ));
+            graph.add_node(Node::new(id, NodeKind::PrintString));
+            graph.connect(&value_id, "out", id, "in").unwrap();
+            for (pin, suffix, value) in [
+                ("print_to_screen", "screen", Value::Bool(true)),
+                ("print_to_log", "log", Value::Bool(false)),
+                ("text_color", "color", Value::Color([1.0, 0.2, 0.1, 1.0])),
+                ("duration", "duration", Value::Float(3.0)),
+                ("key", "key", Value::Name("Health".into())),
+            ] {
+                let default_id = format!("{id}_{suffix}");
+                graph.add_node(Node::new(&default_id, NodeKind::Const { value }));
+                graph.connect(&default_id, "out", id, pin).unwrap();
+            }
+        }
+
+        let mut context = ExecutionContext::default();
+        let mut executor = Executor::new(&graph);
+        executor.eval_node(&"first".into(), &mut context).unwrap();
+        executor.eval_node(&"second".into(), &mut context).unwrap();
+
+        assert!(context.console_messages.is_empty());
+        assert_eq!(context.screen_messages.len(), 1);
+        assert_eq!(context.screen_messages[0].text, "Health: 90");
+        assert_eq!(context.screen_messages[0].duration, Duration::from_secs(3));
+        assert_eq!(context.screen_messages[0].key.as_deref(), Some("Health"));
     }
 }

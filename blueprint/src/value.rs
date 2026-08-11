@@ -5,6 +5,8 @@ pub enum ValueType {
     Float,
     Bool,
     Str,
+    Color,
+    Name,
     None,
     Any,
 }
@@ -19,6 +21,10 @@ impl ValueType {
                 | (ValueType::Float, ValueType::Float)
                 | (ValueType::Bool, ValueType::Bool)
                 | (ValueType::Str, ValueType::Str)
+                | (ValueType::Str, ValueType::Name)
+                | (ValueType::Color, ValueType::Color)
+                | (ValueType::Name, ValueType::Name)
+                | (ValueType::Name, ValueType::Str)
                 | (ValueType::None, ValueType::None)
                 | (ValueType::Float, ValueType::Int)
                 | (ValueType::Int, ValueType::Float)
@@ -38,6 +44,8 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(String),
+    Color([f32; 4]),
+    Name(String),
     None,
 }
 
@@ -63,6 +71,11 @@ impl Value {
             Value::Float(f) => f.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => s.clone(),
+            Value::Color(color) => format!(
+                "({:.3}, {:.3}, {:.3}, {:.3})",
+                color[0], color[1], color[2], color[3]
+            ),
+            Value::Name(name) => name.clone(),
             Value::None => "<none>".into(),
         }
     }
@@ -73,6 +86,8 @@ impl Value {
             Value::Float(_) => ValueType::Float,
             Value::Bool(_) => ValueType::Bool,
             Value::Str(_) => ValueType::Str,
+            Value::Color(_) => ValueType::Color,
+            Value::Name(_) => ValueType::Name,
             Value::None => ValueType::None,
         }
     }
@@ -98,6 +113,15 @@ impl Value {
                 _ => None,
             },
             ValueType::Str => Some(Value::Str(self.to_string_lossy())),
+            ValueType::Color => match self {
+                Value::Color(color) => Some(Value::Color(*color)),
+                _ => None,
+            },
+            ValueType::Name => match self {
+                Value::Name(name) => Some(Value::Name(name.clone())),
+                Value::Str(value) => Some(Value::Name(value.clone())),
+                _ => None,
+            },
             ValueType::None => Some(Value::None),
         }
     }

@@ -12,6 +12,7 @@
 - `Graph`/`Node` 支持构建包含输入、常量、加法、乘法、条件、循环、事件、异步等待、子图等节点的数据流图
 - `Executor` 递归求值，维护缓存、调用栈，记录执行日志并支持断点、单步调试
 - `Executor::advance_flow` 以可恢复状态推进执行 pin；遇到 Delay 返回剩余时长，调用方可在后续帧继续
+- `PrintString` 从类型化输入读取 String、屏幕/日志开关、Color、Duration 和 Name Key，可独立路由到日志和屏幕消息
 - `ExecutionContext` 记录输入/输出、断点集合、事件收件箱、日志等调试信息，并带有独立 `run_id`
 - `Debugger`、`LiveValueListener` trait 可插拔，实现自定义调试器和 Live Values 展示
 - `build_sample_graph()` 提供 (a + b) → result 的演示图

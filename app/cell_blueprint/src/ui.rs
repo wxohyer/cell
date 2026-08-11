@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus};
+use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, ScreenMessage};
 use editor::{
     BlueprintEditor, CompiledBlueprint, NodeCategory, NodeId, NodeProperty, NodeTemplate,
     PinDirection, PinType, RunState,
@@ -41,12 +41,20 @@ pub struct BlueprintUi {
     title_editing: bool,
     title_draft: String,
     running: Option<RunningBlueprint>,
+    screen_messages: Vec<UiScreenMessage>,
 }
 
 struct RunningBlueprint {
     compiled: CompiledBlueprint,
     context: ExecutionContext,
     execution: FlowExecution,
+}
+
+struct UiScreenMessage {
+    text: String,
+    color: Color32,
+    remaining: f64,
+    key: Option<String>,
 }
 
 impl BlueprintUi {
@@ -62,6 +70,7 @@ impl BlueprintUi {
             title_editing: false,
             title_draft: String::new(),
             running: None,
+            screen_messages: Vec::new(),
         }
     }
 
@@ -92,7 +101,7 @@ impl BlueprintUi {
         self.pointer = None;
     }
 
-    pub fn primary_pressed(&mut self, size: Vec2) {
+    pub fn primary_pressed(&mut self, size: Vec2, alt_down: bool) {
         let Some(pointer) = self.pointer else {
             return;
         };
@@ -120,6 +129,37 @@ impl BlueprintUi {
 
         if !contains(layout.canvas, pointer) {
             return;
+        }
+
+        if alt_down {
+            let hit = BlueprintShapeLayer::hit_pin(
+                &self.editor,
+                layout.canvas,
+                pointer,
+                PinDirection::Output,
+            )
+            .or_else(|| {
+                BlueprintShapeLayer::hit_pin(
+                    &self.editor,
+                    layout.canvas,
+                    pointer,
+                    PinDirection::Input,
+                )
+            });
+            if let Some((node_id, pin_index)) = hit {
+                let removed = self
+                    .editor
+                    .disconnect_pin(node_id, pin_index)
+                    .unwrap_or_default();
+                self.editor.selected_node = Some(node_id);
+                self.drag = DragState::None;
+                self.status_message = if removed == 0 {
+                    format!("节点 #{node_id} 的端口没有连接")
+                } else {
+                    format!("已断开节点 #{node_id} 端口的 {removed} 条连接")
+                };
+                return;
+            }
         }
 
         self.title_editing = false;
@@ -252,20 +292,34 @@ impl BlueprintUi {
     }
 
     pub fn tick(&mut self, elapsed_seconds: f64) {
-        if !self.editor.run_state.is_running() || !elapsed_seconds.is_finite() {
+        if !elapsed_seconds.is_finite() {
             return;
         }
-        let elapsed = Duration::from_secs_f64(elapsed_seconds.max(0.0));
-        let result = {
+        let elapsed_seconds = elapsed_seconds.max(0.0);
+        for message in &mut self.screen_messages {
+            message.remaining -= elapsed_seconds;
+        }
+        self.screen_messages
+            .retain(|message| message.remaining > 0.0);
+        if !self.editor.run_state.is_running() {
+            return;
+        }
+        let elapsed = Duration::from_secs_f64(elapsed_seconds);
+        let (result, emitted_messages) = {
             let Some(running) = self.running.as_mut() else {
                 return;
             };
-            Executor::new(&running.compiled.graph).advance_flow(
+            let result = Executor::new(&running.compiled.graph).advance_flow(
                 &mut running.execution,
                 &mut running.context,
                 elapsed,
-            )
+            );
+            let messages = std::mem::take(&mut running.context.screen_messages);
+            (result, messages)
         };
+        for message in emitted_messages {
+            self.push_screen_message(message);
+        }
         match result {
             Ok(FlowStatus::Delayed(remaining)) => {
                 self.status_message = format!("延迟中 · 剩余 {:.2} s", remaining.as_secs_f64());
@@ -281,6 +335,31 @@ impl BlueprintUi {
                 self.editor.fail_run(error);
                 self.running = None;
             }
+        }
+    }
+
+    fn push_screen_message(&mut self, message: ScreenMessage) {
+        let color = Color32::from_rgba_unmultiplied(
+            (message.color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (message.color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (message.color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (message.color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
+        let message = UiScreenMessage {
+            text: message.text,
+            color,
+            remaining: message.duration.as_secs_f64(),
+            key: message.key,
+        };
+        if let Some(key) = message.key.as_deref()
+            && let Some(existing) = self
+                .screen_messages
+                .iter_mut()
+                .find(|existing| existing.key.as_deref() == Some(key))
+        {
+            *existing = message;
+        } else {
+            self.screen_messages.push(message);
         }
     }
 
@@ -394,6 +473,7 @@ impl BlueprintUi {
         self.draw_library(&mut renderer, layout);
         self.draw_properties(&mut renderer, layout);
         self.draw_canvas_overlays(&mut renderer, layout);
+        self.draw_screen_messages(&mut renderer, layout);
         self.draw_status_bar(&mut renderer, layout);
         self.draw_drag_preview(&mut renderer);
 
@@ -444,6 +524,33 @@ impl BlueprintUi {
         }
         let decrement = contains(controls.decrement, pointer);
         let increment = contains(controls.increment, pointer);
+        if let Some(node) = self.editor.node_mut(selected_id)
+            && let NodeProperty::PrintString(settings) = &mut node.property
+        {
+            if contains(controls.print_to_screen, pointer) {
+                settings.print_to_screen = !settings.print_to_screen;
+            } else if contains(controls.print_to_log, pointer) {
+                settings.print_to_log = !settings.print_to_log;
+            } else if contains(controls.duration_decrement, pointer) {
+                settings.duration = (settings.duration - 0.5).max(0.0);
+            } else if contains(controls.duration_increment, pointer) {
+                settings.duration += 0.5;
+            } else if contains(controls.color, pointer) {
+                settings.color = settings.color.next();
+            } else if contains(controls.key, pointer) {
+                settings.key = if settings.key.is_empty() {
+                    "PrintString".into()
+                } else {
+                    String::new()
+                };
+            } else if !decrement && !increment {
+                return;
+            }
+            if !decrement && !increment {
+                self.status_message = format!("Print String · {}", settings.display_summary());
+                return;
+            }
+        }
         if !decrement && !increment {
             return;
         }
@@ -455,6 +562,13 @@ impl BlueprintUi {
                 NodeProperty::Boolean(value) => *value = !*value,
                 NodeProperty::Text(value) => {
                     *value = match value.as_str() {
+                        "Hello Cell" => "Blueprint is running".into(),
+                        "Blueprint is running" => "Execution complete".into(),
+                        _ => "Hello Cell".into(),
+                    };
+                }
+                NodeProperty::PrintString(settings) => {
+                    settings.text = match settings.text.as_str() {
                         "Hello Cell" => "Blueprint is running".into(),
                         "Blueprint is running" => "Execution complete".into(),
                         _ => "Hello Cell".into(),
@@ -828,22 +942,70 @@ impl BlueprintUi {
         draw_compact_button(renderer, controls.decrement, "−");
         draw_compact_button(renderer, controls.increment, "+");
 
+        if let NodeProperty::PrintString(settings) = &node.property {
+            draw_property_value(
+                renderer,
+                controls.print_to_screen,
+                "Print to Screen",
+                if settings.print_to_screen {
+                    "On"
+                } else {
+                    "Off"
+                },
+            );
+            draw_property_value(
+                renderer,
+                controls.print_to_log,
+                "Print to Log",
+                if settings.print_to_log { "On" } else { "Off" },
+            );
+            draw_property_value(
+                renderer,
+                controls.duration_row,
+                "Duration",
+                &format!("{:.1} s", settings.duration),
+            );
+            draw_compact_button(renderer, controls.duration_decrement, "−");
+            draw_compact_button(renderer, controls.duration_increment, "+");
+            draw_property_value(
+                renderer,
+                controls.color,
+                "Text Color",
+                settings.color.label(),
+            );
+            draw_property_value(
+                renderer,
+                controls.key,
+                "Key",
+                if settings.key.is_empty() {
+                    "None"
+                } else {
+                    &settings.key
+                },
+            );
+        }
+
+        let details_y = if matches!(node.property, NodeProperty::PrintString(_)) {
+            570.0
+        } else {
+            426.0
+        };
         renderer.draw_text(
-            Vec2::new(layout.right_panel.min.x + 17.0, 426.0),
+            Vec2::new(layout.right_panel.min.x + 17.0, details_y),
             "说明",
             Color32::from_rgb(134, 145, 160),
             10.5,
             Some(80.0),
         );
         renderer.draw_text(
-            Vec2::new(layout.right_panel.min.x + 18.0, 450.0),
+            Vec2::new(layout.right_panel.min.x + 18.0, details_y + 24.0),
             node.template.description(),
             Color32::from_rgb(155, 164, 177),
             11.5,
             Some(RIGHT_WIDTH - 38.0),
         );
         renderer.draw_text(
-            Vec2::new(layout.right_panel.min.x + 18.0, 492.0),
+            Vec2::new(layout.right_panel.min.x + 18.0, details_y + 66.0),
             "点击标题可编辑 · Return 保存\n点击开关或 ± 修改属性",
             Color32::from_rgb(104, 116, 132),
             10.5,
@@ -895,6 +1057,30 @@ impl BlueprintUi {
             10.5,
             Some(84.0),
         );
+    }
+
+    fn draw_screen_messages(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        for (index, message) in self.screen_messages.iter().rev().take(8).enumerate() {
+            let bounds = rect(
+                layout.canvas.min.x + 18.0,
+                layout.canvas.min.y + 54.0 + index as f32 * 28.0,
+                360.0,
+                24.0,
+            );
+            renderer.draw_rounded_rect(
+                bounds,
+                4.0,
+                Some(Color32::from_rgba_unmultiplied(8, 10, 14, 205)),
+                None,
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(9.0, 5.0),
+                &message.text,
+                message.color,
+                12.0,
+                Some(bounds.width() - 18.0),
+            );
+        }
     }
 
     fn draw_status_bar(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
@@ -967,6 +1153,13 @@ struct PropertyControls {
     enabled: Rect,
     decrement: Rect,
     increment: Rect,
+    print_to_screen: Rect,
+    print_to_log: Rect,
+    duration_row: Rect,
+    duration_decrement: Rect,
+    duration_increment: Rect,
+    color: Rect,
+    key: Rect,
 }
 
 fn property_controls(layout: EditorLayout) -> PropertyControls {
@@ -976,7 +1169,31 @@ fn property_controls(layout: EditorLayout) -> PropertyControls {
         enabled: rect(x + 2.0, 263.0, RIGHT_WIDTH - 36.0, 22.0),
         decrement: rect(layout.right_panel.max.x - 74.0, 346.0, 25.0, 25.0),
         increment: rect(layout.right_panel.max.x - 43.0, 346.0, 25.0, 25.0),
+        print_to_screen: rect(x, 405.0, RIGHT_WIDTH - 32.0, 25.0),
+        print_to_log: rect(x, 433.0, RIGHT_WIDTH - 32.0, 25.0),
+        duration_row: rect(x, 461.0, RIGHT_WIDTH - 32.0, 25.0),
+        duration_decrement: rect(layout.right_panel.max.x - 74.0, 461.0, 25.0, 25.0),
+        duration_increment: rect(layout.right_panel.max.x - 43.0, 461.0, 25.0, 25.0),
+        color: rect(x, 489.0, RIGHT_WIDTH - 32.0, 25.0),
+        key: rect(x, 517.0, RIGHT_WIDTH - 32.0, 25.0),
     }
+}
+
+fn draw_property_value(renderer: &mut Renderer<'_>, bounds: Rect, label: &str, value: &str) {
+    renderer.draw_text(
+        bounds.min + Vec2::new(2.0, 5.0),
+        label,
+        Color32::from_rgb(157, 166, 179),
+        10.5,
+        Some(150.0),
+    );
+    renderer.draw_text(
+        Vec2::new(bounds.max.x - 88.0, bounds.min.y + 5.0),
+        value,
+        Color32::from_rgb(211, 218, 228),
+        10.5,
+        Some(86.0),
+    );
 }
 
 fn toolbar_buttons(layout: EditorLayout) -> (Rect, Rect, Rect, Rect, Rect) {
@@ -1089,10 +1306,32 @@ mod tests {
         let initial_count = ui.editor.nodes.len();
         let (_, card) = library_cards(layout)[0];
         ui.pointer_moved(card.min + card.size() * 0.5, size);
-        ui.primary_pressed(size);
+        ui.primary_pressed(size, false);
         ui.pointer_moved(layout.canvas.min + layout.canvas.size() * 0.5, size);
         ui.primary_released(size);
         assert_eq!(ui.editor.nodes.len(), initial_count + 1);
+    }
+
+    #[test]
+    fn alt_click_on_pin_breaks_all_connections() {
+        let size = Vec2::new(1280.0, 760.0);
+        let layout = EditorLayout::new(size);
+        let mut ui = BlueprintUi::new();
+        let begin = ui
+            .editor
+            .nodes
+            .iter()
+            .find(|node| node.template == NodeTemplate::BeginPlay)
+            .unwrap();
+        let pin =
+            BlueprintShapeLayer::pin_screen_position(&ui.editor, layout.canvas, begin, 0).unwrap();
+        let initial_count = ui.editor.connections.len();
+
+        ui.pointer_moved(pin, size);
+        ui.primary_pressed(size, true);
+
+        assert_eq!(ui.editor.connections.len(), initial_count - 1);
+        assert!(ui.status_message.contains("已断开"));
     }
 
     #[test]
@@ -1103,5 +1342,9 @@ mod tests {
             &ui.editor.run_state,
             RunState::Completed(message) if message.contains('3')
         ));
+        assert_eq!(ui.screen_messages.len(), 1);
+        assert_eq!(ui.screen_messages[0].text, "3");
+        ui.tick(2.1);
+        assert!(ui.screen_messages.is_empty());
     }
 }

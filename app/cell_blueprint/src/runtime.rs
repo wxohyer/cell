@@ -33,6 +33,7 @@ struct State<'a> {
     pointer: Option<Vec2>,
     secondary_down: bool,
     middle_down: bool,
+    alt_down: bool,
     last_tick_seconds: f64,
 }
 
@@ -64,6 +65,7 @@ impl<'a> State<'a> {
             pointer: None,
             secondary_down: false,
             middle_down: false,
+            alt_down: false,
             last_tick_seconds: now_seconds(),
         };
         state.update_gpu_state();
@@ -89,7 +91,9 @@ impl<'a> State<'a> {
             }
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Left => match state {
-                    ElementState::Pressed => self.ui.primary_pressed(self.logical_size),
+                    ElementState::Pressed => {
+                        self.ui.primary_pressed(self.logical_size, self.alt_down)
+                    }
                     ElementState::Released => self.ui.primary_released(self.logical_size),
                 },
                 MouseButton::Right => self.secondary_down = *state == ElementState::Pressed,
@@ -126,6 +130,9 @@ impl<'a> State<'a> {
                     .pan_canvas(Vec2::new(delta.x / scale, delta.y / scale));
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.ui.insert_text(text),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.alt_down = modifiers.state().alt_key();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match &event.logical_key {
                     Key::Named(NamedKey::Enter) => self.ui.commit_title(),
@@ -147,6 +154,7 @@ impl<'a> State<'a> {
             WindowEvent::Focused(false) => {
                 self.secondary_down = false;
                 self.middle_down = false;
+                self.alt_down = false;
             }
             _ => {}
         }

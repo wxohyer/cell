@@ -93,11 +93,9 @@ impl BlueprintShapeLayer {
         }
         let base = pin_color(data_type);
         let alpha = (base.a() as f32 * opacity.clamp(0.0, 1.0)) as u8;
-        let glow = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha / 4);
-        renderer.draw_polyline(&points, StrokeStyle::new(glow, 7.0), false);
         renderer.draw_polyline(
             &points,
-            StrokeStyle::new(base.with_alpha(alpha), 2.6),
+            StrokeStyle::new(base.with_alpha(alpha), 2.25),
             false,
         );
     }
@@ -188,7 +186,10 @@ impl BlueprintShapeLayer {
             Some(rect.width() - 26.0 * editor.view.zoom),
         );
 
-        if !matches!(node.property, editor::NodeProperty::None) {
+        if !matches!(
+            node.property,
+            editor::NodeProperty::None | editor::NodeProperty::PrintString(_)
+        ) {
             let pill = Rect::from_min_max(
                 Vec2::new(
                     rect.min.x + 16.0 * editor.view.zoom,
@@ -220,22 +221,37 @@ impl BlueprintShapeLayer {
             };
             let radius = (5.5 * editor.view.zoom).clamp(3.5, 7.0);
             let color = pin_color(pin.data_type);
+            let connected = editor
+                .connections
+                .iter()
+                .any(|connection| match pin.direction {
+                    PinDirection::Input => {
+                        connection.to_node == node.id && connection.to_pin == pin_index
+                    }
+                    PinDirection::Output => {
+                        connection.from_node == node.id && connection.from_pin == pin_index
+                    }
+                });
             if pin.data_type == PinType::Flow {
                 let points = [
                     Vec2::new(center.x - radius, center.y - radius),
                     Vec2::new(center.x + radius, center.y),
                     Vec2::new(center.x - radius, center.y + radius),
                 ];
-                renderer.draw_polygon(
-                    &points,
-                    Some(color),
-                    Some(StrokeStyle::new(Color32::from_rgb(12, 14, 18), 1.0)),
-                );
+                if connected {
+                    renderer.draw_polygon(&points, Some(color), Some(StrokeStyle::new(color, 1.5)));
+                } else {
+                    renderer.draw_polyline(&points, StrokeStyle::new(color, 1.8), false);
+                }
             } else {
                 renderer.draw_circle(
                     center,
                     radius,
-                    Some(Color32::from_rgb(18, 21, 26)),
+                    Some(if connected {
+                        color
+                    } else {
+                        Color32::from_rgb(18, 21, 26)
+                    }),
                     Some(StrokeStyle::new(color, 2.3)),
                 );
             }
@@ -249,7 +265,7 @@ impl BlueprintShapeLayer {
                         pin.label,
                         Color32::from_rgb(184, 191, 202),
                         font_size,
-                        Some(rect.width() * 0.44),
+                        Some(rect.width() * 0.72),
                     );
                 }
                 PinDirection::Output => {
@@ -302,11 +318,13 @@ impl BlueprintShapeLayer {
 
 pub fn pin_color(data_type: PinType) -> Color32 {
     match data_type {
-        PinType::Flow => Color32::from_rgb(235, 239, 245),
-        PinType::Boolean => Color32::from_rgb(219, 55, 73),
-        PinType::Number => Color32::from_rgb(84, 222, 196),
-        PinType::String => Color32::from_rgb(225, 84, 193),
-        PinType::Any => Color32::from_rgb(116, 170, 238),
+        PinType::Flow => Color32::from_rgb(245, 245, 245),
+        PinType::Boolean => Color32::from_rgb(176, 0, 16),
+        PinType::Number => Color32::from_rgb(74, 174, 42),
+        PinType::String => Color32::from_rgb(232, 0, 174),
+        PinType::Color => Color32::from_rgb(0, 111, 216),
+        PinType::Name => Color32::from_rgb(198, 113, 255),
+        PinType::Any => Color32::from_rgb(82, 176, 230),
     }
 }
 
@@ -327,5 +345,31 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
             (color.g() as f32 * 0.48) as u8,
             (color.b() as f32 * 0.48) as u8,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ue_pin_palette_keeps_data_types_visually_distinct() {
+        let colors = [
+            pin_color(PinType::Flow),
+            pin_color(PinType::Boolean),
+            pin_color(PinType::Number),
+            pin_color(PinType::String),
+            pin_color(PinType::Color),
+            pin_color(PinType::Name),
+        ];
+        for (index, color) in colors.iter().enumerate() {
+            assert!(!colors[..index].contains(color));
+        }
+        assert_eq!(pin_color(PinType::Flow), Color32::from_rgb(245, 245, 245));
+        assert_eq!(pin_color(PinType::Boolean), Color32::from_rgb(176, 0, 16));
+        assert_eq!(pin_color(PinType::Number), Color32::from_rgb(74, 174, 42));
+        assert_eq!(pin_color(PinType::String), Color32::from_rgb(232, 0, 174));
+        assert_eq!(pin_color(PinType::Color), Color32::from_rgb(0, 111, 216));
+        assert_eq!(pin_color(PinType::Name), Color32::from_rgb(198, 113, 255));
     }
 }

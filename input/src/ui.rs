@@ -2,7 +2,7 @@
 use eui::UiRuntime;
 use math::Vec2;
 use winit::event::{ElementState, KeyEvent};
-use winit::keyboard::NamedKey;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
@@ -20,6 +20,7 @@ pub struct UiInputFrame {
     move_right: u32,
     move_to_start: bool,
     move_to_end: bool,
+    select_all: bool,
 }
 
 impl UiInputFrame {
@@ -63,6 +64,9 @@ impl UiInputFrame {
         }
         if self.move_to_end {
             runtime.move_to_end();
+        }
+        if self.select_all {
+            runtime.select_all();
         }
     }
 
@@ -121,6 +125,10 @@ impl UiInputFrame {
     pub fn move_to_end_requested(&self) -> bool {
         self.move_to_end
     }
+
+    pub fn select_all_requested(&self) -> bool {
+        self.select_all
+    }
 }
 
 // Collector that accumulates input events for the UI system.
@@ -140,6 +148,8 @@ pub struct UiInputCollector {
     move_right: u32,
     move_to_start: bool,
     move_to_end: bool,
+    select_all: bool,
+    modifiers: ModifiersState,
 }
 
 impl UiInputCollector {
@@ -165,6 +175,13 @@ impl UiInputCollector {
 
     pub fn keyboard_input(&mut self, event: &KeyEvent) {
         if event.state != ElementState::Pressed {
+            return;
+        }
+        let command_or_control = self.modifiers.super_key() || self.modifiers.control_key();
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("a"))
+        {
+            self.select_all = true;
             return;
         }
         if let Some(text) = &event.text {
@@ -202,6 +219,11 @@ impl UiInputCollector {
         }
     }
 
+    /// 保存当前修饰键状态，用于识别 Command+A 等文本编辑快捷键。
+    pub fn modifiers_changed(&mut self, modifiers: ModifiersState) {
+        self.modifiers = modifiers;
+    }
+
     pub fn focus_lost(&mut self) {
         self.pointer_position = None;
         self.pointer_released |= self.pointer_down;
@@ -230,6 +252,7 @@ impl UiInputCollector {
             move_right: self.move_right,
             move_to_start: self.move_to_start,
             move_to_end: self.move_to_end,
+            select_all: self.select_all,
         };
         self.pointer_left = false;
         self.pointer_pressed = false;
@@ -242,6 +265,7 @@ impl UiInputCollector {
         self.move_right = 0;
         self.move_to_start = false;
         self.move_to_end = false;
+        self.select_all = false;
         frame
     }
 

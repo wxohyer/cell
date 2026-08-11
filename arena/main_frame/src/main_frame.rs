@@ -18,6 +18,7 @@ const NAVIGATION_WIDTH: f32 = 68.0;
 
 const UI_XML: &str = include_str!("../ui/main_frame.eui.xml");
 const LIGHT_CSS: &str = include_str!("../ui/light.eui.css");
+const DARK_CSS: &str = include_str!("../ui/dark.eui.css");
 
 #[derive(Clone, Copy)]
 #[cfg_attr(not(test), allow(dead_code))]
@@ -25,6 +26,7 @@ struct LayoutIds {
     root_size_box: WidgetId,
     header: WidgetId,
     body_dock: WidgetId,
+    left_tabs: WidgetId,
     navigation: WidgetId,
     library: WidgetId,
     library_panel: WidgetId,
@@ -238,6 +240,10 @@ impl MainFrameApplication for MainFrameLayout {
         }
     }
 
+    fn set_scale_factor(&mut self, scale_factor: f32) {
+        self.runtime.set_scale_factor(scale_factor);
+    }
+
     fn handle_wheel_input(&mut self, delta: f32, cursor: Option<Vec2>) {
         if let Some(cursor) = cursor
             && self.zoom_canvas(delta, cursor)
@@ -252,7 +258,13 @@ fn build_runtime(
     size: Vec2,
 ) -> Result<(UiRuntime, BuildOutput, BTreeMap<String, UiValue>, LayoutIds), DeclarativeError> {
     let document = UiDocument::parse(UI_XML)?;
-    let styles = StyleSheet::parse(LIGHT_CSS)?;
+    // 默认使用深色主题；设置 EUI_THEME=light 可切回浅色主题。
+    let css = if std::env::var("EUI_THEME").as_deref() == Ok("light") {
+        LIGHT_CSS
+    } else {
+        DARK_CSS
+    };
+    let styles = StyleSheet::parse(css)?;
     let mut factories = WidgetFactoryRegistry::new();
     factories.register("PlanPreview", |element, _| {
         let preview = if element.attribute("kind") == Some("minimap") {
@@ -312,6 +324,7 @@ impl LayoutIds {
             root_size_box: id("root-shell")?,
             header: id("header")?,
             body_dock: id("body-dock")?,
+            left_tabs: id("left-tabs")?,
             navigation: id("navigation")?,
             library: id("library")?,
             library_panel: id("library-panel")?,
@@ -331,7 +344,7 @@ fn contains(rect: math::Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{DockPanel, Panel, Widget};
+    use eui::{DockPanel, Panel, TabView, Widget};
 
     fn layout(size: Vec2) -> MainFrameLayout {
         let mut ui = MainFrameLayout::new_with_size(size);
@@ -381,6 +394,13 @@ mod tests {
     #[test]
     fn main_regions_follow_editor_shell_relationships() {
         let ui = layout(INITIAL_SIZE);
+        let tabs = ui
+            .runtime
+            .scene()
+            .widget(ui.ids.left_tabs)
+            .and_then(|widget| widget.as_any().downcast_ref::<TabView>())
+            .expect("left region should be a TabView");
+        assert_eq!(tabs.pages().len(), 2);
         let header = bounds(&ui, ui.ids.header);
         let navigation = bounds(&ui, ui.ids.navigation);
         let library = bounds(&ui, ui.ids.library);

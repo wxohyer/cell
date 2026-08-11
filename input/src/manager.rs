@@ -259,6 +259,9 @@ impl InputManager {
                     });
                 }
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.ui.modifiers_changed(modifiers.state());
+            }
             WindowEvent::Ime(Ime::Commit(text)) => self.ui.commit_text(text),
             WindowEvent::CursorMoved { position, .. } => {
                 let position = Vec2::new(

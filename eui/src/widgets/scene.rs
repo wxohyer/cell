@@ -156,6 +156,15 @@ impl UiScene {
         self.font.clone()
     }
 
+    /// 更新字体的设备像素倍率，并使场景缓存失效。
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        if !self.font.borrow_mut().set_scale_factor(scale_factor) {
+            return false;
+        }
+        self.dirty = true;
+        true
+    }
+
     /// 返回共享的图片图集。
     pub fn image_atlas(&self) -> SharedImageAtlas {
         self.images.clone()

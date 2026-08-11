@@ -50,6 +50,11 @@ impl UiRuntime {
         self.scene.font_atlas()
     }
 
+    /// 设置显示器缩放倍率，让字体图集按真实设备像素生成。
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.scene.set_scale_factor(scale_factor)
+    }
+
     /// 返回共享图片图集。
     pub fn image_atlas(&self) -> crate::SharedImageAtlas {
         self.scene.image_atlas()
@@ -139,6 +144,12 @@ impl UiRuntime {
     /// 将光标移动到文本末尾。
     pub fn move_to_end(&mut self) {
         self.text_edit_state.move_to_end = true;
+        self.text_edit_pending = true;
+    }
+
+    /// 选中当前获得焦点的文本输入框中的全部文字。
+    pub fn select_all(&mut self) {
+        self.text_edit_state.select_all = true;
         self.text_edit_pending = true;
     }
 

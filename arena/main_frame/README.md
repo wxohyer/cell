@@ -8,6 +8,7 @@
 
 - `ui/main_frame.eui.xml`：完整 Widget 树、Dock 区域、Grid 行列、`bind` 和 `on-click`；
 - `ui/light.eui.css`：浅色主题、尺寸、颜色、间距及控件状态；
+- `ui/dark.eui.css`：默认深色主题，包含圆角输入框和深色控件状态；
 - `src/main_frame.rs`：ViewModel、命令路由、运行时适配和自定义 `PlanPreview` 工厂。
 
 XML MVP 原生支持 `DockPanel`、`VBox`、`HBox`、`GridPanel`、`Panel`、`Button`、`Label`
@@ -19,9 +20,14 @@ XML MVP 原生支持 `DockPanel`、`VBox`、`HBox`、`GridPanel`、`Panel`、`Bu
 绑定值由 Rust ViewModel 持有。交互控件通过 `bind="floor.height"` 等路径进行双向同步，
 按钮通过 `on-click="document.save"` 路由到 Rust 命令，不在 XML 中嵌入业务代码。
 
+MainFrame 默认使用深色主题；运行时设置 `EUI_THEME=light cargo run -p main_frame` 可切换回
+浅色主题。文本输入框支持 `corner-radius` 样式属性，当前搜索框使用了更大的圆角、内边距和
+聚焦边框。
+
 ## 验证范围
 
 - `DockPanel`：顶部工具栏、左右侧栏、右侧上下分区和可拖动分割线；
+- `TabView`：左侧素材库/灵感库页签，以及页签内容的独立布局树；
 - `Canvas`：中央工作区的裁剪、平移与以指针为中心的缩放；
 - `Panel`：素材列表和属性列表的纵向滚动；
 - `HBox` / `VBox`：工具栏、导航项和属性区块；

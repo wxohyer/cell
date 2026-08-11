@@ -15,6 +15,8 @@ pub struct TextEditState {
     pub move_to_start: bool,
     /// 是否将光标移动到文本末尾。
     pub move_to_end: bool,
+    /// 是否选中全部文本（macOS 上通常对应 Command+A）。
+    pub select_all: bool,
     /// 是否提交当前文本内容（通常对应 Enter）。
     pub submit: bool,
 }

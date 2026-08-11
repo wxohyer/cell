@@ -15,8 +15,8 @@ use crate::{
     },
     widgets::{
         Button, ButtonStyle, ButtonVisual, FrameContainer, InputNumber, InputNumberEvent, Label,
-        LabelStyle, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TextInput,
-        UiFrame, UiScene, WidgetId, WidgetRef,
+        LabelStyle, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
+        TextInput, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -347,6 +347,7 @@ impl Builder<'_> {
             "Label" => Box::new(self.build_label(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
+            "TabView" => Box::new(self.build_tab_view(element, &style)?),
             "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
             "Slider" => Box::new(self.build_slider(element, &style)?),
             "Switch" => Box::new(self.build_switch(element, &style)?),
@@ -746,8 +747,107 @@ impl Builder<'_> {
             if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
                 target.placeholder_color = value;
             }
+            if let Some(value) = color(element, style, "selection-color")?.flatten() {
+                target.selection_color = value;
+            }
+            if let Some(value) = color(element, style, "caret-color")?.flatten() {
+                target.caret_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
         }
         Ok(input)
+    }
+
+    fn build_tab_view(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TabView, DeclarativeError> {
+        let mut tabs = TabView::new();
+        {
+            let target = tabs.style_mut();
+            if let Some(value) = vector(element, style, "outer-padding")? {
+                target.outer_padding = value;
+            }
+            if let Some(value) = vector(element, style, "tab-padding")? {
+                target.tab_padding = value;
+            }
+            if let Some(value) = number(element, style, "tab-spacing")? {
+                target.tab_spacing = value;
+            }
+            if let Some(value) = color(element, style, "bar-background")?.flatten() {
+                target.bar_background = value;
+            }
+            if let Some(value) = number(element, style, "bar-content-gap")? {
+                target.bar_content_gap = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value;
+            }
+            if let Some(value) = number(element, style, "tab-min-width")? {
+                target.tab_min_width = value;
+            }
+            if let Some(value) = number(element, style, "tab-bar-height")? {
+                target.tab_bar_height = value;
+            }
+            if let Some(value) = color(element, style, "active-tab-color")?.flatten() {
+                target.active_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "inactive-tab-color")?.flatten() {
+                target.inactive_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-tab-color")?.flatten() {
+                target.hover_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "active-text-color")?.flatten() {
+                target.active_text_color = value;
+            }
+            if let Some(value) = color(element, style, "inactive-text-color")?.flatten() {
+                target.inactive_text_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-text-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = vector(element, style, "content-padding")? {
+                target.content_padding = value;
+            }
+            if let Some(value) = color(element, style, "background")? {
+                target.container.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.container.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.container.border_width = value;
+            }
+        }
+
+        for page in &element.children {
+            if page.tag != "Tab" {
+                return Err(build_error(element, "TabView only accepts Tab children"));
+            }
+            let title = page.attribute("title").or_else(|| page.attribute("text"));
+            let title = title.ok_or_else(|| build_error(page, "Tab requires a title"))?;
+            let content = only_child(page)?;
+            tabs.push(title, self.build_element(content)?);
+        }
+        if let Some(selected) = usize_attribute(element, "selected")?
+            && let Some(page) = tabs.pages().get(selected)
+        {
+            tabs.set_active(page.id());
+        }
+        Ok(tabs)
     }
 
     fn build_segmented(

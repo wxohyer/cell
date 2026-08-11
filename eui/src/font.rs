@@ -59,6 +59,8 @@ pub struct FontAtlas {
     cursor_y: u32,
     row_height: u32,
     glyphs: HashMap<GlyphKey, GlyphInfo>,
+    /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
+    scale_factor: f32,
     dirty: bool,
 }
 
@@ -102,9 +104,10 @@ impl FontAtlas {
         max_width: Option<f32>,
         font_id: FontId,
     ) -> TextLayout {
+        let scale_factor = self.scale_factor;
         let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
         layout.reset(&LayoutSettings {
-            max_width,
+            max_width: max_width.map(|width| width * scale_factor),
             max_height: None,
             line_height: 1.15,
             ..Default::default()
@@ -117,7 +120,7 @@ impl FontAtlas {
             &fonts_refs,
             &TextStyle {
                 text,
-                px: font_size,
+                px: font_size * scale_factor,
                 font_index,
                 user_data: 0,
             },
@@ -134,12 +137,12 @@ impl FontAtlas {
             let info = self.get_or_insert(font_index as u16, glyph);
             // fontdue's GlyphPosition already points at the raster bitmap's
             // top-left corner. Applying xmin/ymin again shifts bearings twice.
-            let x = origin.x + glyph.x;
-            let y = origin.y + glyph.y;
-            let rect =
-                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + info.size.x, y + info.size.y));
+            let x = origin.x + glyph.x / scale_factor;
+            let y = origin.y + glyph.y / scale_factor;
+            let size = info.size / scale_factor;
+            let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + size.x, y + size.y));
 
-            logical_width = logical_width.max(glyph.x + glyph.width as f32);
+            logical_width = logical_width.max((glyph.x + glyph.width as f32) / scale_factor);
 
             glyph_quads.push(TextGlyph {
                 rect,
@@ -157,10 +160,10 @@ impl FontAtlas {
 
         if let (Some(width), Some(lines)) = (max_width, layout.lines()) {
             for line in lines {
-                logical_width = logical_width.max((width - line.padding).max(0.0));
+                logical_width = logical_width.max((width - line.padding / scale_factor).max(0.0));
             }
         }
-        let logical_height = layout.height().max(font_size * 1.15);
+        let logical_height = (layout.height() / scale_factor).max(font_size * 1.15);
         TextLayout {
             bounds: Rect::from_min_max(
                 origin,
@@ -178,6 +181,34 @@ impl FontAtlas {
     /// 返回贴图原始灰度数据
     pub fn texture_data(&self) -> &[u8] {
         &self.atlas
+    }
+
+    /// 设置高分屏倍率，并清空旧字形缓存。
+    ///
+    /// 字体大小和控件坐标继续使用逻辑像素；只有字体图集按设备像素生成，
+    /// 避免 Retina 屏幕把低分辨率字形纹理放大后产生模糊。
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        if (self.scale_factor - scale_factor).abs() <= 0.001 {
+            return false;
+        }
+
+        self.scale_factor = scale_factor;
+        self.atlas.fill(0);
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.row_height = 0;
+        self.glyphs.clear();
+        self.dirty = true;
+        true
+    }
+
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
     }
 
     /// 判断贴图是否有新增内容（需要重新上传到 GPU），并重置脏标记
@@ -301,6 +332,7 @@ impl FontAtlas {
             cursor_y: 0,
             row_height: 0,
             glyphs: HashMap::new(),
+            scale_factor: 1.0,
             dirty: true,
         }
     }
@@ -350,5 +382,20 @@ mod tests {
             .y
             * atlas.height as f32;
         assert!((before - after).abs() < 0.01);
+    }
+
+    #[test]
+    fn retina_scale_keeps_logical_layout_and_uses_larger_glyph_bitmaps() {
+        let mut atlas = FontAtlas::default();
+        let normal = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
+        let normal_size = normal.glyphs[0].uv_max.x - normal.glyphs[0].uv_min.x;
+        let normal_width = normal.bounds.width();
+
+        assert!(atlas.set_scale_factor(2.0));
+        let retina = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
+        let retina_size = retina.glyphs[0].uv_max.x - retina.glyphs[0].uv_min.x;
+
+        assert!((normal_width - retina.bounds.width()).abs() < 1.0);
+        assert!(retina_size > normal_size);
     }
 }

@@ -6,6 +6,8 @@
 .left-side, .right-side { background: #fafbfd; }
 .viewport { background: #f7f9fc; }
 .header, .view-header, .view-status { background: #fbfcfe; }
+.left-tabs { background: #fdfdfe; border-color: #dbe0e9; border-width: 1; outer-padding: 0; tab-padding: 7 14; tab-spacing: 2; bar-background: #f5f7fa; bar-content-gap: 0; font-size: 14; tab-min-width: 104; tab-bar-height: 36; active-tab-color: #7d52e2; inactive-tab-color: #edf0f5; hover-tab-color: #e9e3fa; active-text-color: #ffffff; inactive-text-color: #5b6474; hover-text-color: #5b3da4; content-padding: 0; }
+.inspiration-panel { padding: 12; spacing: 10; background: #fdfdfe; border-color: none; }
 
 .surface { background: #fdfdfe; border-color: #dbe0e9; border-width: 1; padding: 0; }
 .header-frame { background: #fcfdff; border-color: #d8dde5; }

@@ -25,6 +25,8 @@ pub trait MainFrameApplication {
     fn update(&mut self, size: Vec2) -> eui::UiFrame;
     fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
 
+    fn set_scale_factor(&mut self, _scale_factor: f32) {}
+
     fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
 }
 
@@ -115,7 +117,8 @@ impl<'a, U: MainFrameApplication> State<'a, U> {
             logical_size.y.round() as u32,
         );
 
-        let ui = U::init();
+        let mut ui = U::init();
+        ui.set_scale_factor(scale_factor);
         ui_renderer.update_font_atlas(&bootstrap.context, &ui.font_atlas());
         ui_renderer.update_image_atlas(&bootstrap.context, &ui.image_atlas());
 
@@ -202,6 +205,7 @@ impl<'a, U: MainFrameApplication> State<'a, U> {
                 config.height as f32 / scale_factor,
             );
             self.input.set_pointer_scale_factor(scale_factor);
+            self.ui.set_scale_factor(scale_factor);
             self.ui_renderer.update_viewport(
                 &self.bootstrap.context,
                 self.logical_size.x.round() as u32,

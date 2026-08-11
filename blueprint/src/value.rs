@@ -5,8 +5,11 @@ pub enum ValueType {
     Float,
     Bool,
     Str,
+    Text,
     Color,
     Name,
+    Vector,
+    Object,
     None,
     Any,
 }
@@ -21,7 +24,11 @@ impl ValueType {
                 | (ValueType::Float, ValueType::Float)
                 | (ValueType::Bool, ValueType::Bool)
                 | (ValueType::Str, ValueType::Str)
+                | (ValueType::Text, ValueType::Text)
+                | (ValueType::Text, ValueType::Str)
+                | (ValueType::Str, ValueType::Text)
                 | (ValueType::Str, ValueType::Name)
+                | (ValueType::Str, ValueType::Vector | ValueType::Object)
                 | (ValueType::Color, ValueType::Color)
                 | (ValueType::Name, ValueType::Name)
                 | (ValueType::Name, ValueType::Str)
@@ -44,8 +51,11 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(String),
+    Text(String),
     Color([f32; 4]),
     Name(String),
+    Vector([f64; 3]),
+    Object(String),
     None,
 }
 
@@ -71,11 +81,16 @@ impl Value {
             Value::Float(f) => f.to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => s.clone(),
+            Value::Text(text) => text.clone(),
             Value::Color(color) => format!(
                 "({:.3}, {:.3}, {:.3}, {:.3})",
                 color[0], color[1], color[2], color[3]
             ),
             Value::Name(name) => name.clone(),
+            Value::Vector(vector) => {
+                format!("({:.3}, {:.3}, {:.3})", vector[0], vector[1], vector[2])
+            }
+            Value::Object(path) => path.clone(),
             Value::None => "<none>".into(),
         }
     }
@@ -86,8 +101,11 @@ impl Value {
             Value::Float(_) => ValueType::Float,
             Value::Bool(_) => ValueType::Bool,
             Value::Str(_) => ValueType::Str,
+            Value::Text(_) => ValueType::Text,
             Value::Color(_) => ValueType::Color,
             Value::Name(_) => ValueType::Name,
+            Value::Vector(_) => ValueType::Vector,
+            Value::Object(_) => ValueType::Object,
             Value::None => ValueType::None,
         }
     }
@@ -113,6 +131,10 @@ impl Value {
                 _ => None,
             },
             ValueType::Str => Some(Value::Str(self.to_string_lossy())),
+            ValueType::Text => match self {
+                Value::Text(text) | Value::Str(text) => Some(Value::Text(text.clone())),
+                _ => None,
+            },
             ValueType::Color => match self {
                 Value::Color(color) => Some(Value::Color(*color)),
                 _ => None,
@@ -122,7 +144,45 @@ impl Value {
                 Value::Str(value) => Some(Value::Name(value.clone())),
                 _ => None,
             },
+            ValueType::Vector => match self {
+                Value::Vector(vector) => Some(Value::Vector(*vector)),
+                _ => None,
+            },
+            ValueType::Object => match self {
+                Value::Object(path) => Some(Value::Object(path.clone())),
+                _ => None,
+            },
             ValueType::None => Some(Value::None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_vector_and_object_values_preserve_their_types() {
+        assert_eq!(Value::Text("HUD".into()).value_type(), ValueType::Text);
+        assert_eq!(
+            Value::Vector([1.0, 2.0, 3.0]).to_string_lossy(),
+            "(1.000, 2.000, 3.000)"
+        );
+        assert_eq!(
+            Value::Object("/Game/Player".into()).cast_to(ValueType::Str),
+            Some(Value::Str("/Game/Player".into()))
+        );
+    }
+
+    #[test]
+    fn string_and_text_convert_for_display_nodes() {
+        assert_eq!(
+            Value::Text("Localized".into()).cast_to(ValueType::Str),
+            Some(Value::Str("Localized".into()))
+        );
+        assert_eq!(
+            Value::Str("Localized".into()).cast_to(ValueType::Text),
+            Some(Value::Text("Localized".into()))
+        );
     }
 }

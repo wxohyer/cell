@@ -320,10 +320,14 @@ pub fn pin_color(data_type: PinType) -> Color32 {
     match data_type {
         PinType::Flow => Color32::from_rgb(245, 245, 245),
         PinType::Boolean => Color32::from_rgb(176, 0, 16),
+        PinType::Integer => Color32::from_rgb(0, 152, 170),
         PinType::Number => Color32::from_rgb(74, 174, 42),
         PinType::String => Color32::from_rgb(232, 0, 174),
+        PinType::Text => Color32::from_rgb(214, 67, 160),
         PinType::Color => Color32::from_rgb(0, 111, 216),
         PinType::Name => Color32::from_rgb(198, 113, 255),
+        PinType::Vector => Color32::from_rgb(225, 170, 41),
+        PinType::Object => Color32::from_rgb(71, 126, 219),
         PinType::Any => Color32::from_rgb(82, 176, 230),
     }
 }
@@ -332,7 +336,15 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
     let color = match template {
         NodeTemplate::BeginPlay => Color32::from_rgb(142, 40, 49),
         NodeTemplate::Branch => Color32::from_rgb(52, 71, 94),
+        NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
+        NodeTemplate::Integer => Color32::from_rgb(34, 102, 111),
         NodeTemplate::Float => Color32::from_rgb(37, 111, 101),
+        NodeTemplate::String | NodeTemplate::Text | NodeTemplate::Name => {
+            Color32::from_rgb(88, 55, 107)
+        }
+        NodeTemplate::Color => Color32::from_rgb(35, 77, 131),
+        NodeTemplate::Vector => Color32::from_rgb(117, 85, 32),
+        NodeTemplate::Object => Color32::from_rgb(47, 76, 129),
         NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(42, 97, 112),
         NodeTemplate::PrintString => Color32::from_rgb(98, 61, 124),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
@@ -358,19 +370,27 @@ mod tests {
         let colors = [
             pin_color(PinType::Flow),
             pin_color(PinType::Boolean),
+            pin_color(PinType::Integer),
             pin_color(PinType::Number),
             pin_color(PinType::String),
+            pin_color(PinType::Text),
             pin_color(PinType::Color),
             pin_color(PinType::Name),
+            pin_color(PinType::Vector),
+            pin_color(PinType::Object),
         ];
         for (index, color) in colors.iter().enumerate() {
             assert!(!colors[..index].contains(color));
         }
         assert_eq!(pin_color(PinType::Flow), Color32::from_rgb(245, 245, 245));
         assert_eq!(pin_color(PinType::Boolean), Color32::from_rgb(176, 0, 16));
+        assert_eq!(pin_color(PinType::Integer), Color32::from_rgb(0, 152, 170));
         assert_eq!(pin_color(PinType::Number), Color32::from_rgb(74, 174, 42));
         assert_eq!(pin_color(PinType::String), Color32::from_rgb(232, 0, 174));
+        assert_eq!(pin_color(PinType::Text), Color32::from_rgb(214, 67, 160));
         assert_eq!(pin_color(PinType::Color), Color32::from_rgb(0, 111, 216));
         assert_eq!(pin_color(PinType::Name), Color32::from_rgb(198, 113, 255));
+        assert_eq!(pin_color(PinType::Vector), Color32::from_rgb(225, 170, 41));
+        assert_eq!(pin_color(PinType::Object), Color32::from_rgb(71, 126, 219));
     }
 }

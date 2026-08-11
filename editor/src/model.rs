@@ -23,6 +23,54 @@ const FLOAT_PINS: [PinDefinition; 1] = [PinDefinition::new(
     PinType::Number,
     PinDirection::Output,
 )];
+const BOOLEAN_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Boolean,
+    PinDirection::Output,
+)];
+const INTEGER_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Integer,
+    PinDirection::Output,
+)];
+const STRING_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::String,
+    PinDirection::Output,
+)];
+const TEXT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Text,
+    PinDirection::Output,
+)];
+const NAME_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Name,
+    PinDirection::Output,
+)];
+const COLOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Color,
+    PinDirection::Output,
+)];
+const VECTOR_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Vector,
+    PinDirection::Output,
+)];
+const OBJECT_PINS: [PinDefinition; 1] = [PinDefinition::new(
+    "value",
+    "值",
+    PinType::Object,
+    PinDirection::Output,
+)];
 const MATH_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "A", PinType::Number, PinDirection::Input),
     PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
@@ -109,7 +157,15 @@ impl NodeCategory {
 pub enum NodeTemplate {
     BeginPlay,
     Branch,
+    Boolean,
+    Integer,
     Float,
+    String,
+    Text,
+    Name,
+    Color,
+    Vector,
+    Object,
     Add,
     Multiply,
     PrintString,
@@ -119,10 +175,18 @@ pub enum NodeTemplate {
 }
 
 impl NodeTemplate {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 17] = [
         Self::BeginPlay,
         Self::Branch,
+        Self::Boolean,
+        Self::Integer,
         Self::Float,
+        Self::String,
+        Self::Text,
+        Self::Name,
+        Self::Color,
+        Self::Vector,
+        Self::Object,
         Self::Add,
         Self::Multiply,
         Self::PrintString,
@@ -135,7 +199,15 @@ impl NodeTemplate {
         match self {
             Self::BeginPlay => "Event BeginPlay",
             Self::Branch => "分支",
+            Self::Boolean => "布尔常量",
+            Self::Integer => "整数常量",
             Self::Float => "浮点常量",
+            Self::String => "字符串常量",
+            Self::Text => "文本常量",
+            Self::Name => "名称常量",
+            Self::Color => "颜色常量",
+            Self::Vector => "向量常量",
+            Self::Object => "对象引用",
             Self::Add => "浮点 + 浮点",
             Self::Multiply => "浮点 × 浮点",
             Self::PrintString => "Print String",
@@ -149,7 +221,15 @@ impl NodeTemplate {
         match self {
             Self::BeginPlay => "蓝图开始运行时触发",
             Self::Branch => "根据布尔值选择执行路径",
+            Self::Boolean => "提供 true 或 false",
+            Self::Integer => "提供一个 64 位整数",
             Self::Float => "提供一个浮点数值",
+            Self::String => "提供可拼接的字符串",
+            Self::Text => "提供面向显示和本地化的文本",
+            Self::Name => "提供轻量标识名称",
+            Self::Color => "提供 RGBA 颜色",
+            Self::Vector => "提供 XYZ 三维向量",
+            Self::Object => "提供对象引用标识符",
             Self::Add => "将两个数值相加",
             Self::Multiply => "将两个数值相乘",
             Self::PrintString => "向屏幕和运行日志输出调试字符串",
@@ -163,7 +243,15 @@ impl NodeTemplate {
         match self {
             Self::BeginPlay => NodeCategory::Events,
             Self::Branch => NodeCategory::Flow,
-            Self::Float => NodeCategory::Data,
+            Self::Boolean
+            | Self::Integer
+            | Self::Float
+            | Self::String
+            | Self::Text
+            | Self::Name
+            | Self::Color
+            | Self::Vector
+            | Self::Object => NodeCategory::Data,
             Self::Add | Self::Multiply => NodeCategory::Math,
             Self::PrintString | Self::Delay | Self::FormatText | Self::Append => {
                 NodeCategory::Utilities
@@ -175,7 +263,15 @@ impl NodeTemplate {
         match self {
             Self::BeginPlay => Vec2::new(210.0, 112.0),
             Self::Branch => Vec2::new(220.0, 166.0),
-            Self::Float => Vec2::new(200.0, 118.0),
+            Self::Boolean
+            | Self::Integer
+            | Self::Float
+            | Self::String
+            | Self::Text
+            | Self::Name
+            | Self::Color
+            | Self::Vector
+            | Self::Object => Vec2::new(200.0, 118.0),
             Self::Add | Self::Multiply => Vec2::new(210.0, 152.0),
             Self::PrintString => Vec2::new(240.0, 250.0),
             Self::Delay => Vec2::new(210.0, 142.0),
@@ -188,7 +284,15 @@ impl NodeTemplate {
         match self {
             Self::BeginPlay => &BEGIN_PLAY_PINS,
             Self::Branch => &BRANCH_PINS,
+            Self::Boolean => &BOOLEAN_PINS,
+            Self::Integer => &INTEGER_PINS,
             Self::Float => &FLOAT_PINS,
+            Self::String => &STRING_PINS,
+            Self::Text => &TEXT_PINS,
+            Self::Name => &NAME_PINS,
+            Self::Color => &COLOR_PINS,
+            Self::Vector => &VECTOR_PINS,
+            Self::Object => &OBJECT_PINS,
             Self::Add | Self::Multiply => &MATH_PINS,
             Self::PrintString => &PRINT_PINS,
             Self::Delay => &DELAY_PINS,
@@ -208,10 +312,14 @@ pub enum PinDirection {
 pub enum PinType {
     Flow,
     Boolean,
+    Integer,
     Number,
     String,
+    Text,
     Color,
     Name,
+    Vector,
+    Object,
     Any,
 }
 
@@ -220,10 +328,14 @@ impl PinType {
         match self {
             Self::Flow => "执行",
             Self::Boolean => "布尔",
+            Self::Integer => "整数",
             Self::Number => "浮点",
             Self::String => "字符串",
+            Self::Text => "文本",
             Self::Color => "颜色",
             Self::Name => "名称",
+            Self::Vector => "向量",
+            Self::Object => "对象",
             Self::Any => "任意",
         }
     }
@@ -234,7 +346,18 @@ impl PinType {
             || matches!(other, Self::Any)
             || matches!(
                 (self, other),
-                (Self::String, Self::Number | Self::Boolean | Self::Name)
+                (
+                    Self::String,
+                    Self::Number
+                        | Self::Integer
+                        | Self::Boolean
+                        | Self::Name
+                        | Self::Text
+                        | Self::Vector
+                        | Self::Object
+                ) | (Self::Text, Self::String)
+                    | (Self::Number, Self::Integer)
+                    | (Self::Integer, Self::Number)
             )
     }
 }
@@ -266,8 +389,12 @@ impl PinDefinition {
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeProperty {
     Float(f64),
+    Integer(i64),
     Text(String),
     Boolean(bool),
+    Color([f32; 4]),
+    Vector([f64; 3]),
+    Object(String),
     Duration(f64),
     PrintString(PrintStringProperty),
     None,
@@ -354,8 +481,12 @@ impl NodeProperty {
     pub fn display_value(&self) -> String {
         match self {
             Self::Float(value) => format!("{value:.1}"),
+            Self::Integer(value) => value.to_string(),
             Self::Text(value) => value.clone(),
             Self::Boolean(value) => value.to_string(),
+            Self::Color(value) => format!("R {:.1} G {:.1} B {:.1}", value[0], value[1], value[2]),
+            Self::Vector(value) => format!("X {:.1} Y {:.1} Z {:.1}", value[0], value[1], value[2]),
+            Self::Object(value) => value.clone(),
             Self::Duration(value) => format!("{value:.2} s"),
             Self::PrintString(settings) => settings.text.clone(),
             Self::None => "—".into(),
@@ -364,7 +495,15 @@ impl NodeProperty {
 
     fn for_template(template: NodeTemplate) -> Self {
         match template {
+            NodeTemplate::Boolean => Self::Boolean(true),
+            NodeTemplate::Integer => Self::Integer(1),
             NodeTemplate::Float => Self::Float(1.0),
+            NodeTemplate::String => Self::Text("Hello Cell".into()),
+            NodeTemplate::Text => Self::Text("Hello Cell".into()),
+            NodeTemplate::Name => Self::Text("None".into()),
+            NodeTemplate::Color => Self::Color([1.0, 1.0, 1.0, 1.0]),
+            NodeTemplate::Vector => Self::Vector([0.0, 0.0, 0.0]),
+            NodeTemplate::Object => Self::Object("None".into()),
             NodeTemplate::PrintString => Self::PrintString(PrintStringProperty::default()),
             NodeTemplate::FormatText => Self::Text("Value: {0}".into()),
             NodeTemplate::Branch => Self::Boolean(true),
@@ -740,6 +879,54 @@ impl BlueprintEditor {
                     },
                     _ => return Err(CompileError::InvalidProperty(node.id)),
                 },
+                NodeTemplate::Integer => match node.property {
+                    NodeProperty::Integer(value) => RuntimeNodeKind::Const {
+                        value: Value::Int(value),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Boolean => match node.property {
+                    NodeProperty::Boolean(value) => RuntimeNodeKind::Const {
+                        value: Value::Bool(value),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::String => match &node.property {
+                    NodeProperty::Text(value) => RuntimeNodeKind::Const {
+                        value: Value::Str(value.clone()),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Text => match &node.property {
+                    NodeProperty::Text(value) => RuntimeNodeKind::Const {
+                        value: Value::Text(value.clone()),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Name => match &node.property {
+                    NodeProperty::Text(value) => RuntimeNodeKind::Const {
+                        value: Value::Name(value.clone()),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Color => match node.property {
+                    NodeProperty::Color(value) => RuntimeNodeKind::Const {
+                        value: Value::Color(value),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Vector => match node.property {
+                    NodeProperty::Vector(value) => RuntimeNodeKind::Const {
+                        value: Value::Vector(value),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
+                NodeTemplate::Object => match &node.property {
+                    NodeProperty::Object(value) => RuntimeNodeKind::Const {
+                        value: Value::Object(value.clone()),
+                    },
+                    _ => return Err(CompileError::InvalidProperty(node.id)),
+                },
                 NodeTemplate::Add => RuntimeNodeKind::Add,
                 NodeTemplate::Multiply => RuntimeNodeKind::Mul,
                 NodeTemplate::PrintString => match &node.property {
@@ -970,7 +1157,18 @@ fn runtime_node_id(id: NodeId) -> String {
 
 fn runtime_output_pin(node: &BlueprintNode, pin: usize) -> Option<&'static str> {
     match (node.template, pin) {
-        (NodeTemplate::Float, 0) => Some("out"),
+        (
+            NodeTemplate::Boolean
+            | NodeTemplate::Integer
+            | NodeTemplate::Float
+            | NodeTemplate::String
+            | NodeTemplate::Text
+            | NodeTemplate::Name
+            | NodeTemplate::Color
+            | NodeTemplate::Vector
+            | NodeTemplate::Object,
+            0,
+        ) => Some("out"),
         (NodeTemplate::Add, 2) => Some("sum"),
         (NodeTemplate::Multiply, 2) => Some("prod"),
         (NodeTemplate::FormatText, pin) if pin == node.format_text_arguments + 1 => Some("out"),
@@ -1077,6 +1275,35 @@ mod tests {
         );
         assert_eq!(pins[0].direction, PinDirection::Input);
         assert_eq!(pins[7].direction, PinDirection::Output);
+    }
+
+    #[test]
+    fn basic_data_nodes_compile_to_their_runtime_values() {
+        let mut editor = BlueprintEditor::default();
+        let nodes = [
+            (NodeTemplate::Boolean, blueprint::ValueType::Bool),
+            (NodeTemplate::Integer, blueprint::ValueType::Int),
+            (NodeTemplate::String, blueprint::ValueType::Str),
+            (NodeTemplate::Text, blueprint::ValueType::Text),
+            (NodeTemplate::Name, blueprint::ValueType::Name),
+            (NodeTemplate::Color, blueprint::ValueType::Color),
+            (NodeTemplate::Vector, blueprint::ValueType::Vector),
+            (NodeTemplate::Object, blueprint::ValueType::Object),
+        ]
+        .map(|(template, ty)| (editor.add_node(template, Vec2::ZERO), ty));
+
+        let compiled = editor.compile_runtime_graph().unwrap();
+        for (id, ty) in nodes {
+            assert_eq!(
+                compiled
+                    .graph
+                    .nodes
+                    .get(&runtime_node_id(id))
+                    .unwrap()
+                    .output_type("out"),
+                ty
+            );
+        }
     }
 
     #[test]

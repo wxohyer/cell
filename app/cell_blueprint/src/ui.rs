@@ -569,8 +569,24 @@ impl BlueprintUi {
             let direction = if increment { 1.0 } else { -1.0 };
             match &mut node.property {
                 NodeProperty::Float(value) => *value += direction,
+                NodeProperty::Integer(value) => *value += direction as i64,
                 NodeProperty::Duration(value) => *value = (*value + direction * 0.1).max(0.0),
                 NodeProperty::Boolean(value) => *value = !*value,
+                NodeProperty::Color(value) => {
+                    *value = if value[0] > 0.9 {
+                        [0.0, 0.66, 1.0, 1.0]
+                    } else {
+                        [1.0, 1.0, 1.0, 1.0]
+                    };
+                }
+                NodeProperty::Vector(value) => value[0] += direction,
+                NodeProperty::Object(value) => {
+                    *value = if value == "None" {
+                        "Object /Game/Example".into()
+                    } else {
+                        "None".into()
+                    };
+                }
                 NodeProperty::Text(value) => {
                     *value = match value.as_str() {
                         "Value: {0}" => "{0} {1}".into(),

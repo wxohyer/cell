@@ -1,3 +1,5 @@
+//! 分段选择控件，用于在少量互斥选项之间切换。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

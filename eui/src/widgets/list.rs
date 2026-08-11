@@ -1,3 +1,5 @@
+//! 列表控件及列表项选择、激活事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

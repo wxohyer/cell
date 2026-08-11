@@ -1,3 +1,5 @@
+//! 最基础的静态文本控件。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

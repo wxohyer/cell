@@ -1,3 +1,5 @@
+//! 颜色选择器，提供色相、饱和度、明度和透明度编辑。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

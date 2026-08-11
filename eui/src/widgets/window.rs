@@ -1,3 +1,5 @@
+//! 可拖动、可调整大小的窗口控件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

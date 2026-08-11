@@ -1,3 +1,5 @@
+//! 可编辑数值控件，支持键盘输入、上下微调和最小/最大值约束。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

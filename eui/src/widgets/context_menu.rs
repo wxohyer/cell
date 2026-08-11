@@ -1,3 +1,5 @@
+//! 右键或快捷操作使用的上下文菜单。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

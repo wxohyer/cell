@@ -1,3 +1,8 @@
+//! 声明式节点构建器：把 XML/CSS 节点实例化为 EUI Widget 树。
+//!
+//! 构建阶段同时登记字符串 id、模型绑定和命令名称，运行时可据此完成
+//! ViewModel 与控件之间的同步，而不需要把业务逻辑写进 XML。
+
 use std::collections::{BTreeMap, HashMap};
 
 use math::{Color32, CornerRadii, Stroke, Vec2};
@@ -19,13 +24,14 @@ use super::{DeclarativeError, ResolvedStyle, StyleSheet, UiDocument, UiElement};
 
 type Factory = dyn Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
 
-/// Application-defined leaf widgets referenced by tag name from XML.
+/// 应用按 XML 标签名注册的自定义叶子控件工厂。
 #[derive(Default)]
 pub struct WidgetFactoryRegistry {
     factories: HashMap<String, Box<Factory>>,
 }
 
 impl WidgetFactoryRegistry {
+    /// 把 XML 自定义标签注册到具体 Widget 的构造函数。
     pub fn new() -> Self {
         Self::default()
     }
@@ -117,7 +123,7 @@ impl CommandMap {
     }
 }
 
-/// Result of converting one XML document into an EUI widget tree.
+/// 一个 XML 文档转换成 EUI Widget 树后的结果，附带 id、绑定和命令索引。
 pub struct BuildOutput {
     root: Option<WidgetRef>,
     ids: HashMap<String, WidgetId>,
@@ -142,7 +148,9 @@ impl BuildOutput {
         &self.commands
     }
 
-    /// Push current model values into supported widgets.
+    /// 将 ViewModel 当前值写回支持绑定的控件。
+    ///
+    /// 返回值表示是否有控件内容或外观因此发生变化。
     pub fn apply_bindings(&self, scene: &mut UiScene, values: &BTreeMap<String, UiValue>) -> bool {
         let mut changed = false;
         for binding in &self.bindings {
@@ -219,7 +227,7 @@ impl BuildOutput {
         changed
     }
 
-    /// Pull changed interactive values back into the model after an EUI frame.
+    /// 从本帧交互事件中提取控件值，写回绑定模型。
     pub fn capture_bindings(
         &self,
         scene: &UiScene,
@@ -290,6 +298,7 @@ impl BuildOutput {
 }
 
 impl UiDocument {
+    /// 按 XML 节点递归构建 Widget 树，并收集 id、绑定和命令元数据。
     pub fn build(
         &self,
         styles: &StyleSheet,
@@ -322,6 +331,7 @@ struct Builder<'a> {
 
 impl Builder<'_> {
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
+        // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let style = self.styles.resolve(element)?;
         let widget: WidgetRef = match element.tag.as_str() {
             "Panel" => Box::new(self.build_panel(element, &style)?),

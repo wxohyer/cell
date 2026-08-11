@@ -1,3 +1,5 @@
+//! 轻量消息提示控件及其显示状态。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

@@ -1,3 +1,5 @@
+//! 视觉装饰容器：用 `Frame` 包裹一个子控件，绘制背景、描边和阴影。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 

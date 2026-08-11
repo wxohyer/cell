@@ -1,3 +1,5 @@
+//! 保留式面板：内容未变化时复用上一次生成的网格。
+
 use std::cell::{Cell, RefCell};
 
 use math::{Rect, UiMesh, Vec2};

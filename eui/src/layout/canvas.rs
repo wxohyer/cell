@@ -1,3 +1,5 @@
+//! 可平移、可缩放的二维画布容器，适合编辑器工作区和大尺寸设计稿。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -27,7 +29,7 @@ impl CanvasTransform {
         }
     }
 
-    /// Convert a point from content space to screen space.
+    /// 将画布坐标转换为屏幕逻辑像素坐标。
     pub fn canvas_to_screen(&self, point: Vec2) -> Vec2 {
         let zoom = self.safe_zoom();
         Vec2::new(
@@ -36,7 +38,7 @@ impl CanvasTransform {
         )
     }
 
-    /// Convert a point from screen space to content space.
+    /// 将屏幕坐标转换回画布坐标，用于以指针位置为中心缩放。
     pub fn screen_to_canvas(&self, point: Vec2) -> Vec2 {
         let zoom = self.safe_zoom();
         Vec2::new(
@@ -53,12 +55,10 @@ impl CanvasTransform {
     }
 }
 
-/// A scrollable, zoomable container intended for large 2D workspaces.
+/// 面向大型二维工作区的可滚动、可缩放容器。
 ///
-/// The canvas maintains a virtual content size and applies a view transform
-/// (pan + zoom) when arranging and rendering its child widget. Consumers can
-/// mutate the view parameters through the provided setters or by dragging on
-/// the empty background.
+/// Canvas 维护虚拟内容尺寸，并在布局和绘制子控件时应用平移加缩放变换；
+/// 调用方可以使用 setter 修改视图，也可以拖动画布空白区域完成平移。
 pub struct Canvas {
     id: WidgetId,
     content: Option<WidgetRef>,

@@ -1,3 +1,5 @@
+//! 面向 EUI 的轻量 CSS 解析和级联实现。
+
 use std::{collections::BTreeMap, fs, path::Path};
 
 use super::{DeclarativeError, UiElement};
@@ -108,7 +110,8 @@ struct StyleRule {
     order: usize,
 }
 
-/// Minimal CSS used by EUI documents: type, `.class`, `#id`, and combined selectors.
+/// EUI 使用的最小 CSS：支持类型、`.class`、`#id` 和组合选择器。
+/// 属性按选择器特异度和出现顺序级联，行内 `style` 的优先级最高。
 #[derive(Clone, Debug, Default)]
 pub struct StyleSheet {
     rules: Vec<StyleRule>,

@@ -1,3 +1,5 @@
+//! 下拉选择控件及其展开、选择和关闭事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

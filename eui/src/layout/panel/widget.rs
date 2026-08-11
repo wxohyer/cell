@@ -517,6 +517,7 @@ impl Widget for Panel {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        // 先根据内容首选尺寸判断是否需要滚动条，再扣除滚动条占用的空间。
         if self.in_layout {
             return;
         }

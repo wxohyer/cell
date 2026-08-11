@@ -1,3 +1,5 @@
+//! 复选框控件，表示可独立切换的布尔值。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -22,6 +24,7 @@ impl Default for CheckboxEvent {
 
 /// 简单的复选框控件，带有文本标签
 #[derive(Clone, Debug)]
+/// 可切换的复选框控件。
 pub struct Checkbox {
     id: WidgetId,
     label: String,

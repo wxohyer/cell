@@ -1,3 +1,5 @@
+//! 图片控件和绘制策略，包括拉伸、适配、平铺与九宫格。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

@@ -1,3 +1,7 @@
+//! Dock 布局：先放置顶部、底部、左右区域，再把剩余空间交给中心区域。
+//!
+//! 可调整大小的 Dock 子区域会保存拖动后的当前尺寸，下一帧布局时继续使用。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -16,6 +20,7 @@ pub enum DockRegion {
     Center,
 }
 
+/// Dock 子区域的尺寸约束：固定逻辑像素或可用空间比例。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DockSize {
     Pixels(f32),
@@ -56,6 +61,7 @@ impl Default for DockPanelStyle {
     }
 }
 
+/// Dock 面板的一个边缘或中心子节点及其尺寸约束。
 pub struct DockItem {
     widget: WidgetRef,
     size: DockSize,
@@ -678,6 +684,7 @@ impl Widget for DockPanel {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        // 按 Top/Bottom/Left/Right 的顺序逐步收缩可用矩形，最后区域留给 Center。
         self.in_layout = true;
         let panel_width = max_size.x.max(0.0);
         let panel_height = max_size.y.max(0.0);

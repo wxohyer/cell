@@ -1,3 +1,5 @@
+//! 模态窗口控件：阻止背景交互并提供弹窗内容区域。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

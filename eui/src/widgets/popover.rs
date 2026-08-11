@@ -1,3 +1,5 @@
+//! 附着在目标控件附近的临时浮层。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

@@ -1,3 +1,5 @@
+//! 可滚动视图，连接内容区域、视口、滚动条和指针事件。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 

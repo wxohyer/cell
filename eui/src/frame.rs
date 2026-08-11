@@ -1,8 +1,12 @@
+//! 视觉框架描述：边距、填充、描边、圆角和阴影。
+//!
+//! `Frame` 不拥有子控件，它只计算内容区域与外框的关系，并由容器在渲染阶段使用。
+
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
 use crate::style::{FrameVisuals, Style};
 
-/// Defines extra space and visuals around some content.
+/// 描述内容周围的额外空间和视觉装饰。
 ///
 /// ```text
 /// +-----------------^-------------------------------------- -+

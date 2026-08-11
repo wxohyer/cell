@@ -1,3 +1,5 @@
+//! 图标控件：从字体图标或 SVG 资源生成可渲染图形。
+
 use std::sync::Arc;
 
 use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};

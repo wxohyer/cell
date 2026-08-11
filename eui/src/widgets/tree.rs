@@ -1,3 +1,5 @@
+//! 树形控件：展示层级节点并支持展开、选择和激活。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

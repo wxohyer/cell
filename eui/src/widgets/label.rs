@@ -1,10 +1,12 @@
+//! 带样式、边框和内边距的文本标签控件。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
-/// 简易文本标签控件，支持背景、边框与内边距
+/// 简易文本标签控件，支持背景、边框与内边距。
 #[derive(Clone, Debug)]
 pub struct Label {
     id: WidgetId,

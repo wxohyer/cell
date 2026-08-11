@@ -1,3 +1,5 @@
+//! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
+
 use math::{Color32, Rect, Vec2};
 use std::cell::Cell;
 use uuid::Uuid;
@@ -5,7 +7,7 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction};
 use crate::renderer::{Renderer, StrokeStyle};
 
-/// 单行文本输入控件，支持基础的插入 / 删除 / 光标移动
+/// 单行文本输入控件，支持基础的插入、删除和光标移动。
 #[derive(Clone, Debug)]
 pub struct TextInput {
     id: WidgetId,

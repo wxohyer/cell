@@ -1,3 +1,5 @@
+//! 带确认/取消操作的浮层提示控件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

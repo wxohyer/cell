@@ -1,3 +1,5 @@
+//! 二态开关控件，负责显示开关状态并产生切换事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -17,6 +19,7 @@ impl Default for SwitchEvent {
 }
 
 #[derive(Clone, Debug)]
+/// 表示开/关状态的二态控件。
 pub struct Switch {
     id: WidgetId,
     bounds: Rect,

@@ -1,9 +1,11 @@
+//! XML 文档解析层：把独立保存的 UI 文件转换为与具体控件无关的节点树。
+
 use std::{collections::BTreeMap, fs, path::Path};
 
 use quick_xml::{Reader, XmlVersion, events::Event};
 use thiserror::Error;
 
-/// Errors produced while parsing or instantiating a declarative UI document.
+/// 声明式 UI 在读取、解析或构建阶段产生的错误。
 #[derive(Debug, Error)]
 pub enum DeclarativeError {
     #[error("failed to read declarative UI file: {0}")]
@@ -20,7 +22,7 @@ pub enum DeclarativeError {
     UnknownWidget(String),
 }
 
-/// A parsed XML element independent from a concrete widget implementation.
+/// 与具体 Widget 实现无关的 XML 元素节点。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiElement {
     pub tag: String,
@@ -45,13 +47,14 @@ impl UiElement {
     }
 }
 
-/// One XML UI document with exactly one root element.
+/// 恰好包含一个根元素的 XML UI 文档。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiDocument {
     pub root: UiElement,
 }
 
 impl UiDocument {
+    /// 解析内存中的 XML；一个文档必须恰好包含一个根元素。
     pub fn parse(source: &str) -> Result<Self, DeclarativeError> {
         let mut reader = Reader::from_str(source);
         reader.config_mut().trim_text(false);

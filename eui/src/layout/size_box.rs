@@ -1,3 +1,5 @@
+//! 对单个子节点施加宽高、最小尺寸和最大尺寸约束的容器。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -6,6 +8,7 @@ use crate::{
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
 
+/// 只包含一个子节点、用于施加尺寸约束的容器。
 pub struct SizeBox {
     id: WidgetId,
     child: Option<WidgetRef>,

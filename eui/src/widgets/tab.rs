@@ -1,3 +1,5 @@
+//! 标签页控件：维护页面集合和当前活动页面。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 

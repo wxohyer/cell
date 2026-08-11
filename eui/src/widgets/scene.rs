@@ -1,3 +1,8 @@
+//! Widget 树场景与事件分发中心。
+//!
+//! 场景保存根节点、字体/图片资源和焦点状态；每帧先更新交互，再按需布局、
+//! 生成网格，并把各类控件事件汇总到 `UiFrame`。
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -170,6 +175,7 @@ impl UiScene {
 
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> UiMesh {
+        // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
         if self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
@@ -187,6 +193,7 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
         if self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
@@ -222,6 +229,7 @@ impl UiScene {
 
         if let Some(pointer) = input.pointer {
             if input.pointer_pressed {
+                // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
                 let path = pointer_event_path(self.root(), pointer.position);
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
@@ -1219,6 +1227,7 @@ fn dispatch_event_along_path(
         return;
     }
 
+    // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
     if dispatch_capture_phase(root, path, 0, event, frame) {
         return;
     }

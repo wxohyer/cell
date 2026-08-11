@@ -1,3 +1,8 @@
+//! 字体图集与文本测量。
+//!
+//! 字体模块把字形栅格化到共享灰度图集，并缓存字形在图集中的位置，
+//! 让多个控件可以复用同一套纹理资源。
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

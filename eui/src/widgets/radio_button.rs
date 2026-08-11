@@ -1,3 +1,5 @@
+//! 单选按钮控件，通常与同组按钮共享一个选中值。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

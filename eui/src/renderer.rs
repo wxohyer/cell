@@ -1,3 +1,7 @@
+//! EUI 的保留模式绘制器。
+//!
+//! 控件只向这里提交矩形、路径、文字和图片等绘制命令，最终统一生成 `UiMesh`。
+
 use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
     SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
@@ -8,7 +12,7 @@ use crate::frame::Shadow;
 use crate::font::{FontAtlas, FontId, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
-/// 描边样式，封装颜色与宽度，方便调用 MeshBuilder
+/// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
     pub color: Color32,
@@ -21,7 +25,7 @@ impl StrokeStyle {
     }
 }
 
-/// 渲染器：收集所有 UI 几何并构建最终 Mesh
+/// 渲染器：收集所有 UI 几何并构建最终 Mesh。
 pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,

@@ -1,3 +1,5 @@
+//! 按钮控件：维护 hover、focus、pressed 状态并产生点击事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -24,6 +26,7 @@ impl Default for ButtonEvent {
 
 /// 保留式的按钮控件，会累计 hover / focus / press 状态
 #[derive(Clone, Debug)]
+/// 可点击按钮，内部保留交互状态并通过 `ButtonEvent` 输出结果。
 pub struct Button {
     id: WidgetId,
     label: String,

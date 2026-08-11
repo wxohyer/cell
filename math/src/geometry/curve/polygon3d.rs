@@ -6,7 +6,7 @@
 use crate::core::{Box3d, Point3, Vec3};
 
 /// 表示一个三维多边形，按顺序存储顶点。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Polygon3d {
     vertices: Vec<Point3>,
 }
@@ -95,14 +95,6 @@ impl Polygon3d {
     /// 顶点迭代器，便于与标准库算法结合使用。
     pub fn iter(&self) -> impl Iterator<Item = &Point3> {
         self.vertices.iter()
-    }
-}
-
-impl Default for Polygon3d {
-    fn default() -> Self {
-        Self {
-            vertices: Vec::new(),
-        }
     }
 }
 

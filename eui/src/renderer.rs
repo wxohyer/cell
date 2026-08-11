@@ -1,10 +1,12 @@
 use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, UiMesh, UiMeshBuilder, Vec2,
+    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
+    SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
 };
 
 use crate::frame::Shadow;
 
-use crate::font::{FontAtlas, TextLayout};
+use crate::font::{FontAtlas, FontId, TextLayout};
+use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +25,7 @@ impl StrokeStyle {
 pub struct Renderer<'a> {
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
+    images: Option<&'a UiTextureAtlas>,
     clip_stack: Vec<Rect>,
 }
 
@@ -34,10 +37,11 @@ pub struct RenderCapture {
 }
 
 impl<'a> Renderer<'a> {
-    pub fn new(font: &'a mut FontAtlas) -> Self {
+    pub fn new(font: &'a mut FontAtlas, images: Option<&'a UiTextureAtlas>) -> Self {
         Self {
             builder: UiMeshBuilder::new(),
             font,
+            images,
             clip_stack: Vec::new(),
         }
     }
@@ -60,6 +64,11 @@ impl<'a> Renderer<'a> {
 
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
         self.builder.append_mesh(mesh);
+    }
+
+    /// 查询图片信息，供控件获取 UV 与尺寸。
+    pub fn image_info(&self, handle: ImageHandle) -> Option<ImageInfo> {
+        self.images.and_then(|atlas| atlas.image_info(handle))
     }
 
     /// 绘制矩形，可选填充与描边
@@ -94,6 +103,55 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+    }
+
+    /// 绘制凸多边形，支持填充与描边。
+    pub fn draw_polygon(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        if points.len() < 3 && stroke.is_none() {
+            return;
+        }
+
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        let clip = self.current_clip();
+        self.builder
+            .add_polygon_with_clip(points, fill, stroke, clip);
+    }
+
+    /// 绘制带阴影的凸多边形。常用于绘制带箭头的浮层等元素。
+    pub fn draw_polygon_with_shadow(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+        shadow: Option<Shadow>,
+    ) {
+        if let Some(shadow) = shadow.filter(|shadow| {
+            shadow.color.a() > 0
+                && (shadow.blur > 0.0
+                    || shadow.spread.abs() > f32::EPSILON
+                    || shadow.offset.length_squared() > f32::EPSILON)
+        }) {
+            self.builder.add_polygon_shadow(
+                points,
+                shadow.offset,
+                shadow.spread,
+                shadow.blur,
+                shadow.color,
+            );
+        }
+
+        self.draw_polygon(points, fill, stroke);
     }
 
     /// 绘制折线，可选择闭合。主要用于勾选标记等轮廓绘制。
@@ -169,6 +227,18 @@ impl<'a> Renderer<'a> {
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
+    pub fn draw_svg_icon(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<(), SvgIconError> {
+        let clip = self.current_clip();
+        self.builder
+            .add_svg_icon_with_clip(icon, rect, options, clip)
+            .map(|_| ())
+    }
+
     pub fn layout_text(
         &mut self,
         text: &str,
@@ -177,6 +247,18 @@ impl<'a> Renderer<'a> {
         max_width: Option<f32>,
     ) -> TextLayout {
         self.font.layout_text(text, font_size, origin, max_width)
+    }
+
+    pub fn layout_text_with_font(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        font: FontId,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_font(text, font_size, origin, max_width, font)
     }
 
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
@@ -210,7 +292,29 @@ impl<'a> Renderer<'a> {
             };
         }
 
-        let layout = self.layout_text(text, font_size, origin, max_width);
+        let layout =
+            self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_font(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+        font: FontId,
+    ) -> TextLayout {
+        if text.is_empty() {
+            return TextLayout {
+                bounds: Rect::from_min_max(origin, origin),
+                glyphs: Vec::new(),
+            };
+        }
+
+        let layout = self.layout_text_with_font(text, font_size, origin, max_width, font);
         self.draw_text_layout(&layout, color);
         layout
     }
@@ -291,6 +395,12 @@ impl<'a> Renderer<'a> {
             Vec2::splat(1.0),
         );
     }
+
+    pub fn draw_image_quad(&mut self, rect: Rect, uv_min: Vec2, uv_max: Vec2, tint: Color32) {
+        let clip = self.current_clip();
+        self.builder
+            .add_quad_with_attributes(rect, tint, uv_min, uv_max, IMAGE_MODE, [0.0; 4], clip);
+    }
 }
 
 fn intersect_rect(a: Rect, b: Rect) -> Rect {
@@ -315,6 +425,8 @@ fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
     }
 }
 
+const IMAGE_MODE: f32 = 5.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,7 +437,7 @@ mod tests {
     #[test]
     fn draw_text_empty_returns_zero_rect() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut r = Renderer::new(&mut font, None);
         let origin = Vec2::new(10.0, 10.0);
         let layout = r.draw_text(origin, "", math::Color32::white(), 12.0, None);
         assert_eq!(layout.bounds.min, origin);
@@ -335,7 +447,7 @@ mod tests {
     #[test]
     fn draw_rect_and_text_produces_mesh_vertices() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut r = Renderer::new(&mut font, None);
         r.draw_rect(
             math::Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)),
             Some(math::Color32::white()),
@@ -355,7 +467,7 @@ mod tests {
     #[test]
     fn draw_rounded_rect_with_shadow_generates_geometry() {
         let mut font = FontAtlas::default();
-        let mut r = Renderer::new(&mut font);
+        let mut r = Renderer::new(&mut font, None);
         r.draw_rounded_rect_with_shadow(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 80.0)),
             12.0,
@@ -380,7 +492,7 @@ mod tests {
     #[test]
     fn capture_and_replay_mesh() {
         let mut font = FontAtlas::default();
-        let mut renderer = Renderer::new(&mut font);
+        let mut renderer = Renderer::new(&mut font, None);
         let capture = renderer.begin_capture();
         renderer.draw_rect(
             Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),

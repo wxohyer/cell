@@ -18,6 +18,12 @@ pub struct CommandRegistry {
     entries: Vec<CommandEntry>,
 }
 
+impl Default for CommandRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CommandRegistry {
     pub fn new() -> Self {
         Self {

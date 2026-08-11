@@ -1,6 +1,6 @@
 //! 轴对齐包围盒裁剪工具。
 
-use crate::core::{Box2d, Point2, Polygon2d};
+use crate::{Box2d, Point2, Polygon2d};
 
 /// 将多边形裁剪到包围盒内，基于经典的 Sutherland-Hodgman 算法。
 pub fn clip_polygon_to_box(polygon: &Polygon2d, bbox: &Box2d) -> Option<Polygon2d> {
@@ -19,16 +19,12 @@ pub fn clip_polygon_to_box(polygon: &Polygon2d, bbox: &Box2d) -> Option<Polygon2
         for &curr in &points {
             let curr_inside = inside(curr, bbox, edge);
             if curr_inside {
-                if !prev_inside {
-                    if let Some(intersect) = intersect(prev, curr, bbox, edge) {
-                        next.push(intersect);
-                    }
-                }
-                next.push(curr);
-            } else if prev_inside {
-                if let Some(intersect) = intersect(prev, curr, bbox, edge) {
+                if !prev_inside && let Some(intersect) = intersect(prev, curr, bbox, edge) {
                     next.push(intersect);
                 }
+                next.push(curr);
+            } else if prev_inside && let Some(intersect) = intersect(prev, curr, bbox, edge) {
+                next.push(intersect);
             }
             prev = curr;
             prev_inside = curr_inside;

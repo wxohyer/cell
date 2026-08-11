@@ -1,19 +1,28 @@
-# math：Mesh 构建与几何基元
+# math：轻量数学、几何与网格工具
 
-`math` crate 为 Cell 渲染管线提供轻量的几何与网格构建工具，接口设计参考了 [`epaint`](https://github.com/emilk/egui/tree/master/crates/epaint)。该模块聚焦二维场景：将基础图元、路径、文字占位等数据转为可供 GPU 使用的顶点与索引缓冲。
+`math` crate 为 Cell 提供不依赖渲染后端的 `f32` 数学类型、二维/三维几何、颜色、网格构建和格式转换。公共 API 按“基础类型 → 几何模型 → 算法 → I/O”分层，渲染层只消费结果数据。
 
 ## 提供的模块
-- `core`：向量 (`Vec2/Vec3/Vec4`)、点 (`Point2/Point3`)、尺寸、包围盒 (`Aabb`)、平面、射线、矩阵 (`Mat3/Mat4`)、四元数与欧拉角，以及统一的 `Transform3` 变换接口。
-- `core::scalar`：提供常用的标量常数（如 `PI`、`TAU`、角度转换因子）与插值、`smoothstep`、`ping_pong` 等高频函数，方便在几何与动画代码中复用。
+- `core`：向量、点、尺寸、包围盒、平面、射线、矩阵、四元数、欧拉角与 `Transform3`。
 - `shape2d`：矩形 `Rect`、圆、椭圆、圆角矩形等二维几何原语及工具函数。
-- `geometry`：线段等基础曲线类型，便于与 `cgmath` 的空间运算对照测试。
+- `geometry`：线段、曲线、样条、多边形与闭合环。
+- `algorithm`：距离、相交、离散化和二维布尔运算。
 - `color`：`Color32` 表示未预乘的 RGBA 颜色，`Rgba`/`Hsva`/`HsvaGamma` 提供线性与 HSV
   颜色空间之间的互转工具。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
 - `uimesh`：`UiMeshBuilder` 负责根据填充/描边样式生成顶点 (`Vertex`) 与索引，以及文字用的 `GlyphQuad`。
 - `mesh3d`：Unity 风格的 `Mesh3d`/`SubMesh`/`Vertex3d` 数据结构，支持材质、纹理以及 OBJ / glTF 序列化。
-- `algorithm::boolean2d`：原生实现的多边形布尔运算与偏移工具，支持并/交/差、偏移以及矩形裁剪（校准测试可通过 `--features clipper-calibration` 启用 `clipper2` 比对）。
+- `io`：SVG 解析和 UI/3D 网格的 OBJ、glTF 转换。
+
+## 验证
+
+```bash
+cargo test -p math
+cargo clippy -p math --all-targets -- -D warnings
+```
+
+二维布尔运算可额外使用 `cargo test -p math --features clipper-calibration` 与 `clipper2` 对照校准。
 
 ## 快速上手
 ```rust
@@ -64,7 +73,7 @@ let mesh = builder.finish();
 - 与渲染模块约定统一的顶点格式（位置/颜色/UV）并提供二进制缓冲打包函数。
 
 ## 数学库完善性评估
-- **基础要素齐全**：`core` 模块覆盖常用几何与线性代数类型，新加入的 `core::scalar` 常量与函数填补角度换算、插值与周期包装等常见需求空缺。
+- **基础要素齐全**：`core` 模块覆盖常用几何与线性代数类型，并提供角度换算、插值与周期包装等常用函数。
 - **维度聚焦明确**：库专注于 2D/3D `f32` 精度，若涉及高维或高精度计算需额外模块补充。
 - **算法层面可扩展**：现有布尔运算、曲线与网格生成满足常见 UI/渲染需求，但对凹多边形三角化、曲线优化与数值稳定性仍有提升空间。
 - **测试覆盖持续增强**：曲线与新添标量工具均配有单元测试，建议未来对极值输入、退化图元及并发场景继续扩展测试案例。

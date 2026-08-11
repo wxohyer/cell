@@ -445,6 +445,7 @@ impl SegmentedControl {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 单个分段在某状态下的视觉参数。
 pub struct SegmentVisual {
     pub fill: Color32,
     pub text: Color32,
@@ -458,6 +459,7 @@ impl SegmentVisual {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 所有交互状态对应的视觉配置集合。
 pub struct SegmentVisualSet {
     pub normal: SegmentVisual,
     pub hovered: SegmentVisual,
@@ -467,6 +469,7 @@ pub struct SegmentVisualSet {
 }
 
 /// 分段控件的整体样式。
+/// 分段控件的整体样式配置，包括圆角、间距与视觉集。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentedStyle {
     pub background: Color32,
@@ -518,17 +521,17 @@ impl Default for SegmentedStyle {
             background: Color32::from_rgb(24, 26, 33),
             border_color: Some(Color32::from_rgb(48, 52, 64)),
             border_width: 1.0,
-            rounding: CornerRadii::same(10.0),
-            control_padding: Vec2::new(8.0, 6.0),
-            segment_padding: Vec2::new(16.0, 10.0),
+            rounding: CornerRadii::same(6.0),
+            control_padding: Vec2::new(4.0, 4.0),
+            segment_padding: Vec2::new(10.0, 6.0),
             segment_spacing: 1.0,
             segment_border_width: 1.0,
             divider_color: Color32::from_rgba_unmultiplied(255, 255, 255, 24),
             divider_width: 1.0,
             divider_inset: 6.0,
-            min_segment_size: Vec2::new(80.0, 32.0),
-            min_size: Vec2::new(180.0, 48.0),
-            font_size: 18.0,
+            min_segment_size: Vec2::new(56.0, 28.0),
+            min_size: Vec2::new(160.0, 36.0),
+            font_size: 15.0,
             visuals: SegmentVisualSet {
                 normal,
                 hovered,

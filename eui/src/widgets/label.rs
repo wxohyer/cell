@@ -141,6 +141,7 @@ impl Widget for Label {
     }
 }
 
+/// 标签控件的外观配置，包括字体、颜色与边距。
 #[derive(Clone, Copy, Debug)]
 pub struct LabelStyle {
     pub text_color: Color32,
@@ -159,8 +160,8 @@ impl Default for LabelStyle {
             background: None,
             border_color: None,
             border_width: 1.0,
-            padding: Vec2::new(8.0, 4.0),
-            font_size: 16.0,
+            padding: Vec2::new(6.0, 3.0),
+            font_size: 15.0,
             min_size: None,
         }
     }

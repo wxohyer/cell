@@ -6,7 +6,7 @@
 use crate::core::{Box2d, Point2, Vec2};
 
 /// 表示一个二维多边形，按顺序存储顶点。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Polygon2d {
     vertices: Vec<Point2>,
 }
@@ -138,14 +138,6 @@ impl Polygon2d {
     /// 顶点迭代器，便于与标准库算法结合使用。
     pub fn iter(&self) -> impl Iterator<Item = &Point2> {
         self.vertices.iter()
-    }
-}
-
-impl Default for Polygon2d {
-    fn default() -> Self {
-        Self {
-            vertices: Vec::new(),
-        }
     }
 }
 

@@ -11,19 +11,23 @@ pub enum ValueType {
 
 impl ValueType {
     pub fn can_cast_from(self, from: ValueType) -> bool {
-        match (self, from) {
-            (ValueType::Any, _) | (_, ValueType::Any) => true,
-            (ValueType::Int, ValueType::Int)
-            | (ValueType::Float, ValueType::Float)
-            | (ValueType::Bool, ValueType::Bool)
-            | (ValueType::Str, ValueType::Str)
-            | (ValueType::None, ValueType::None) => true,
-            (ValueType::Float, ValueType::Int) => true,
-            (ValueType::Int, ValueType::Float) => true,
-            (ValueType::Str, ValueType::Int | ValueType::Float | ValueType::Bool) => true,
-            (ValueType::None, _) => true,
-            _ => false,
-        }
+        matches!(
+            (self, from),
+            (ValueType::Any, _)
+                | (_, ValueType::Any)
+                | (ValueType::Int, ValueType::Int)
+                | (ValueType::Float, ValueType::Float)
+                | (ValueType::Bool, ValueType::Bool)
+                | (ValueType::Str, ValueType::Str)
+                | (ValueType::None, ValueType::None)
+                | (ValueType::Float, ValueType::Int)
+                | (ValueType::Int, ValueType::Float)
+                | (
+                    ValueType::Str,
+                    ValueType::Int | ValueType::Float | ValueType::Bool
+                )
+                | (ValueType::None, _)
+        )
     }
 }
 

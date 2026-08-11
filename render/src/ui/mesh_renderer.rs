@@ -1,14 +1,14 @@
 use bytemuck::{Pod, Zeroable};
-use eui::SharedFontAtlas;
+use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, IndexFormat, PolygonMode,
-    RenderPassColorAttachment, RenderPassDescriptor, SurfaceError, Texture, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
-    util::DeviceExt,
+    BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
+    IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, util::DeviceExt,
 };
 
-use crate::core::context::RenderContext;
+use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
@@ -152,6 +152,12 @@ pub struct UiMeshRenderer {
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
+    image_layout: BindGroupLayout,
+    image_bind_group: BindGroup,
+    image_sampler: wgpu::Sampler,
+    image_texture: Texture,
+    image_view: TextureView,
+    image_size: (u32, u32),
     wireframe_fill_buffer: Buffer,
     wireframe_fill_bind_group: BindGroup,
     wireframe_stroke_buffer: Buffer,
@@ -216,10 +222,36 @@ impl UiMeshRenderer {
             ],
         });
 
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.image.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.pipeline.layout"),
-            bind_group_layouts: &[&uniform_layout, &glyph_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[
+                Some(&uniform_layout),
+                Some(&glyph_layout),
+                Some(&image_layout),
+            ],
+            immediate_size: 0,
         });
 
         let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -244,7 +276,7 @@ impl UiMeshRenderer {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -276,8 +308,8 @@ impl UiMeshRenderer {
         let wireframe_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.pipeline.layout"),
-                bind_group_layouts: &[&wireframe_uniform_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&wireframe_uniform_layout)],
+                immediate_size: 0,
             });
 
         let polygon_mode = if wireframe_supported {
@@ -312,7 +344,7 @@ impl UiMeshRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -341,8 +373,8 @@ impl UiMeshRenderer {
         let overlay_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.overlay.pipeline.layout"),
-                bind_group_layouts: &[&overlay_uniform_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&overlay_uniform_layout)],
+                immediate_size: 0,
             });
 
         let pipeline_wireframe_overlay =
@@ -368,7 +400,7 @@ impl UiMeshRenderer {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
 
@@ -443,7 +475,7 @@ impl UiMeshRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -478,6 +510,48 @@ impl UiMeshRenderer {
             ],
         });
 
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.image.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let image_texture = device.create_texture(&TextureDescriptor {
+            label: Some("render.ui.image.texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
+        let image_view = image_texture.create_view(&TextureViewDescriptor::default());
+        let image_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.image.bindgroup"),
+            layout: &image_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&image_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&image_sampler),
+                },
+            ],
+        });
+
         let viewport = ctx
             .surface_config()
             .map(|config| (config.width, config.height))
@@ -495,6 +569,12 @@ impl UiMeshRenderer {
             glyph_texture,
             glyph_view,
             glyph_size: (1, 1),
+            image_layout,
+            image_bind_group,
+            image_sampler,
+            image_texture,
+            image_view,
+            image_size: (1, 1),
             wireframe_fill_buffer,
             wireframe_fill_bind_group,
             wireframe_stroke_buffer,
@@ -620,6 +700,74 @@ impl UiMeshRenderer {
         }
     }
 
+    pub fn update_image_atlas(&mut self, ctx: &RenderContext, atlas: &SharedImageAtlas) {
+        let mut atlas_ref = atlas.borrow_mut();
+        let (width, height) = atlas_ref.texture_dimensions();
+        let needs_resize = self.image_size != (width, height);
+        let dirty = needs_resize || atlas_ref.take_dirty();
+
+        if needs_resize {
+            self.image_texture = ctx.device().create_texture(&TextureDescriptor {
+                label: Some("render.ui.image.texture"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba8UnormSrgb,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.image_view = self
+                .image_texture
+                .create_view(&TextureViewDescriptor::default());
+            self.image_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.image.bindgroup"),
+                layout: &self.image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&self.image_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                    },
+                ],
+            });
+            self.image_size = (width, height);
+        }
+
+        if dirty {
+            let data = atlas_ref.texture_data();
+            if !data.is_empty() {
+                let bytes_per_row = width.max(1) * 4;
+                ctx.queue().write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.image_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bytes_per_row),
+                        rows_per_image: Some(height.max(1)),
+                    },
+                    wgpu::Extent3d {
+                        width: width.max(1),
+                        height: height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
     pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
         if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
             self.num_indices = 0;
@@ -703,20 +851,43 @@ impl UiMeshRenderer {
         &self,
         ctx: &RenderContext,
         clear_color: Color,
-    ) -> Result<(), SurfaceError> {
+    ) -> Result<(), CurrentSurfaceTexture> {
+        self.render_to_surface_with_grid(ctx, clear_color, None)
+    }
+
+    pub fn render_to_surface_with_grid(
+        &self,
+        ctx: &RenderContext,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) -> Result<(), CurrentSurfaceTexture> {
         let surface = ctx
             .surface()
             .expect("UiMeshRenderer requires an active surface");
-        let output = surface.get_current_texture()?;
+        let output = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => return Err(error),
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.render_to_view(ctx, &view, clear_color);
+        self.render_to_view_with_grid(ctx, &view, clear_color, grid);
         output.present();
         Ok(())
     }
 
     pub fn render_to_view(&self, ctx: &RenderContext, view: &TextureView, clear_color: Color) {
+        self.render_to_view_with_grid(ctx, view, clear_color, None);
+    }
+
+    pub fn render_to_view_with_grid(
+        &self,
+        ctx: &RenderContext,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) {
         let mut encoder = ctx
             .device()
             .create_command_encoder(&CommandEncoderDescriptor {
@@ -738,7 +909,12 @@ impl UiMeshRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
+
+            if let Some(grid_renderer) = grid {
+                grid_renderer.draw(&mut pass);
+            }
 
             match self.debug_mode {
                 UiDebugMode::Normal => {
@@ -777,6 +953,7 @@ impl UiMeshRenderer {
             pass.set_pipeline(&self.pipeline_main);
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..self.num_indices, 0, 0..1);

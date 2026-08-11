@@ -127,3 +127,47 @@ fn loop_node_returns_body_value() {
     assert_eq!(value, Value::Int(99));
     assert_eq!(ctx.outputs.get("result"), Some(&Value::Int(99)));
 }
+
+#[test]
+fn integer_arithmetic_overflow_returns_an_error_without_publishing_output() {
+    for (operator, operator_output, expected_error) in [
+        (NodeKind::Add, "sum", "integer addition overflow"),
+        (NodeKind::Mul, "prod", "integer multiplication overflow"),
+    ] {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new(
+            "max",
+            NodeKind::Const {
+                value: Value::Int(i64::MAX),
+            },
+        ));
+        graph.add_node(Node::new(
+            "two",
+            NodeKind::Const {
+                value: Value::Int(2),
+            },
+        ));
+        graph.add_node(Node::new("operator", operator));
+        graph.add_node(Node::new(
+            "out",
+            NodeKind::Output {
+                name: "result".into(),
+                expected: ValueType::Any,
+            },
+        ));
+
+        graph.connect("max", "out", "operator", "lhs").unwrap();
+        graph.connect("two", "out", "operator", "rhs").unwrap();
+        graph
+            .connect("operator", operator_output, "out", "in")
+            .unwrap();
+
+        let mut ctx = ExecutionContext::default();
+        let error = Executor::new(&graph)
+            .eval_node(&"out".into(), &mut ctx)
+            .unwrap_err();
+
+        assert_eq!(error, expected_error);
+        assert!(!ctx.outputs.contains_key("result"));
+    }
+}

@@ -5,6 +5,7 @@ pub mod database;
 pub mod graph;
 pub mod io;
 pub mod runtime;
+pub mod skeletal;
 
 pub use core::{
     AnimationCurve, CubicBezierCurve, CurveSample, Easing, FnCurve, Key, KeyBezier, Lerp,
@@ -16,3 +17,4 @@ pub use runtime::{
     AnimTarget, Animation, AnimationEvent, AnimationSequence, Animator, AnyAnim, AnyAnimNode,
     Marker, SequenceNode,
 };
+pub use skeletal::{Joint, JointPose, JointTrack, SkeletalAnimator, SkeletalClip, Skeleton};

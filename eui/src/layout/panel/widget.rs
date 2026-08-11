@@ -134,6 +134,13 @@ impl Panel {
         self.viewport
     }
 
+    /// Scroll by logical pixels, returning whether either axis changed.
+    pub fn scroll_by(&mut self, delta: Vec2) -> bool {
+        let before = self.scroll_offset();
+        self.set_scroll_offsets(before + delta);
+        (self.scroll_offset() - before).length_squared() > f32::EPSILON
+    }
+
     pub fn style(&self) -> &PanelStyle {
         &self.style
     }

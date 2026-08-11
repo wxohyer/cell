@@ -4,8 +4,10 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
+/// 菜单项的唯一标识，使用 `Uuid` 避免冲突。
 pub type MenuItemId = Uuid;
 
+/// 右键菜单中的单个条目，包含文本、状态与 ID。
 #[derive(Clone, Debug)]
 pub struct MenuItem {
     pub id: MenuItemId,
@@ -277,6 +279,7 @@ impl Widget for ContextMenu {
     }
 }
 
+/// 右键菜单的外观配置，包括配色、尺寸与间距等参数。
 #[derive(Clone, Copy, Debug)]
 pub struct ContextMenuStyle {
     pub background: Color32,
@@ -312,6 +315,7 @@ impl Default for ContextMenuStyle {
     }
 }
 
+/// 菜单交互产生的事件，包含高亮、选中与关闭信息。
 #[derive(Clone, Debug, Default)]
 pub struct ContextMenuEvent {
     pub highlighted: Option<MenuItemId>,

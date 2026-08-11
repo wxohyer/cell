@@ -4,9 +4,43 @@ use std::path::Path as StdPath;
 
 use crate::color::color32::Color32;
 use crate::core::Vec2;
+use crate::io::svg_icon::{SvgIcon, SvgIconError};
 use crate::path::Path;
 use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
+
+const STROKE_FEATHER: f32 = 1.0;
+
+mod geometry;
+
+use geometry::{
+    RoundCap, add_round_cap, normalize_polygon, normalize_polyline, offset_polygon,
+    transform_svg_path,
+};
+
+#[derive(Clone, Copy, Debug)]
+/// 控制将 SVG 图标转换为几何数据时的附加选项。
+pub struct SvgIconOptions {
+    /// 是否保持 SVG 的原始纵横比。若为 `false`，则会按目标矩形的宽高分别缩放。
+    pub preserve_aspect_ratio: bool,
+    /// 覆盖所有路径的填充颜色。如果为 `None`，则使用 SVG 中的 `fill` 属性。
+    pub fill: Option<Color32>,
+    /// 覆盖所有路径的描边颜色。如果为 `None`，则使用 SVG 中的 `stroke` 属性。
+    pub stroke_color: Option<Color32>,
+    /// 覆盖所有路径的描边宽度（像素）。如果为 `None`，则使用 SVG 中的 `stroke-width`。
+    pub stroke_width: Option<f32>,
+}
+
+impl Default for SvgIconOptions {
+    fn default() -> Self {
+        Self {
+            preserve_aspect_ratio: true,
+            fill: None,
+            stroke_color: None,
+            stroke_width: None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 网格中的单个顶点，包含绘制所需的所有属性。
@@ -179,6 +213,108 @@ impl UiMeshBuilder {
     pub fn with_tolerance(mut self, tolerance: f32) -> Self {
         self.tessellation_tolerance = tolerance.max(1.0e-4);
         self
+    }
+
+    /// 解析 SVG 文本并将其中的路径几何绘制到目标矩形内。
+    pub fn add_svg_icon_from_str(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_from_str_with_clip(svg, rect, options, None)
+    }
+
+    pub fn add_svg_icon_from_str_with_clip(
+        &mut self,
+        svg: &str,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
+    ) -> Result<&mut Self, SvgIconError> {
+        let icon = SvgIcon::parse(svg)?;
+        self.add_svg_icon_with_clip(&icon, rect, options, clip)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内。
+    pub fn add_svg_icon(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+    ) -> Result<&mut Self, SvgIconError> {
+        self.add_svg_icon_with_clip(icon, rect, options, None)
+    }
+
+    /// 将预解析的 [`SvgIcon`] 几何绘制到目标矩形内，并应用可选裁剪。
+    pub fn add_svg_icon_with_clip(
+        &mut self,
+        icon: &SvgIcon,
+        rect: Rect,
+        options: SvgIconOptions,
+        clip: Option<Rect>,
+    ) -> Result<&mut Self, SvgIconError> {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return Ok(self);
+        }
+
+        let view_box = icon.view_box();
+        let view_size = view_box.size;
+        if view_size.x <= 0.0 || view_size.y <= 0.0 {
+            return Err(SvgIconError::InvalidViewBox);
+        }
+
+        let target_size = rect.size();
+        let mut scale = Vec2::new(target_size.x / view_size.x, target_size.y / view_size.y);
+        let offset = if options.preserve_aspect_ratio {
+            let uniform = scale.x.min(scale.y);
+            scale = Vec2::splat(uniform);
+            Vec2::new(
+                rect.min.x + (target_size.x - view_size.x * uniform) * 0.5,
+                rect.min.y + (target_size.y - view_size.y * uniform) * 0.5,
+            )
+        } else {
+            rect.min
+        };
+
+        let stroke_scale = if options.preserve_aspect_ratio {
+            scale.x.abs()
+        } else {
+            ((scale.x.abs() + scale.y.abs()) * 0.5).max(1.0e-6)
+        };
+
+        for svg_path in icon.paths() {
+            let transformed = transform_svg_path(svg_path.path(), view_box.min, scale, offset);
+
+            let fill_color = options.fill.or(svg_path.fill());
+            let stroke_info = svg_path.stroke().copied();
+            let path_stroke_color = stroke_info.map(|s| s.color);
+            let path_stroke_width = stroke_info.map(|s| s.width);
+            let path_line_cap = stroke_info.map(|s| s.line_cap);
+
+            let stroke_color = options.stroke_color.or(path_stroke_color);
+            let stroke_width = options.stroke_width.or(path_stroke_width);
+
+            let stroke = stroke_color.and_then(|color| {
+                let width = stroke_width.unwrap_or(1.0);
+                if width <= 0.0 {
+                    return None;
+                }
+                let mut stroke = Stroke::new(width * stroke_scale, color);
+                if let Some(line_cap) = path_line_cap {
+                    stroke.line_cap = line_cap;
+                }
+                Some(stroke)
+            });
+
+            if fill_color.is_none() && stroke.is_none() {
+                continue;
+            }
+
+            self.add_path_with_clip(&transformed, fill_color, stroke, clip);
+        }
+
+        Ok(self)
     }
 
     pub fn add_rect(
@@ -561,15 +697,27 @@ impl UiMeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
     ) -> &mut Self {
+        self.add_path_with_clip(path, fill, stroke, None)
+    }
+
+    pub fn add_path_with_clip(
+        &mut self,
+        path: &Path,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         let contours = path.contours(self.tessellation_tolerance);
+        let fill_color = fill;
+        let stroke = stroke.filter(|s| s.is_visible());
         for contour in contours {
             if contour.closed
-                && let Some(color) = fill
+                && let Some(color) = fill_color
             {
-                self.tessellate_convex_polygon(&contour.points, color, None);
+                self.tessellate_convex_polygon(&contour.points, color, clip);
             }
-            if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
-                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, None);
+            if let Some(stroke) = stroke {
+                self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, clip);
             }
         }
         self
@@ -674,6 +822,7 @@ impl UiMeshBuilder {
         let start = self.mesh.indices.len();
         let mut points = normalized;
         let half_width = stroke.width * 0.5;
+        let feather = half_width.min(STROKE_FEATHER);
         let stroke_kind = if closed {
             stroke_kind
         } else {
@@ -701,26 +850,49 @@ impl UiMeshBuilder {
             }
             dirs.push(dir);
             let normal = dir.perp();
-            let (left_offset, right_offset) = match stroke_kind {
+            let (left_outer_offset, right_outer_offset) = match stroke_kind {
                 StrokeKind::Middle => (half_width, half_width),
                 StrokeKind::Inside => (0.0, stroke.width),
                 StrokeKind::Outside => (stroke.width, 0.0),
             };
-            let left = normal * left_offset;
-            let right = -normal * right_offset;
+            let left_inner_offset = (left_outer_offset - feather).max(0.0);
+            let right_inner_offset = (right_outer_offset - feather).max(0.0);
+            let left_outer = normal * left_outer_offset;
+            let right_outer = -normal * right_outer_offset;
+            let left_inner = normal * left_inner_offset;
+            let right_inner = -normal * right_inner_offset;
+            let transparent = stroke.color.with_alpha(0);
             let base = self.mesh.vertices.len() as u32;
             self.mesh
                 .vertices
-                .push(Vertex::new(from + left, stroke.color).with_clip(clip));
+                .push(Vertex::new(from + left_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(from + right, stroke.color).with_clip(clip));
+                .push(Vertex::new(from + right_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + left, stroke.color).with_clip(clip));
+                .push(Vertex::new(to + left_inner, stroke.color).with_clip(clip));
             self.mesh
                 .vertices
-                .push(Vertex::new(to + right, stroke.color).with_clip(clip));
+                .push(Vertex::new(to + right_inner, stroke.color).with_clip(clip));
+
+            if (left_outer_offset - left_inner_offset).abs() > f32::EPSILON {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(from + left_outer, transparent).with_clip(clip));
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(to + left_outer, transparent).with_clip(clip));
+            }
+            if (right_outer_offset - right_inner_offset).abs() > f32::EPSILON {
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(from + right_outer, transparent).with_clip(clip));
+                self.mesh
+                    .vertices
+                    .push(Vertex::new(to + right_outer, transparent).with_clip(clip));
+            }
+
             self.mesh.indices.extend_from_slice(&[
                 base,
                 base + 1,
@@ -729,29 +901,57 @@ impl UiMeshBuilder {
                 base + 3,
                 base + 2,
             ]);
+
+            let mut next_base = base + 4;
+            if (left_outer_offset - left_inner_offset).abs() > f32::EPSILON {
+                self.mesh.indices.extend_from_slice(&[
+                    next_base,
+                    base,
+                    next_base + 1,
+                    base,
+                    base + 2,
+                    next_base + 1,
+                ]);
+                next_base += 2;
+            }
+            if (right_outer_offset - right_inner_offset).abs() > f32::EPSILON {
+                self.mesh.indices.extend_from_slice(&[
+                    base + 1,
+                    next_base,
+                    base + 3,
+                    next_base,
+                    next_base + 1,
+                    base + 3,
+                ]);
+            }
         }
 
-        if stroke.line_cap == LineCap::Round && !dirs.is_empty() {
-            let start_dir = -dirs[0];
+        if stroke.line_cap == LineCap::Round
+            && let (Some(start_direction), Some(end_direction)) = (dirs.first(), dirs.last())
+        {
             add_round_cap(
                 &mut self.mesh,
-                points[0],
-                start_dir,
-                half_width,
-                stroke.color,
-                true,
-                clip,
+                RoundCap {
+                    center: points[0],
+                    direction: -*start_direction,
+                    radius: half_width,
+                    feather,
+                    color: stroke.color,
+                    start: true,
+                    clip,
+                },
             );
-            let end_dir = *dirs.last().unwrap();
-            let end_point = *points.last().unwrap();
             add_round_cap(
                 &mut self.mesh,
-                end_point,
-                end_dir,
-                half_width,
-                stroke.color,
-                false,
-                clip,
+                RoundCap {
+                    center: *points.last().expect("a stroked polyline has an endpoint"),
+                    direction: *end_direction,
+                    radius: half_width,
+                    feather,
+                    color: stroke.color,
+                    start: false,
+                    clip,
+                },
             );
         }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
@@ -771,6 +971,8 @@ impl UiMeshBuilder {
         if half_width <= 0.0 {
             return;
         }
+
+        let feather = half_width.min(STROKE_FEATHER);
 
         let (outer_offset, inner_offset) = match kind {
             StrokeKind::Middle => (half_width, -half_width),
@@ -809,115 +1011,74 @@ impl UiMeshBuilder {
                 outer_i, outer_next, inner_i, inner_i, outer_next, inner_next,
             ]);
         }
+
+        if feather > f32::EPSILON {
+            let transparent = stroke.color.with_alpha(0);
+            if outer_offset.abs() > f32::EPSILON {
+                let outer_feather_offset = if outer_offset >= 0.0 {
+                    outer_offset + feather
+                } else {
+                    outer_offset - feather
+                };
+                let outer_feather = offset_polygon(ring, outer_feather_offset);
+                if outer_feather.len() == count {
+                    let base_feather = self.mesh.vertices.len() as u32;
+                    for &pos in &outer_feather {
+                        self.mesh
+                            .vertices
+                            .push(Vertex::new(pos, transparent).with_clip(clip));
+                    }
+                    for i in 0..count {
+                        let next = (i + 1) % count;
+                        let outer_i = base + i as u32;
+                        let outer_next = base + next as u32;
+                        let feather_i = base_feather + i as u32;
+                        let feather_next = base_feather + next as u32;
+                        self.mesh.indices.extend_from_slice(&[
+                            outer_i,
+                            feather_i,
+                            outer_next,
+                            outer_next,
+                            feather_i,
+                            feather_next,
+                        ]);
+                    }
+                }
+            }
+
+            if inner_offset.abs() > f32::EPSILON {
+                let inner_feather_offset = if inner_offset >= 0.0 {
+                    inner_offset + feather
+                } else {
+                    inner_offset - feather
+                };
+                let inner_feather = offset_polygon(ring, inner_feather_offset);
+                if inner_feather.len() == count {
+                    let base_feather = self.mesh.vertices.len() as u32;
+                    for &pos in &inner_feather {
+                        self.mesh
+                            .vertices
+                            .push(Vertex::new(pos, transparent).with_clip(clip));
+                    }
+                    for i in 0..count {
+                        let next = (i + 1) % count;
+                        let inner_i = inner_base + i as u32;
+                        let inner_next = inner_base + next as u32;
+                        let feather_i = base_feather + i as u32;
+                        let feather_next = base_feather + next as u32;
+                        self.mesh.indices.extend_from_slice(&[
+                            inner_i,
+                            inner_next,
+                            feather_i,
+                            inner_next,
+                            feather_next,
+                            feather_i,
+                        ]);
+                    }
+                }
+            }
+        }
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
-    }
-}
-
-fn offset_polygon(points: &[Vec2], offset: f32) -> Vec<Vec2> {
-    if points.len() < 3 || offset.abs() <= f32::EPSILON {
-        return points.to_vec();
-    }
-
-    let orientation = if polygon_signed_area(points) >= 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
-
-    let mut result = Vec::with_capacity(points.len());
-    for i in 0..points.len() {
-        let current = points[i];
-        let prev = points[(i + points.len() - 1) % points.len()];
-        let next = points[(i + 1) % points.len()];
-
-        let dir_prev = (current - prev).normalize_or_zero();
-        let dir_next = (next - current).normalize_or_zero();
-
-        let normal_prev = dir_prev.perp() * orientation;
-        let normal_next = dir_next.perp() * orientation;
-
-        let mut miter = (normal_prev + normal_next).normalize_or_zero();
-        if miter.length_squared() == 0.0 {
-            miter = normal_prev;
-        }
-
-        let denom = miter.dot(normal_prev).abs().max(1.0e-3);
-        let limit = offset.abs() * 8.0;
-        let miter_length = (offset / denom).clamp(-limit, limit);
-        result.push(current + miter * miter_length);
-    }
-
-    result
-}
-
-fn normalize_polygon(points: &[Vec2]) -> Vec<Vec2> {
-    let mut result = Vec::new();
-    for &point in points {
-        if result.last().copied() != Some(point) {
-            result.push(point);
-        }
-    }
-    if result.len() >= 2 && result.first() == result.last() {
-        result.pop();
-    }
-    result
-}
-
-fn normalize_polyline(points: &[Vec2], closed: bool) -> Vec<Vec2> {
-    let mut result = Vec::new();
-    for &point in points {
-        if result.last().copied() != Some(point) {
-            result.push(point);
-        }
-    }
-    if closed
-        && let (Some(first), Some(last)) = (result.first().copied(), result.last().copied())
-        && first != last
-    {
-        result.push(first);
-    }
-    result
-}
-
-fn polygon_signed_area(points: &[Vec2]) -> f32 {
-    if points.len() < 3 {
-        return 0.0;
-    }
-    let mut area = 0.0;
-    for i in 0..points.len() {
-        let p0 = points[i];
-        let p1 = points[(i + 1) % points.len()];
-        area += p0.x * p1.y - p1.x * p0.y;
-    }
-    area * 0.5
-}
-
-fn add_round_cap(
-    mesh: &mut UiMesh,
-    center: Vec2,
-    dir: Vec2,
-    radius: f32,
-    color: Color32,
-    start: bool,
-    clip: Option<Rect>,
-) {
-    let angle = dir.y.atan2(dir.x);
-    let (start_angle, end_angle) = if start {
-        (angle + PI / 2.0, angle - PI / 2.0)
-    } else {
-        (angle - PI / 2.0, angle + PI / 2.0)
-    };
-    let steps = 12;
-    let base = mesh.push_vertex(Vertex::new(center, color).with_clip(clip));
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let ang = start_angle + (end_angle - start_angle) * t;
-        let offset = Vec2::new(ang.cos(), ang.sin()) * radius;
-        mesh.vertices
-            .push(Vertex::new(center + offset, color).with_clip(clip));
-    }
-    for i in 1..=steps {
-        mesh.push_triangle(base, base + i as u32, base + i as u32 + 1);
     }
 }
 
@@ -1363,6 +1524,24 @@ mod tests {
         let mesh = mesh_builder.finish();
         mesh.write_obj(StdPath::new("assets/tests/composite_path_stroke.obj"))
             .expect("composite path stroke obj");
+        assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn svg_icon_paths_generate_geometry() {
+        let svg = r##"<svg viewBox="0 0 24 24" stroke="#112233" stroke-width="2" fill="none">
+            <path d="M4 12H20M12 4V20" />
+        </svg>"##;
+        let mut builder = UiMeshBuilder::new();
+        builder
+            .add_svg_icon_from_str(
+                svg,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(24.0)),
+                SvgIconOptions::default(),
+            )
+            .expect("svg icon");
+        let mesh = builder.finish();
+        assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
     }
 }

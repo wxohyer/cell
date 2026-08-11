@@ -67,8 +67,8 @@ impl Console {
             "loglevel",
             "loglevel <trace|debug|info|warn|error>",
             |args, ctx| {
-                if let Some(v) = args.get(0) {
-                    if let Some(level) = LogLevel::from_str(v) {
+                if let Some(v) = args.first() {
+                    if let Ok(level) = v.parse::<LogLevel>() {
                         ctx.set_log_filter(level);
                         ctx.write_line(&format!("log level set to {}", level.as_str()));
                         Ok(())
@@ -87,7 +87,7 @@ impl Console {
             "history [n]: show recent commands",
             |args, ctx| {
                 let mut n = 10usize;
-                if let Some(a0) = args.get(0) {
+                if let Some(a0) = args.first() {
                     if let Ok(v) = a0.parse::<usize>() {
                         n = v;
                     }
@@ -110,7 +110,7 @@ impl Console {
 
         self.registry
             .register("fps", "fps [on|off]: toggle fps in prompt", |args, ctx| {
-                if let Some(a0) = args.get(0) {
+                if let Some(a0) = args.first() {
                     match a0.to_ascii_lowercase().as_str() {
                         "on" => ctx.show_fps = true,
                         "off" => ctx.show_fps = false,
@@ -165,16 +165,18 @@ impl Console {
         if level < self.log_level {
             return;
         }
-        self.output.push_back(LogRecord {
+        let record = LogRecord {
             level,
             time: Instant::now(),
             msg: msg.to_string(),
-        });
+        };
+        // Printing must not depend on retention: a zero-sized history is a
+        // valid way to stream logs without keeping them in memory.
+        println!("{}", Self::format_record(&record));
+        self.output.push_back(record);
         while self.output.len() > self.config.max_history_lines {
             self.output.pop_front();
         }
-        // Also print to stdout for the MVP runtime.
-        println!("{}", Self::format_record(self.output.back().unwrap()));
     }
 
     pub fn set_log_filter(&mut self, level: LogLevel) {
@@ -225,5 +227,22 @@ impl Console {
             LogLevel::Error => "ERR",
         };
         format!("[{lvl}] {}", r.msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_history_capacity_streams_without_panicking() {
+        let mut console = Console::new(ConsoleConfig {
+            max_history_lines: 0,
+            ..ConsoleConfig::default()
+        });
+
+        console.log(LogLevel::Info, "not retained");
+
+        assert!(console.output.is_empty());
     }
 }

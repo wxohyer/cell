@@ -8,6 +8,7 @@ use crate::{
 
 use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, estimate_text_size};
 
+/// 选项卡的唯一标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(Uuid);
 
@@ -17,6 +18,7 @@ impl TabId {
     }
 }
 
+/// 选项卡控件产生的事件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabEvent {
     None,
@@ -24,6 +26,7 @@ pub enum TabEvent {
     CloseRequested(TabId),
 }
 
+/// 单个选项卡页面，包含标题、可关闭性与内容。
 pub struct TabPage {
     id: TabId,
     title: String,
@@ -74,6 +77,7 @@ impl TabPage {
     }
 }
 
+/// 选项卡控件的样式配置。
 #[derive(Clone, Copy, Debug)]
 pub struct TabStyle {
     pub container: ContainerStyle,
@@ -138,6 +142,7 @@ struct TabLayout {
     close_rect: Option<Rect>,
 }
 
+/// 选项卡视图控件，管理多个页面并支持切换与关闭事件。
 pub struct TabView {
     id: WidgetId,
     pages: Vec<TabPage>,

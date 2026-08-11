@@ -324,6 +324,7 @@ impl Widget for RadioButton {
 
 /// 单选按钮不同状态下的视觉风格
 #[derive(Clone, Copy, Debug)]
+/// 单选按钮在不同状态下的视觉参数集合。
 pub struct RadioVisual {
     pub background: Color32,
     pub border_color: Color32,
@@ -348,6 +349,7 @@ impl RadioVisual {
 }
 
 /// 单选按钮样式配置
+/// 单选按钮的外观配置，包括不同状态的颜色与尺寸。
 #[derive(Clone, Copy, Debug)]
 pub struct RadioButtonStyle {
     pub normal: RadioVisual,
@@ -404,10 +406,10 @@ impl Default for RadioButtonStyle {
             pressed,
             disabled,
             border_width: 1.0,
-            padding: Vec2::new(8.0, 6.0),
-            spacing: 8.0,
-            font_size: 18.0,
-            circle_radius: 10.0,
+            padding: Vec2::new(5.0, 4.0),
+            spacing: 7.0,
+            font_size: 15.0,
+            circle_radius: 9.0,
             dot_inset: 4.0,
             min_size: Vec2::new(80.0, 28.0),
         }

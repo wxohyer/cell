@@ -94,7 +94,10 @@ impl Color32 {
     /// ```
     /// use math::color::Color32;
     ///
-    /// const SKY: Color32 = Color32::from_hex_literal("#87CEEB").unwrap();
+    /// const SKY: Color32 = match Color32::from_hex_literal("#87CEEB") {
+    ///     Ok(color) => color,
+    ///     Err(_) => panic!("invalid color literal"),
+    /// };
     /// assert_eq!(SKY.to_rgba(), [0x87, 0xCE, 0xEB, 0xFF]);
     /// ```
     pub const fn from_hex_literal(hex: &str) -> Result<Self, HexColorError> {

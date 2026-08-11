@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::core::{Point2, Polygon2d};
+use crate::{Point2, Polygon2d};
 
 use super::geometry::{point_in_polygon, segment_intersection};
 use super::linked_polygon::LinkedPolygon;
@@ -49,11 +49,16 @@ pub fn apply_boolean(subject: &Polygon2d, clip: &Polygon2d, op: BooleanOp) -> Ve
     let mut clip_map = vec![Vec::<(f32, usize)>::new(); clip.len()];
 
     // 逐边求交，将交点信息按所在边分组保存。
-    for i in 0..subject.len() {
-        let a0 = subject.vertices()[i];
+    for (i, (&a0, subject_intersections)) in subject
+        .vertices()
+        .iter()
+        .zip(subj_map.iter_mut())
+        .enumerate()
+    {
         let a1 = subject.vertices()[(i + 1) % subject.len()];
-        for j in 0..clip.len() {
-            let b0 = clip.vertices()[j];
+        for (j, (&b0, clip_intersections)) in
+            clip.vertices().iter().zip(clip_map.iter_mut()).enumerate()
+        {
             let b1 = clip.vertices()[(j + 1) % clip.len()];
             if let Some((t, u, point)) = segment_intersection(a0, a1, b0, b1) {
                 if is_duplicate(&records, point) {
@@ -65,8 +70,8 @@ pub fn apply_boolean(subject: &Polygon2d, clip: &Polygon2d, op: BooleanOp) -> Ve
                     subj_node: None,
                     clip_node: None,
                 });
-                subj_map[i].push((t, record_index));
-                clip_map[j].push((u, record_index));
+                subject_intersections.push((t, record_index));
+                clip_intersections.push((u, record_index));
             }
         }
     }
@@ -232,12 +237,12 @@ fn traverse_result(
                 polygon.push(node.point);
             }
             node.visited = true;
-            if node.intersect {
-                if let Some(neighbor) = node.neighbor {
-                    current_poly = !current_poly;
-                    index = neighbor;
-                    continue;
-                }
+            if node.intersect
+                && let Some(neighbor) = node.neighbor
+            {
+                current_poly = !current_poly;
+                index = neighbor;
+                continue;
             }
             index = if current_poly {
                 subject_next_index(subject, index, op)

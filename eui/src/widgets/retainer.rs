@@ -6,17 +6,15 @@ use uuid::Uuid;
 use crate::renderer::Renderer;
 use crate::widgets::widget::{EventContext, UiEvent, Widget, WidgetId, WidgetRef};
 
-/// Retainer panels cache their child widget into an off-screen mesh and replay it until
-/// invalidated, reducing the amount of work required on subsequent frames. Inspired by
-/// Unreal Engine's UMG retainer panel, they support configurable refresh strategies so the
-/// content can update only when needed.
+/// Retainer 面板会将子控件绘制到离屏网格并重复使用，避免每帧重绘复杂内容。
+/// 灵感来自虚幻引擎 UMG 的 Retainer Panel，可配置刷新策略以按需更新。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetainerUpdateMode {
-    /// Re-render the content on every frame.
+    /// 每一帧都重新渲染内容。
     Always,
-    /// Only re-render when the retainer or its child is marked dirty.
+    /// 仅在自身或子控件标记为脏时重新渲染。
     WhenDirty,
-    /// Re-render after a fixed number of frames have elapsed.
+    /// 每隔固定帧数重新渲染一次内容。
     Interval(u32),
 }
 
@@ -34,6 +32,7 @@ impl Default for RetainerCache {
     }
 }
 
+/// 使用离屏缓存的容器控件，可减少复杂子树的重复绘制。
 pub struct RetainerPanel {
     id: WidgetId,
     content: WidgetRef,
@@ -295,7 +294,7 @@ mod tests {
 
         let mut font = FontAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -305,7 +304,7 @@ mod tests {
         dirty_flag.set(false);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             let mesh = renderer.into_mesh();
             assert!(!mesh.vertices.is_empty());
@@ -315,7 +314,7 @@ mod tests {
         dirty_flag.set(true);
         retainer.invalidate();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -337,7 +336,7 @@ mod tests {
 
         let mut font = FontAtlas::default();
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
@@ -346,14 +345,14 @@ mod tests {
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }
         assert_eq!(render_calls.get(), 1);
 
         {
-            let mut renderer = Renderer::new(&mut font);
+            let mut renderer = Renderer::new(&mut font, None);
             retainer.render(&mut renderer);
             renderer.into_mesh();
         }

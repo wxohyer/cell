@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -14,6 +15,18 @@ impl ActionId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl AsRef<str> for ActionId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for ActionId {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -36,10 +49,12 @@ impl fmt::Display for ActionId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum ActionKind {
+    #[serde(rename = "digital", alias = "Digital")]
     Digital,
+    #[serde(rename = "axis1d", alias = "axis1_d", alias = "Axis1D")]
     Axis1D,
+    #[serde(rename = "axis2d", alias = "axis2_d", alias = "Axis2D")]
     Axis2D,
 }
 
@@ -49,7 +64,7 @@ impl Default for ActionKind {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ActionValue {
     Bool(bool),
     Axis1D(f32),
@@ -62,6 +77,14 @@ impl ActionValue {
             ActionKind::Digital => Self::Bool(false),
             ActionKind::Axis1D => Self::Axis1D(0.0),
             ActionKind::Axis2D => Self::Axis2D(Vec2::ZERO),
+        }
+    }
+
+    pub const fn kind(self) -> ActionKind {
+        match self {
+            Self::Bool(_) => ActionKind::Digital,
+            Self::Axis1D(_) => ActionKind::Axis1D,
+            Self::Axis2D(_) => ActionKind::Axis2D,
         }
     }
 
@@ -128,19 +151,63 @@ impl Default for ActionValue {
     }
 }
 
+/// Action Trigger 结果投影出的逐帧生命周期。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActionPhase {
+    #[default]
+    Idle,
+    Started,
+    Ongoing,
+    Completed,
+}
+
+/// A trigger state evaluated at the application-frame boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TriggerState {
+    #[default]
+    None,
+    Ongoing,
+    Triggered,
+}
+
 #[derive(Clone, Debug)]
 pub struct InputActionSnapshot {
     pub id: ActionId,
     pub kind: ActionKind,
     pub value: ActionValue,
+    /// Combined state of the Action's configured triggers.
+    pub trigger_state: TriggerState,
+    /// 当前 Action 的 Trigger 条件是否满足。
     pub triggered: bool,
+    /// 本帧是否进入 `Triggered`；无 Trigger 的 Action 保持值驱动边缘语义。
     pub just_triggered: bool,
+    /// 本帧是否离开 `Triggered`；无 Trigger 的 Action 保持值驱动边缘语义。
     pub just_released: bool,
 }
 
 impl InputActionSnapshot {
+    pub fn phase(&self) -> ActionPhase {
+        if self.just_released {
+            ActionPhase::Completed
+        } else if self.just_triggered {
+            ActionPhase::Started
+        } else if self.triggered || self.trigger_state == TriggerState::Ongoing {
+            ActionPhase::Ongoing
+        } else {
+            ActionPhase::Idle
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.triggered
+    }
+
     pub fn is_triggered(&self) -> bool {
         self.triggered
+    }
+
+    pub fn trigger_state(&self) -> TriggerState {
+        self.trigger_state
     }
 
     pub fn value(&self) -> ActionValue {

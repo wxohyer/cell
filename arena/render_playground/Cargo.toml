@@ -13,4 +13,7 @@ winit = { workspace = true }
 pollster = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
+animation = { path = "../../animation" }
+image = { workspace = true, features = ["png", "hdr"] }
 
+[dev-dependencies]

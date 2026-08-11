@@ -1,0 +1,1071 @@
+use std::{cell::RefCell, rc::Rc};
+
+use blueprint::{ExecutionContext, Executor};
+use editor::{
+    BlueprintEditor, NodeCategory, NodeId, NodeProperty, NodeTemplate, PinDirection, PinType,
+    RunState,
+};
+use eui::{FontAtlas, Renderer, SharedFontAtlas, SharedImageAtlas, StrokeStyle, UiTextureAtlas};
+use math::{Color32, Rect, UiMesh, Vec2};
+use render::UiGridState;
+
+use crate::{
+    layout::{EditorLayout, contains, rect},
+    shape::{BlueprintShapeLayer, template_color},
+};
+
+#[derive(Clone, Copy, Debug)]
+enum DragState {
+    None,
+    Node {
+        id: NodeId,
+        pointer_offset: Vec2,
+    },
+    Library {
+        template: NodeTemplate,
+    },
+    Wire {
+        from_node: NodeId,
+        from_pin: usize,
+        data_type: PinType,
+    },
+}
+
+pub struct BlueprintUi {
+    pub editor: BlueprintEditor,
+    font_atlas: SharedFontAtlas,
+    image_atlas: SharedImageAtlas,
+    pointer: Option<Vec2>,
+    drag: DragState,
+    status_message: String,
+    title_editing: bool,
+    title_draft: String,
+}
+
+impl BlueprintUi {
+    pub fn new() -> Self {
+        let font = FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        Self {
+            editor: BlueprintEditor::default(),
+            font_atlas: Rc::new(RefCell::new(font)),
+            image_atlas: UiTextureAtlas::default_shared(),
+            pointer: None,
+            drag: DragState::None,
+            status_message: "已载入示例蓝图 · 拖动节点或从左侧添加新节点".into(),
+            title_editing: false,
+            title_draft: String::new(),
+        }
+    }
+
+    pub fn font_atlas(&self) -> SharedFontAtlas {
+        Rc::clone(&self.font_atlas)
+    }
+
+    pub fn image_atlas(&self) -> SharedImageAtlas {
+        Rc::clone(&self.image_atlas)
+    }
+
+    pub fn pointer_moved(&mut self, pointer: Vec2, size: Vec2) {
+        self.pointer = Some(pointer);
+        let layout = EditorLayout::new(size);
+        match self.drag {
+            DragState::Node { id, pointer_offset } => {
+                let canvas_pointer = self
+                    .editor
+                    .view
+                    .screen_to_canvas(pointer, layout.canvas.min);
+                self.editor.move_node(id, canvas_pointer - pointer_offset);
+            }
+            DragState::None | DragState::Library { .. } | DragState::Wire { .. } => {}
+        }
+    }
+
+    pub fn pointer_left(&mut self) {
+        self.pointer = None;
+    }
+
+    pub fn primary_pressed(&mut self, size: Vec2) {
+        let Some(pointer) = self.pointer else {
+            return;
+        };
+        let layout = EditorLayout::new(size);
+
+        if self.handle_toolbar_press(pointer, layout) {
+            return;
+        }
+
+        if contains(layout.left_panel, pointer) {
+            if let Some((template, _)) = library_cards(layout)
+                .into_iter()
+                .find(|(_, bounds)| contains(*bounds, pointer))
+            {
+                self.drag = DragState::Library { template };
+                self.status_message = format!("拖放“{}”到画布", template.title());
+            }
+            return;
+        }
+
+        if contains(layout.right_panel, pointer) {
+            self.handle_property_press(pointer, layout);
+            return;
+        }
+
+        if !contains(layout.canvas, pointer) {
+            return;
+        }
+
+        self.title_editing = false;
+        if let Some((node_id, pin_index)) =
+            BlueprintShapeLayer::hit_pin(&self.editor, layout.canvas, pointer, PinDirection::Output)
+        {
+            let data_type = self
+                .editor
+                .node(node_id)
+                .and_then(|node| node.pin(pin_index))
+                .map(|pin| pin.data_type)
+                .unwrap_or(PinType::Any);
+            self.editor.selected_node = Some(node_id);
+            self.drag = DragState::Wire {
+                from_node: node_id,
+                from_pin: pin_index,
+                data_type,
+            };
+            self.status_message = format!("连接 {} 类型端口…", data_type.label());
+            return;
+        }
+
+        let canvas_pointer = self
+            .editor
+            .view
+            .screen_to_canvas(pointer, layout.canvas.min);
+        if let Some(id) = self.editor.select_at(canvas_pointer) {
+            let position = self.editor.node(id).map(|node| node.position).unwrap();
+            self.drag = DragState::Node {
+                id,
+                pointer_offset: canvas_pointer - position,
+            };
+            self.status_message = format!("已选择节点 #{}", id);
+        } else {
+            self.drag = DragState::None;
+            self.status_message = "画布 · 双指滑动平移，捏合缩放".into();
+        }
+    }
+
+    pub fn primary_released(&mut self, size: Vec2) {
+        let drag = self.drag;
+        self.drag = DragState::None;
+        let Some(pointer) = self.pointer else {
+            return;
+        };
+        let layout = EditorLayout::new(size);
+        match drag {
+            DragState::Library { template } if contains(layout.canvas, pointer) => {
+                let position = self
+                    .editor
+                    .view
+                    .screen_to_canvas(pointer, layout.canvas.min)
+                    - template.default_size() * 0.5;
+                let id = self.editor.add_node(template, position);
+                self.status_message = format!("已添加 {} · 节点 #{}", template.title(), id);
+            }
+            DragState::Wire {
+                from_node,
+                from_pin,
+                ..
+            } if contains(layout.canvas, pointer) => {
+                if let Some((to_node, to_pin)) = BlueprintShapeLayer::hit_pin(
+                    &self.editor,
+                    layout.canvas,
+                    pointer,
+                    PinDirection::Input,
+                ) {
+                    match self.editor.connect(from_node, from_pin, to_node, to_pin) {
+                        Ok(()) => {
+                            self.status_message =
+                                format!("已连接节点 #{} → 节点 #{}", from_node, to_node);
+                        }
+                        Err(error) => {
+                            self.status_message = format!("无法连接端口：{error:?}");
+                        }
+                    }
+                } else {
+                    self.status_message = "连接已取消".into();
+                }
+            }
+            DragState::Node { .. }
+            | DragState::None
+            | DragState::Library { .. }
+            | DragState::Wire { .. } => {}
+        }
+    }
+
+    pub fn pan_canvas(&mut self, delta: Vec2) {
+        self.editor.view.pan_screen(delta);
+        self.status_message = format!(
+            "画布位置 ({:.0}, {:.0})",
+            self.editor.view.origin.x, self.editor.view.origin.y
+        );
+    }
+
+    pub fn zoom_canvas(&mut self, factor: f32, size: Vec2) {
+        let layout = EditorLayout::new(size);
+        let focus = self
+            .pointer
+            .filter(|point| contains(layout.canvas, *point))
+            .unwrap_or_else(|| layout.canvas.min + layout.canvas.size() * 0.5);
+        self.editor.view.zoom_at(focus, layout.canvas.min, factor);
+        self.status_message = format!("画布缩放 {}%", (self.editor.view.zoom * 100.0).round());
+    }
+
+    pub fn reset_view(&mut self) {
+        self.editor.view.reset();
+        self.status_message = "已重置画布视图".into();
+    }
+
+    pub fn run_blueprint(&mut self) {
+        self.title_editing = false;
+        self.editor.begin_run();
+        let compiled = match self.editor.compile_runtime_graph() {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                let message = format!("编译失败 · {error:?}");
+                self.status_message = message.clone();
+                self.editor.fail_run(message);
+                return;
+            }
+        };
+        let mut context = ExecutionContext::default();
+        let result = Executor::new(&compiled.graph).eval_node(&compiled.entry, &mut context);
+        match result {
+            Ok(value) => {
+                let message = format!("执行完成 · result = {}", value.to_string_lossy());
+                self.status_message = message.clone();
+                self.editor.complete_run(message);
+            }
+            Err(error) => {
+                self.status_message = format!("执行失败 · {error}");
+                self.editor.fail_run(error);
+            }
+        }
+    }
+
+    pub fn stop_blueprint(&mut self) {
+        self.editor.stop_run();
+        self.status_message = "蓝图执行已终止".into();
+    }
+
+    pub fn cancel_interaction(&mut self) {
+        if self.title_editing {
+            self.title_editing = false;
+            self.title_draft.clear();
+            self.status_message = "已取消标题编辑".into();
+        } else if !matches!(self.drag, DragState::None) {
+            self.drag = DragState::None;
+            self.status_message = "已取消当前操作".into();
+        } else {
+            self.stop_blueprint();
+        }
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        if !self.title_editing {
+            return;
+        }
+        self.title_draft
+            .extend(text.chars().filter(|character| !character.is_control()));
+    }
+
+    pub fn is_title_editing(&self) -> bool {
+        self.title_editing
+    }
+
+    pub fn backspace(&mut self) {
+        if self.title_editing {
+            self.title_draft.pop();
+        }
+    }
+
+    pub fn commit_title(&mut self) {
+        if !self.title_editing {
+            return;
+        }
+        let title = self.title_draft.trim();
+        if !title.is_empty()
+            && let Some(id) = self.editor.selected_node
+            && let Some(node) = self.editor.node_mut(id)
+        {
+            node.title = title.to_string();
+            self.status_message = format!("节点标题已更新为“{title}”");
+        }
+        self.title_editing = false;
+        self.title_draft.clear();
+    }
+
+    pub fn grid_state(&self, size: Vec2) -> UiGridState {
+        let layout = EditorLayout::new(size);
+        UiGridState::new(
+            layout.canvas,
+            self.editor.view.origin,
+            self.editor.view.zoom,
+        )
+    }
+
+    pub fn build_mesh(&self, size: Vec2) -> UiMesh {
+        let layout = EditorLayout::new(size);
+        let mut font = self.font_atlas.borrow_mut();
+        let images = self.image_atlas.borrow();
+        let mut renderer = Renderer::new(&mut font, Some(&images));
+
+        renderer.push_clip(layout.canvas);
+        for connection in &self.editor.connections {
+            BlueprintShapeLayer::draw_connection(
+                &mut renderer,
+                &self.editor,
+                layout.canvas,
+                connection,
+            );
+        }
+        if let (
+            DragState::Wire {
+                from_node,
+                from_pin,
+                data_type,
+            },
+            Some(pointer),
+        ) = (self.drag, self.pointer)
+            && let Some(node) = self.editor.node(from_node)
+            && let Some(start) = BlueprintShapeLayer::pin_screen_position(
+                &self.editor,
+                layout.canvas,
+                node,
+                from_pin,
+            )
+        {
+            BlueprintShapeLayer::draw_wire(&mut renderer, start, pointer, data_type, 0.78);
+        }
+        for node in &self.editor.nodes {
+            BlueprintShapeLayer::draw_node(
+                &mut renderer,
+                &self.editor,
+                layout.canvas,
+                node,
+                self.editor.selected_node == Some(node.id),
+            );
+        }
+        renderer.pop_clip();
+
+        self.draw_toolbar(&mut renderer, layout);
+        self.draw_library(&mut renderer, layout);
+        self.draw_properties(&mut renderer, layout);
+        self.draw_canvas_overlays(&mut renderer, layout);
+        self.draw_status_bar(&mut renderer, layout);
+        self.draw_drag_preview(&mut renderer);
+
+        renderer.into_mesh()
+    }
+
+    fn handle_toolbar_press(&mut self, pointer: Vec2, layout: EditorLayout) -> bool {
+        let (run, stop, reset, zoom_out, zoom_in) = toolbar_buttons(layout);
+        if contains(run, pointer) {
+            self.run_blueprint();
+        } else if contains(stop, pointer) {
+            self.stop_blueprint();
+        } else if contains(reset, pointer) {
+            self.reset_view();
+        } else if contains(zoom_out, pointer) {
+            self.zoom_canvas(0.85, layout.screen.size());
+        } else if contains(zoom_in, pointer) {
+            self.zoom_canvas(1.18, layout.screen.size());
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn handle_property_press(&mut self, pointer: Vec2, layout: EditorLayout) {
+        let Some(selected_id) = self.editor.selected_node else {
+            return;
+        };
+        let controls = property_controls(layout);
+        if contains(controls.title, pointer) {
+            if let Some(node) = self.editor.node(selected_id) {
+                self.title_draft = node.title.clone();
+                self.title_editing = true;
+                self.status_message = "编辑节点标题 · 按 Return 保存".into();
+            }
+            return;
+        }
+        if contains(controls.enabled, pointer) {
+            if let Some(node) = self.editor.node_mut(selected_id) {
+                node.enabled = !node.enabled;
+                self.status_message = if node.enabled {
+                    "节点已启用".into()
+                } else {
+                    "节点已禁用".into()
+                };
+            }
+            return;
+        }
+        let decrement = contains(controls.decrement, pointer);
+        let increment = contains(controls.increment, pointer);
+        if !decrement && !increment {
+            return;
+        }
+        if let Some(node) = self.editor.node_mut(selected_id) {
+            let direction = if increment { 1.0 } else { -1.0 };
+            match &mut node.property {
+                NodeProperty::Float(value) => *value += direction,
+                NodeProperty::Duration(value) => *value = (*value + direction * 0.1).max(0.0),
+                NodeProperty::Boolean(value) => *value = !*value,
+                NodeProperty::Text(value) => {
+                    *value = match value.as_str() {
+                        "Hello Cell" => "Blueprint is running".into(),
+                        "Blueprint is running" => "Execution complete".into(),
+                        _ => "Hello Cell".into(),
+                    };
+                }
+                NodeProperty::None => {}
+            }
+            self.status_message = format!("属性值 · {}", node.property.display_value());
+        }
+    }
+
+    fn draw_toolbar(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        renderer.draw_rect(
+            layout.toolbar,
+            Some(Color32::from_rgb(21, 24, 29)),
+            Some(StrokeStyle::new(Color32::from_rgb(50, 55, 64), 1.0)),
+        );
+        let logo = rect(16.0, 12.0, 32.0, 32.0);
+        renderer.draw_rounded_rect(
+            logo,
+            7.0,
+            Some(Color32::from_rgb(40, 124, 180)),
+            Some(StrokeStyle::new(Color32::from_rgb(81, 177, 231), 1.0)),
+        );
+        renderer.draw_circle(
+            Vec2::new(27.0, 28.0),
+            4.0,
+            Some(Color32::from_rgb(225, 247, 255)),
+            None,
+        );
+        renderer.draw_circle(
+            Vec2::new(39.0, 21.0),
+            3.2,
+            Some(Color32::from_rgb(225, 247, 255)),
+            None,
+        );
+        renderer.draw_polyline(
+            &[Vec2::new(30.0, 26.0), Vec2::new(36.0, 22.5)],
+            StrokeStyle::new(Color32::from_rgb(225, 247, 255), 2.0),
+            false,
+        );
+        renderer.draw_text(
+            Vec2::new(60.0, 11.0),
+            "CELL BLUEPRINT",
+            Color32::from_rgb(229, 235, 244),
+            16.0,
+            Some(164.0),
+        );
+        renderer.draw_text(
+            Vec2::new(60.0, 32.0),
+            "示例 / MainGraph",
+            Color32::from_rgb(126, 136, 151),
+            11.5,
+            Some(164.0),
+        );
+
+        let (run, stop, reset, zoom_out, zoom_in) = toolbar_buttons(layout);
+        draw_button(renderer, run, "执行", Color32::from_rgb(38, 118, 76), true);
+        let play = [
+            Vec2::new(run.min.x + 12.0, run.min.y + 9.0),
+            Vec2::new(run.min.x + 12.0, run.max.y - 9.0),
+            Vec2::new(run.min.x + 23.0, run.min.y + run.height() * 0.5),
+        ];
+        renderer.draw_polygon(&play, Some(Color32::white()), None);
+        draw_button(renderer, stop, "终止", Color32::from_rgb(71, 48, 51), false);
+        renderer.draw_rect(
+            rect(stop.min.x + 11.0, stop.min.y + 10.0, 10.0, 10.0),
+            Some(Color32::from_rgb(237, 113, 119)),
+            None,
+        );
+        draw_button(
+            renderer,
+            reset,
+            "适应视图",
+            Color32::from_rgb(39, 44, 52),
+            false,
+        );
+        draw_compact_button(renderer, zoom_out, "−");
+        draw_compact_button(renderer, zoom_in, "+");
+        renderer.draw_text(
+            Vec2::new(zoom_out.min.x - 50.0, 21.0),
+            &format!("{}%", (self.editor.view.zoom * 100.0).round()),
+            Color32::from_rgb(159, 169, 184),
+            12.0,
+            Some(44.0),
+        );
+    }
+
+    fn draw_library(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        renderer.draw_rect(
+            layout.left_panel,
+            Some(Color32::from_rgb(27, 30, 36)),
+            Some(StrokeStyle::new(Color32::from_rgb(49, 54, 63), 1.0)),
+        );
+        renderer.push_clip(layout.left_panel);
+        renderer.draw_text(
+            Vec2::new(16.0, 72.0),
+            "节点库",
+            Color32::from_rgb(225, 230, 238),
+            15.0,
+            Some(100.0),
+        );
+        renderer.draw_text(
+            Vec2::new(177.0, 75.0),
+            &format!("{} 项", NodeTemplate::ALL.len()),
+            Color32::from_rgb(118, 128, 143),
+            10.5,
+            Some(42.0),
+        );
+        let search = rect(12.0, 98.0, LEFT_WIDTH - 24.0, 32.0);
+        renderer.draw_rounded_rect(
+            search,
+            5.0,
+            Some(Color32::from_rgb(19, 21, 26)),
+            Some(StrokeStyle::new(Color32::from_rgb(58, 64, 74), 1.0)),
+        );
+        renderer.draw_circle(
+            Vec2::new(27.0, 113.0),
+            5.0,
+            None,
+            Some(StrokeStyle::new(Color32::from_rgb(109, 119, 134), 1.4)),
+        );
+        renderer.draw_polyline(
+            &[Vec2::new(31.0, 117.0), Vec2::new(35.0, 121.0)],
+            StrokeStyle::new(Color32::from_rgb(109, 119, 134), 1.4),
+            false,
+        );
+        renderer.draw_text(
+            Vec2::new(43.0, 106.0),
+            "搜索节点…",
+            Color32::from_rgb(105, 114, 127),
+            12.0,
+            Some(160.0),
+        );
+
+        let mut previous_category = None;
+        for (template, bounds) in library_cards(layout) {
+            if previous_category != Some(template.category()) {
+                renderer.draw_text(
+                    Vec2::new(15.0, bounds.min.y - 18.0),
+                    template.category().label(),
+                    Color32::from_rgb(124, 135, 151),
+                    10.5,
+                    Some(150.0),
+                );
+                previous_category = Some(template.category());
+            }
+            let is_dragged = matches!(
+                self.drag,
+                DragState::Library { template: dragged } if dragged == template
+            );
+            renderer.draw_rounded_rect(
+                bounds,
+                5.0,
+                Some(if is_dragged {
+                    Color32::from_rgb(42, 61, 77)
+                } else {
+                    Color32::from_rgb(34, 38, 45)
+                }),
+                Some(StrokeStyle::new(
+                    if is_dragged {
+                        Color32::from_rgb(70, 159, 218)
+                    } else {
+                        Color32::from_rgb(51, 57, 67)
+                    },
+                    1.0,
+                )),
+            );
+            renderer.draw_rect(
+                rect(bounds.min.x, bounds.min.y, 3.0, bounds.height()),
+                Some(template_color(template, true)),
+                None,
+            );
+            renderer.draw_circle(
+                Vec2::new(bounds.min.x + 17.0, bounds.min.y + bounds.height() * 0.5),
+                5.0,
+                Some(template_color(template, true)),
+                None,
+            );
+            renderer.draw_text(
+                Vec2::new(bounds.min.x + 31.0, bounds.min.y + 8.0),
+                template.title(),
+                Color32::from_rgb(202, 209, 219),
+                11.7,
+                Some(bounds.width() - 40.0),
+            );
+        }
+        renderer.pop_clip();
+    }
+
+    fn draw_properties(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        renderer.draw_rect(
+            layout.right_panel,
+            Some(Color32::from_rgb(27, 30, 36)),
+            Some(StrokeStyle::new(Color32::from_rgb(49, 54, 63), 1.0)),
+        );
+        renderer.push_clip(layout.right_panel);
+        renderer.draw_text(
+            layout.right_panel.min + Vec2::new(18.0, 16.0),
+            "细节",
+            Color32::from_rgb(225, 230, 238),
+            15.0,
+            Some(100.0),
+        );
+        renderer.draw_text(
+            layout.right_panel.min + Vec2::new(18.0, 42.0),
+            "所选节点的属性",
+            Color32::from_rgb(113, 123, 137),
+            11.0,
+            Some(180.0),
+        );
+
+        let Some(node) = self.editor.selected_node() else {
+            renderer.draw_rounded_rect(
+                rect(
+                    layout.right_panel.min.x + 16.0,
+                    132.0,
+                    RIGHT_WIDTH - 32.0,
+                    96.0,
+                ),
+                7.0,
+                Some(Color32::from_rgb(22, 24, 29)),
+                Some(StrokeStyle::new(Color32::from_rgb(50, 55, 64), 1.0)),
+            );
+            renderer.draw_text(
+                Vec2::new(layout.right_panel.min.x + 36.0, 158.0),
+                "未选择节点",
+                Color32::from_rgb(155, 164, 177),
+                13.0,
+                Some(190.0),
+            );
+            renderer.pop_clip();
+            return;
+        };
+
+        renderer.draw_rounded_rect(
+            rect(layout.right_panel.min.x + 16.0, 118.0, 36.0, 36.0),
+            7.0,
+            Some(template_color(node.template, node.enabled)),
+            None,
+        );
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 62.0, 116.0),
+            node.template.title(),
+            Color32::from_rgb(225, 231, 239),
+            13.0,
+            Some(190.0),
+        );
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 62.0, 139.0),
+            &format!(
+                "{} · Node #{:03}",
+                node.template.category().label(),
+                node.id
+            ),
+            Color32::from_rgb(113, 124, 139),
+            10.5,
+            Some(190.0),
+        );
+
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 17.0, 177.0),
+            "节点",
+            Color32::from_rgb(134, 145, 160),
+            10.5,
+            Some(80.0),
+        );
+        let controls = property_controls(layout);
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 18.0, controls.title.min.y - 18.0),
+            "标题",
+            Color32::from_rgb(165, 173, 185),
+            11.0,
+            Some(60.0),
+        );
+        renderer.draw_rounded_rect(
+            controls.title,
+            4.0,
+            Some(Color32::from_rgb(18, 20, 25)),
+            Some(StrokeStyle::new(
+                if self.title_editing {
+                    Color32::from_rgb(61, 157, 220)
+                } else {
+                    Color32::from_rgb(57, 63, 73)
+                },
+                1.0,
+            )),
+        );
+        renderer.draw_text(
+            controls.title.min + Vec2::new(9.0, 7.0),
+            if self.title_editing {
+                &self.title_draft
+            } else {
+                &node.title
+            },
+            Color32::from_rgb(207, 214, 224),
+            11.5,
+            Some(controls.title.width() - 18.0),
+        );
+
+        renderer.draw_text(
+            controls.enabled.min + Vec2::new(0.0, 4.0),
+            "启用节点",
+            Color32::from_rgb(173, 181, 192),
+            11.5,
+            Some(120.0),
+        );
+        let switch = rect(
+            controls.enabled.max.x - 38.0,
+            controls.enabled.min.y,
+            38.0,
+            21.0,
+        );
+        renderer.draw_rounded_rect(
+            switch,
+            11.0,
+            Some(if node.enabled {
+                Color32::from_rgb(42, 133, 91)
+            } else {
+                Color32::from_rgb(67, 71, 79)
+            }),
+            None,
+        );
+        renderer.draw_circle(
+            Vec2::new(
+                if node.enabled {
+                    switch.max.x - 10.5
+                } else {
+                    switch.min.x + 10.5
+                },
+                switch.min.y + 10.5,
+            ),
+            8.0,
+            Some(Color32::from_rgb(236, 239, 243)),
+            None,
+        );
+
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 17.0, 300.0),
+            "默认属性",
+            Color32::from_rgb(134, 145, 160),
+            10.5,
+            Some(100.0),
+        );
+        let value_area = rect(
+            layout.right_panel.min.x + 16.0,
+            325.0,
+            RIGHT_WIDTH - 32.0,
+            72.0,
+        );
+        renderer.draw_rounded_rect(
+            value_area,
+            5.0,
+            Some(Color32::from_rgb(23, 26, 31)),
+            Some(StrokeStyle::new(Color32::from_rgb(48, 54, 63), 1.0)),
+        );
+        renderer.draw_text(
+            value_area.min + Vec2::new(10.0, 10.0),
+            "值",
+            Color32::from_rgb(145, 155, 169),
+            10.5,
+            Some(50.0),
+        );
+        renderer.draw_text(
+            value_area.min + Vec2::new(10.0, 35.0),
+            &node.property.display_value(),
+            Color32::from_rgb(213, 220, 230),
+            12.0,
+            Some(150.0),
+        );
+        draw_compact_button(renderer, controls.decrement, "−");
+        draw_compact_button(renderer, controls.increment, "+");
+
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 17.0, 426.0),
+            "说明",
+            Color32::from_rgb(134, 145, 160),
+            10.5,
+            Some(80.0),
+        );
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 18.0, 450.0),
+            node.template.description(),
+            Color32::from_rgb(155, 164, 177),
+            11.5,
+            Some(RIGHT_WIDTH - 38.0),
+        );
+        renderer.draw_text(
+            Vec2::new(layout.right_panel.min.x + 18.0, 492.0),
+            "点击标题可编辑 · Return 保存\n点击开关或 ± 修改属性",
+            Color32::from_rgb(104, 116, 132),
+            10.5,
+            Some(RIGHT_WIDTH - 38.0),
+        );
+        renderer.pop_clip();
+    }
+
+    fn draw_canvas_overlays(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        let hint = rect(
+            layout.canvas.min.x + 16.0,
+            layout.canvas.min.y + 14.0,
+            282.0,
+            28.0,
+        );
+        renderer.draw_rounded_rect(
+            hint,
+            14.0,
+            Some(Color32::from_rgba_unmultiplied(16, 19, 24, 220)),
+            Some(StrokeStyle::new(
+                Color32::from_rgba_unmultiplied(84, 94, 108, 150),
+                1.0,
+            )),
+        );
+        renderer.draw_text(
+            hint.min + Vec2::new(12.0, 7.0),
+            "双指平移  ·  捏合缩放  ·  拖动端口连线",
+            Color32::from_rgb(152, 164, 180),
+            10.5,
+            Some(hint.width() - 24.0),
+        );
+
+        let zoom = rect(
+            layout.canvas.max.x - 116.0,
+            layout.canvas.max.y - 40.0,
+            100.0,
+            25.0,
+        );
+        renderer.draw_rounded_rect(
+            zoom,
+            4.0,
+            Some(Color32::from_rgba_unmultiplied(17, 20, 25, 224)),
+            Some(StrokeStyle::new(Color32::from_rgb(59, 65, 74), 1.0)),
+        );
+        renderer.draw_text(
+            zoom.min + Vec2::new(10.0, 6.0),
+            &format!("缩放  {}%", (self.editor.view.zoom * 100.0).round()),
+            Color32::from_rgb(156, 166, 180),
+            10.5,
+            Some(84.0),
+        );
+    }
+
+    fn draw_status_bar(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        renderer.draw_rect(
+            layout.status_bar,
+            Some(Color32::from_rgb(18, 21, 26)),
+            Some(StrokeStyle::new(Color32::from_rgb(46, 51, 59), 1.0)),
+        );
+        let status_color = match self.editor.run_state {
+            RunState::Running => Color32::from_rgb(88, 216, 139),
+            RunState::Failed(_) => Color32::from_rgb(235, 93, 100),
+            _ => Color32::from_rgb(69, 160, 218),
+        };
+        renderer.draw_circle(
+            Vec2::new(14.0, layout.status_bar.min.y + 14.0),
+            3.5,
+            Some(status_color),
+            None,
+        );
+        renderer.draw_text(
+            Vec2::new(25.0, layout.status_bar.min.y + 7.0),
+            &self.status_message,
+            Color32::from_rgb(145, 155, 169),
+            10.5,
+            Some(layout.screen.width() - 290.0),
+        );
+        renderer.draw_text(
+            Vec2::new(layout.screen.max.x - 245.0, layout.status_bar.min.y + 7.0),
+            &format!(
+                "{} 节点  ·  {} 连线  ·  {}",
+                self.editor.nodes.len(),
+                self.editor.connections.len(),
+                self.editor.run_state.label()
+            ),
+            Color32::from_rgb(105, 116, 132),
+            10.5,
+            Some(230.0),
+        );
+    }
+
+    fn draw_drag_preview(&self, renderer: &mut Renderer<'_>) {
+        let (DragState::Library { template }, Some(pointer)) = (self.drag, self.pointer) else {
+            return;
+        };
+        let preview = rect(pointer.x + 14.0, pointer.y + 14.0, 168.0, 42.0);
+        renderer.draw_rounded_rect(
+            preview,
+            6.0,
+            Some(Color32::from_rgba_unmultiplied(33, 39, 47, 235)),
+            Some(StrokeStyle::new(Color32::from_rgb(67, 158, 219), 1.4)),
+        );
+        renderer.draw_rect(
+            rect(preview.min.x, preview.min.y, 4.0, preview.height()),
+            Some(template_color(template, true)),
+            None,
+        );
+        renderer.draw_text(
+            preview.min + Vec2::new(14.0, 12.0),
+            template.title(),
+            Color32::from_rgb(224, 231, 240),
+            11.5,
+            Some(144.0),
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PropertyControls {
+    title: Rect,
+    enabled: Rect,
+    decrement: Rect,
+    increment: Rect,
+}
+
+fn property_controls(layout: EditorLayout) -> PropertyControls {
+    let x = layout.right_panel.min.x + 16.0;
+    PropertyControls {
+        title: rect(x, 213.0, RIGHT_WIDTH - 32.0, 31.0),
+        enabled: rect(x + 2.0, 263.0, RIGHT_WIDTH - 36.0, 22.0),
+        decrement: rect(layout.right_panel.max.x - 74.0, 346.0, 25.0, 25.0),
+        increment: rect(layout.right_panel.max.x - 43.0, 346.0, 25.0, 25.0),
+    }
+}
+
+fn toolbar_buttons(layout: EditorLayout) -> (Rect, Rect, Rect, Rect, Rect) {
+    let right = layout.screen.max.x;
+    (
+        rect(LEFT_WIDTH + 18.0, 12.0, 82.0, 32.0),
+        rect(LEFT_WIDTH + 108.0, 12.0, 82.0, 32.0),
+        rect(LEFT_WIDTH + 204.0, 12.0, 96.0, 32.0),
+        rect(right - RIGHT_WIDTH - 86.0, 14.0, 28.0, 28.0),
+        rect(right - RIGHT_WIDTH - 50.0, 14.0, 28.0, 28.0),
+    )
+}
+
+fn library_cards(layout: EditorLayout) -> Vec<(NodeTemplate, Rect)> {
+    let mut cards = Vec::new();
+    let mut y = 158.0;
+    for category in NodeCategory::ALL {
+        let templates: Vec<_> = NodeTemplate::ALL
+            .into_iter()
+            .filter(|template| template.category() == category)
+            .collect();
+        if templates.is_empty() {
+            continue;
+        }
+        y += 18.0;
+        for template in templates {
+            cards.push((
+                template,
+                rect(layout.left_panel.min.x + 12.0, y, LEFT_WIDTH - 24.0, 35.0),
+            ));
+            y += 41.0;
+        }
+        y += 5.0;
+    }
+    cards
+}
+
+fn draw_button(
+    renderer: &mut Renderer<'_>,
+    bounds: Rect,
+    text: &str,
+    background: Color32,
+    accent: bool,
+) {
+    renderer.draw_rounded_rect(
+        bounds,
+        5.0,
+        Some(background),
+        Some(StrokeStyle::new(
+            if accent {
+                Color32::from_rgb(61, 161, 104)
+            } else {
+                Color32::from_rgb(65, 71, 81)
+            },
+            1.0,
+        )),
+    );
+    renderer.draw_text(
+        Vec2::new(bounds.min.x + 31.0, bounds.min.y + 9.0),
+        text,
+        Color32::from_rgb(224, 230, 238),
+        11.5,
+        Some(bounds.width() - 37.0),
+    );
+}
+
+fn draw_compact_button(renderer: &mut Renderer<'_>, bounds: Rect, text: &str) {
+    renderer.draw_rounded_rect(
+        bounds,
+        4.0,
+        Some(Color32::from_rgb(36, 40, 47)),
+        Some(StrokeStyle::new(Color32::from_rgb(63, 69, 79), 1.0)),
+    );
+    renderer.draw_text(
+        bounds.min + Vec2::new(8.0, 4.0),
+        text,
+        Color32::from_rgb(208, 215, 224),
+        14.0,
+        Some(bounds.width() - 8.0),
+    );
+}
+
+const LEFT_WIDTH: f32 = crate::layout::LEFT_WIDTH;
+const RIGHT_WIDTH: f32 = crate::layout::RIGHT_WIDTH;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_exposes_every_template() {
+        let layout = EditorLayout::new(Vec2::new(1280.0, 760.0));
+        let cards = library_cards(layout);
+        assert_eq!(cards.len(), NodeTemplate::ALL.len());
+    }
+
+    #[test]
+    fn mesh_contains_editor_chrome_and_nodes() {
+        let ui = BlueprintUi::new();
+        let mesh = ui.build_mesh(Vec2::new(1280.0, 760.0));
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn library_drag_adds_a_node_to_the_canvas() {
+        let size = Vec2::new(1280.0, 760.0);
+        let layout = EditorLayout::new(size);
+        let mut ui = BlueprintUi::new();
+        let initial_count = ui.editor.nodes.len();
+        let (_, card) = library_cards(layout)[0];
+        ui.pointer_moved(card.min + card.size() * 0.5, size);
+        ui.primary_pressed(size);
+        ui.pointer_moved(layout.canvas.min + layout.canvas.size() * 0.5, size);
+        ui.primary_released(size);
+        assert_eq!(ui.editor.nodes.len(), initial_count + 1);
+    }
+
+    #[test]
+    fn run_toolbar_executes_the_blueprint_runtime() {
+        let mut ui = BlueprintUi::new();
+        ui.run_blueprint();
+        assert!(matches!(
+            &ui.editor.run_state,
+            RunState::Completed(message) if message.contains('3')
+        ));
+    }
+}

@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-/// A scrollable viewport that clips its child content and optionally displays scrollbars.
+/// 可滚动的视口控件，会裁剪子内容并按需显示滚动条。
 pub struct ScrollView {
     id: WidgetId,
     style: PanelStyle,
@@ -30,14 +30,14 @@ pub struct ScrollView {
 }
 
 impl ScrollView {
-    /// Construct an empty scroll view using the default panel style without shadow.
+    /// 使用默认面板样式（无阴影）创建一个空的滚动视图。
     pub fn new() -> Self {
         let mut style = PanelStyle::default();
         style.shadow = None;
         Self::with_style(style)
     }
 
-    /// Construct an empty scroll view with a custom style.
+    /// 使用自定义样式创建一个空的滚动视图。
     pub fn with_style(style: PanelStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -58,47 +58,47 @@ impl ScrollView {
         }
     }
 
-    /// Construct a scroll view with an initial content widget.
+    /// 创建带有初始子控件的滚动视图。
     pub fn with_content(content: WidgetRef) -> Self {
         let mut view = Self::new();
         view.content = Some(content);
         view
     }
 
-    /// Unique identifier for the widget.
+    /// 获取控件的唯一标识。
     pub fn id(&self) -> WidgetId {
         self.id
     }
 
-    /// Access the inner content widget.
+    /// 获取内部子控件的引用。
     pub fn content(&self) -> Option<&WidgetRef> {
         self.content.as_ref()
     }
 
-    /// Mutable access to the inner content widget.
+    /// 获取内部子控件的可变引用。
     pub fn content_mut(&mut self) -> Option<&mut WidgetRef> {
         self.content.as_mut()
     }
 
-    /// Replace the inner content widget.
+    /// 替换当前的子控件。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);
         self.dirty = true;
     }
 
-    /// Remove the content widget, leaving the scroll view empty.
+    /// 移除子控件，使滚动视图为空。
     pub fn clear_content(&mut self) {
         if self.content.take().is_some() {
             self.dirty = true;
         }
     }
 
-    /// Get the current padding insets (applied symmetrically on each axis).
+    /// 查询当前的内边距设置（在各轴对称应用）。
     pub fn padding(&self) -> Vec2 {
         self.padding
     }
 
-    /// Set the padding around the viewport.
+    /// 设置视口周围的内边距。
     pub fn set_padding(&mut self, padding: Vec2) {
         if (self.padding - padding).length_squared() > f32::EPSILON {
             self.padding = padding;
@@ -106,23 +106,23 @@ impl ScrollView {
         }
     }
 
-    /// Access the scroll view style.
+    /// 获取滚动视图的样式配置。
     pub fn style(&self) -> &PanelStyle {
         &self.style
     }
 
-    /// Mutably access the scroll view style.
+    /// 获取滚动视图样式的可变引用。
     pub fn style_mut(&mut self) -> &mut PanelStyle {
         self.dirty = true;
         &mut self.style
     }
 
-    /// Whether horizontal scrolling is enabled.
+    /// 查询是否允许水平滚动。
     pub fn allow_horizontal_scroll(&self) -> bool {
         self.allow_hscroll
     }
 
-    /// Enable or disable horizontal scrolling.
+    /// 启用或禁用水平滚动。
     pub fn set_allow_horizontal_scroll(&mut self, allow: bool) {
         if self.allow_hscroll != allow {
             self.allow_hscroll = allow;
@@ -134,12 +134,12 @@ impl ScrollView {
         }
     }
 
-    /// Whether vertical scrolling is enabled.
+    /// 查询是否允许垂直滚动。
     pub fn allow_vertical_scroll(&self) -> bool {
         self.allow_vscroll
     }
 
-    /// Enable or disable vertical scrolling.
+    /// 启用或禁用垂直滚动。
     pub fn set_allow_vertical_scroll(&mut self, allow: bool) {
         if self.allow_vscroll != allow {
             self.allow_vscroll = allow;
@@ -151,18 +151,18 @@ impl ScrollView {
         }
     }
 
-    /// Current scroll offset in logical pixels.
+    /// 获取当前滚动偏移量（逻辑像素）。
     pub fn scroll_offset(&self) -> Vec2 {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
     }
 
-    /// Set the scroll offset in logical pixels.
+    /// 设置滚动偏移量（逻辑像素）。
     pub fn set_scroll_offset(&mut self, offset: Vec2) {
         self.set_scroll_offset_axis(ScrollAxis::Horizontal, offset.x);
         self.set_scroll_offset_axis(ScrollAxis::Vertical, offset.y);
     }
 
-    /// Scroll rectangle covering the visible region of the content.
+    /// 返回覆盖可见内容区域的滚动矩形。
     pub fn viewport_rect(&self) -> Rect {
         self.viewport
     }

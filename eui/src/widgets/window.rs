@@ -189,7 +189,7 @@ impl Window {
     }
 
     pub fn position(&self) -> Vec2 {
-        self.world_position
+        self.position
     }
 
     pub fn set_size(&mut self, size: Vec2) {
@@ -1026,7 +1026,7 @@ impl Widget for Window {
     }
 }
 
-/// 窗口外观与交互相关样式参数。
+/// 窗口的样式配置，控制标题栏、背景与阴影等外观参数。
 #[derive(Clone, Copy, Debug)]
 pub struct WindowStyle {
     pub background: Color32,
@@ -1089,4 +1089,22 @@ impl Default for WindowStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_remains_relative_to_parent_after_layout() {
+        let mut window = Window::new("test");
+        let relative = Vec2::new(24.0, 36.0);
+        let parent_origin = Vec2::new(100.0, 80.0);
+        window.set_position(relative);
+
+        window.layout(parent_origin, Vec2::new(640.0, 480.0));
+
+        assert_eq!(window.position(), relative);
+        assert_eq!(window.bounds().min, parent_origin + relative);
+    }
 }

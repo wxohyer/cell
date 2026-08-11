@@ -47,7 +47,7 @@ impl SdfState {
     async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
 
         let surface = instance
             .create_surface(window.clone())
@@ -140,8 +140,8 @@ impl SdfState {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Render Pipeline Layout"),
-            bind_group_layouts: &[&uniform_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&uniform_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -178,7 +178,7 @@ impl SdfState {
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -220,8 +220,12 @@ impl SdfState {
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&self.uniforms));
     }
 
-    fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        let frame = self.surface.get_current_texture()?;
+    fn render(&mut self) -> Result<(), wgpu::CurrentSurfaceTexture> {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => return Err(error),
+        };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -246,6 +250,7 @@ impl SdfState {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
@@ -318,13 +323,9 @@ impl ApplicationHandler for App {
                     Ok(_) => {
                         state.window().request_redraw();
                     }
-                    Err(wgpu::SurfaceError::Lost) => {
+                    Err(wgpu::CurrentSurfaceTexture::Lost) => {
                         info!("Surface lost; reconfiguring");
                         state.resize(state.size);
-                    }
-                    Err(wgpu::SurfaceError::OutOfMemory) => {
-                        error!("Swapchain out of memory; exiting");
-                        event_loop.exit();
                     }
                     Err(err) => {
                         error!("Failed to render frame: {err:?}");

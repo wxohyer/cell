@@ -1,6 +1,6 @@
 //! 将多边形表示为环状链表，便于插入交点。
 
-use crate::core::{Point2, Polygon2d};
+use crate::{Point2, Polygon2d};
 
 /// 双向循环链表节点，用于描述多边形顶点及交点。
 #[derive(Clone, Debug)]
@@ -41,11 +41,9 @@ impl LinkedPolygon {
     pub fn from_polygon(polygon: &Polygon2d) -> Self {
         let mut nodes: Vec<Node> = polygon.vertices().iter().map(|&p| Node::new(p)).collect();
         let len = nodes.len();
-        for i in 0..len {
-            let next = (i + 1) % len;
-            let prev = (i + len - 1) % len;
-            nodes[i].next = next;
-            nodes[i].prev = prev;
+        for (index, node) in nodes.iter_mut().enumerate() {
+            node.next = (index + 1) % len;
+            node.prev = (index + len - 1) % len;
         }
         Self { nodes }
     }

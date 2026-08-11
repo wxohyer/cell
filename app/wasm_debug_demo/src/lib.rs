@@ -7,7 +7,7 @@ pub fn start() {
     println!("Hello from Rust WASM!");
 
     // 调试输出
-    let nums = vec![1, 2, 3, 4, 5];
+    let nums = [1, 2, 3, 4, 5];
     let sum: i32 = nums.iter().sum();
     dbg!(sum);
 

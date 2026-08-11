@@ -300,6 +300,7 @@ impl Widget for Slider {
     }
 }
 
+/// 滑杆的外观配置，包括轨道、填充与滑块效果。
 #[derive(Clone, Copy, Debug)]
 pub struct SliderStyle {
     pub preferred_size: Vec2,
@@ -324,9 +325,9 @@ pub struct SliderStyle {
 impl Default for SliderStyle {
     fn default() -> Self {
         Self {
-            preferred_size: Vec2::new(200.0, 32.0),
-            padding: Vec2::new(12.0, 8.0),
-            track_height: 6.0,
+            preferred_size: Vec2::new(200.0, 28.0),
+            padding: Vec2::new(10.0, 6.0),
+            track_height: 4.0,
             track_color: Color32::from_rgb(60, 60, 66),
             track_corner_radii: CornerRadii::same(3.0),
             track_shadow: Some(Shadow {
@@ -339,7 +340,7 @@ impl Default for SliderStyle {
             track_border_width: 1.0,
             fill_color: Color32::from_rgb(90, 160, 255),
             fill_corner_radii: CornerRadii::same(3.0),
-            handle_shape: SliderHandleShape::Circle { radius: 12.0 },
+            handle_shape: SliderHandleShape::Circle { radius: 9.0 },
             handle_color: Color32::from_rgb(200, 200, 210),
             handle_hover_color: Color32::from_rgb(220, 220, 230),
             handle_drag_color: Color32::from_rgb(255, 220, 170),
@@ -355,6 +356,7 @@ impl Default for SliderStyle {
     }
 }
 
+/// 滑杆在一次交互中的反馈信息。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SliderResponse {
     pub changed: bool,
@@ -366,6 +368,7 @@ pub struct SliderResponse {
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
+/// 滑块的形状定义，支持矩形与圆形两种样式。
 #[derive(Clone, Copy, Debug)]
 pub enum SliderHandleShape {
     Rect {

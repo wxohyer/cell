@@ -1,5 +1,5 @@
 use bytemuck::bytes_of;
-use eui::SharedFontAtlas;
+use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::UiMesh;
 use wgpu::util::DeviceExt;
 
@@ -8,9 +8,11 @@ use crate::scene::light::SceneLights;
 use super::{
     camera_uniform::CameraUniformRaw,
     depth_texture::DepthTexture,
-    model::{ModelBounds, ModelRenderer},
+    grid::GridRenderer,
+    model::{ModelBounds, ModelRenderer, SkinInfo},
     render_mode::RenderMode,
     render_options::RenderOptionsUniform,
+    skybox::{SkyboxMode, SkyboxRenderer},
     ui::UiRenderer,
 };
 
@@ -31,6 +33,8 @@ pub struct PlaygroundRenderer {
     default_metallic_roughness_view: wgpu::TextureView,
     default_sampler: wgpu::Sampler,
     depth_texture: DepthTexture,
+    grid: GridRenderer,
+    skybox: SkyboxRenderer,
     model: Option<ModelRenderer>,
     surface_format: wgpu::TextureFormat,
     ui: UiRenderer,
@@ -49,6 +53,7 @@ impl PlaygroundRenderer {
         width: u32,
         height: u32,
         font_atlas: SharedFontAtlas,
+        image_atlas: SharedImageAtlas,
     ) -> Self {
         let camera_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -340,7 +345,7 @@ impl PlaygroundRenderer {
             address_mode_w: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 
@@ -379,8 +384,20 @@ impl PlaygroundRenderer {
             .contains(wgpu::Features::POLYGON_MODE_LINE);
 
         let depth_texture = DepthTexture::new(device, width, height);
+        let grid = GridRenderer::new(
+            device,
+            surface_format,
+            wgpu::TextureFormat::Depth32Float,
+            &camera_bind_group_layout,
+        );
+        let skybox = SkyboxRenderer::new(
+            device,
+            surface_format,
+            wgpu::TextureFormat::Depth32Float,
+            &camera_bind_group_layout,
+        );
 
-        let ui = UiRenderer::new(device, surface_format, font_atlas);
+        let ui = UiRenderer::new(device, surface_format, font_atlas, image_atlas);
 
         Self {
             camera_buffer,
@@ -398,6 +415,8 @@ impl PlaygroundRenderer {
             default_metallic_roughness_view,
             default_sampler,
             depth_texture,
+            grid,
+            skybox,
             model: None,
             surface_format,
             ui,
@@ -422,6 +441,7 @@ impl PlaygroundRenderer {
     /// 上传 UI 网格数据，准备渲染。
     pub fn update_ui(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &UiMesh) {
         self.ui.ensure_font_texture(device, queue);
+        self.ui.ensure_image_texture(device, queue);
         self.ui.upload_mesh(device, mesh);
     }
 
@@ -463,6 +483,7 @@ impl PlaygroundRenderer {
             &self.light_bind_group_layout,
             &self.material_bind_group_layout,
             &self.options_bind_group_layout,
+            &self.options_buffer,
             &self.white_texture_view,
             &self.flat_normal_texture_view,
             &self.default_metallic_roughness_view,
@@ -494,6 +515,25 @@ impl PlaygroundRenderer {
         self.render_mode
     }
 
+    pub fn skin_infos(&self) -> &[SkinInfo] {
+        self.model
+            .as_ref()
+            .map(|model| model.skin_infos())
+            .unwrap_or(&[])
+    }
+
+    pub fn write_skin_matrices(
+        &self,
+        queue: &wgpu::Queue,
+        skin_index: usize,
+        matrices: &[[[f32; 4]; 4]],
+    ) -> bool {
+        self.model
+            .as_ref()
+            .map(|model| model.write_skin_matrices(queue, skin_index, matrices))
+            .unwrap_or(false)
+    }
+
     /// 执行渲染，将模型和 UI 绘制到给定的视图上。
     pub fn render(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -522,7 +562,10 @@ impl PlaygroundRenderer {
             }),
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
+
+        self.skybox.draw(&mut pass, &self.camera_bind_group);
 
         if let Some(model) = &self.model {
             model.draw(
@@ -533,7 +576,28 @@ impl PlaygroundRenderer {
                 self.render_mode,
             );
         }
+        self.grid.draw(&mut pass, &self.camera_bind_group);
         // Draw UI on top
         self.ui.render(&mut pass);
+    }
+
+    /// Mutable accessor for skybox renderer.
+    pub fn skybox_mut(&mut self) -> &mut SkyboxRenderer {
+        &mut self.skybox
+    }
+
+    /// Immutable accessor for skybox renderer.
+    pub fn skybox(&self) -> &SkyboxRenderer {
+        &self.skybox
+    }
+
+    /// Set the active skybox mode.
+    pub fn set_skybox_mode(&mut self, mode: SkyboxMode) -> SkyboxMode {
+        self.skybox.set_mode(mode)
+    }
+
+    /// Get the active skybox mode.
+    pub fn skybox_mode(&self) -> SkyboxMode {
+        self.skybox.mode()
     }
 }

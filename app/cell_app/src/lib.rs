@@ -1,10 +1,12 @@
-use std::{iter, sync::Arc};
+use std::{iter, sync::Arc, time::Instant};
 
+use anyhow::Context;
 use input::{InputConfig, InputFrame, InputManager};
 use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
+    dpi::LogicalSize,
     event::*,
     event_loop::{ActiveEventLoop, EventLoop},
     window::Window,
@@ -76,7 +78,7 @@ impl CameraController {
         Self { speed }
     }
 
-    fn update_camera(&self, camera: &mut Camera, input: &InputFrame) {
+    fn update_camera(&self, camera: &mut Camera, input: &InputFrame, delta_seconds: f32) {
         let forward = camera.target - camera.eye;
         let forward_norm = forward.normalize_or_zero();
 
@@ -96,21 +98,27 @@ impl CameraController {
         if input.bool("move.left") {
             movement -= right;
         }
-
-        if movement.length_squared() > 0.0 {
-            let movement = movement.normalize_or_zero() * self.speed;
-            camera.eye += movement;
-            camera.target += movement;
-        }
-
         if input.bool("move.up") {
-            camera.eye.y -= self.speed;
-            camera.target.y -= self.speed;
+            movement += camera.up.normalize_or_zero();
         }
         if input.bool("move.down") {
-            camera.eye.y += self.speed;
-            camera.target.y += self.speed;
+            movement -= camera.up.normalize_or_zero();
         }
+
+        self.translate_camera(camera, movement, delta_seconds);
+    }
+
+    fn translate_camera(&self, camera: &mut Camera, direction: Vec3, delta_seconds: f32) {
+        if !delta_seconds.is_finite()
+            || delta_seconds <= 0.0
+            || direction.length_squared() <= f32::EPSILON
+        {
+            return;
+        }
+
+        let translation = direction.normalize_or_zero() * self.speed * delta_seconds;
+        camera.eye += translation;
+        camera.target += translation;
     }
 }
 
@@ -226,6 +234,7 @@ pub struct State {
     camera_bind_group: wgpu::BindGroup,
     input: InputManager,
     last_input: InputFrame,
+    last_update: Instant,
     exit_requested: bool,
     instances: Vec<Instance>,
     #[allow(dead_code)]
@@ -241,15 +250,15 @@ impl State {
         // The instance is a handle to our GPU
         // BackendBit::PRIMARY => Vulkan + Metal + DX12 + Browser WebGPU
         log::warn!("WGPU setup");
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             #[cfg(not(target_arch = "wasm32"))]
             backends: wgpu::Backends::PRIMARY,
             #[cfg(target_arch = "wasm32")]
             backends: wgpu::Backends::GL,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
-        let surface = instance.create_surface(window.clone()).unwrap();
+        let surface = instance.create_surface(window.clone())?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -258,7 +267,7 @@ impl State {
                 force_fallback_adapter: false,
             })
             .await
-            .unwrap();
+            .context("failed to find a compatible graphics adapter")?;
         log::warn!("device and queue");
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -276,7 +285,7 @@ impl State {
                 trace: wgpu::Trace::Off,
             })
             .await
-            .unwrap();
+            .context("failed to create the graphics device")?;
 
         log::warn!("Surface");
         let surface_caps = surface.get_capabilities(&adapter);
@@ -288,14 +297,25 @@ impl State {
             .iter()
             .copied()
             .find(|f| f.is_srgb())
-            .unwrap_or(surface_caps.formats[0]);
+            .or_else(|| surface_caps.formats.first().copied())
+            .context("surface reported no supported formats")?;
+        let present_mode = surface_caps
+            .present_modes
+            .first()
+            .copied()
+            .context("surface reported no presentation modes")?;
+        let alpha_mode = surface_caps
+            .alpha_modes
+            .first()
+            .copied()
+            .context("surface reported no alpha modes")?;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width: size.width,
             height: size.height,
-            present_mode: surface_caps.present_modes[0],
-            alpha_mode: surface_caps.alpha_modes[0],
+            present_mode,
+            alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -332,7 +352,8 @@ impl State {
             znear: 0.1,
             zfar: 100.0,
         };
-        let camera_controller = CameraController::new(0.2);
+        // 0.2 units/frame at the original 60 Hz update rate.
+        let camera_controller = CameraController::new(12.0);
 
         let mut camera_uniform = CameraUniform::new();
         camera_uniform.update_view_proj(&camera);
@@ -406,7 +427,7 @@ impl State {
         let obj_model =
             resources::load_model("cube.obj", &device, &queue, &texture_bind_group_layout)
                 .await
-                .unwrap();
+                .context("failed to load the startup model")?;
         log::warn!("allread Load model");
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -420,8 +441,11 @@ impl State {
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
-                bind_group_layouts: &[&texture_bind_group_layout, &camera_bind_group_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[
+                    Some(&texture_bind_group_layout),
+                    Some(&camera_bind_group_layout),
+                ],
+                immediate_size: 0,
             });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -461,8 +485,8 @@ impl State {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: texture::Texture::DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -473,7 +497,7 @@ impl State {
             },
             // If the pipeline will be used with a multiview render pass, this
             // indicates how many array layers the attachments will have.
-            multiview: None,
+            multiview_mask: None,
             // Useful for optimizing shader compilation on Android
             cache: None,
         });
@@ -493,6 +517,7 @@ impl State {
             camera_bind_group,
             input,
             last_input,
+            last_update: Instant::now(),
             exit_requested: false,
             instances,
             instance_buffer,
@@ -532,15 +557,19 @@ impl State {
         }
     }
     fn update(&mut self) {
+        let now = Instant::now();
+        // Avoid a large jump when rendering resumes after a pause.
+        let delta_seconds = now.duration_since(self.last_update).as_secs_f32().min(0.1);
+        self.last_update = now;
         let frame = self.input.next_frame();
         if frame.triggered("system.exit") {
             self.exit_requested = true;
         }
         self.camera_controller
-            .update_camera(&mut self.camera, &frame);
-        log::info!("{:?}", self.camera);
+            .update_camera(&mut self.camera, &frame, delta_seconds);
+        log::trace!("{:?}", self.camera);
         self.camera_uniform.update_view_proj(&self.camera);
-        log::info!("{:?}", self.camera_uniform);
+        log::trace!("{:?}", self.camera_uniform);
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
@@ -558,7 +587,7 @@ impl State {
         }
     }
 
-    fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
+    fn render(&mut self) -> Result<(), wgpu::CurrentSurfaceTexture> {
         self.window.request_redraw();
 
         // We can't render unless the surface is configured
@@ -566,7 +595,11 @@ impl State {
             return Ok(());
         }
 
-        let output = self.surface.get_current_texture()?;
+        let output = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => return Err(error),
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -603,6 +636,7 @@ impl State {
                     stencil_ops: None,
                 }),
                 occlusion_query_set: None,
+                multiview_mask: None,
                 timestamp_writes: None,
             });
 
@@ -640,10 +674,20 @@ impl App {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ApplicationHandler<State> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[allow(unused_mut)]
-        let mut window_attributes = Window::default_attributes();
+        let mut window_attributes = Window::default_attributes()
+            .with_title("Cell App")
+            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_visible(true);
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -659,28 +703,42 @@ impl ApplicationHandler<State> for App {
             window_attributes = window_attributes.with_canvas(Some(html_canvas_element));
         }
 
-        let window = Arc::new(event_loop.create_window(window_attributes).unwrap());
+        let window = match event_loop.create_window(window_attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                log::error!("failed to create the application window: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
 
         #[cfg(not(target_arch = "wasm32"))]
         {
             // If we are not on web we can use pollster to
             // await the
-            self.state = Some(pollster::block_on(State::new(window)).unwrap());
+            match pollster::block_on(State::new(window)) {
+                Ok(state) => self.state = Some(state),
+                Err(error) => {
+                    log::error!("failed to initialize the application: {error:#}");
+                    event_loop.exit();
+                }
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(proxy) = self.proxy.take() {
                 wasm_bindgen_futures::spawn_local(async move {
-                    assert!(
-                        proxy
-                            .send_event(
-                                State::new(window)
-                                    .await
-                                    .expect("Unable to create canvas!!!")
-                            )
-                            .is_ok()
-                    )
+                    match State::new(window).await {
+                        Ok(state) => {
+                            if proxy.send_event(state).is_err() {
+                                log::error!("failed to deliver initialized Web state");
+                            }
+                        }
+                        Err(error) => {
+                            log::error!("failed to initialize the Web application: {error:#}");
+                        }
+                    }
                 });
             }
         }
@@ -724,12 +782,14 @@ impl ApplicationHandler<State> for App {
                 match state.render() {
                     Ok(_) => {}
                     // Reconfigure the surface if it's lost or outdated
-                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                    Err(
+                        wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated,
+                    ) => {
                         let size = state.window.inner_size();
                         state.resize(size.width, size.height);
                     }
                     Err(e) => {
-                        log::error!("Unable to render {}", e);
+                        log::error!("Unable to render {:?}", e);
                     }
                 }
             }
@@ -765,4 +825,42 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     run().unwrap_throw();
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera() -> Camera {
+        Camera {
+            eye: Point3::new(0.0, 0.0, 0.0),
+            target: Point3::new(0.0, 0.0, 1.0),
+            up: Vec3::Y,
+            aspect: 1.0,
+            fovy: 45.0,
+            znear: 0.1,
+            zfar: 100.0,
+        }
+    }
+
+    #[test]
+    fn camera_translation_uses_elapsed_time_and_normalizes_diagonals() {
+        let controller = CameraController::new(4.0);
+        let mut camera = camera();
+
+        controller.translate_camera(&mut camera, Vec3::new(1.0, 1.0, 0.0), 0.25);
+
+        assert!((camera.eye.distance(Point3::ORIGIN) - 1.0).abs() < 1.0e-6);
+        assert!((camera.target - camera.eye - Vec3::Z).length() < 1.0e-6);
+    }
+
+    #[test]
+    fn camera_translation_ignores_invalid_elapsed_time() {
+        let controller = CameraController::new(4.0);
+        let mut camera = camera();
+
+        controller.translate_camera(&mut camera, Vec3::Y, f32::NAN);
+
+        assert_eq!(camera.eye, Point3::new(0.0, 0.0, 0.0));
+    }
 }

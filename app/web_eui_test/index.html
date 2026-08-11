@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <title>WGPU Cube</title>
+    <title>EUI 控件测试 · WebGPU</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link data-trunk rel="rust" data-target-name="web_eui_test" />
     <style>
         html, body {
             margin: 0;
@@ -16,7 +17,7 @@
             font-family: sans-serif;
         }
 
-        .hint {
+        .status {
             position: absolute;
             top: 1rem;
             left: 1rem;
@@ -24,18 +25,17 @@
             padding: 0.5rem 0.75rem;
             border-radius: 0.5rem;
             font-size: 0.95rem;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .status:empty {
+            display: none;
         }
     </style>
 </head>
 <body>
-    <div class="hint">按住鼠标左键拖动以旋转立方体</div>
-    <script type="module">
-        import init from "./web_eui_test.js";
-
-        init().catch((err) => {
-            console.error("Failed to initialize WGPU demo", err);
-        });
-    </script>
+    <div class="status">EUI · WebGPU</div>
     <noscript>需要启用 JavaScript 才能运行此演示。</noscript>
 </body>
 </html>

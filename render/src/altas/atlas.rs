@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::mpsc;
 
 const MAX_PAGE_DIM: u32 = 8192;
-const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u32;
+const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rect {
@@ -81,8 +81,8 @@ impl RectAllocator {
                 continue;
             }
 
-            let leftover_h = (rect.w as i32 - width as i32).abs() as u32;
-            let leftover_v = (rect.h as i32 - height as i32).abs() as u32;
+            let leftover_h = rect.w - width;
+            let leftover_v = rect.h - height;
             let short_side = leftover_h.min(leftover_v);
             let long_side = leftover_h.max(leftover_v);
 
@@ -99,7 +99,7 @@ impl RectAllocator {
         let chosen = self.free[best_idx];
         let placed = Rect::new(chosen.x, chosen.y, width, height);
 
-        self.split_free_rectangles(best_idx, placed);
+        self.split_free_rectangles(placed);
         self.prune_free_list();
 
         Some(placed)
@@ -113,41 +113,59 @@ impl RectAllocator {
         self.prune_free_list();
     }
 
-    fn split_free_rectangles(&mut self, free_idx: usize, used: Rect) {
-        let free_rect = self.free[free_idx];
-        self.free.swap_remove(free_idx);
+    fn split_free_rectangles(&mut self, used: Rect) {
+        let mut split = Vec::with_capacity(self.free.len() + 3);
 
-        // Split horizontally
-        if used.x > free_rect.x && used.x < free_rect.x + free_rect.w {
-            let width = used.x - free_rect.x;
-            if width > 0 {
-                self.free
-                    .push(Rect::new(free_rect.x, free_rect.y, width, free_rect.h));
+        for free_rect in self.free.drain(..) {
+            let free_right = free_rect.x + free_rect.w;
+            let free_bottom = free_rect.y + free_rect.h;
+            let used_right = used.x + used.w;
+            let used_bottom = used.y + used.h;
+
+            if used.x >= free_right
+                || used_right <= free_rect.x
+                || used.y >= free_bottom
+                || used_bottom <= free_rect.y
+            {
+                split.push(free_rect);
+                continue;
             }
-        }
-        if used.x + used.w < free_rect.x + free_rect.w {
-            let width = free_rect.x + free_rect.w - (used.x + used.w);
-            if width > 0 {
-                self.free
-                    .push(Rect::new(used.x + used.w, free_rect.y, width, free_rect.h));
+
+            if used.x > free_rect.x {
+                split.push(Rect::new(
+                    free_rect.x,
+                    free_rect.y,
+                    used.x - free_rect.x,
+                    free_rect.h,
+                ));
+            }
+            if used_right < free_right {
+                split.push(Rect::new(
+                    used_right,
+                    free_rect.y,
+                    free_right - used_right,
+                    free_rect.h,
+                ));
+            }
+            if used.y > free_rect.y {
+                split.push(Rect::new(
+                    free_rect.x,
+                    free_rect.y,
+                    free_rect.w,
+                    used.y - free_rect.y,
+                ));
+            }
+            if used_bottom < free_bottom {
+                split.push(Rect::new(
+                    free_rect.x,
+                    used_bottom,
+                    free_rect.w,
+                    free_bottom - used_bottom,
+                ));
             }
         }
 
-        // Split vertically
-        if used.y > free_rect.y && used.y < free_rect.y + free_rect.h {
-            let height = used.y - free_rect.y;
-            if height > 0 {
-                self.free
-                    .push(Rect::new(free_rect.x, free_rect.y, free_rect.w, height));
-            }
-        }
-        if used.y + used.h < free_rect.y + free_rect.h {
-            let height = free_rect.y + free_rect.h - (used.y + used.h);
-            if height > 0 {
-                self.free
-                    .push(Rect::new(free_rect.x, used.y + used.h, free_rect.w, height));
-            }
-        }
+        self.free = split;
     }
 
     fn prune_free_list(&mut self) {
@@ -557,7 +575,7 @@ fn write_texture_with_alignment(
 }
 
 fn align_to(value: u32, alignment: u32) -> u32 {
-    ((value + alignment - 1) / alignment) * alignment
+    value.div_ceil(alignment) * alignment
 }
 
 #[cfg(test)]
@@ -568,7 +586,8 @@ mod tests {
 
     fn init_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         pollster::block_on(async {
-            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+            let instance =
+                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
             let adapter = match instance
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
                 .await
@@ -596,6 +615,16 @@ mod tests {
         alloc.free(r1);
         let r3 = alloc.allocate(32, 32).unwrap();
         assert_eq!(r3.w, 32);
+    }
+
+    #[test]
+    fn rect_allocator_splits_every_intersecting_free_rectangle() {
+        let mut alloc = RectAllocator::new(100, 100).unwrap();
+
+        alloc.allocate(60, 60).unwrap();
+        alloc.allocate(40, 80).unwrap();
+
+        assert!(alloc.allocate(100, 40).is_none());
     }
 
     #[test]

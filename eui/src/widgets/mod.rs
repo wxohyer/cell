@@ -4,17 +4,26 @@ pub mod checkbox;
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
+pub mod divider;
 pub mod frame_container;
+pub mod icon;
+pub mod image;
+pub mod input_number;
 pub mod label;
 pub mod list;
+pub mod message;
 pub mod modal;
+pub mod popconfirm;
+pub mod popover;
 pub mod progress_bar;
 pub mod radio_button;
 pub mod retainer;
 pub mod scene;
 pub mod scroll_view;
 pub mod segmented;
+pub mod select;
 pub mod slider;
+pub mod switch;
 pub mod tab;
 pub mod text;
 pub mod text_input;
@@ -31,10 +40,20 @@ pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
+pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use frame_container::FrameContainer;
+pub use icon::{Icon, IconStyle};
+pub use image::{
+    HorizontalAlignment, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection,
+    ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling, VerticalAlignment,
+};
+pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use message::{Message, MessageEvent, MessageKind, MessageStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
+pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
+pub use popover::{Popover, PopoverEvent, PopoverStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
@@ -44,7 +63,9 @@ pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedStyle,
 };
+pub use select::{Select, SelectEvent, SelectStyle};
 pub use slider::{Slider, SliderResponse, SliderStyle};
+pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};

@@ -15,7 +15,7 @@ use input::{InputFrame, InputManager, UiInputFrame};
 use math::{Color32, CornerRadii, Hsva, UiMesh, Vec2};
 use render::UiMeshRenderer;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use wgpu::{Color, SurfaceError};
+use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
@@ -222,6 +222,8 @@ impl<'a> AnimationApp<'a> {
         let mut ui = AnimationUi::new(PRESETS, DEFAULT_PRESET_INDEX);
         let font_atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &font_atlas);
+        let image_atlas = ui.image_atlas();
+        ui_renderer.update_image_atlas(&bootstrap.context, &image_atlas);
         ui_renderer.update_viewport(
             &bootstrap.context,
             bootstrap.config.width,
@@ -330,6 +332,9 @@ impl<'a> AnimationApp<'a> {
         let font_atlas = self.ui.font_atlas();
         self.ui_renderer
             .update_font_atlas(&self.bootstrap.context, &font_atlas);
+        let image_atlas = self.ui.image_atlas();
+        self.ui_renderer
+            .update_image_atlas(&self.bootstrap.context, &image_atlas);
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
         self.apply_cursor_icon(frame.cursor_icon);
     }
@@ -362,7 +367,7 @@ impl<'a> AnimationApp<'a> {
         self.ui.update_progress(progress, preset)
     }
 
-    fn render(&mut self) -> Result<(), SurfaceError> {
+    fn render(&mut self) -> Result<(), CurrentSurfaceTexture> {
         self.ui_renderer
             .render_to_surface(&self.bootstrap.context, self.clear_color)
     }
@@ -579,6 +584,10 @@ impl AnimationUi {
 
     fn font_atlas(&self) -> SharedFontAtlas {
         self.runtime.font_atlas()
+    }
+
+    fn image_atlas(&self) -> eui::SharedImageAtlas {
+        self.runtime.image_atlas()
     }
 
     fn apply_input(&mut self, input: &UiInputFrame) {
@@ -1097,8 +1106,7 @@ fn main() {
                             WindowEvent::RedrawRequested => {
                                 if let Err(err) = app.render() {
                                     match err {
-                                        SurfaceError::Lost => app.reconfigure_surface(),
-                                        SurfaceError::OutOfMemory => target.exit(),
+                                        CurrentSurfaceTexture::Lost => app.reconfigure_surface(),
                                         other => {
                                             log::error!("render error: {other:?}");
                                         }

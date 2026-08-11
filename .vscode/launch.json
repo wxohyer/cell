@@ -5,6 +5,20 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Debug executable 'cell_blueprint'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=cell_blueprint",
+                    "--package=cell_blueprint"
+                ]
+            },
+            "args": []
+        },
+        
+        {
             "type": "lldb",
             "request": "launch",
             "name": "Debug executable 'cell_app'",

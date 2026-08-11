@@ -125,6 +125,8 @@ pub struct CameraUniform {
     pub view: [[f32; 4]; 4],
     pub projection: [[f32; 4]; 4],
     pub view_proj: [[f32; 4]; 4],
+    pub view_inverse: [[f32; 4]; 4],
+    pub view_proj_inverse: [[f32; 4]; 4],
 }
 
 impl CameraUniform {
@@ -135,10 +137,14 @@ impl CameraUniform {
             CameraKind::Ui(cam) => (Mat4::IDENTITY, cam.view_projection()),
         };
         let view_proj = proj.mul_mat4(&view);
+        let view_inverse = view.try_inverse().unwrap_or(Mat4::IDENTITY);
+        let view_proj_inverse = view_proj.try_inverse().unwrap_or(Mat4::IDENTITY);
         Self {
             view: view.to_cols_array_2d(),
             projection: proj.to_cols_array_2d(),
             view_proj: view_proj.to_cols_array_2d(),
+            view_inverse: view_inverse.to_cols_array_2d(),
+            view_proj_inverse: view_proj_inverse.to_cols_array_2d(),
         }
     }
 }

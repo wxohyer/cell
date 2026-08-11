@@ -95,6 +95,40 @@
               <Panel class="inspiration-panel">
                 <Label class="section-title">灵感库</Label>
                 <Label class="card-caption">从项目、收藏和最近浏览中继续工作</Label>
+                <Frame class="dropdown-test-card">
+                  <VBox class="dropdown-test-content">
+                    <Label class="card-title">Dropdown 功能测试</Label>
+                    <Label class="card-caption">点击触发 · 箭头 · 分组 · 禁用项 · 危险项</Label>
+                    <Dropdown id="inspiration-actions" class="dropdown-test"
+                              label="灵感操作" trigger="click"
+                              placement="bottom-left" arrow="true">
+                      <MenuGroup label="项目">
+                        <MenuItem key="inspiration.create" label="新建灵感项目" extra="⌘N"/>
+                        <MenuItem key="inspiration.import" label="导入灵感图"/>
+                      </MenuGroup>
+                      <MenuDivider/>
+                      <MenuItem key="inspiration.unavailable" label="云端同步（暂不可用）" disabled="true"/>
+                      <MenuItem key="inspiration.clear" label="清除最近记录" danger="true"/>
+                    </Dropdown>
+                  </VBox>
+                </Frame>
+                <Frame class="dropdown-test-card">
+                  <VBox class="dropdown-test-content">
+                    <Label class="card-title">悬停与多级菜单</Label>
+                    <Label class="card-caption">Hover 触发 · 右侧定位 · 子菜单展开</Label>
+                    <Dropdown id="inspiration-share" class="dropdown-test"
+                              label="分享与导出" trigger="hover"
+                              placement="right-top" arrow="true">
+                      <MenuItem key="inspiration.share-link" label="复制分享链接"/>
+                      <SubMenu key="inspiration.export" label="导出为">
+                        <MenuItem key="inspiration.export-image" label="图片" extra="PNG"/>
+                        <MenuItem key="inspiration.export-pdf" label="文档" extra="PDF"/>
+                      </SubMenu>
+                    </Dropdown>
+                    <Dropdown id="inspiration-disabled" class="dropdown-test"
+                              label="禁用的下拉菜单" disabled="true"/>
+                  </VBox>
+                </Frame>
                 <Frame class="section-card">
                   <VBox class="section-card-content">
                     <Label class="card-title">最近使用</Label>

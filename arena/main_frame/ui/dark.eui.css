@@ -8,6 +8,9 @@
 .header, .view-header, .view-status { background: #1a202c; }
 .left-tabs { background: #1b2230; border-color: #30394a; border-width: 1; outer-padding: 0; tab-padding: 7 14; tab-spacing: 2; bar-background: #202838; bar-content-gap: 0; font-size: 14; tab-min-width: 104; tab-bar-height: 36; active-tab-color: #8b6cf6; inactive-tab-color: #2a3344; hover-tab-color: #3b3459; active-text-color: #ffffff; inactive-text-color: #aab5c8; hover-text-color: #d8ccff; content-padding: 0; }
 .inspiration-panel { padding: 12; spacing: 10; background: #1b2230; border-color: none; }
+.dropdown-test-card { background: #222b3a; border-color: #354154; border-width: 1; corner-radius: 9; padding: 0; }
+.dropdown-test-content { padding: 10 12; spacing: 7; }
+.dropdown-test { width: 224; height: 34; padding: 0 12; font-size: 13; color: #c5cede; disabled-color: #687386; background: #202838; hover-background: #3b3459; open-background: #51417d; disabled-background: #1b2230; border-color: #3b4659; border-width: 1; corner-radius: 7; popup-min-width: 196; popup-offset: 6; arrow-size: 7; popup-background: #202838; popup-border-color: #3b4659; popup-color: #c5cede; popup-hover-background: #3b3459; popup-hover-color: #eeeaff; popup-danger-color: #ff7875; popup-padding: 5 4; popup-item-padding: 0 10; popup-item-height: 30; popup-item-corner-radius: 5; popup-corner-radius: 8; popup-font-size: 13; }
 
 .surface { background: #1b2230; border-color: #30394a; border-width: 1; padding: 0; }
 .header-frame { background: #1a202c; border-color: #30394a; }

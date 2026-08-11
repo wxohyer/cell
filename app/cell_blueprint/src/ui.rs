@@ -2,10 +2,14 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, ScreenMessage};
 use editor::{
-    BlueprintEditor, CompiledBlueprint, NodeCategory, NodeId, NodeProperty, NodeTemplate,
-    PinDirection, PinType, RunState,
+    BlueprintEditor, BlueprintNode, CompiledBlueprint, NodeCategory, NodeId, NodeProperty,
+    NodeTemplate, PinDirection, PinType, PrintStringColor, RunState,
 };
-use eui::{FontAtlas, Renderer, SharedFontAtlas, SharedImageAtlas, StrokeStyle, UiTextureAtlas};
+use eui::{
+    DetailsPanel, FontAtlas, InspectorCategory, InspectorEvent, InspectorProperty,
+    InspectorResponse, InspectorValue, PointerState, Renderer, SharedFontAtlas, SharedImageAtlas,
+    StrokeStyle, TextEditState, UiTextureAtlas, Widget, WidgetInteraction,
+};
 use math::{Color32, Rect, UiMesh, Vec2};
 use render::UiGridState;
 
@@ -40,6 +44,9 @@ pub struct BlueprintUi {
     status_message: String,
     title_editing: bool,
     title_draft: String,
+    details_panel: DetailsPanel,
+    details_node: Option<NodeId>,
+    details_pointer_down: bool,
     running: Option<RunningBlueprint>,
     screen_messages: Vec<UiScreenMessage>,
 }
@@ -60,6 +67,9 @@ struct UiScreenMessage {
 impl BlueprintUi {
     pub fn new() -> Self {
         let font = FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let mut details_panel = DetailsPanel::new("Details Panel");
+        details_panel.set_subtitle("所选蓝图节点的属性");
+        details_panel.set_empty_message("在画布中选择一个节点以查看属性");
         Self {
             editor: BlueprintEditor::default(),
             font_atlas: Rc::new(RefCell::new(font)),
@@ -69,6 +79,9 @@ impl BlueprintUi {
             status_message: "已载入示例蓝图 · 拖动节点或从左侧添加新节点".into(),
             title_editing: false,
             title_draft: String::new(),
+            details_panel,
+            details_node: None,
+            details_pointer_down: false,
             running: None,
             screen_messages: Vec::new(),
         }
@@ -95,10 +108,19 @@ impl BlueprintUi {
             }
             DragState::None | DragState::Library { .. } | DragState::Wire { .. } => {}
         }
+        self.update_details_panel(
+            Some(PointerState {
+                position: pointer,
+                pressed: self.details_pointer_down,
+                released: false,
+            }),
+            None,
+        );
     }
 
     pub fn pointer_left(&mut self) {
         self.pointer = None;
+        self.update_details_panel(None, None);
     }
 
     pub fn primary_pressed(&mut self, size: Vec2, alt_down: bool) {
@@ -106,6 +128,11 @@ impl BlueprintUi {
             return;
         };
         let layout = EditorLayout::new(size);
+
+        if !contains(layout.right_panel, pointer) {
+            let response = self.details_panel.blur();
+            self.apply_details_response(response);
+        }
 
         if self.handle_toolbar_press(pointer, layout) {
             return;
@@ -123,7 +150,15 @@ impl BlueprintUi {
         }
 
         if contains(layout.right_panel, pointer) {
-            self.handle_property_press(pointer, layout);
+            self.details_pointer_down = true;
+            self.update_details_panel(
+                Some(PointerState {
+                    position: pointer,
+                    pressed: true,
+                    released: false,
+                }),
+                None,
+            );
             return;
         }
 
@@ -206,7 +241,22 @@ impl BlueprintUi {
             return;
         };
         let layout = EditorLayout::new(size);
+        if self.details_pointer_down {
+            self.details_pointer_down = false;
+            self.update_details_panel(
+                Some(PointerState {
+                    position: pointer,
+                    pressed: false,
+                    released: true,
+                }),
+                None,
+            );
+            return;
+        }
         match drag {
+            DragState::Node { .. } => {
+                self.details_node = None;
+            }
             DragState::Library { template } if contains(layout.canvas, pointer) => {
                 let position = self
                     .editor
@@ -240,10 +290,7 @@ impl BlueprintUi {
                     self.status_message = "连接已取消".into();
                 }
             }
-            DragState::Node { .. }
-            | DragState::None
-            | DragState::Library { .. }
-            | DragState::Wire { .. } => {}
+            DragState::None | DragState::Library { .. } | DragState::Wire { .. } => {}
         }
     }
 
@@ -370,7 +417,11 @@ impl BlueprintUi {
     }
 
     pub fn cancel_interaction(&mut self) {
-        if self.title_editing {
+        self.details_pointer_down = false;
+        if self.details_panel.has_text_focus() {
+            self.details_panel.clear_focus();
+            self.status_message = "已结束属性编辑".into();
+        } else if self.title_editing {
             self.title_editing = false;
             self.title_draft.clear();
             self.status_message = "已取消标题编辑".into();
@@ -383,6 +434,16 @@ impl BlueprintUi {
     }
 
     pub fn insert_text(&mut self, text: &str) {
+        if self.details_panel.has_text_focus() {
+            self.update_details_panel(
+                None,
+                Some(TextEditState {
+                    insert: Some(text.to_owned()),
+                    ..Default::default()
+                }),
+            );
+            return;
+        }
         if !self.title_editing {
             return;
         }
@@ -391,16 +452,36 @@ impl BlueprintUi {
     }
 
     pub fn is_title_editing(&self) -> bool {
-        self.title_editing
+        self.title_editing || self.details_panel.has_text_focus()
     }
 
     pub fn backspace(&mut self) {
+        if self.details_panel.has_text_focus() {
+            self.update_details_panel(
+                None,
+                Some(TextEditState {
+                    backspace: 1,
+                    ..Default::default()
+                }),
+            );
+            return;
+        }
         if self.title_editing {
             self.title_draft.pop();
         }
     }
 
     pub fn commit_title(&mut self) {
+        if self.details_panel.has_text_focus() {
+            self.update_details_panel(
+                None,
+                Some(TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+            );
+            return;
+        }
         if !self.title_editing {
             return;
         }
@@ -425,8 +506,11 @@ impl BlueprintUi {
         )
     }
 
-    pub fn build_mesh(&self, size: Vec2) -> UiMesh {
+    pub fn build_mesh(&mut self, size: Vec2) -> UiMesh {
+        self.sync_details_panel();
         let layout = EditorLayout::new(size);
+        self.details_panel
+            .layout(layout.right_panel.min, layout.right_panel.size());
         let mut font = self.font_atlas.borrow_mut();
         let images = self.image_atlas.borrow();
         let mut renderer = Renderer::new(&mut font, Some(&images));
@@ -471,13 +555,70 @@ impl BlueprintUi {
 
         self.draw_toolbar(&mut renderer, layout);
         self.draw_library(&mut renderer, layout);
-        self.draw_properties(&mut renderer, layout);
+        self.details_panel.render(&mut renderer);
         self.draw_canvas_overlays(&mut renderer, layout);
         self.draw_screen_messages(&mut renderer, layout);
         self.draw_status_bar(&mut renderer, layout);
         self.draw_drag_preview(&mut renderer);
 
         renderer.into_mesh()
+    }
+
+    fn sync_details_panel(&mut self) {
+        let selected = self.editor.selected_node;
+        if self.details_node == selected {
+            return;
+        }
+        self.details_node = selected;
+        if let Some(node) = self.editor.selected_node().cloned() {
+            self.details_panel.set_categories(details_categories(&node));
+            self.details_panel.set_subtitle(format!(
+                "{} · Node #{:03}",
+                node.template.category().label(),
+                node.id
+            ));
+        } else {
+            self.details_panel.clear();
+            self.details_panel.set_subtitle("所选蓝图节点的属性");
+        }
+    }
+
+    fn update_details_panel(
+        &mut self,
+        pointer: Option<PointerState>,
+        text_edit: Option<TextEditState>,
+    ) {
+        let response = self.details_panel.update_interaction(WidgetInteraction {
+            pointer,
+            focus: self.details_panel.has_text_focus(),
+            text_edit,
+            ..Default::default()
+        });
+        self.apply_details_response(response);
+    }
+
+    fn apply_details_response(&mut self, response: InspectorResponse) {
+        let Some(selected_id) = self.editor.selected_node else {
+            return;
+        };
+        for event in response.events {
+            match event {
+                InspectorEvent::ValueChanged { key, value } => {
+                    let Some(node) = self.editor.node_mut(selected_id) else {
+                        continue;
+                    };
+                    let changed = apply_node_property(node, &key, value);
+                    if changed {
+                        self.status_message = format!("DetailsPanel · 已更新 {}", key);
+                    }
+                }
+                InspectorEvent::Submitted { key } => {
+                    self.details_panel.clear_focus();
+                    self.status_message = format!("DetailsPanel · 已提交 {}", key);
+                }
+                InspectorEvent::CategoryToggled { .. } => {}
+            }
+        }
     }
 
     fn handle_toolbar_press(&mut self, pointer: Vec2, layout: EditorLayout) -> bool {
@@ -498,6 +639,7 @@ impl BlueprintUi {
         true
     }
 
+    #[allow(dead_code)]
     fn handle_property_press(&mut self, pointer: Vec2, layout: EditorLayout) {
         let Some(selected_id) = self.editor.selected_node else {
             return;
@@ -786,6 +928,7 @@ impl BlueprintUi {
         renderer.pop_clip();
     }
 
+    #[allow(dead_code)]
     fn draw_properties(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
         renderer.draw_rect(
             layout.right_panel,
@@ -1179,7 +1322,292 @@ impl BlueprintUi {
     }
 }
 
+fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
+    let node_category = InspectorCategory::new("node", "节点")
+        .with_property(InspectorProperty::new(
+            "node.type",
+            "类型",
+            InspectorValue::ReadOnly(node.template.title().into()),
+        ))
+        .with_property(InspectorProperty::new(
+            "node.title",
+            "标题",
+            InspectorValue::Text(node.title.clone()),
+        ))
+        .with_property(InspectorProperty::new(
+            "node.enabled",
+            "启用",
+            InspectorValue::Boolean(node.enabled),
+        ));
+
+    let transform_category = InspectorCategory::new("layout", "布局")
+        .with_property(
+            InspectorProperty::new(
+                "node.position",
+                "位置",
+                InspectorValue::Vector2([node.position.x as f64, node.position.y as f64]),
+            )
+            .with_step(1.0),
+        )
+        .with_property(InspectorProperty::new(
+            "node.size",
+            "尺寸",
+            InspectorValue::ReadOnly(format!("{:.0} × {:.0}", node.size.x, node.size.y)),
+        ));
+
+    let mut defaults = InspectorCategory::new("defaults", "默认属性");
+    defaults.properties.extend(match &node.property {
+        NodeProperty::Float(value) => vec![
+            InspectorProperty::new("default.float", "值", InspectorValue::Number(*value))
+                .with_step(0.1),
+        ],
+        NodeProperty::Integer(value) => vec![InspectorProperty::new(
+            "default.integer",
+            "值",
+            InspectorValue::Number(*value as f64),
+        )],
+        NodeProperty::Text(value) => vec![InspectorProperty::new(
+            "default.text",
+            "文本",
+            InspectorValue::Text(value.clone()),
+        )],
+        NodeProperty::Boolean(value) => vec![InspectorProperty::new(
+            "default.boolean",
+            "值",
+            InspectorValue::Boolean(*value),
+        )],
+        NodeProperty::Color(value) => vec![
+            InspectorProperty::new(
+                "default.color",
+                "颜色 RGB",
+                InspectorValue::Vector3([value[0] as f64, value[1] as f64, value[2] as f64]),
+            )
+            .with_range(Some(0.0), Some(1.0))
+            .with_step(0.05),
+        ],
+        NodeProperty::Vector(value) => vec![
+            InspectorProperty::new(
+                "default.vector",
+                "向量 XYZ",
+                InspectorValue::Vector3(*value),
+            )
+            .with_step(0.1),
+        ],
+        NodeProperty::Object(value) => vec![InspectorProperty::new(
+            "default.object",
+            "对象",
+            InspectorValue::Text(value.clone()),
+        )],
+        NodeProperty::Duration(value) => vec![
+            InspectorProperty::new(
+                "default.duration",
+                "持续时间",
+                InspectorValue::Number(*value),
+            )
+            .with_range(Some(0.0), None)
+            .with_step(0.1),
+        ],
+        NodeProperty::PrintString(settings) => vec![
+            InspectorProperty::new(
+                "print.text",
+                "文本",
+                InspectorValue::Text(settings.text.clone()),
+            ),
+            InspectorProperty::new(
+                "print.screen",
+                "输出到屏幕",
+                InspectorValue::Boolean(settings.print_to_screen),
+            ),
+            InspectorProperty::new(
+                "print.log",
+                "输出到日志",
+                InspectorValue::Boolean(settings.print_to_log),
+            ),
+            InspectorProperty::new(
+                "print.duration",
+                "显示时间",
+                InspectorValue::Number(settings.duration),
+            )
+            .with_range(Some(0.0), None)
+            .with_step(0.1),
+            InspectorProperty::new(
+                "print.color",
+                "文字颜色",
+                InspectorValue::Choice {
+                    selected: match settings.color {
+                        PrintStringColor::Cyan => 0,
+                        PrintStringColor::Yellow => 1,
+                        PrintStringColor::Red => 2,
+                        PrintStringColor::White => 3,
+                    },
+                    options: vec!["青色".into(), "黄色".into(), "红色".into(), "白色".into()],
+                },
+            ),
+            InspectorProperty::new(
+                "print.key",
+                "消息 Key",
+                InspectorValue::Text(settings.key.clone()),
+            ),
+        ],
+        NodeProperty::None => vec![InspectorProperty::new(
+            "default.none",
+            "值",
+            InspectorValue::ReadOnly("此节点没有默认值".into()),
+        )],
+    });
+
+    let description = InspectorCategory::new("description", "说明")
+        .with_expanded(false)
+        .with_property(InspectorProperty::new(
+            "node.description",
+            "用途",
+            InspectorValue::ReadOnly(node.template.description().into()),
+        ));
+
+    vec![node_category, transform_category, defaults, description]
+}
+
+fn apply_node_property(node: &mut BlueprintNode, key: &str, value: InspectorValue) -> bool {
+    match (key, value) {
+        ("node.title", InspectorValue::Text(value)) if !value.trim().is_empty() => {
+            node.title = value;
+            true
+        }
+        ("node.enabled", InspectorValue::Boolean(value)) => {
+            node.enabled = value;
+            true
+        }
+        ("node.position", InspectorValue::Vector2(value))
+            if value[0].is_finite() && value[1].is_finite() =>
+        {
+            node.position = Vec2::new(value[0] as f32, value[1] as f32);
+            true
+        }
+        ("default.float", InspectorValue::Number(value)) if value.is_finite() => {
+            if let NodeProperty::Float(current) = &mut node.property {
+                *current = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.integer", InspectorValue::Number(value)) if value.is_finite() => {
+            if let NodeProperty::Integer(current) = &mut node.property {
+                *current = value.round() as i64;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.text", InspectorValue::Text(value)) => {
+            if let NodeProperty::Text(current) = &mut node.property {
+                *current = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.boolean", InspectorValue::Boolean(value)) => {
+            if let NodeProperty::Boolean(current) = &mut node.property {
+                *current = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.color", InspectorValue::Vector3(value)) => {
+            if let NodeProperty::Color(current) = &mut node.property {
+                current[0] = value[0].clamp(0.0, 1.0) as f32;
+                current[1] = value[1].clamp(0.0, 1.0) as f32;
+                current[2] = value[2].clamp(0.0, 1.0) as f32;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.vector", InspectorValue::Vector3(value)) => {
+            if let NodeProperty::Vector(current) = &mut node.property {
+                *current = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.object", InspectorValue::Text(value)) => {
+            if let NodeProperty::Object(current) = &mut node.property {
+                *current = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("default.duration", InspectorValue::Number(value)) if value.is_finite() => {
+            if let NodeProperty::Duration(current) = &mut node.property {
+                *current = value.max(0.0);
+                true
+            } else {
+                false
+            }
+        }
+        ("print.text", InspectorValue::Text(value)) => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.text = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("print.screen", InspectorValue::Boolean(value)) => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.print_to_screen = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("print.log", InspectorValue::Boolean(value)) => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.print_to_log = value;
+                true
+            } else {
+                false
+            }
+        }
+        ("print.duration", InspectorValue::Number(value)) if value.is_finite() => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.duration = value.max(0.0);
+                true
+            } else {
+                false
+            }
+        }
+        ("print.color", InspectorValue::Choice { selected, .. }) => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.color = match selected {
+                    0 => PrintStringColor::Cyan,
+                    1 => PrintStringColor::Yellow,
+                    2 => PrintStringColor::Red,
+                    _ => PrintStringColor::White,
+                };
+                true
+            } else {
+                false
+            }
+        }
+        ("print.key", InspectorValue::Text(value)) => {
+            if let NodeProperty::PrintString(settings) = &mut node.property {
+                settings.key = value;
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 struct PropertyControls {
     title: Rect,
     enabled: Rect,
@@ -1194,6 +1622,7 @@ struct PropertyControls {
     key: Rect,
 }
 
+#[allow(dead_code)]
 fn property_controls(layout: EditorLayout) -> PropertyControls {
     let x = layout.right_panel.min.x + 16.0;
     PropertyControls {
@@ -1211,6 +1640,7 @@ fn property_controls(layout: EditorLayout) -> PropertyControls {
     }
 }
 
+#[allow(dead_code)]
 fn draw_property_value(renderer: &mut Renderer<'_>, bounds: Rect, label: &str, value: &str) {
     renderer.draw_text(
         bounds.min + Vec2::new(2.0, 5.0),
@@ -1324,10 +1754,29 @@ mod tests {
 
     #[test]
     fn mesh_contains_editor_chrome_and_nodes() {
-        let ui = BlueprintUi::new();
+        let mut ui = BlueprintUi::new();
         let mesh = ui.build_mesh(Vec2::new(1280.0, 760.0));
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.glyphs.is_empty());
+        assert_eq!(ui.details_panel.categories_len(), 4);
+        assert_eq!(
+            ui.details_panel.bounds(),
+            EditorLayout::new(Vec2::new(1280.0, 760.0)).right_panel
+        );
+    }
+
+    #[test]
+    fn details_panel_event_updates_selected_node() {
+        let mut ui = BlueprintUi::new();
+        let selected = ui.editor.selected_node.expect("sample selection");
+        let was_enabled = ui.editor.node(selected).unwrap().enabled;
+        ui.apply_details_response(InspectorResponse {
+            events: vec![InspectorEvent::ValueChanged {
+                key: "node.enabled".into(),
+                value: InspectorValue::Boolean(!was_enabled),
+            }],
+        });
+        assert_eq!(ui.editor.node(selected).unwrap().enabled, !was_enabled);
     }
 
     #[test]

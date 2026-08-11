@@ -11,7 +11,8 @@
 - UE 风格 Print String 节点支持屏幕/日志开关、文字颜色、显示时长和 Key 替换，并在画布左上角显示定时消息。
 - `Format Text` 默认带一个字符串参数 Pin，可从属性面板用 `+` 按需增加参数，并以 `{0}`、`{1}`… 占位符替换；`Append` 用于串接两个字符串。
 - Pin 与连线遵循 UE 类型配色：执行白、Boolean 深红、Float 绿、String 洋红、Color 蓝、Name 淡紫；已连接 Pin 实心，未连接执行 Pin 显示空心箭头。
-- 右侧属性面板支持修改标题、启用状态和节点默认值。
+- 右侧已接入 `eui::DetailsPanel`（底层为 `Inspector`），支持修改标题、启用状态、节点
+  位置及不同节点类型的默认值；Print String 还可编辑输出目标、时间、颜色和消息 Key。
 - 同一套编辑状态和渲染代码支持桌面端与 WebAssembly。
 
 ## 目录结构

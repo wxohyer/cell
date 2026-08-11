@@ -105,6 +105,49 @@ CSS 可设置 `background`、`color`、`hover-background`、`selected-background
 `selected-color`、`danger-color`、`item-height`、`item-padding`、`inline-indent`、
 `active-bar-color` 等菜单专属属性。
 
+命令下拉菜单 Dropdown
+---------------------
+
+`Dropdown` 用于把较多命令收纳到临时浮层中，内部复用 `MenuEntry`，与用于选择值的
+`Select` 保持不同语义。当前支持 `click`、`hover`、`manual` 三种触发方式、12 个弹出方位、
+箭头、自动防溢出、禁用状态，以及点击菜单项后自动关闭：
+
+```xml
+<Dropdown id="export-menu" label="导出" trigger="click"
+          placement="bottom-right" arrow="true">
+  <MenuItem key="export.image" label="导出图片" extra="⌘E"/>
+  <MenuItem key="export.pdf" label="导出 PDF"/>
+  <MenuDivider/>
+  <MenuItem key="export.clear" label="清除记录" danger="true"/>
+</Dropdown>
+```
+
+业务层从 `UiFrame::dropdown_events` 读取 `DropdownEvent`：`open_changed` 区分触发器、菜单、
+外部点击和程序控制四种来源，`menu.clicked` 则提供被点击菜单项的稳定 key。EUI 当前通用
+指针协议只传递主按钮状态，因此 Dropdown 暂不声明支持右键触发。
+
+属性检查器 Inspector
+--------------------
+
+`Inspector` 是面向编辑器的复合属性控件，右侧实例可使用 UE 风格名称 `DetailsPanel`。
+业务层使用稳定 key 描述分类和属性，并消费 `InspectorEvent::ValueChanged` 写回对象模型：
+
+```rust
+let mut details = DetailsPanel::new("Details Panel");
+details.set_categories(vec![
+    InspectorCategory::new("node", "节点")
+        .with_property(InspectorProperty::new(
+            "node.title", "标题", InspectorValue::Text("Add".into()),
+        ))
+        .with_property(InspectorProperty::new(
+            "node.enabled", "启用", InspectorValue::Boolean(true),
+        )),
+]);
+```
+
+MVP 支持文本、数值、布尔、二维/三维向量、枚举选择、只读值、分类折叠、文本焦点和
+数值失焦提交。控件内部复用 `TextInput`、`InputNumber` 与 `Switch`。
+
 Testing
 
 运行 `cargo test -p eui` 验证控件、声明式构建和交互行为；运行

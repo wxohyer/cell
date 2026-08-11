@@ -106,6 +106,12 @@ impl MainFrameLayout {
             "nav.detail" => "一级导航：做深化",
             "nav.market" => "一级导航：应用市场",
             "nav.resources" => "一级导航：资源管理",
+            "inspiration.create" => "Dropdown：已触发新建灵感项目",
+            "inspiration.import" => "Dropdown：已触发导入灵感图",
+            "inspiration.clear" => "Dropdown：已清除最近记录",
+            "inspiration.share-link" => "Dropdown：分享链接已复制",
+            "inspiration.export-image" => "Dropdown：已选择导出 PNG 图片",
+            "inspiration.export-pdf" => "Dropdown：已选择导出 PDF 文档",
             "floor.add-above" => "已请求新建上层",
             "floor.add-below" => "已请求新建下层",
             _ => return false,
@@ -208,6 +214,18 @@ impl MainFrameApplication for MainFrameLayout {
         for (_, event) in &frame.menu_events {
             if let Some(command) = event.clicked.as_deref() {
                 changed |= self.execute_command(command);
+            }
+        }
+
+        for (_, event) in &frame.dropdown_events {
+            if let Some(command) = event.menu.clicked.as_deref() {
+                changed |= self.execute_command(command);
+            } else if let Some((open, _)) = event.open_changed {
+                changed |= self.set_status(if open {
+                    "Dropdown：弹出菜单已打开"
+                } else {
+                    "Dropdown：弹出菜单已关闭"
+                });
             }
         }
 
@@ -350,7 +368,10 @@ fn contains(rect: math::Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{DockPanel, Menu, MenuEvent, MenuMode, Panel, TabView, Widget};
+    use eui::{
+        DockPanel, Dropdown, DropdownEvent, DropdownPlacement, DropdownTrigger, Menu, MenuEntry,
+        MenuEvent, MenuMode, Panel, TabView, Widget,
+    };
 
     fn layout(size: Vec2) -> MainFrameLayout {
         let mut ui = MainFrameLayout::new_with_size(size);
@@ -410,6 +431,120 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<eui::Label>())
             .expect("bound status label");
         assert_eq!(status.text(), "保存命令：ViewModel 与界面已解耦");
+    }
+
+    #[test]
+    fn inspiration_tab_builds_dropdown_feature_samples() {
+        let mut ui = layout(INITIAL_SIZE);
+        let actions = ui
+            .runtime
+            .scene()
+            .widget(
+                ui.document
+                    .id("inspiration-actions")
+                    .expect("actions dropdown id"),
+            )
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .expect("inspiration actions should be a Dropdown");
+        assert_eq!(actions.trigger(), DropdownTrigger::Click);
+        assert_eq!(actions.placement(), DropdownPlacement::BottomLeft);
+        assert_eq!(actions.menu().entries().len(), 4);
+        assert!(matches!(actions.menu().entries()[0], MenuEntry::Group(_)));
+
+        let share = ui
+            .runtime
+            .scene()
+            .widget(
+                ui.document
+                    .id("inspiration-share")
+                    .expect("share dropdown id"),
+            )
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .expect("inspiration share should be a Dropdown");
+        assert_eq!(share.trigger(), DropdownTrigger::Hover);
+        assert_eq!(share.placement(), DropdownPlacement::RightTop);
+        assert!(matches!(share.menu().entries()[1], MenuEntry::SubMenu(_)));
+
+        let disabled = ui
+            .runtime
+            .scene()
+            .widget(
+                ui.document
+                    .id("inspiration-disabled")
+                    .expect("disabled dropdown id"),
+            )
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .expect("disabled sample should be a Dropdown");
+        assert!(disabled.is_disabled());
+
+        let inspiration_tab = ui
+            .runtime
+            .scene()
+            .widget(ui.ids.left_tabs)
+            .and_then(|widget| widget.as_any().downcast_ref::<TabView>())
+            .map(|tabs| tabs.pages()[1].id())
+            .expect("inspiration tab id");
+        ui.runtime
+            .scene_mut()
+            .widget_mut(ui.ids.left_tabs)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<TabView>())
+            .expect("left tabs")
+            .set_active(inspiration_tab);
+        ui.runtime.render(INITIAL_SIZE);
+
+        let actions_id = ui
+            .document
+            .id("inspiration-actions")
+            .expect("actions dropdown id");
+        let trigger_bounds = bounds(&ui, actions_id);
+        assert!(trigger_bounds.width() > 200.0);
+        assert!(trigger_bounds.height() >= 34.0);
+
+        ui.runtime
+            .scene_mut()
+            .widget_mut(actions_id)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Dropdown>())
+            .expect("actions dropdown")
+            .set_open(true);
+        ui.runtime.render(INITIAL_SIZE);
+        let popup = ui
+            .runtime
+            .scene()
+            .widget(actions_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .and_then(Dropdown::popup_bounds)
+            .expect("open dropdown popup bounds");
+        assert!(popup.width() >= 196.0);
+        assert!(popup.min.y > trigger_bounds.max.y);
+        assert!(popup.min.x >= 0.0 && popup.max.x <= INITIAL_SIZE.x);
+        assert!(popup.min.y >= 0.0 && popup.max.y <= INITIAL_SIZE.y);
+    }
+
+    #[test]
+    fn dropdown_selection_routes_through_command_and_bound_status() {
+        let mut ui = layout(INITIAL_SIZE);
+        let dropdown = ui
+            .document
+            .id("inspiration-share")
+            .expect("share dropdown id");
+        let mut frame = UiFrame::default();
+        frame.dropdown_events.push((
+            dropdown,
+            DropdownEvent {
+                menu: MenuEvent {
+                    clicked: Some("inspiration.export-pdf".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ));
+
+        ui.process_frame(frame, INITIAL_SIZE);
+
+        assert_eq!(
+            ui.model["ui.status"],
+            UiValue::Text("Dropdown：已选择导出 PDF 文档".into())
+        );
     }
 
     #[test]

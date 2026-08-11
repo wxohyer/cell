@@ -14,10 +14,11 @@ use crate::{
         VBox,
     },
     widgets::{
-        Button, ButtonStyle, ButtonVisual, FrameContainer, InputNumber, InputNumberEvent, Label,
-        LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
-        TextInput, UiFrame, UiScene, WidgetId, WidgetRef,
+        Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
+        FrameContainer, InputNumber, InputNumberEvent, Label, LabelStyle, Menu, MenuEntry,
+        MenuMode, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, SegmentedControl,
+        SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput, UiFrame, UiScene,
+        WidgetId, WidgetRef,
     },
 };
 
@@ -348,6 +349,7 @@ impl Builder<'_> {
             "Label" => Box::new(self.build_label(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
+            "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
             "TabView" => Box::new(self.build_tab_view(element, &style)?),
             "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
@@ -967,6 +969,139 @@ impl Builder<'_> {
         Ok(menu)
     }
 
+    fn build_dropdown(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Dropdown, DeclarativeError> {
+        let label = element
+            .attribute("label")
+            .ok_or_else(|| build_error(element, "Dropdown requires a label"))?;
+        let mut dropdown = Dropdown::new(label);
+        dropdown.set_trigger(match element.attribute("trigger").unwrap_or("click") {
+            "click" => DropdownTrigger::Click,
+            "hover" => DropdownTrigger::Hover,
+            "manual" => DropdownTrigger::Manual,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Dropdown 'trigger' must be click, hover, or manual",
+                ));
+            }
+        });
+        dropdown.set_placement(parse_dropdown_placement(
+            element.attribute("placement").unwrap_or("bottom-left"),
+            element,
+        )?);
+        dropdown.set_disabled(bool_attribute(element, "disabled")?.unwrap_or(false));
+        dropdown.set_close_on_select(bool_attribute(element, "close-on-select")?.unwrap_or(true));
+        dropdown.set_auto_adjust_overflow(
+            bool_attribute(element, "auto-adjust-overflow")?.unwrap_or(true),
+        );
+        dropdown.set_arrow(bool_attribute(element, "arrow")?.unwrap_or(false));
+
+        {
+            let target = dropdown.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "open-background")?.flatten() {
+                target.open_background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-min-width")? {
+                target.popup_min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "popup-offset")? {
+                target.popup_offset = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "arrow-size")? {
+                target.arrow_size = value.max(0.0);
+            }
+        }
+
+        {
+            let target = dropdown.menu_mut().style_mut();
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-hover-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-danger-color")?.flatten() {
+                target.danger_text_color = value;
+                target.danger_hover_color = value;
+            }
+            if let Some(value) = vector(element, style, "popup-padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = vector(element, style, "popup-item-padding")? {
+                target.item_padding = value;
+            }
+            if let Some(value) = number(element, style, "popup-item-height")? {
+                target.item_height = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "popup-item-corner-radius")? {
+                target.item_corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-font-size")? {
+                target.font_size = value.max(1.0);
+            }
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            dropdown
+                .push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if bool_attribute(element, "open")?.unwrap_or(false) {
+            dropdown.set_open(true);
+        }
+        Ok(dropdown)
+    }
+
     fn build_segmented(
         &self,
         element: &UiElement,
@@ -1280,6 +1415,33 @@ fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> 
     }
 }
 
+fn parse_dropdown_placement(
+    value: &str,
+    element: &UiElement,
+) -> Result<DropdownPlacement, DeclarativeError> {
+    let placement = match value {
+        "top" => DropdownPlacement::Top,
+        "top-left" | "topLeft" => DropdownPlacement::TopLeft,
+        "top-right" | "topRight" => DropdownPlacement::TopRight,
+        "bottom" => DropdownPlacement::Bottom,
+        "bottom-left" | "bottomLeft" => DropdownPlacement::BottomLeft,
+        "bottom-right" | "bottomRight" => DropdownPlacement::BottomRight,
+        "left" => DropdownPlacement::Left,
+        "left-top" | "leftTop" => DropdownPlacement::LeftTop,
+        "left-bottom" | "leftBottom" => DropdownPlacement::LeftBottom,
+        "right" => DropdownPlacement::Right,
+        "right-top" | "rightTop" => DropdownPlacement::RightTop,
+        "right-bottom" | "rightBottom" => DropdownPlacement::RightBottom,
+        _ => {
+            return Err(build_error(
+                element,
+                format!("unsupported Dropdown placement '{value}'"),
+            ));
+        }
+    };
+    Ok(placement)
+}
+
 fn bool_property(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1489,6 +1651,44 @@ mod tests {
         assert_eq!(menu.selected_key(), Some("home"));
         assert_eq!(menu.entries().len(), 4);
         assert_eq!(menu.style().background, Color32::from_rgb(0, 21, 41));
+    }
+
+    #[test]
+    fn builds_dropdown_from_xml() {
+        let styles = StyleSheet::parse(
+            ".command-dropdown { popup-background: #001529; popup-color: #ffffff; popup-min-width: 188; }",
+        )
+        .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <Dropdown id="export-menu" class="command-dropdown" label="导出"
+                      trigger="click" placement="bottom-right" arrow="true">
+              <MenuItem key="export.image" label="导出图片" extra="⌘E"/>
+              <MenuItem key="export.pdf" label="导出 PDF"/>
+              <MenuDivider/>
+              <MenuItem key="export.clear" label="清除记录" danger="true"/>
+            </Dropdown>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        assert!(output.id("export-menu").is_some());
+        let root = output.take_root();
+        let dropdown = root
+            .as_any()
+            .downcast_ref::<Dropdown>()
+            .expect("Dropdown XML should build a Dropdown widget");
+        assert_eq!(dropdown.label(), "导出");
+        assert_eq!(dropdown.trigger(), DropdownTrigger::Click);
+        assert_eq!(dropdown.placement(), DropdownPlacement::BottomRight);
+        assert_eq!(dropdown.menu().entries().len(), 4);
+        assert_eq!(
+            dropdown.menu().style().background,
+            Color32::from_rgb(0, 21, 41)
+        );
+        assert_eq!(dropdown.style().popup_min_width, 188.0);
     }
 
     #[test]

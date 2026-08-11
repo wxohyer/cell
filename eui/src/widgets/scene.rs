@@ -6,13 +6,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use math::{Rect, UiMesh, Vec2};
+use math::{GlyphQuad, Rect, UiMesh, UiMeshBuilder, Vec2};
 
 use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
+use super::dropdown::{Dropdown, DropdownEvent};
 use super::frame_container::FrameContainer;
 use super::input_number::{InputNumber, InputNumberEvent};
 use super::list::{ListView, ListViewEvent};
@@ -83,6 +84,9 @@ pub struct UiFrame {
     pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
+    pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
+    /// 当前指针所在的最上层 Dropdown，仅供场景内部阻止事件穿透。
+    dropdown_overlay_owner: Option<WidgetId>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
@@ -196,6 +200,7 @@ impl UiScene {
             self.last_size = Some(size);
         }
         self.root.layout(Vec2::new(0.0, 0.0), size);
+        prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
         if self.root.is_dirty() {
             self.dirty = true;
         }
@@ -214,6 +219,7 @@ impl UiScene {
             self.last_size = Some(size);
         }
         self.root.layout(Vec2::new(0.0, 0.0), size);
+        prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
         if self.root.is_dirty() {
             self.dirty = true;
         }
@@ -235,6 +241,9 @@ impl UiScene {
         }
 
         let mut frame = UiFrame::default();
+        frame.dropdown_overlay_owner = input
+            .pointer
+            .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position));
         let mut focus_request = None;
         let focused_id = self.focused;
 
@@ -335,7 +344,22 @@ impl UiScene {
         let images = self.images.borrow();
         let mut renderer = Renderer::new(&mut font, Some(&*images));
         self.root.render(&mut renderer);
-        let mesh = renderer.into_mesh();
+        let overlay_capture = renderer.begin_capture();
+        let mut overlay_bounds = Vec::new();
+        render_dropdown_overlays(&self.root, &mut renderer, &mut overlay_bounds);
+        let overlay_mesh = renderer.end_capture(overlay_capture);
+        let mut base_mesh = renderer.into_mesh();
+        // UiMeshRenderer 会把字形统一追加到普通几何之后。若不先剔除被浮层覆盖的
+        // 底层字形，后方控件的文字会穿过最后绘制的浮层背景。
+        base_mesh.glyphs.retain(|glyph| {
+            !overlay_bounds
+                .iter()
+                .any(|bounds| glyph_intersects(*glyph, *bounds))
+        });
+        let mut compositor = UiMeshBuilder::new();
+        compositor.append_mesh(&base_mesh);
+        compositor.append_mesh(&overlay_mesh);
+        let mesh = compositor.finish();
         self.root.mark_clean();
         self.cached_mesh = mesh.clone();
         self.dirty = false;
@@ -351,6 +375,186 @@ impl UiScene {
             .and_then(|input| input.caret_rect())
             .map(|rect| Vec2::new(rect.min.x, rect.max.y))
     }
+}
+
+/// 将根视口传给 Dropdown。布局控件只会把触发器本身的尺寸传入 `layout`，
+/// 弹出层的防溢出计算必须使用场景的真实可用区域。
+fn prepare_dropdown_overlays(widget: &mut dyn Widget, viewport: Rect) {
+    if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
+        dropdown.set_available_bounds(viewport);
+        return;
+    }
+
+    if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
+        if window.is_open() && !window.is_collapsed() {
+            for child in window.content_mut().children_mut() {
+                prepare_dropdown_overlays(child.as_mut(), viewport);
+            }
+        }
+    } else if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
+        if modal.is_visible() {
+            prepare_dropdown_overlays(modal.content_mut().as_mut(), viewport);
+        }
+    } else if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
+        for child in panel.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
+        if let Some(child) = dock.top_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+        if let Some(child) = dock.bottom_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+        if let Some(child) = dock.left_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+        if let Some(child) = dock.right_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+        if let Some(child) = dock.center_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
+        for child in vbox.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
+        for child in hbox.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
+        for child in wrap.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
+        for child in grid.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
+        for child in uniform.children_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(child) = size_box.child_mut() {
+            prepare_dropdown_overlays(child.as_mut(), viewport);
+        }
+    } else if let Some(container) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+        prepare_dropdown_overlays(container.content_mut().as_mut(), viewport);
+    } else if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
+        if let Some(page) = tab_view.active_page_mut() {
+            prepare_dropdown_overlays(page.content_mut(), viewport);
+        }
+    } else if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>()
+        && let Some(child) = canvas.content_mut()
+    {
+        prepare_dropdown_overlays(child.as_mut(), viewport);
+    }
+}
+
+/// Dropdown 的浮层最后绘制，脱离 Panel/Canvas 的裁剪和普通兄弟节点的覆盖。
+fn render_dropdown_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_dropdowns(widget, &mut |dropdown| {
+        if let Some(bounds) = dropdown.popup_bounds() {
+            overlay_bounds.push(bounds);
+        }
+        dropdown.render_popup(renderer);
+    });
+}
+
+fn dropdown_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    let mut owner = None;
+    // 遍历顺序与 Overlay 绘制顺序一致；后遇到的浮层位于更上方。
+    visit_dropdowns(widget, &mut |dropdown| {
+        if dropdown
+            .popup_bounds()
+            .is_some_and(|bounds| rect_contains(bounds, position))
+        {
+            owner = Some(dropdown.id());
+        }
+    });
+    owner
+}
+
+fn visit_dropdowns(widget: &dyn Widget, visitor: &mut dyn FnMut(&Dropdown)) {
+    if let Some(dropdown) = widget.as_any().downcast_ref::<Dropdown>() {
+        visitor(dropdown);
+        return;
+    }
+
+    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
+        if window.is_open() && !window.is_collapsed() {
+            for child in window.content().children() {
+                visit_dropdowns(child.as_ref(), visitor);
+            }
+        }
+    } else if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
+        if modal.is_visible() {
+            visit_dropdowns(modal.content().as_ref(), visitor);
+        }
+    } else if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
+        for child in panel.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
+        for child in [
+            dock.top(),
+            dock.bottom(),
+            dock.left(),
+            dock.right(),
+            dock.center(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            visit_dropdowns(child, visitor);
+        }
+    } else if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
+        for child in vbox.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
+        for child in hbox.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
+        for child in wrap.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
+        for child in grid.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
+        for child in uniform.children() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
+        if let Some(child) = size_box.child() {
+            visit_dropdowns(child.as_ref(), visitor);
+        }
+    } else if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
+        visit_dropdowns(container.content().as_ref(), visitor);
+    } else if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
+        if let Some(page) = tab_view.active_page() {
+            visit_dropdowns(page.content(), visitor);
+        }
+    } else if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>()
+        && let Some(child) = canvas.content()
+    {
+        visit_dropdowns(child.as_ref(), visitor);
+    }
+}
+
+fn glyph_intersects(glyph: GlyphQuad, bounds: Rect) -> bool {
+    glyph.max.x > bounds.min.x
+        && glyph.min.x < bounds.max.x
+        && glyph.max.y > bounds.min.y
+        && glyph.min.y < bounds.max.y
 }
 
 fn update_widget_interactions(
@@ -515,6 +719,23 @@ fn update_widget_interactions(
         }
         if event.focus_requested {
             *focus_request = Some(widget_id);
+        }
+    } else if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
+        let dropdown_pointer = if frame.dropdown_overlay_owner.is_none()
+            || frame.dropdown_overlay_owner == Some(widget_id)
+        {
+            pointer
+        } else {
+            None
+        };
+        let event = dropdown.update_interaction(WidgetInteraction {
+            pointer: dropdown_pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !event.is_empty() {
+            frame.dropdown_events.push((widget_id, event));
         }
     } else if let Some(context_menu) = widget.as_any_mut().downcast_mut::<ContextMenu>() {
         if context_menu.is_visible() {
@@ -1677,8 +1898,8 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 mod tests {
     use super::*;
     use crate::renderer::Renderer;
-    use crate::widgets::widget::WidgetRef;
-    use math::{Rect, Vec2};
+    use crate::widgets::{DropdownTrigger, MenuEntry, widget::WidgetRef};
+    use math::{Color32, Rect, Vec2};
     use uuid::Uuid;
 
     #[test]
@@ -1906,6 +2127,60 @@ mod tests {
             },
         );
         assert!(scene.root().vertical_scroll_offset() > 0.0);
+    }
+
+    #[test]
+    fn open_dropdown_overlay_blocks_hover_dropdown_below_it() {
+        let mut first = Dropdown::new("一级菜单");
+        first.push(MenuEntry::item("one", "菜单项一")).unwrap();
+        first.push(MenuEntry::item("two", "菜单项二")).unwrap();
+        first.set_open(true);
+        let first_id = first.id();
+
+        let mut below = Dropdown::new("下方菜单");
+        below.set_trigger(DropdownTrigger::Hover);
+        below.style_mut().text_color = Color32::from_rgb(255, 0, 0);
+        let below_id = below.id();
+
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        root.add_child(Box::new(first));
+        root.add_child(Box::new(below));
+        let mut scene = UiScene::new(root);
+        let initial = scene.render(Vec2::new(320.0, 240.0));
+        let popup = scene
+            .widget(first_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .and_then(Dropdown::popup_bounds)
+            .unwrap();
+        let below_bounds = scene.widget(below_id).unwrap().bounds();
+        let overlap = Vec2::new(
+            popup.min.x + 12.0,
+            (popup.min.y.max(below_bounds.min.y) + popup.max.y.min(below_bounds.max.y)) * 0.5,
+        );
+        assert!(rect_contains(popup, overlap));
+        assert!(rect_contains(below_bounds, overlap));
+        assert!(!initial.glyphs.iter().any(|glyph| {
+            glyph.color == Color32::from_rgb(255, 0, 0) && glyph_intersects(*glyph, popup)
+        }));
+
+        scene.update(
+            Vec2::new(320.0, 240.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: overlap,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+
+        let below = scene
+            .widget(below_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .unwrap();
+        assert!(!below.is_open());
     }
 
     struct TestLeaf {

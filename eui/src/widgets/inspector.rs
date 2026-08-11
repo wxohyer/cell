@@ -117,6 +117,7 @@ struct EditorFocus {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum PropertyEditor {
     Text(TextInput),
     Number(InputNumber),
@@ -129,6 +130,7 @@ enum PropertyEditor {
         bounds: Rect,
         hovered: bool,
         pressed: bool,
+        dirty: bool,
     },
     ReadOnly,
 }
@@ -249,8 +251,28 @@ impl Inspector {
     }
 
     pub fn clear_focus(&mut self) {
+        let _ = self.blur();
+    }
+
+    /// 结束当前编辑，并返回数值输入框在失焦时产生的提交事件。
+    pub fn blur(&mut self) -> InspectorResponse {
         self.active_editor = None;
         self.dirty = true;
+        let mut response = InspectorResponse::default();
+        for (category_index, category) in self.categories.iter_mut().enumerate() {
+            for (property_index, row) in category.rows.iter_mut().enumerate() {
+                update_row(
+                    row,
+                    category_index,
+                    property_index,
+                    None,
+                    None,
+                    None,
+                    &mut response,
+                );
+            }
+        }
+        response
     }
 
     pub fn style(&self) -> &InspectorStyle {
@@ -278,21 +300,19 @@ impl Inspector {
 
         if let Some(pointer) = pointer
             && pointer.released
+            && let Some(index) = self.pressed_category.take()
+            && self
+                .categories
+                .get(index)
+                .is_some_and(|category| rect_contains(category.header_bounds, pointer.position))
         {
-            if let Some(index) = self.pressed_category.take()
-                && self
-                    .categories
-                    .get(index)
-                    .is_some_and(|category| rect_contains(category.header_bounds, pointer.position))
-            {
-                let category = &mut self.categories[index];
-                category.expanded = !category.expanded;
-                response.events.push(InspectorEvent::CategoryToggled {
-                    key: category.key.clone(),
-                    expanded: category.expanded,
-                });
-                self.dirty = true;
-            }
+            let category = &mut self.categories[index];
+            category.expanded = !category.expanded;
+            response.events.push(InspectorEvent::CategoryToggled {
+                key: category.key.clone(),
+                expanded: category.expanded,
+            });
+            self.dirty = true;
         }
 
         for category_index in 0..self.categories.len() {
@@ -651,6 +671,7 @@ fn editor_for(property: &InspectorProperty, style: &InspectorStyle) -> PropertyE
             bounds: zero_rect(),
             hovered: false,
             pressed: false,
+            dirty: true,
         },
         InspectorValue::ReadOnly(_) => PropertyEditor::ReadOnly,
     }
@@ -685,28 +706,30 @@ fn text_style(style: &InspectorStyle) -> TextInputStyle {
 }
 
 fn number_style(style: &InspectorStyle) -> InputNumberStyle {
-    let mut result = InputNumberStyle::default();
-    result.size = Vec2::new(80.0, 28.0);
-    result.padding = Vec2::new(6.0, 3.0);
-    result.font_size = 10.5;
-    result.background_color = Color32::from_rgb(18, 20, 25);
-    result.text_color = style.value_color;
-    result.border_color = Some(Color32::from_rgb(55, 61, 71));
-    result.focused_border_color = Some(style.accent_color);
-    result.corner_radii = CornerRadii::same(4.0);
-    result.spinner_width = 18.0;
-    result
+    InputNumberStyle {
+        size: Vec2::new(80.0, 28.0),
+        padding: Vec2::new(6.0, 3.0),
+        font_size: 10.5,
+        background_color: Color32::from_rgb(18, 20, 25),
+        text_color: style.value_color,
+        border_color: Some(Color32::from_rgb(55, 61, 71)),
+        focused_border_color: Some(style.accent_color),
+        corner_radii: CornerRadii::same(4.0),
+        spinner_width: 18.0,
+        ..Default::default()
+    }
 }
 
 fn switch_style(style: &InspectorStyle) -> SwitchStyle {
-    let mut result = SwitchStyle::default();
-    result.size = Vec2::new(38.0, 20.0);
-    result.corner_radii = CornerRadii::same(10.0);
-    result.background_on = style.accent_color;
-    result.background_on_hover = Color32::from_rgb(62, 162, 224);
-    result.background_off = Color32::from_rgb(67, 72, 82);
-    result.background_off_hover = Color32::from_rgb(79, 85, 96);
-    result
+    SwitchStyle {
+        size: Vec2::new(38.0, 20.0),
+        corner_radii: CornerRadii::same(10.0),
+        background_on: style.accent_color,
+        background_on_hover: Color32::from_rgb(62, 162, 224),
+        background_off: Color32::from_rgb(67, 72, 82),
+        background_off_hover: Color32::from_rgb(79, 85, 96),
+        ..Default::default()
+    }
 }
 
 fn layout_editor(editor: &mut PropertyEditor, origin: Vec2, size: Vec2, gap: f32) {
@@ -858,12 +881,17 @@ fn update_row(
             bounds,
             hovered,
             pressed,
+            dirty,
         } => {
             let inside = pointer.is_some_and(|pointer| rect_contains(*bounds, pointer.position));
-            *hovered = inside;
+            if *hovered != inside {
+                *hovered = inside;
+                *dirty = true;
+            }
             if let Some(pointer) = pointer {
                 if pointer.pressed && inside {
                     *pressed = true;
+                    *dirty = true;
                 }
                 if pointer.released {
                     if *pressed && inside && !options.is_empty() {
@@ -873,11 +901,13 @@ fn update_row(
                             options: options.clone(),
                         };
                         row.property.value = value.clone();
+                        *dirty = true;
                         response
                             .events
                             .push(InspectorEvent::ValueChanged { key, value });
                     }
                     *pressed = false;
+                    *dirty = true;
                 }
             }
         }
@@ -956,7 +986,7 @@ fn editor_is_dirty(editor: &PropertyEditor) -> bool {
         PropertyEditor::Boolean(editor) => editor.is_dirty(),
         PropertyEditor::Vector2(editors) => editors.iter().any(Widget::is_dirty),
         PropertyEditor::Vector3(editors) => editors.iter().any(Widget::is_dirty),
-        PropertyEditor::Choice { .. } => true,
+        PropertyEditor::Choice { dirty, .. } => *dirty,
         PropertyEditor::ReadOnly => false,
     }
 }
@@ -976,7 +1006,8 @@ fn mark_editor_clean(editor: &mut PropertyEditor) {
                 editor.mark_clean();
             }
         }
-        PropertyEditor::Choice { .. } | PropertyEditor::ReadOnly => {}
+        PropertyEditor::Choice { dirty, .. } => *dirty = false,
+        PropertyEditor::ReadOnly => {}
     }
 }
 
@@ -1051,6 +1082,42 @@ mod tests {
                 key,
                 value: InspectorValue::Boolean(false)
             } if key == "node.enabled"
+        )));
+    }
+
+    #[test]
+    fn text_editor_accepts_text_edit_state() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
+            InspectorProperty::new("node.title", "标题", InspectorValue::Text("Add".into())),
+        )]);
+        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
+        let bounds = match &inspector.categories[0].rows[0].editor {
+            PropertyEditor::Text(editor) => editor.bounds(),
+            _ => panic!("expected text editor"),
+        };
+        inspector.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: bounds.max - Vec2::new(4.0, bounds.height() * 0.5),
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let response = inspector.update_interaction(WidgetInteraction {
+            focus: true,
+            text_edit: Some(TextEditState {
+                insert: Some(" Node".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(response.events.iter().any(|event| matches!(
+            event,
+            InspectorEvent::ValueChanged {
+                key,
+                value: InspectorValue::Text(value)
+            } if key == "node.title" && value == "Add Node"
         )));
     }
 }

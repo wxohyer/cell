@@ -8,10 +8,12 @@ pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
 pub mod divider;
+pub mod dropdown;
 pub mod frame_container;
 pub mod icon;
 pub mod image;
 pub mod input_number;
+pub mod inspector;
 pub mod label;
 pub mod list;
 pub mod menu;
@@ -45,6 +47,9 @@ pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPick
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use dropdown::{
+    Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
+};
 pub use frame_container::FrameContainer;
 pub use icon::{Icon, IconStyle};
 pub use image::{
@@ -52,6 +57,10 @@ pub use image::{
     ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling, VerticalAlignment,
 };
 pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
+pub use inspector::{
+    DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorProperty,
+    InspectorResponse, InspectorStyle, InspectorValue,
+};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use menu::{

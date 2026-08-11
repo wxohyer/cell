@@ -1,9 +1,9 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use blueprint::{ExecutionContext, Executor};
+use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus};
 use editor::{
-    BlueprintEditor, NodeCategory, NodeId, NodeProperty, NodeTemplate, PinDirection, PinType,
-    RunState,
+    BlueprintEditor, CompiledBlueprint, NodeCategory, NodeId, NodeProperty, NodeTemplate,
+    PinDirection, PinType, RunState,
 };
 use eui::{FontAtlas, Renderer, SharedFontAtlas, SharedImageAtlas, StrokeStyle, UiTextureAtlas};
 use math::{Color32, Rect, UiMesh, Vec2};
@@ -40,6 +40,13 @@ pub struct BlueprintUi {
     status_message: String,
     title_editing: bool,
     title_draft: String,
+    running: Option<RunningBlueprint>,
+}
+
+struct RunningBlueprint {
+    compiled: CompiledBlueprint,
+    context: ExecutionContext,
+    execution: FlowExecution,
 }
 
 impl BlueprintUi {
@@ -54,6 +61,7 @@ impl BlueprintUi {
             status_message: "已载入示例蓝图 · 拖动节点或从左侧添加新节点".into(),
             title_editing: false,
             title_draft: String::new(),
+            running: None,
         }
     }
 
@@ -234,22 +242,50 @@ impl BlueprintUi {
                 return;
             }
         };
-        let mut context = ExecutionContext::default();
-        let result = Executor::new(&compiled.graph).eval_node(&compiled.entry, &mut context);
+        let execution = FlowExecution::new(&compiled.entry);
+        self.running = Some(RunningBlueprint {
+            compiled,
+            context: ExecutionContext::default(),
+            execution,
+        });
+        self.tick(0.0);
+    }
+
+    pub fn tick(&mut self, elapsed_seconds: f64) {
+        if !self.editor.run_state.is_running() || !elapsed_seconds.is_finite() {
+            return;
+        }
+        let elapsed = Duration::from_secs_f64(elapsed_seconds.max(0.0));
+        let result = {
+            let Some(running) = self.running.as_mut() else {
+                return;
+            };
+            Executor::new(&running.compiled.graph).advance_flow(
+                &mut running.execution,
+                &mut running.context,
+                elapsed,
+            )
+        };
         match result {
-            Ok(value) => {
+            Ok(FlowStatus::Delayed(remaining)) => {
+                self.status_message = format!("延迟中 · 剩余 {:.2} s", remaining.as_secs_f64());
+            }
+            Ok(FlowStatus::Complete(value)) => {
                 let message = format!("执行完成 · result = {}", value.to_string_lossy());
                 self.status_message = message.clone();
                 self.editor.complete_run(message);
+                self.running = None;
             }
             Err(error) => {
                 self.status_message = format!("执行失败 · {error}");
                 self.editor.fail_run(error);
+                self.running = None;
             }
         }
     }
 
     pub fn stop_blueprint(&mut self) {
+        self.running = None;
         self.editor.stop_run();
         self.status_message = "蓝图执行已终止".into();
     }

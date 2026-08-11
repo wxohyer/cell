@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::time::SystemTime;
 
 use crate::graph::{Graph, Node, NodeId, NodeKind};
@@ -37,6 +38,10 @@ pub struct ExecutionContext {
     pub async_inbox: HashMap<String, Value>,
     pub log: Vec<ExecutionRecord>,
     pub console_messages: Vec<String>,
+    /// Control-flow nodes visited in execution order.
+    pub flow_trace: Vec<NodeId>,
+    /// Delays requested by the graph, retained for diagnostics and tests.
+    pub scheduled_delays: Vec<Duration>,
 }
 
 impl ExecutionContext {
@@ -53,6 +58,8 @@ impl ExecutionContext {
             async_inbox: HashMap::new(),
             log: Vec::new(),
             console_messages: Vec::new(),
+            flow_trace: Vec::new(),
+            scheduled_delays: Vec::new(),
         }
     }
 
@@ -63,6 +70,32 @@ impl ExecutionContext {
     pub fn push_async_result(&mut self, key: impl Into<String>, value: Value) {
         self.async_inbox.insert(key.into(), value);
     }
+}
+
+/// Resumable state for execution-pin-driven graphs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlowExecution {
+    next_node: Option<NodeId>,
+    delay_remaining: Option<Duration>,
+    last_value: Value,
+    steps: usize,
+}
+
+impl FlowExecution {
+    pub fn new(entry: impl Into<NodeId>) -> Self {
+        Self {
+            next_node: Some(entry.into()),
+            delay_remaining: None,
+            last_value: Value::None,
+            steps: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FlowStatus {
+    Delayed(Duration),
+    Complete(Value),
 }
 
 impl Default for ExecutionContext {
@@ -135,6 +168,80 @@ impl<'a> Executor<'a> {
 
     pub fn request_step_out(&mut self, current_depth: usize) {
         self.step_action = Some(StepAction::Out(current_depth));
+    }
+
+    /// Advances an execution-pin graph without blocking the caller. A Delay
+    /// returns `Delayed`; call this method again with elapsed time to resume.
+    pub fn advance_flow(
+        &mut self,
+        execution: &mut FlowExecution,
+        ctx: &mut ExecutionContext,
+        elapsed: Duration,
+    ) -> Result<FlowStatus, String> {
+        if let Some(remaining) = execution.delay_remaining {
+            if elapsed < remaining {
+                let remaining = remaining - elapsed;
+                execution.delay_remaining = Some(remaining);
+                return Ok(FlowStatus::Delayed(remaining));
+            }
+            execution.delay_remaining = None;
+        }
+
+        while let Some(node_id) = execution.next_node.take() {
+            execution.steps += 1;
+            if execution.steps > self.graph.nodes.len().saturating_mul(2).max(1) {
+                return Err("invalid control flow: cycle or excessive execution".into());
+            }
+            let node = self
+                .graph
+                .nodes
+                .get(&node_id)
+                .cloned()
+                .ok_or_else(|| format!("control-flow node not found: {node_id}"))?;
+            ctx.flow_trace.push(node_id.clone());
+
+            let next_pin = match &node.kind {
+                NodeKind::BeginPlay => "then",
+                NodeKind::Branch => {
+                    let mut inputs = HashMap::new();
+                    let condition = self.read_input(&node, "condition", ctx, &mut inputs)?;
+                    match condition.cast_to(ValueType::Bool) {
+                        Some(Value::Bool(true)) => "true",
+                        Some(Value::Bool(false)) => "false",
+                        _ => return Err(format!("Branch expects bool on {}.condition", node.id)),
+                    }
+                }
+                NodeKind::Delay => {
+                    let mut inputs = HashMap::new();
+                    let duration = self
+                        .read_input(&node, "duration", ctx, &mut inputs)?
+                        .as_f64()
+                        .ok_or_else(|| format!("Delay expects number on {}.duration", node.id))?;
+                    if !duration.is_finite() || duration < 0.0 {
+                        return Err(format!(
+                            "Delay duration must be finite and non-negative on {}",
+                            node.id
+                        ));
+                    }
+                    execution.next_node = node.execution_outputs.get("completed").cloned();
+                    let duration = Duration::from_secs_f64(duration);
+                    if !duration.is_zero() {
+                        execution.delay_remaining = Some(duration);
+                        ctx.scheduled_delays.push(duration);
+                        return Ok(FlowStatus::Delayed(duration));
+                    }
+                    continue;
+                }
+                NodeKind::ConsoleLog { .. } => {
+                    execution.last_value = self.eval_node(&node_id, ctx)?;
+                    "then"
+                }
+                _ => return Err(format!("node {} cannot execute through flow pins", node.id)),
+            };
+            execution.next_node = node.execution_outputs.get(next_pin).cloned();
+        }
+
+        Ok(FlowStatus::Complete(execution.last_value.clone()))
     }
 
     pub fn eval_node(
@@ -234,6 +341,10 @@ impl<'a> Executor<'a> {
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
         match &node.kind {
+            NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
+                "node {} requires execution-pin evaluation",
+                node.id
+            )),
             NodeKind::Input { name, .. } => ctx
                 .inputs
                 .get(name)

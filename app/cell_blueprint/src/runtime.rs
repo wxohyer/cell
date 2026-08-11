@@ -33,6 +33,7 @@ struct State<'a> {
     pointer: Option<Vec2>,
     secondary_down: bool,
     middle_down: bool,
+    last_tick_seconds: f64,
 }
 
 impl<'a> State<'a> {
@@ -63,6 +64,7 @@ impl<'a> State<'a> {
             pointer: None,
             secondary_down: false,
             middle_down: false,
+            last_tick_seconds: now_seconds(),
         };
         state.update_gpu_state();
         Ok(state)
@@ -151,6 +153,10 @@ impl<'a> State<'a> {
     }
 
     fn update_gpu_state(&mut self) {
+        let now = now_seconds();
+        let elapsed = (now - self.last_tick_seconds).max(0.0);
+        self.last_tick_seconds = now;
+        self.ui.tick(elapsed);
         let mesh = self.ui.build_mesh(self.logical_size);
         let mut grid = self.ui.grid_state(self.logical_size);
         // Grid fragments use physical framebuffer coordinates while EUI lays
@@ -199,6 +205,23 @@ impl<'a> State<'a> {
             Some(&self.grid_renderer),
         )
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now_seconds() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now_seconds() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now() / 1_000.0)
+        .unwrap_or(0.0)
 }
 
 fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) {

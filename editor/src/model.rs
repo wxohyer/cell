@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use blueprint::{Graph, Node, NodeKind as RuntimeNodeKind, Value};
 use math::{Rect, Vec2};
 
@@ -370,8 +372,10 @@ pub struct CompiledBlueprint {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CompileError {
     NoExecutableNode,
+    MultipleBeginPlay,
     InvalidProperty(NodeId),
     InvalidConnection(String),
+    InvalidControlFlow(String),
 }
 
 #[derive(Clone, Debug)]
@@ -517,19 +521,19 @@ impl BlueprintEditor {
         self.run_state = RunState::Stopped;
     }
 
-    /// Compile the supported portion of the visible editor graph into the
-    /// existing blueprint interpreter IR.
-    ///
-    /// The MVP executes data nodes (`Float`, `Add`, `Multiply`) and
-    /// `PrintString`. Flow wires remain editor metadata until the runtime gains
-    /// explicit execution pins.
+    /// Compile data dependencies and execution-pin connections into the
+    /// blueprint runtime IR. BeginPlay is the sole entry point; Branch selects
+    /// one execution output and Delay resumes through `completed`.
     pub fn compile_runtime_graph(&self) -> Result<CompiledBlueprint, CompileError> {
         let mut graph = Graph::new();
-        let mut entry = None;
+        let mut entries = Vec::new();
 
         for node in self.nodes.iter().filter(|node| node.enabled) {
             let runtime_id = runtime_node_id(node.id);
             let runtime_kind = match node.template {
+                NodeTemplate::BeginPlay => RuntimeNodeKind::BeginPlay,
+                NodeTemplate::Branch => RuntimeNodeKind::Branch,
+                NodeTemplate::Delay => RuntimeNodeKind::Delay,
                 NodeTemplate::Float => match node.property {
                     NodeProperty::Float(value) => RuntimeNodeKind::Const {
                         value: Value::Float(value),
@@ -541,28 +545,37 @@ impl BlueprintEditor {
                 NodeTemplate::PrintString => RuntimeNodeKind::ConsoleLog {
                     prefix: Some("Blueprint: ".into()),
                 },
-                NodeTemplate::BeginPlay | NodeTemplate::Branch | NodeTemplate::Delay => continue,
             };
             let mut runtime_node = Node::new(&runtime_id, runtime_kind);
             runtime_node.label = Some(node.title.clone());
             graph.add_node(runtime_node);
 
-            if node.template == NodeTemplate::PrintString {
-                if let NodeProperty::Text(value) = &node.property {
-                    let default_id = format!("{runtime_id}_default");
-                    graph.add_node(Node::new(
-                        &default_id,
-                        RuntimeNodeKind::Const {
-                            value: Value::Str(value.clone()),
-                        },
-                    ));
-                    graph
-                        .connect(&default_id, "out", &runtime_id, "in")
-                        .map_err(CompileError::InvalidConnection)?;
+            let default_value = match (&node.template, &node.property) {
+                (NodeTemplate::PrintString, NodeProperty::Text(value)) => {
+                    Some(("in", Value::Str(value.clone())))
                 }
-                entry = Some(runtime_id);
-            } else if entry.is_none() {
-                entry = Some(runtime_id);
+                (NodeTemplate::Branch, NodeProperty::Boolean(value)) => {
+                    Some(("condition", Value::Bool(*value)))
+                }
+                (NodeTemplate::Delay, NodeProperty::Duration(value))
+                    if value.is_finite() && *value >= 0.0 =>
+                {
+                    Some(("duration", Value::Float(*value)))
+                }
+                (NodeTemplate::PrintString | NodeTemplate::Branch | NodeTemplate::Delay, _) => {
+                    return Err(CompileError::InvalidProperty(node.id));
+                }
+                _ => None,
+            };
+            if let Some((input_pin, value)) = default_value {
+                let default_id = format!("{runtime_id}_default");
+                graph.add_node(Node::new(&default_id, RuntimeNodeKind::Const { value }));
+                graph
+                    .connect(&default_id, "out", &runtime_id, input_pin)
+                    .map_err(CompileError::InvalidConnection)?;
+            }
+            if node.template == NodeTemplate::BeginPlay {
+                entries.push(runtime_id);
             }
         }
 
@@ -596,9 +609,113 @@ impl BlueprintEditor {
                 .map_err(CompileError::InvalidConnection)?;
         }
 
-        let entry = entry.ok_or(CompileError::NoExecutableNode)?;
+        let entry = match entries.as_slice() {
+            [] => return Err(CompileError::NoExecutableNode),
+            [entry] => entry.clone(),
+            _ => return Err(CompileError::MultipleBeginPlay),
+        };
+
+        let mut connected_outputs = HashSet::new();
+        for connection in self
+            .connections
+            .iter()
+            .filter(|connection| connection.data_type == PinType::Flow)
+        {
+            let from_node = self.node(connection.from_node).ok_or_else(|| {
+                CompileError::InvalidControlFlow(format!(
+                    "source node {} not found",
+                    connection.from_node
+                ))
+            })?;
+            let to_node = self.node(connection.to_node).ok_or_else(|| {
+                CompileError::InvalidControlFlow(format!(
+                    "target node {} not found",
+                    connection.to_node
+                ))
+            })?;
+            if !from_node.enabled || !to_node.enabled {
+                continue;
+            }
+            let from_pin = runtime_execution_output_pin(from_node.template, connection.from_pin)
+                .ok_or_else(|| {
+                    CompileError::InvalidControlFlow(format!(
+                        "invalid execution output on node {}",
+                        from_node.id
+                    ))
+                })?;
+            if runtime_execution_input_pin(to_node.template, connection.to_pin).is_none() {
+                return Err(CompileError::InvalidControlFlow(format!(
+                    "invalid execution input on node {}",
+                    to_node.id
+                )));
+            }
+            if !connected_outputs.insert((connection.from_node, connection.from_pin)) {
+                return Err(CompileError::InvalidControlFlow(format!(
+                    "execution output {}.{} has multiple targets",
+                    from_node.id, from_pin
+                )));
+            }
+            graph
+                .connect_execution(
+                    &runtime_node_id(connection.from_node),
+                    from_pin,
+                    &runtime_node_id(connection.to_node),
+                )
+                .map_err(CompileError::InvalidControlFlow)?;
+        }
+
+        validate_control_flow(&graph, &entry)?;
         Ok(CompiledBlueprint { graph, entry })
     }
+}
+
+fn validate_control_flow(graph: &Graph, entry: &str) -> Result<(), CompileError> {
+    fn visit(
+        graph: &Graph,
+        node_id: &str,
+        visiting: &mut HashSet<String>,
+        visited: &mut HashSet<String>,
+    ) -> Result<(), CompileError> {
+        if visited.contains(node_id) {
+            return Ok(());
+        }
+        if !visiting.insert(node_id.to_string()) {
+            return Err(CompileError::InvalidControlFlow(format!(
+                "execution cycle reaches {node_id}"
+            )));
+        }
+        let node = graph
+            .nodes
+            .get(node_id)
+            .ok_or_else(|| CompileError::InvalidControlFlow(format!("node {node_id} not found")))?;
+        let required_outputs: &[&str] = match node.kind {
+            RuntimeNodeKind::BeginPlay => &["then"],
+            RuntimeNodeKind::Branch => &["true", "false"],
+            RuntimeNodeKind::Delay => &["completed"],
+            RuntimeNodeKind::ConsoleLog { .. } => &[],
+            _ => {
+                return Err(CompileError::InvalidControlFlow(format!(
+                    "node {node_id} cannot be reached by an execution wire"
+                )));
+            }
+        };
+        for pin in required_outputs {
+            let next = node.execution_outputs.get(*pin).ok_or_else(|| {
+                CompileError::InvalidControlFlow(format!(
+                    "required execution output {node_id}.{pin} is not connected"
+                ))
+            })?;
+            visit(graph, next, visiting, visited)?;
+        }
+        for next in node.execution_outputs.values() {
+            visit(graph, next, visiting, visited)?;
+        }
+        visiting.remove(node_id);
+        visited.insert(node_id.to_string());
+        Ok(())
+    }
+
+    visit(graph, entry, &mut HashSet::new(), &mut HashSet::new())
 }
 
 fn runtime_node_id(id: NodeId) -> String {
@@ -619,6 +736,25 @@ fn runtime_input_pin(template: NodeTemplate, pin: usize) -> Option<&'static str>
         (NodeTemplate::Add | NodeTemplate::Multiply, 0) => Some("lhs"),
         (NodeTemplate::Add | NodeTemplate::Multiply, 1) => Some("rhs"),
         (NodeTemplate::PrintString, 1) => Some("in"),
+        (NodeTemplate::Branch, 1) => Some("condition"),
+        (NodeTemplate::Delay, 1) => Some("duration"),
+        _ => None,
+    }
+}
+
+fn runtime_execution_output_pin(template: NodeTemplate, pin: usize) -> Option<&'static str> {
+    match (template, pin) {
+        (NodeTemplate::BeginPlay, 0) | (NodeTemplate::PrintString, 2) => Some("then"),
+        (NodeTemplate::Branch, 2) => Some("true"),
+        (NodeTemplate::Branch, 3) => Some("false"),
+        (NodeTemplate::Delay, 2) => Some("completed"),
+        _ => None,
+    }
+}
+
+fn runtime_execution_input_pin(template: NodeTemplate, pin: usize) -> Option<&'static str> {
+    match (template, pin) {
+        (NodeTemplate::Branch | NodeTemplate::PrintString | NodeTemplate::Delay, 0) => Some("exec"),
         _ => None,
     }
 }
@@ -673,15 +809,109 @@ mod tests {
 
     #[test]
     fn default_editor_graph_compiles_and_executes_current_values() {
-        use blueprint::{ExecutionContext, Executor};
+        use std::time::Duration;
+
+        use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus};
 
         let editor = BlueprintEditor::default();
         let compiled = editor.compile_runtime_graph().unwrap();
         let mut context = ExecutionContext::default();
-        let value = Executor::new(&compiled.graph)
-            .eval_node(&compiled.entry, &mut context)
+        let mut execution = FlowExecution::new(&compiled.entry);
+        let status = Executor::new(&compiled.graph)
+            .advance_flow(&mut execution, &mut context, Duration::ZERO)
             .unwrap();
-        assert_eq!(value, Value::Float(3.0));
+        assert_eq!(status, FlowStatus::Complete(Value::Float(3.0)));
         assert_eq!(context.console_messages, vec!["Blueprint: 3"]);
+    }
+
+    #[test]
+    fn branch_condition_selects_only_one_execution_path() {
+        use std::time::Duration;
+
+        use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus};
+
+        let mut editor = BlueprintEditor::new();
+        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let branch = editor.add_node(NodeTemplate::Branch, Vec2::ZERO);
+        let true_print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        let false_print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        editor.node_mut(branch).unwrap().property = NodeProperty::Boolean(false);
+        editor.node_mut(true_print).unwrap().property = NodeProperty::Text("true".into());
+        editor.node_mut(false_print).unwrap().property = NodeProperty::Text("false".into());
+        editor.connect(begin, 0, branch, 0).unwrap();
+        editor.connect(branch, 2, true_print, 0).unwrap();
+        editor.connect(branch, 3, false_print, 0).unwrap();
+
+        let compiled = editor.compile_runtime_graph().unwrap();
+        let mut context = ExecutionContext::default();
+        let mut execution = FlowExecution::new(&compiled.entry);
+        let status = Executor::new(&compiled.graph)
+            .advance_flow(&mut execution, &mut context, Duration::ZERO)
+            .unwrap();
+
+        assert_eq!(status, FlowStatus::Complete(Value::Str("false".into())));
+        assert_eq!(context.console_messages, vec!["Blueprint: false"]);
+        assert_eq!(
+            context.flow_trace,
+            vec![
+                runtime_node_id(begin),
+                runtime_node_id(branch),
+                runtime_node_id(false_print)
+            ]
+        );
+    }
+
+    #[test]
+    fn delay_resumes_through_completed_pin_after_elapsed_duration() {
+        use std::time::Duration;
+
+        use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus};
+
+        let mut editor = BlueprintEditor::new();
+        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let delay = editor.add_node(NodeTemplate::Delay, Vec2::ZERO);
+        let print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        editor.node_mut(delay).unwrap().property = NodeProperty::Duration(0.5);
+        editor.node_mut(print).unwrap().property = NodeProperty::Text("continued".into());
+        editor.connect(begin, 0, delay, 0).unwrap();
+        editor.connect(delay, 2, print, 0).unwrap();
+
+        let compiled = editor.compile_runtime_graph().unwrap();
+        let mut context = ExecutionContext::default();
+        let mut execution = FlowExecution::new(&compiled.entry);
+        let mut executor = Executor::new(&compiled.graph);
+        assert_eq!(
+            executor
+                .advance_flow(&mut execution, &mut context, Duration::ZERO)
+                .unwrap(),
+            FlowStatus::Delayed(Duration::from_millis(500))
+        );
+        assert!(context.console_messages.is_empty());
+        assert!(matches!(
+            executor
+                .advance_flow(&mut execution, &mut context, Duration::from_millis(499))
+                .unwrap(),
+            FlowStatus::Delayed(_)
+        ));
+        assert_eq!(
+            executor
+                .advance_flow(&mut execution, &mut context, Duration::from_millis(1))
+                .unwrap(),
+            FlowStatus::Complete(Value::Str("continued".into()))
+        );
+        assert_eq!(context.console_messages, vec!["Blueprint: continued"]);
+    }
+
+    #[test]
+    fn compile_rejects_incomplete_branch_control_flow() {
+        let mut editor = BlueprintEditor::new();
+        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let branch = editor.add_node(NodeTemplate::Branch, Vec2::ZERO);
+        let print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+        editor.connect(begin, 0, branch, 0).unwrap();
+        editor.connect(branch, 2, print, 0).unwrap();
+
+        let error = editor.compile_runtime_graph().unwrap_err();
+        assert!(matches!(error, CompileError::InvalidControlFlow(_)));
     }
 }

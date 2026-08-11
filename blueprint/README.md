@@ -4,13 +4,14 @@
 
 ## 模块结构
 - `value.rs`：定义运行时值类型及常用转换
-- `graph.rs`：图/节点描述，当前支持输入、常量、加法、乘法、条件、循环、事件、异步等待、控制台输出、子图、输出等节点
+- `graph.rs`：图/节点描述，支持数据连接以及 BeginPlay、Branch、Delay、打印节点间的执行连接
 - `execution.rs`：执行引擎、调试接口、上下文管理与示例图构建
 - `tests/`：集成测试，验证执行流程与调试触发
 
 ## 能力概览
 - `Graph`/`Node` 支持构建包含输入、常量、加法、乘法、条件、循环、事件、异步等待、子图等节点的数据流图
 - `Executor` 递归求值，维护缓存、调用栈，记录执行日志并支持断点、单步调试
+- `Executor::advance_flow` 以可恢复状态推进执行 pin；遇到 Delay 返回剩余时长，调用方可在后续帧继续
 - `ExecutionContext` 记录输入/输出、断点集合、事件收件箱、日志等调试信息，并带有独立 `run_id`
 - `Debugger`、`LiveValueListener` trait 可插拔，实现自定义调试器和 Live Values 展示
 - `build_sample_graph()` 提供 (a + b) → result 的演示图

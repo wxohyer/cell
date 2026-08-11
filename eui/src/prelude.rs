@@ -4,14 +4,18 @@
 //! 该模块按照功能分区整理：基础框架与样式、运行时驱动以及控件集合，
 //! 既保持结构清晰，也利于阅读和查找。
 
+pub use crate::declarative::{
+    BindingProperty, BuildOutput, CommandMap, DeclarativeError, ResolvedStyle, StyleSheet,
+    UiBinding, UiDocument, UiElement, UiValue, WidgetFactoryRegistry,
+};
 pub use crate::frame::{Frame, Margin, Shadow};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{FrameVisuals, Spacing as FrameSpacing, Style};
 
 pub use crate::widgets::{
-    Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
-    CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
+    Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas, CanvasTransform, Checkbox,
+    CheckboxEvent, CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
     ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, Divider,
     DividerOrientation, DividerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion, DockSize,
     FrameContainer, GridPanel, HBox, Icon, IconStyle, Image, ImageAlignment, ImageDrawType,

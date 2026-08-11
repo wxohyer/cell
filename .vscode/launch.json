@@ -5,6 +5,19 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Debug executable 'main_frame'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=main_frame",
+                    "--package=main_frame"
+                ]
+            },
+            "args": []
+        },
+        {
             "name": "Debug executable 'cell_blueprint'",
             "type": "lldb",
             "request": "launch",
@@ -17,7 +30,6 @@
             },
             "args": []
         },
-        
         {
             "type": "lldb",
             "request": "launch",

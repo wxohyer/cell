@@ -1,0 +1,61 @@
+/* MainFrame light theme. The MVP supports type, class and id selectors. */
+.root-shell { padding: 0; }
+.shell { padding: 0; background: #f1f3f7; border-color: none; }
+.body-dock { padding: 0; background: #e7ebf1; splitter-size: 5; splitter-color: #dadfe7; splitter-hover-color: #9d77f0; splitter-active-color: #7d52e2; }
+.left-side, .right-side, .viewport, .header, .view-header, .view-status { padding: 0; border-color: none; }
+.left-side, .right-side { background: #fafbfd; }
+.viewport { background: #f7f9fc; }
+.header, .view-header, .view-status { background: #fbfcfe; }
+
+.surface { background: #fdfdfe; border-color: #dbe0e9; border-width: 1; padding: 0; }
+.header-frame { background: #fcfdff; border-color: #d8dde5; }
+.viewport-frame { background: #f7f9fc; border-color: #d8dee7; }
+.brand { padding: 7 16; spacing: 0; }
+.brand-title { color: #283449; font-size: 18; padding: 0; }
+.brand-caption { color: #838ea0; font-size: 10; padding: 0; }
+
+.toolbar { padding: 10 8; spacing: 5; }
+.header-actions { spacing: 6; }
+.toolbar-button { background: #fcfdff; color: #464f5e; border-color: none; hover-background: #f1edfc; hover-color: #5b3da4; focus-background: #f1edfc; pressed-background: #e4dbf8; padding: 5 9; width: 54; height: 30; font-size: 13; corner-radius: 5; border-width: 1; }
+.wide-button { width: 80; }
+
+.navigation-frame { background: #f7f9fc; border-color: #dce1e9; }
+.navigation { padding: 10 6; spacing: 6; }
+.navigation-button { background: #f7f9fc; color: #465063; border-color: none; hover-background: #f1edfc; hover-color: #5b3da4; padding: 8 6; width: 54; height: 48; font-size: 13; corner-radius: 5; }
+.navigation-button.selected { background: #ebe5fa; color: #6943bf; border-color: #d1c1f2; border-width: 1; }
+
+.library-frame, .inspector-frame, .minimap-frame { background: #fdfdfe; border-color: #dbe0e9; }
+.library-panel, .inspector-panel { padding: 10; spacing: 10; background: #fdfdfe; border-color: none; }
+.inspector-panel { padding: 12; spacing: 9; }
+.section-title { color: #2c3a4f; font-size: 17; padding: 2 0; }
+.scope-tabs { width: 184; height: 34; segment-size: 26 87; background: #f5f7fa; border-color: #e0e4eb; color: #5b6474; selected-background: #7d52e2; selected-color: #ffffff; }
+.asset-search { width: 204; height: 32; background: #ffffff; border-color: #dbc2f6; focus-border-color: #ad59eb; color: #303a48; placeholder-color: #979fac; }
+.material-grid { padding: 0; spacing: 8; }
+.material-card { background: #eff2f7; border-color: #e7eaf0; border-width: 1; corner-radius: 6; padding: 0; }
+.tone-b { background: #eff7f6; }
+.tone-c { background: #f8f4ed; }
+.tone-d { background: #f5f1fa; }
+.material-label { color: #374152; padding: 22 8; font-size: 14; min-width: 96; min-height: 70; }
+.section-card { background: #f7f8fb; border-color: #e6e9ef; border-width: 1; corner-radius: 7; padding: 0; }
+.section-card-content { padding: 10 12; spacing: 4; }
+.card-title { color: #343d4d; font-size: 15; padding: 0; }
+.card-caption { color: #8992a1; font-size: 12; padding: 0; }
+
+.minimap-box { padding: 8 10; spacing: 5; }
+.panel-caption { color: #4a5364; font-size: 14; padding: 0; }
+.floor-actions, .bottom-map { padding: 0; spacing: 6; }
+.bottom-map { spacing: 10; }
+.small-button { background: #f7f8fb; color: #465063; border-color: #e0e4eb; hover-background: #f1edfc; hover-color: #5b3da4; width: 92; height: 30; padding: 5 8; font-size: 12; corner-radius: 5; border-width: 1; }
+.section-heading { color: #414b5c; background: #f6f8fb; border-color: #e2e6ed; border-width: 1; padding: 7 8; font-size: 14; min-height: 30; }
+.property-grid { padding: 0; spacing: 8 10; }
+.property-label { color: #5b6474; padding: 7 2; font-size: 13; min-width: 88; min-height: 30; }
+.property-number { width: 104; height: 32; background: #ffffff; color: #454e5d; border-color: #d9dee6; focus-border-color: #7d52e2; font-size: 13; }
+.opacity-slider { width: 198; height: 26; track-color: #e1e5ec; fill-color: #7d52e2; handle-color: #ffffff; }
+Switch { width: 42; height: 24; on-color: #7d52e2; off-color: #cbd1dc; }
+
+.view-header-item { padding: 10 14; background: none; border-color: none; }
+.floor-label { color: #3a4454; font-size: 16; padding: 0; }
+.zoom-hint { color: #626b7b; font-size: 14; padding: 0; }
+.view-mode { width: 142; height: 34; segment-size: 26 66; background: #f5f7fa; border-color: #e0e4eb; color: #5b6474; selected-background: #7d52e2; selected-color: #ffffff; }
+.workspace-canvas { padding: 0; }
+.status-label { color: #687182; padding: 8 12; font-size: 13; min-width: 420; min-height: 30; }

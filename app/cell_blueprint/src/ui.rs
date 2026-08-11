@@ -524,6 +524,17 @@ impl BlueprintUi {
         }
         let decrement = contains(controls.decrement, pointer);
         let increment = contains(controls.increment, pointer);
+        if increment
+            && self
+                .editor
+                .node(selected_id)
+                .is_some_and(|node| node.template == NodeTemplate::FormatText)
+        {
+            if self.editor.add_format_text_argument(selected_id) {
+                self.status_message = "已为 Format Text 添加参数 Pin".into();
+            }
+            return;
+        }
         if let Some(node) = self.editor.node_mut(selected_id)
             && let NodeProperty::PrintString(settings) = &mut node.property
         {
@@ -562,9 +573,9 @@ impl BlueprintUi {
                 NodeProperty::Boolean(value) => *value = !*value,
                 NodeProperty::Text(value) => {
                     *value = match value.as_str() {
-                        "Hello Cell" => "Blueprint is running".into(),
-                        "Blueprint is running" => "Execution complete".into(),
-                        _ => "Hello Cell".into(),
+                        "Value: {0}" => "{0} {1}".into(),
+                        "{0} {1}" => "Hello, {0}!".into(),
+                        _ => "Value: {0}".into(),
                     };
                 }
                 NodeProperty::PrintString(settings) => {
@@ -1004,9 +1015,14 @@ impl BlueprintUi {
             11.5,
             Some(RIGHT_WIDTH - 38.0),
         );
+        let property_hint = if node.template == NodeTemplate::FormatText {
+            "点击 + 添加参数 Pin · 点击 − 切换格式文本"
+        } else {
+            "点击标题可编辑 · Return 保存\n点击开关或 ± 修改属性"
+        };
         renderer.draw_text(
             Vec2::new(layout.right_panel.min.x + 18.0, details_y + 66.0),
-            "点击标题可编辑 · Return 保存\n点击开关或 ± 修改属性",
+            property_hint,
             Color32::from_rgb(104, 116, 132),
             10.5,
             Some(RIGHT_WIDTH - 38.0),

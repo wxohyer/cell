@@ -14,6 +14,7 @@ pub mod image;
 pub mod input_number;
 pub mod label;
 pub mod list;
+pub mod menu;
 pub mod message;
 pub mod modal;
 pub mod popconfirm;
@@ -53,6 +54,10 @@ pub use image::{
 pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use menu::{
+    Menu, MenuEntry, MenuError, MenuEvent, MenuMode, MenuStyle, NavigationMenuGroup,
+    NavigationMenuItem, NavigationSubMenu,
+};
 pub use message::{Message, MessageEvent, MessageKind, MessageStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
 pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};

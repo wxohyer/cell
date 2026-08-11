@@ -9,6 +9,7 @@
 - macOS 触控板双指平移和捏合缩放，并兼容鼠标中/右键拖动画布与滚轮缩放。
 - 顶部执行/终止控制，执行按钮会从 BeginPlay 沿执行 pin 运行 Branch、Delay 和 PrintString，同时按需计算数据节点。
 - UE 风格 Print String 节点支持屏幕/日志开关、文字颜色、显示时长和 Key 替换，并在画布左上角显示定时消息。
+- `Format Text` 默认带一个字符串参数 Pin，可从属性面板用 `+` 按需增加参数，并以 `{0}`、`{1}`… 占位符替换；`Append` 用于串接两个字符串。
 - Pin 与连线遵循 UE 类型配色：执行白、Boolean 深红、Float 绿、String 洋红、Color 蓝、Name 淡紫；已连接 Pin 实心，未连接执行 Pin 显示空心箭头。
 - 右侧属性面板支持修改标题、启用状态和节点默认值。
 - 同一套编辑状态和渲染代码支持桌面端与 WebAssembly。

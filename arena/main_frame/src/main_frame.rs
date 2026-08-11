@@ -205,6 +205,12 @@ impl MainFrameApplication for MainFrameLayout {
             }
         }
 
+        for (_, event) in &frame.menu_events {
+            if let Some(command) = event.clicked.as_deref() {
+                changed |= self.execute_command(command);
+            }
+        }
+
         for (id, event) in &frame.segmented_events {
             if *id != self.ids.view_mode {
                 continue;
@@ -344,7 +350,7 @@ fn contains(rect: math::Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{DockPanel, Panel, TabView, Widget};
+    use eui::{DockPanel, Menu, MenuEvent, MenuMode, Panel, TabView, Widget};
 
     fn layout(size: Vec2) -> MainFrameLayout {
         let mut ui = MainFrameLayout::new_with_size(size);
@@ -364,17 +370,32 @@ mod tests {
     #[test]
     fn xml_document_contains_commands_and_bindings() {
         let ui = layout(INITIAL_SIZE);
-        assert!(ui.document.commands().len() >= 10);
+        assert!(ui.document.commands().len() >= 7);
         assert!(ui.document.bindings().len() >= 8);
         assert_eq!(ui.model["floor.height"], UiValue::Number(2800.0));
+        let main_menu = ui
+            .runtime
+            .scene()
+            .widget(ui.document.id("main-menu").expect("main menu id"))
+            .and_then(|widget| widget.as_any().downcast_ref::<Menu>())
+            .expect("top toolbar should be a Menu");
+        assert_eq!(main_menu.mode(), MenuMode::Horizontal);
+        assert!(!main_menu.selectable());
+        assert_eq!(main_menu.entries().len(), 7);
     }
 
     #[test]
-    fn xml_on_click_routes_through_command_and_bound_status() {
+    fn menu_click_routes_through_command_and_bound_status() {
         let mut ui = layout(INITIAL_SIZE);
-        let save = ui.document.id("save-button").expect("save button id");
+        let menu = ui.document.id("main-menu").expect("main menu id");
         let mut frame = UiFrame::default();
-        frame.button_events.push((save, ButtonEvent::Clicked));
+        frame.menu_events.push((
+            menu,
+            MenuEvent {
+                clicked: Some("document.save".into()),
+                ..Default::default()
+            },
+        ));
 
         ui.process_frame(frame, INITIAL_SIZE);
 
@@ -389,6 +410,31 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<eui::Label>())
             .expect("bound status label");
         assert_eq!(status.text(), "保存命令：ViewModel 与界面已解耦");
+    }
+
+    #[test]
+    fn top_menus_fit_the_header_without_overlapping() {
+        let ui = layout(INITIAL_SIZE);
+        let header = bounds(&ui, ui.ids.header);
+        let main_id = ui.document.id("main-menu").expect("main menu id");
+        let actions_id = ui
+            .document
+            .id("header-actions-menu")
+            .expect("header actions menu id");
+        let main_bounds = bounds(&ui, main_id);
+        let actions_bounds = bounds(&ui, actions_id);
+
+        assert!(main_bounds.min.y >= header.min.y && main_bounds.max.y <= header.max.y);
+        assert!(actions_bounds.min.y >= header.min.y && actions_bounds.max.y <= header.max.y);
+        assert!(main_bounds.max.x <= actions_bounds.min.x + f32::EPSILON);
+
+        let main_menu = ui
+            .runtime
+            .scene()
+            .widget(main_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Menu>())
+            .expect("main menu widget");
+        assert_eq!(main_menu.style().background.a(), 0);
     }
 
     #[test]

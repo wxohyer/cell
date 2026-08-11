@@ -11,22 +11,22 @@
             </VBox>
           </Left>
           <Center>
-            <HBox class="toolbar">
-              <Button class="toolbar-button" on-click="document.file">文件</Button>
-              <Button id="save-button" class="toolbar-button" on-click="document.save">保存</Button>
-              <Button class="toolbar-button" on-click="document.undo">撤销</Button>
-              <Button class="toolbar-button" on-click="document.redo">恢复</Button>
-              <Button class="toolbar-button" on-click="tools.open">工具</Button>
-              <Button class="toolbar-button" on-click="ai.open">AI</Button>
-              <Button class="toolbar-button" on-click="render.open">渲染</Button>
-            </HBox>
+            <Menu id="main-menu" class="top-menu" mode="horizontal" selectable="false">
+              <MenuItem key="document.file" label="文件"/>
+              <MenuItem key="document.save" label="保存"/>
+              <MenuItem key="document.undo" label="撤销"/>
+              <MenuItem key="document.redo" label="恢复"/>
+              <MenuItem key="tools.open" label="工具"/>
+              <MenuItem key="ai.open" label="AI"/>
+              <MenuItem key="render.open" label="渲染"/>
+            </Menu>
           </Center>
           <Right size="288">
-            <HBox class="toolbar header-actions">
-              <Button class="toolbar-button wide-button" on-click="help.search">搜索帮助</Button>
-              <Button class="toolbar-button" on-click="collaboration.open">协作</Button>
-              <Button class="toolbar-button" on-click="messages.open">消息</Button>
-            </HBox>
+            <Menu id="header-actions-menu" class="top-menu header-actions-menu" mode="horizontal" selectable="false">
+              <MenuItem key="help.search" label="搜索帮助"/>
+              <MenuItem key="collaboration.open" label="协作"/>
+              <MenuItem key="messages.open" label="消息"/>
+            </Menu>
           </Right>
         </DockPanel>
       </Frame>

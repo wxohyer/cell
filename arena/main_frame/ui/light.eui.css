@@ -17,7 +17,8 @@
 .brand-caption { color: #838ea0; font-size: 10; padding: 0; }
 
 .toolbar { padding: 10 8; spacing: 5; }
-.header-actions { spacing: 6; }
+.top-menu { background: #00000000; border-color: none; padding: 12 8; item-height: 30; item-spacing: 3; item-padding: 0 11; min-width: 0; font-size: 13; color: #464f5e; disabled-color: #a7aeba; hover-background: #f1edfc; hover-color: #5b3da4; selected-background: #e4dbf8; selected-color: #5b3da4; item-corner-radius: 6; active-bar-size: 0; }
+.header-actions-menu { item-spacing: 4; item-padding: 0 10; }
 .toolbar-button { background: #fcfdff; color: #464f5e; border-color: none; hover-background: #f1edfc; hover-color: #5b3da4; focus-background: #f1edfc; pressed-background: #e4dbf8; padding: 5 9; width: 54; height: 30; font-size: 13; corner-radius: 5; border-width: 1; }
 .wide-button { width: 80; }
 

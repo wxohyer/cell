@@ -80,5 +80,32 @@ Presenter 负责：
 
 > 以上改动确保布局与渲染职责的单一性，后续在不同渲染后端或 AR/VR 场景中复用 Frame 视觉描述时，不需要改动现有的布局实现。
 
+导航菜单 Menu
+-------------
+
+`Menu` 用于页面顶部或侧边的常驻导航，和临时弹出的 `ContextMenu` 分工明确。它支持
+`horizontal`、`vertical`、`inline` 三种模式，以及普通项、子菜单、分组、分隔线、禁用项、
+危险项、选中态和展开态。业务层从 `UiFrame::menu_events` 读取稳定字符串 key：
+
+```xml
+<Menu id="navigation" mode="inline" selected-key="home">
+  <MenuItem key="home" label="首页" icon="⌂"/>
+  <SubMenu key="assets" label="素材" open="true">
+    <MenuItem key="models" label="模型" extra="⌘M"/>
+    <MenuItem key="delete" label="删除" danger="true"/>
+  </SubMenu>
+  <MenuDivider/>
+  <MenuGroup label="系统">
+    <MenuItem key="settings" label="设置" disabled="true"/>
+  </MenuGroup>
+</Menu>
+```
+
+CSS 可设置 `background`、`color`、`hover-background`、`selected-background`、
+`selected-color`、`danger-color`、`item-height`、`item-padding`、`inline-indent`、
+`active-bar-color` 等菜单专属属性。
+
 Testing
-⚠️ 未运行测试（本次仅进行架构设计讨论，无需执行命令）
+
+运行 `cargo test -p eui` 验证控件、声明式构建和交互行为；运行
+`cargo check --workspace` 验证所有调用端仍可编译。

@@ -15,7 +15,8 @@ use crate::{
     },
     widgets::{
         Button, ButtonStyle, ButtonVisual, FrameContainer, InputNumber, InputNumberEvent, Label,
-        LabelStyle, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
+        LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
         TextInput, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
@@ -347,6 +348,7 @@ impl Builder<'_> {
             "Label" => Box::new(self.build_label(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
+            "Menu" => Box::new(self.build_menu(element, &style)?),
             "TabView" => Box::new(self.build_tab_view(element, &style)?),
             "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
             "Slider" => Box::new(self.build_slider(element, &style)?),
@@ -850,6 +852,121 @@ impl Builder<'_> {
         Ok(tabs)
     }
 
+    fn build_menu(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Menu, DeclarativeError> {
+        let mut menu = Menu::new();
+        let mode = element.attribute("mode").unwrap_or("vertical");
+        menu.set_mode(match mode {
+            "horizontal" => MenuMode::Horizontal,
+            "vertical" => MenuMode::Vertical,
+            "inline" => MenuMode::Inline,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Menu 'mode' must be horizontal, vertical, or inline",
+                ));
+            }
+        });
+        if let Some(selectable) = bool_attribute(element, "selectable")? {
+            menu.set_selectable(selectable);
+        }
+
+        {
+            let target = menu.style_mut();
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "item-corner-radius")? {
+                target.item_corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = vector(element, style, "item-padding")? {
+                target.item_padding = value;
+            }
+            if let Some(value) = number(element, style, "item-height")? {
+                target.item_height = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "item-spacing")? {
+                target.item_spacing = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "inline-indent")? {
+                target.inline_indent = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "group-color")?.flatten() {
+                target.group_text_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "hover-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.selected_background = value;
+            }
+            if let Some(value) = color(element, style, "selected-color")?.flatten() {
+                target.selected_text_color = value;
+            }
+            if let Some(value) = color(element, style, "danger-color")?.flatten() {
+                target.danger_text_color = value;
+            }
+            if let Some(value) = color(element, style, "danger-hover-color")?.flatten() {
+                target.danger_hover_color = value;
+            }
+            if let Some(value) = color(element, style, "divider-color")?.flatten() {
+                target.divider_color = value;
+            }
+            if let Some(value) = color(element, style, "active-bar-color")?.flatten() {
+                target.active_bar_color = value;
+            }
+            if let Some(value) = number(element, style, "active-bar-size")? {
+                target.active_bar_size = value.max(0.0);
+            }
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            menu.push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if let Some(selected) = element.attribute("selected-key") {
+            menu.set_selected_key(Some(selected));
+            if menu.selected_key() != Some(selected) {
+                return Err(build_error(
+                    element,
+                    format!("selected-key '{selected}' does not name a selectable MenuItem"),
+                ));
+            }
+        }
+        Ok(menu)
+    }
+
     fn build_segmented(
         &self,
         element: &UiElement,
@@ -1113,6 +1230,56 @@ fn color(
         .transpose()
 }
 
+fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> {
+    match element.tag.as_str() {
+        "MenuItem" => {
+            let key = element
+                .attribute("key")
+                .ok_or_else(|| build_error(element, "MenuItem requires a key"))?;
+            let label = element
+                .attribute("label")
+                .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()))
+                .ok_or_else(|| build_error(element, "MenuItem requires a label"))?;
+            let mut item = NavigationMenuItem::new(key, label);
+            item.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+            item.danger = bool_attribute(element, "danger")?.unwrap_or(false);
+            item.icon = element.attribute("icon").map(str::to_owned);
+            item.extra = element.attribute("extra").map(str::to_owned);
+            Ok(MenuEntry::Item(item))
+        }
+        "SubMenu" => {
+            let key = element
+                .attribute("key")
+                .ok_or_else(|| build_error(element, "SubMenu requires a key"))?;
+            let label = element
+                .attribute("label")
+                .ok_or_else(|| build_error(element, "SubMenu requires a label"))?;
+            let mut submenu = NavigationSubMenu::new(key, label);
+            submenu.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+            submenu.open = bool_attribute(element, "open")?.unwrap_or(false);
+            for child in &element.children {
+                submenu.children.push(parse_menu_entry(child)?);
+            }
+            Ok(MenuEntry::SubMenu(submenu))
+        }
+        "MenuGroup" => {
+            let label = element
+                .attribute("label")
+                .ok_or_else(|| build_error(element, "MenuGroup requires a label"))?;
+            let mut group = NavigationMenuGroup::new(label);
+            for child in &element.children {
+                group.children.push(parse_menu_entry(child)?);
+            }
+            Ok(MenuEntry::Group(group))
+        }
+        "MenuDivider" => Ok(MenuEntry::Divider),
+        _ => Err(build_error(
+            element,
+            "Menu accepts MenuItem, SubMenu, MenuGroup, and MenuDivider children",
+        )),
+    }
+}
+
 fn bool_property(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -1285,6 +1452,43 @@ mod tests {
         let mut runtime = UiRuntime::new(scene);
         let mesh = runtime.render(Vec2::new(800.0, 600.0));
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn builds_navigation_menu_from_xml() {
+        let styles = StyleSheet::parse(
+            ".main-menu { background: #001529; color: #ffffff; selected-background: #1677ff; }",
+        )
+        .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <Menu id="navigation" class="main-menu" mode="inline" selected-key="home">
+              <MenuItem key="home" label="首页" icon="⌂"/>
+              <SubMenu key="assets" label="素材" open="true">
+                <MenuItem key="models" label="模型" extra="⌘M"/>
+                <MenuItem key="delete" label="删除" danger="true"/>
+              </SubMenu>
+              <MenuDivider/>
+              <MenuGroup label="系统">
+                <MenuItem key="settings" label="设置" disabled="true"/>
+              </MenuGroup>
+            </Menu>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        assert!(output.id("navigation").is_some());
+        let root = output.take_root();
+        let menu = root
+            .as_any()
+            .downcast_ref::<Menu>()
+            .expect("Menu XML should build a Menu widget");
+        assert_eq!(menu.mode(), MenuMode::Inline);
+        assert_eq!(menu.selected_key(), Some("home"));
+        assert_eq!(menu.entries().len(), 4);
+        assert_eq!(menu.style().background, Color32::from_rgb(0, 21, 41));
     }
 
     #[test]

@@ -13,12 +13,14 @@
 
 XML MVP 原生支持 `DockPanel`、`VBox`、`HBox`、`GridPanel`、`Panel`、`Button`、`Label`
 和 `InputNumber`，并同时覆盖本界面需要的 `SizeBox`、`Frame`、`Canvas`、`TextInput`、
-`SegmentedControl`、`Slider`、`Switch` 与应用自定义控件。`UiDocument::load` 和
+`SegmentedControl`、`Slider`、`Switch`、`Menu` 与应用自定义控件。`UiDocument::load` 和
 `StyleSheet::load` 可直接读取独立文件；当前演练程序使用 `include_str!`，保证发布后不依赖
 工作目录。
 
 绑定值由 Rust ViewModel 持有。交互控件通过 `bind="floor.height"` 等路径进行双向同步，
-按钮通过 `on-click="document.save"` 路由到 Rust 命令，不在 XML 中嵌入业务代码。
+普通按钮通过 `on-click="floor.add-above"` 路由到 Rust 命令；顶部横向 `Menu` 使用稳定的
+`MenuItem key="document.save"` 产生 `menu_events`，两者最终进入同一命令处理函数，XML
+中不嵌入业务代码。
 
 MainFrame 默认使用深色主题；运行时设置 `EUI_THEME=light cargo run -p main_frame` 可切换回
 浅色主题。文本输入框支持 `corner-radius` 样式属性，当前搜索框使用了更大的圆角、内边距和
@@ -28,6 +30,7 @@ MainFrame 默认使用深色主题；运行时设置 `EUI_THEME=light cargo run 
 
 - `DockPanel`：顶部工具栏、左右侧栏、右侧上下分区和可拖动分割线；
 - `TabView`：左侧素材库/灵感库页签，以及页签内容的独立布局树；
+- `Menu`：顶部主菜单和右侧操作菜单的横向布局、悬停及点击事件；
 - `Canvas`：中央工作区的裁剪、平移与以指针为中心的缩放；
 - `Panel`：素材列表和属性列表的纵向滚动；
 - `HBox` / `VBox`：工具栏、导航项和属性区块；

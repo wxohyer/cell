@@ -519,6 +519,27 @@ impl<'a> Executor<'a> {
                 }
                 Ok(value)
             }
+            NodeKind::FormatText { arguments } => {
+                let mut text = self
+                    .read_input(node, "format", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                for index in 0..*arguments {
+                    let value = self
+                        .read_input(node, &format!("arg{index}"), ctx, inspected_inputs)?
+                        .to_string_lossy();
+                    text = text.replace(&format!("{{{index}}}"), &value);
+                }
+                Ok(Value::Str(text))
+            }
+            NodeKind::Append => {
+                let a = self
+                    .read_input(node, "a", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                let b = self
+                    .read_input(node, "b", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                Ok(Value::Str(format!("{a}{b}")))
+            }
         }
     }
 
@@ -866,5 +887,63 @@ mod tests {
         assert_eq!(context.screen_messages[0].text, "Health: 90");
         assert_eq!(context.screen_messages[0].duration, Duration::from_secs(3));
         assert_eq!(context.screen_messages[0].key.as_deref(), Some("Health"));
+    }
+
+    #[test]
+    fn format_text_substitutes_each_connected_argument() {
+        let mut graph = Graph::new();
+        for (id, value) in [
+            ("format", "Hello {0}, {1}!"),
+            ("first", "Cell"),
+            ("second", "Blueprint"),
+        ] {
+            graph.add_node(Node::new(
+                id,
+                NodeKind::Const {
+                    value: Value::Str(value.into()),
+                },
+            ));
+        }
+        graph.add_node(Node::new(
+            "format_text",
+            NodeKind::FormatText { arguments: 2 },
+        ));
+        graph
+            .connect("format", "out", "format_text", "format")
+            .unwrap();
+        graph
+            .connect("first", "out", "format_text", "arg0")
+            .unwrap();
+        graph
+            .connect("second", "out", "format_text", "arg1")
+            .unwrap();
+
+        let mut executor = Executor::new(&graph);
+        let value = executor
+            .eval_node(&"format_text".into(), &mut ExecutionContext::default())
+            .unwrap();
+        assert_eq!(value, Value::Str("Hello Cell, Blueprint!".into()));
+    }
+
+    #[test]
+    fn append_concatenates_two_strings() {
+        let mut graph = Graph::new();
+        for (id, value) in [("a", "Hello, "), ("b", "Cell!")] {
+            graph.add_node(Node::new(
+                id,
+                NodeKind::Const {
+                    value: Value::Str(value.into()),
+                },
+            ));
+        }
+        graph.add_node(Node::new("append", NodeKind::Append));
+        graph.connect("a", "out", "append", "a").unwrap();
+        graph.connect("b", "out", "append", "b").unwrap();
+
+        let mut executor = Executor::new(&graph);
+        let value = executor
+            .eval_node(&"append".into(), &mut ExecutionContext::default())
+            .unwrap();
+        assert_eq!(value, Value::Str("Hello, Cell!".into()));
     }
 }

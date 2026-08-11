@@ -16,6 +16,7 @@ use super::cursor::CursorIcon;
 use super::frame_container::FrameContainer;
 use super::input_number::{InputNumber, InputNumberEvent};
 use super::list::{ListView, ListViewEvent};
+use super::menu::{Menu, MenuEvent};
 use super::message::{Message, MessageEvent};
 use super::modal::{Modal, ModalEvent};
 use super::popconfirm::{Popconfirm, PopconfirmEvent};
@@ -85,6 +86,7 @@ pub struct UiFrame {
     pub window_events: Vec<(WidgetId, WindowEvent)>,
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
+    pub menu_events: Vec<(WidgetId, MenuEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
     pub tab_events: Vec<(WidgetId, TabEvent)>,
     pub ui_events: Vec<UiEventRecord>,
@@ -621,6 +623,16 @@ fn update_widget_interactions(
                 focus_request,
                 cursor_icon,
             );
+        }
+    } else if let Some(menu) = widget.as_any_mut().downcast_mut::<Menu>() {
+        let event = menu.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if !event.is_empty() {
+            frame.menu_events.push((widget_id, event));
         }
     } else if let Some(list_view) = widget.as_any_mut().downcast_mut::<ListView>() {
         let event = list_view.update_interaction(WidgetInteraction {

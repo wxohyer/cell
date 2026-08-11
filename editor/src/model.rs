@@ -58,6 +58,23 @@ const DELAY_PINS: [PinDefinition; 3] = [
     PinDefinition::new("duration", "时长", PinType::Number, PinDirection::Input),
     PinDefinition::new("completed", "完成", PinType::Flow, PinDirection::Output),
 ];
+const FORMAT_TEXT_PINS: [PinDefinition; 10] = [
+    PinDefinition::new("format", "Format", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg0", "{0}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg1", "{1}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg2", "{2}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg3", "{3}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg4", "{4}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg5", "{5}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg6", "{6}", PinType::String, PinDirection::Input),
+    PinDefinition::new("arg7", "{7}", PinType::String, PinDirection::Input),
+    PinDefinition::new("out", "Result", PinType::String, PinDirection::Output),
+];
+const APPEND_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "A", PinType::String, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::String, PinDirection::Input),
+    PinDefinition::new("out", "Return Value", PinType::String, PinDirection::Output),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodeCategory {
@@ -97,10 +114,12 @@ pub enum NodeTemplate {
     Multiply,
     PrintString,
     Delay,
+    FormatText,
+    Append,
 }
 
 impl NodeTemplate {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Float,
@@ -108,6 +127,8 @@ impl NodeTemplate {
         Self::Multiply,
         Self::PrintString,
         Self::Delay,
+        Self::FormatText,
+        Self::Append,
     ];
 
     pub const fn title(self) -> &'static str {
@@ -119,6 +140,8 @@ impl NodeTemplate {
             Self::Multiply => "浮点 × 浮点",
             Self::PrintString => "Print String",
             Self::Delay => "延迟",
+            Self::FormatText => "Format Text",
+            Self::Append => "Append",
         }
     }
 
@@ -131,6 +154,8 @@ impl NodeTemplate {
             Self::Multiply => "将两个数值相乘",
             Self::PrintString => "向屏幕和运行日志输出调试字符串",
             Self::Delay => "等待指定秒数后继续执行",
+            Self::FormatText => "使用 {0}、{1}… 格式化文本",
+            Self::Append => "串接两个字符串",
         }
     }
 
@@ -140,7 +165,9 @@ impl NodeTemplate {
             Self::Branch => NodeCategory::Flow,
             Self::Float => NodeCategory::Data,
             Self::Add | Self::Multiply => NodeCategory::Math,
-            Self::PrintString | Self::Delay => NodeCategory::Utilities,
+            Self::PrintString | Self::Delay | Self::FormatText | Self::Append => {
+                NodeCategory::Utilities
+            }
         }
     }
 
@@ -152,6 +179,8 @@ impl NodeTemplate {
             Self::Add | Self::Multiply => Vec2::new(210.0, 152.0),
             Self::PrintString => Vec2::new(240.0, 250.0),
             Self::Delay => Vec2::new(210.0, 142.0),
+            Self::FormatText => Vec2::new(230.0, 170.0),
+            Self::Append => Vec2::new(210.0, 142.0),
         }
     }
 
@@ -163,6 +192,8 @@ impl NodeTemplate {
             Self::Add | Self::Multiply => &MATH_PINS,
             Self::PrintString => &PRINT_PINS,
             Self::Delay => &DELAY_PINS,
+            Self::FormatText => &FORMAT_TEXT_PINS,
+            Self::Append => &APPEND_PINS,
         }
     }
 }
@@ -335,6 +366,7 @@ impl NodeProperty {
         match template {
             NodeTemplate::Float => Self::Float(1.0),
             NodeTemplate::PrintString => Self::PrintString(PrintStringProperty::default()),
+            NodeTemplate::FormatText => Self::Text("Value: {0}".into()),
             NodeTemplate::Branch => Self::Boolean(true),
             NodeTemplate::Delay => Self::Duration(0.2),
             _ => Self::None,
@@ -351,6 +383,7 @@ pub struct BlueprintNode {
     pub size: Vec2,
     pub enabled: bool,
     pub property: NodeProperty,
+    pub format_text_arguments: usize,
 }
 
 impl BlueprintNode {
@@ -363,6 +396,7 @@ impl BlueprintNode {
             size: template.default_size(),
             enabled: true,
             property: NodeProperty::for_template(template),
+            format_text_arguments: 1,
         }
     }
 
@@ -370,8 +404,33 @@ impl BlueprintNode {
         Rect::from_min_max(self.position, self.position + self.size)
     }
 
+    pub fn pin_count(&self) -> usize {
+        if self.template == NodeTemplate::FormatText {
+            self.format_text_arguments + 2
+        } else {
+            self.template.pins().len()
+        }
+    }
+    pub fn pins(&self) -> Vec<PinDefinition> {
+        (0..self.pin_count())
+            .filter_map(|index| self.pin(index))
+            .copied()
+            .collect()
+    }
     pub fn pin(&self, pin_index: usize) -> Option<&'static PinDefinition> {
-        self.template.pins().get(pin_index)
+        if self.template == NodeTemplate::FormatText {
+            if pin_index == 0 {
+                Some(&FORMAT_TEXT_PINS[0])
+            } else if pin_index <= self.format_text_arguments {
+                Some(&FORMAT_TEXT_PINS[pin_index])
+            } else if pin_index == self.format_text_arguments + 1 {
+                Some(&FORMAT_TEXT_PINS[9])
+            } else {
+                None
+            }
+        } else {
+            self.template.pins().get(pin_index)
+        }
     }
 }
 
@@ -532,6 +591,17 @@ impl BlueprintEditor {
         self.selected_node = Some(id);
         id
     }
+    pub fn add_format_text_argument(&mut self, id: NodeId) -> bool {
+        let Some(node) = self.node_mut(id) else {
+            return false;
+        };
+        if node.template != NodeTemplate::FormatText || node.format_text_arguments >= 8 {
+            return false;
+        }
+        node.format_text_arguments += 1;
+        node.size.y += 28.0;
+        true
+    }
 
     pub fn node(&self, id: NodeId) -> Option<&BlueprintNode> {
         self.nodes.iter().find(|node| node.id == id)
@@ -680,6 +750,10 @@ impl BlueprintEditor {
                     }
                     _ => return Err(CompileError::InvalidProperty(node.id)),
                 },
+                NodeTemplate::FormatText => RuntimeNodeKind::FormatText {
+                    arguments: node.format_text_arguments,
+                },
+                NodeTemplate::Append => RuntimeNodeKind::Append,
             };
             let mut runtime_node = Node::new(&runtime_id, runtime_kind);
             runtime_node.label = Some(node.title.clone());
@@ -716,6 +790,36 @@ impl BlueprintEditor {
                     .connect(&default_id, "out", &runtime_id, input_pin)
                     .map_err(CompileError::InvalidConnection)?;
             }
+            if let (NodeTemplate::FormatText, NodeProperty::Text(format)) =
+                (node.template, &node.property)
+            {
+                for (pin, value) in
+                    std::iter::once(("format".to_string(), Value::Str(format.clone()))).chain(
+                        (0..node.format_text_arguments)
+                            .map(|index| (format!("arg{index}"), Value::Str(String::new()))),
+                    )
+                {
+                    let id = format!("{runtime_id}_{pin}_default");
+                    graph.add_node(Node::new(&id, RuntimeNodeKind::Const { value }));
+                    graph
+                        .connect(&id, "out", &runtime_id, &pin)
+                        .map_err(CompileError::InvalidConnection)?;
+                }
+            }
+            if node.template == NodeTemplate::Append {
+                for pin in ["a", "b"] {
+                    let id = format!("{runtime_id}_{pin}_default");
+                    graph.add_node(Node::new(
+                        &id,
+                        RuntimeNodeKind::Const {
+                            value: Value::Str(String::new()),
+                        },
+                    ));
+                    graph
+                        .connect(&id, "out", &runtime_id, pin)
+                        .map_err(CompileError::InvalidConnection)?;
+                }
+            }
             if node.template == NodeTemplate::BeginPlay {
                 entries.push(runtime_id);
             }
@@ -735,10 +839,10 @@ impl BlueprintEditor {
             if !from_node.enabled || !to_node.enabled {
                 continue;
             }
-            let Some(from_pin) = runtime_output_pin(from_node.template, connection.from_pin) else {
+            let Some(from_pin) = runtime_output_pin(from_node, connection.from_pin) else {
                 continue;
             };
-            let Some(to_pin) = runtime_input_pin(to_node.template, connection.to_pin) else {
+            let Some(to_pin) = runtime_input_pin(to_node, connection.to_pin) else {
                 continue;
             };
             graph
@@ -746,7 +850,7 @@ impl BlueprintEditor {
                     &runtime_node_id(connection.from_node),
                     from_pin,
                     &runtime_node_id(connection.to_node),
-                    to_pin,
+                    &to_pin,
                 )
                 .map_err(CompileError::InvalidConnection)?;
         }
@@ -864,27 +968,35 @@ fn runtime_node_id(id: NodeId) -> String {
     format!("editor_{id}")
 }
 
-fn runtime_output_pin(template: NodeTemplate, pin: usize) -> Option<&'static str> {
-    match (template, pin) {
+fn runtime_output_pin(node: &BlueprintNode, pin: usize) -> Option<&'static str> {
+    match (node.template, pin) {
         (NodeTemplate::Float, 0) => Some("out"),
         (NodeTemplate::Add, 2) => Some("sum"),
         (NodeTemplate::Multiply, 2) => Some("prod"),
+        (NodeTemplate::FormatText, pin) if pin == node.format_text_arguments + 1 => Some("out"),
+        (NodeTemplate::Append, 2) => Some("out"),
         _ => None,
     }
 }
 
-fn runtime_input_pin(template: NodeTemplate, pin: usize) -> Option<&'static str> {
-    match (template, pin) {
-        (NodeTemplate::Add | NodeTemplate::Multiply, 0) => Some("lhs"),
-        (NodeTemplate::Add | NodeTemplate::Multiply, 1) => Some("rhs"),
-        (NodeTemplate::PrintString, 1) => Some("in"),
-        (NodeTemplate::PrintString, 2) => Some("print_to_screen"),
-        (NodeTemplate::PrintString, 3) => Some("print_to_log"),
-        (NodeTemplate::PrintString, 4) => Some("text_color"),
-        (NodeTemplate::PrintString, 5) => Some("duration"),
-        (NodeTemplate::PrintString, 6) => Some("key"),
-        (NodeTemplate::Branch, 1) => Some("condition"),
-        (NodeTemplate::Delay, 1) => Some("duration"),
+fn runtime_input_pin(node: &BlueprintNode, pin: usize) -> Option<String> {
+    match (node.template, pin) {
+        (NodeTemplate::Add | NodeTemplate::Multiply, 0) => Some("lhs".into()),
+        (NodeTemplate::Add | NodeTemplate::Multiply, 1) => Some("rhs".into()),
+        (NodeTemplate::PrintString, 1) => Some("in".into()),
+        (NodeTemplate::PrintString, 2) => Some("print_to_screen".into()),
+        (NodeTemplate::PrintString, 3) => Some("print_to_log".into()),
+        (NodeTemplate::PrintString, 4) => Some("text_color".into()),
+        (NodeTemplate::PrintString, 5) => Some("duration".into()),
+        (NodeTemplate::PrintString, 6) => Some("key".into()),
+        (NodeTemplate::Branch, 1) => Some("condition".into()),
+        (NodeTemplate::Delay, 1) => Some("duration".into()),
+        (NodeTemplate::Append, 0) => Some("a".into()),
+        (NodeTemplate::Append, 1) => Some("b".into()),
+        (NodeTemplate::FormatText, 0) => Some("format".into()),
+        (NodeTemplate::FormatText, index) if (1..=node.format_text_arguments).contains(&index) => {
+            Some(format!("arg{}", index - 1))
+        }
         _ => None,
     }
 }
@@ -965,6 +1077,53 @@ mod tests {
         );
         assert_eq!(pins[0].direction, PinDirection::Input);
         assert_eq!(pins[7].direction, PinDirection::Output);
+    }
+
+    #[test]
+    fn format_text_starts_with_one_argument_and_can_add_more() {
+        let mut editor = BlueprintEditor::new();
+        let format = editor.add_node(NodeTemplate::FormatText, Vec2::ZERO);
+        let node = editor.node(format).unwrap();
+        assert_eq!(node.pin_count(), 3);
+        assert_eq!(node.pin(0).unwrap().id, "format");
+        assert_eq!(node.pin(1).unwrap().id, "arg0");
+        assert_eq!(node.pin(1).unwrap().label, "{0}");
+        assert_eq!(node.pin(2).unwrap().id, "out");
+
+        assert!(editor.add_format_text_argument(format));
+        let node = editor.node(format).unwrap();
+        assert_eq!(node.format_text_arguments, 2);
+        assert_eq!(node.pin_count(), 4);
+        assert_eq!(node.pin(3).unwrap().direction, PinDirection::Output);
+        assert!(!editor.add_format_text_argument(NodeId::MAX));
+    }
+
+    #[test]
+    fn format_and_append_compile_their_string_pin_names() {
+        let mut editor = BlueprintEditor::default();
+        let format_id = editor.add_node(NodeTemplate::FormatText, Vec2::ZERO);
+        let append = editor.add_node(NodeTemplate::Append, Vec2::ZERO);
+        editor.add_format_text_argument(format_id);
+        editor.connect(format_id, 3, append, 0).unwrap();
+
+        let compiled = editor.compile_runtime_graph().unwrap();
+        let format = compiled
+            .graph
+            .nodes
+            .get(&runtime_node_id(format_id))
+            .unwrap();
+        assert!(matches!(
+            format.kind,
+            RuntimeNodeKind::FormatText { arguments: 2 }
+        ));
+        assert!(format.inputs.contains_key("format"));
+        assert!(format.inputs.contains_key("arg0"));
+        assert!(format.inputs.contains_key("arg1"));
+        let append = compiled.graph.nodes.get(&runtime_node_id(append)).unwrap();
+        assert_eq!(
+            append.inputs.get("a").unwrap().0,
+            runtime_node_id(format_id)
+        );
     }
 
     #[test]

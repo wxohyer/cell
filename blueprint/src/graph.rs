@@ -34,6 +34,10 @@ pub enum NodeKind {
         prefix: Option<String>,
     },
     PrintString,
+    FormatText {
+        arguments: usize,
+    },
+    Append,
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -129,6 +133,20 @@ impl Node {
                 input_types.insert("text_color".into(), ValueType::Color);
                 input_types.insert("duration".into(), ValueType::Float);
                 input_types.insert("key".into(), ValueType::Name);
+                output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
+            NodeKind::FormatText { arguments } => {
+                input_types.insert("format".into(), ValueType::Str);
+                for index in 0..*arguments {
+                    input_types.insert(format!("arg{index}"), ValueType::Str);
+                }
+                output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
+            NodeKind::Append => {
+                input_types.insert("a".into(), ValueType::Str);
+                input_types.insert("b".into(), ValueType::Str);
                 output_types.insert("out".into(), ValueType::Str);
                 vec!["out".into()]
             }

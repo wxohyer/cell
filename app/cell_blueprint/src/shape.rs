@@ -20,9 +20,8 @@ impl BlueprintShapeLayer {
     pub fn pin_canvas_position(node: &BlueprintNode, pin_index: usize) -> Option<Vec2> {
         let pin = node.pin(pin_index)?;
         let directional_index = node
-            .template
             .pins()
-            .iter()
+            .into_iter()
             .take(pin_index)
             .filter(|candidate| candidate.direction == pin.direction)
             .count() as f32;
@@ -215,7 +214,10 @@ impl BlueprintShapeLayer {
             );
         }
 
-        for (pin_index, pin) in node.template.pins().iter().enumerate() {
+        for pin_index in 0..node.pin_count() {
+            let Some(pin) = node.pin(pin_index) else {
+                continue;
+            };
             let Some(center) = Self::pin_screen_position(editor, viewport, node, pin_index) else {
                 continue;
             };
@@ -302,10 +304,8 @@ impl BlueprintShapeLayer {
         direction: PinDirection,
     ) -> Option<(NodeId, usize)> {
         editor.nodes.iter().rev().find_map(|node| {
-            node.template
-                .pins()
-                .iter()
-                .enumerate()
+            (0..node.pin_count())
+                .filter_map(|pin_index| node.pin(pin_index).map(|pin| (pin_index, pin)))
                 .filter(|(_, pin)| pin.direction == direction)
                 .find_map(|(pin_index, _)| {
                     let center = Self::pin_screen_position(editor, viewport, node, pin_index)?;
@@ -336,6 +336,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(42, 97, 112),
         NodeTemplate::PrintString => Color32::from_rgb(98, 61, 124),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
+        NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
     };
     if enabled {
         color

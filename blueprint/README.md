@@ -4,7 +4,7 @@
 
 ## 模块结构
 - `value.rs`：定义运行时值类型及常用转换
-- `graph.rs`：图/节点描述，支持数据连接以及 BeginPlay、Branch、Delay、打印节点间的执行连接
+- `graph.rs`：图/节点描述，支持数据连接以及 BeginPlay、Branch、Delay、打印节点间的执行连接；包含 `Format Text` 与 `Append` 字符串节点
 - `execution.rs`：执行引擎、调试接口、上下文管理与示例图构建
 - `tests/`：集成测试，验证执行流程与调试触发
 

@@ -13,13 +13,13 @@ use eui::{
 };
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{Color32, CornerRadii, Hsva, UiMesh, Vec2};
-use render::UiMeshRenderer;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
+use render::{ActivityTransition, FrameScheduler, UiMeshRenderer};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::EventLoop,
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
 
@@ -290,6 +290,10 @@ impl<'a> AnimationApp<'a> {
         let frame = self.input.next_frame();
         self.last_input = frame;
         self.update_ui(dt);
+    }
+
+    fn reset_frame_clock(&mut self) {
+        self.last_frame = Instant::now();
     }
 
     fn update_ui(&mut self, dt: f32) {
@@ -1089,40 +1093,54 @@ fn main() {
 
     let mut app = pollster::block_on(AnimationApp::new(window.clone()))
         .expect("failed to initialize animation app");
+    let mut scheduler = FrameScheduler::default();
 
     #[allow(deprecated)]
     event_loop
-        .run(move |event, target| {
-            target.set_control_flow(ControlFlow::Poll);
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                    if !app.handle_window_event(&event) {
-                        match event {
-                            WindowEvent::CloseRequested => target.exit(),
-                            WindowEvent::Resized(size) => app.resize(size),
-                            WindowEvent::ScaleFactorChanged { .. } => {
-                                app.resize(window.inner_size());
+        .run(move |event, target| match event {
+            Event::WindowEvent { event, window_id } if window_id == window.id() => {
+                if scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                    app.reset_frame_clock();
+                }
+                if !app.handle_window_event(&event) {
+                    match event {
+                        WindowEvent::CloseRequested => target.exit(),
+                        WindowEvent::Resized(size) => app.resize(size),
+                        WindowEvent::ScaleFactorChanged { .. } => {
+                            app.resize(window.inner_size());
+                        }
+                        WindowEvent::RedrawRequested => {
+                            if scheduler.is_active() {
+                                app.advance();
                             }
-                            WindowEvent::RedrawRequested => {
-                                if let Err(err) = app.render() {
-                                    match err {
-                                        CurrentSurfaceTexture::Lost => app.reconfigure_surface(),
-                                        other => {
-                                            log::error!("render error: {other:?}");
-                                        }
+                            if scheduler.is_active()
+                                && let Err(err) = app.render()
+                            {
+                                match err {
+                                    CurrentSurfaceTexture::Lost => app.reconfigure_surface(),
+                                    other => {
+                                        log::error!("render error: {other:?}");
                                     }
                                 }
                             }
-                            _ => {}
                         }
+                        _ => {}
                     }
                 }
-                Event::AboutToWait => {
-                    app.advance();
-                    window.request_redraw();
-                }
-                _ => {}
             }
+            Event::Suspended => {
+                scheduler.set_suspended(true);
+            }
+            Event::Resumed => {
+                if scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    app.reset_frame_clock();
+                }
+            }
+            Event::AboutToWait => {
+                scheduler.request_redraw_if_due(&window);
+                target.set_control_flow(scheduler.control_flow());
+            }
+            _ => {}
         })
         .expect("event loop exited with error");
 }

@@ -3,6 +3,7 @@ use std::{iter, sync::Arc, time::Instant};
 use anyhow::Context;
 use input::{InputConfig, InputFrame, InputManager};
 use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
+use render::{ActivityTransition, FrameScheduler};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -578,6 +579,10 @@ impl State {
         self.last_input = frame;
     }
 
+    fn reset_frame_clock(&mut self) {
+        self.last_update = Instant::now();
+    }
+
     fn take_exit_request(&mut self) -> bool {
         if self.exit_requested {
             self.exit_requested = false;
@@ -588,6 +593,7 @@ impl State {
     }
 
     fn render(&mut self) -> Result<(), wgpu::CurrentSurfaceTexture> {
+        #[cfg(target_arch = "wasm32")]
         self.window.request_redraw();
 
         // We can't render unless the surface is configured
@@ -660,6 +666,7 @@ pub struct App {
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<State>>,
     state: Option<State>,
+    scheduler: FrameScheduler,
 }
 
 impl App {
@@ -668,6 +675,7 @@ impl App {
         let proxy = Some(event_loop.create_proxy());
         Self {
             state: None,
+            scheduler: FrameScheduler::default(),
             #[cfg(target_arch = "wasm32")]
             proxy,
         }
@@ -683,6 +691,14 @@ impl Default for App {
 
 impl ApplicationHandler<State> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.scheduler.set_suspended(false) == ActivityTransition::Resumed
+            && let Some(state) = self.state.as_mut()
+        {
+            state.reset_frame_clock();
+        }
+        if self.state.is_some() {
+            return;
+        }
         #[allow(unused_mut)]
         let mut window_attributes = Window::default_attributes()
             .with_title("Cell App")
@@ -763,6 +779,11 @@ impl ApplicationHandler<State> for App {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
+        if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed
+            && let Some(state) = self.state.as_mut()
+        {
+            state.reset_frame_clock();
+        }
         let state = match &mut self.state {
             Some(canvas) => canvas,
             None => return,
@@ -774,6 +795,10 @@ impl ApplicationHandler<State> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 state.update();
                 if state.take_exit_request() {
                     event_loop.exit();
@@ -795,6 +820,22 @@ impl ApplicationHandler<State> for App {
             }
             _ => {}
         }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(true);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(state) = self.state.as_ref() {
+                self.scheduler.request_redraw_if_due(state.window());
+            }
+            event_loop.set_control_flow(self.scheduler.control_flow());
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = event_loop;
     }
 }
 

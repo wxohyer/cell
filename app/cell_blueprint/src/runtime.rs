@@ -4,6 +4,8 @@ use anyhow::Result;
 use math::Vec2;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
 use render::{UiGridRenderer, UiMeshRenderer};
+#[cfg(not(target_arch = "wasm32"))]
+use render::{ActivityTransition, FrameScheduler};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
@@ -183,6 +185,11 @@ impl<'a> State<'a> {
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_frame_clock(&mut self) {
+        self.last_tick_seconds = now_seconds();
+    }
+
     fn resize(&mut self, size: PhysicalSize<u32>) {
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
@@ -247,11 +254,7 @@ fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) {
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
-    use winit::{
-        event::Event,
-        event_loop::{ControlFlow, EventLoop},
-        window::WindowAttributes,
-    };
+    use winit::{event::Event, event_loop::EventLoop, window::WindowAttributes};
 
     pub fn run() -> Result<()> {
         env_logger::init();
@@ -265,31 +268,45 @@ mod desktop {
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         let mut state = pollster::block_on(State::new(Arc::clone(&window)))?;
+        let mut scheduler = FrameScheduler::default();
 
         #[allow(deprecated)]
-        event_loop.run(move |event, target| {
-            target.set_control_flow(ControlFlow::Poll);
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                    state.handle_window_event(&event);
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(size) => state.resize(size),
-                        WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
-                        WindowEvent::RedrawRequested => {
-                            if let Err(error) = state.render() {
-                                handle_surface_error(&mut state, error);
-                            }
+        event_loop.run(move |event, target| match event {
+            Event::WindowEvent { event, window_id } if window_id == window.id() => {
+                if scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                    state.reset_frame_clock();
+                }
+                state.handle_window_event(&event);
+                match event {
+                    WindowEvent::CloseRequested => target.exit(),
+                    WindowEvent::Resized(size) => state.resize(size),
+                    WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
+                    WindowEvent::RedrawRequested => {
+                        if scheduler.is_active() {
+                            state.update_gpu_state();
                         }
-                        _ => {}
+                        if scheduler.is_active()
+                            && let Err(error) = state.render()
+                        {
+                            handle_surface_error(&mut state, error);
+                        }
                     }
+                    _ => {}
                 }
-                Event::AboutToWait => {
-                    state.update_gpu_state();
-                    window.request_redraw();
-                }
-                _ => {}
             }
+            Event::Suspended => {
+                scheduler.set_suspended(true);
+            }
+            Event::Resumed => {
+                if scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    state.reset_frame_clock();
+                }
+            }
+            Event::AboutToWait => {
+                scheduler.request_redraw_if_due(&window);
+                target.set_control_flow(scheduler.control_flow());
+            }
+            _ => {}
         })?;
         Ok(())
     }

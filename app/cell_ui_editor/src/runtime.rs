@@ -4,14 +4,14 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::{
-    UiMeshRenderer,
+    FrameScheduler, UiMeshRenderer,
     core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface},
 };
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{Event, MouseScrollDelta, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::EventLoop,
     window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
 
@@ -41,39 +41,49 @@ pub fn run() -> anyhow::Result<()> {
     let window = Arc::new(event_loop.create_window(attributes)?);
     window.set_ime_allowed(true);
     let mut state = pollster::block_on(State::<UiEditor>::new(window.clone()))?;
+    let mut scheduler = FrameScheduler::default();
     #[allow(deprecated)]
-    event_loop.run(move |event, target| {
-        target.set_control_flow(ControlFlow::Poll);
-        match event {
-            Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                state.input(&event);
-                match event {
-                    WindowEvent::CloseRequested => target.exit(),
-                    WindowEvent::Resized(size) => state.resize(size),
-                    WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
-                    WindowEvent::RedrawRequested => {
-                        if let Err(error) = state.render() {
-                            match error {
-                                CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-                                    state.reconfigure_surface()
-                                }
-                                CurrentSurfaceTexture::Timeout
-                                | CurrentSurfaceTexture::Occluded
-                                | CurrentSurfaceTexture::Validation => {}
-                                CurrentSurfaceTexture::Success(_)
-                                | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+    event_loop.run(move |event, target| match event {
+        Event::WindowEvent { event, window_id } if window_id == window.id() => {
+            scheduler.handle_window_event(&event);
+            state.input(&event);
+            match event {
+                WindowEvent::CloseRequested => target.exit(),
+                WindowEvent::Resized(size) => state.resize(size),
+                WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
+                WindowEvent::RedrawRequested => {
+                    if scheduler.is_active() {
+                        state.advance_input();
+                    }
+                    if scheduler.is_active()
+                        && let Err(error) = state.render()
+                    {
+                        match error {
+                            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
+                                state.reconfigure_surface()
                             }
+                            CurrentSurfaceTexture::Timeout
+                            | CurrentSurfaceTexture::Occluded
+                            | CurrentSurfaceTexture::Validation => {}
+                            CurrentSurfaceTexture::Success(_)
+                            | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
                         }
                     }
-                    _ => {}
                 }
+                _ => {}
             }
-            Event::AboutToWait => {
-                state.advance_input();
-                window.request_redraw();
-            }
-            _ => {}
         }
+        Event::Suspended => {
+            scheduler.set_suspended(true);
+        }
+        Event::Resumed => {
+            scheduler.set_suspended(false);
+        }
+        Event::AboutToWait => {
+            scheduler.request_redraw_if_due(&window);
+            target.set_control_flow(scheduler.control_flow());
+        }
+        _ => {}
     })?;
     Ok(())
 }

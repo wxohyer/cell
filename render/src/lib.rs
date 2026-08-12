@@ -2,6 +2,7 @@
 
 pub mod altas;
 pub mod core;
+pub mod frame_scheduler;
 pub mod graph;
 pub mod playground;
 pub mod scene;
@@ -10,6 +11,7 @@ pub mod ui;
 
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
+pub use frame_scheduler::{ActivityTransition, FrameScheduler};
 pub use playground::{
     CameraUniformRaw, PlaygroundRenderer, RenderMode, SkyboxMode, SkyboxRenderer,
 };

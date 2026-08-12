@@ -27,6 +27,7 @@
 - Print String 的屏幕/日志路由、颜色、显示时长与同 Key 消息替换
 - Format Text 的可变字符串参数 Pin（`{0}`、`{1}`…）与 Append 字符串串接
 - 第一阶段数据节点：Boolean、Integer、Float、String、Text、Name、Color、Vector 与 Object；Pin 颜色按类型区分，Object 当前为运行时对象引用标识符
+- 桌面窗口统一通过 `render::FrameScheduler` 限制前台帧率；失焦、完全遮挡或系统挂起时停止 UI 重建、GPU 上传和 surface present，恢复时从新的时间基准请求单帧，避免 macOS WindowServer/Metal 积压
 - UE Pin 视觉语义：执行箭头、连接状态填充，以及 Boolean/Float/String/Color/Name 类型线色
 - 桌面和 Web 共用 `editor` 状态模型及应用 UI
 

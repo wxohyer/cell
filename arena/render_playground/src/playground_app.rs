@@ -18,7 +18,9 @@ use render::playground::{
 };
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
-use render::{CameraController, FreeFlyController, OrbitController};
+use render::{
+    ActivityTransition, CameraController, FrameScheduler, FreeFlyController, OrbitController,
+};
 use wgpu::{CreateSurfaceError, RequestDeviceError, SurfaceConfiguration};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -53,6 +55,7 @@ pub(crate) struct PlaygroundApp<'a> {
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
+    scheduler: FrameScheduler,
     renderer: Option<PlaygroundRenderer>,
     skin_players: Vec<SkinAnimationPlayer>,
 }
@@ -196,6 +199,7 @@ impl<'a> PlaygroundApp<'a> {
             ),
             current_cursor_icon: None,
             last_frame: Instant::now(),
+            scheduler: FrameScheduler::default(),
             renderer: None,
             skin_players: Vec::new(),
         }
@@ -773,6 +777,9 @@ struct SkinAnimationPlayer {
 
 impl<'a> ApplicationHandler for PlaygroundApp<'a> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+            self.last_frame = Instant::now();
+        }
         if self.window.is_some() {
             return;
         }
@@ -813,6 +820,10 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
             }
         }
 
+        if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+            self.last_frame = Instant::now();
+        }
+
         let _ = self.input.handle_window_event(&event);
 
         match event {
@@ -823,6 +834,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 self.handle_resize(size.width, size.height);
             }
             WindowEvent::RedrawRequested => {
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 let now = Instant::now();
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
@@ -951,11 +965,15 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
         }
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(true);
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
+            self.scheduler.request_redraw_if_due(window);
         }
-        event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+        event_loop.set_control_flow(self.scheduler.control_flow());
     }
 }
 

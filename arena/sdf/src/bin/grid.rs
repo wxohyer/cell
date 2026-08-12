@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use render::FrameScheduler;
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, KeyEvent, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{Key, NamedKey},
     window::{Window, WindowId},
 };
@@ -251,10 +252,12 @@ impl GridState {
 #[derive(Default)]
 struct App {
     state: Option<GridState>,
+    scheduler: FrameScheduler,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(false);
         if self.state.is_some() {
             return;
         }
@@ -276,6 +279,7 @@ impl ApplicationHandler for App {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        self.scheduler.handle_window_event(&event);
         let state = match self.state.as_mut() {
             Some(state) if state.window().id() == window_id => state,
             _ => return,
@@ -297,17 +301,29 @@ impl ApplicationHandler for App {
                 state.window().request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 if let Err(err) = state.render() {
                     match err {
                         wgpu::CurrentSurfaceTexture::Lost => state.resize(state.size),
                         other => eprintln!("render error: {other:?}"),
                     }
-                } else {
-                    state.window().request_redraw();
                 }
             }
             _ => {}
         }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(true);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(state) = self.state.as_ref() {
+            self.scheduler.request_redraw_if_due(state.window());
+        }
+        event_loop.set_control_flow(self.scheduler.control_flow());
     }
 }
 
@@ -315,8 +331,6 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     let _ = env_logger::builder().is_test(false).try_init();
 
     let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-
     let mut app = App::default();
     event_loop.run_app(&mut app)
 }

@@ -10,3 +10,4 @@
 *.bak
 /Cargo.lock
 /math/assets/tests
+app/cell_ui_editor/generated/dashboard.eui.xml

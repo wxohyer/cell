@@ -16,6 +16,7 @@ use super::cursor::CursorIcon;
 use super::dropdown::{Dropdown, DropdownEvent};
 use super::frame_container::FrameContainer;
 use super::input_number::{InputNumber, InputNumberEvent};
+use super::inspector::{Inspector, InspectorResponse};
 use super::list::{ListView, ListViewEvent};
 use super::menu::{Menu, MenuEvent};
 use super::message::{Message, MessageEvent};
@@ -92,6 +93,7 @@ pub struct UiFrame {
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
     pub menu_events: Vec<(WidgetId, MenuEvent)>,
     pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
+    pub inspector_events: Vec<(WidgetId, InspectorResponse)>,
     pub tab_events: Vec<(WidgetId, TabEvent)>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
@@ -874,6 +876,16 @@ fn update_widget_interactions(
         });
         if event.selection_changed || event.hover_changed || event.toggled.is_some() {
             frame.tree_events.push((widget_id, event));
+        }
+    } else if let Some(inspector) = widget.as_any_mut().downcast_mut::<Inspector>() {
+        let response = inspector.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused || inspector.has_text_focus(),
+            activate: activate && is_focused,
+            text_edit: text_edit.cloned(),
+        });
+        if !response.is_empty() {
+            frame.inspector_events.push((widget_id, response));
         }
     } else if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
         let event = modal.update_interaction(WidgetInteraction {

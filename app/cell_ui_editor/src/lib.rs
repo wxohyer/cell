@@ -1,7 +1,6 @@
 //! Visual authoring application for EUI documents.
 
 mod bridge;
-mod layout;
 mod model;
 mod runtime;
 mod ui;

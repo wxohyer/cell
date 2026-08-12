@@ -1,0 +1,27 @@
+.root-shell, .shell { padding: 0; background: #111722; border-color: none; }
+.surface { background: #1b2330; border-color: #303c4e; border-width: 1; padding: 0; }
+.header-frame { background: #18202c; }
+.header, .workspace-toolbar { padding: 0; background: #18202c; border-color: none; }
+.brand { padding: 8 16; spacing: 0; }
+.brand-title { color: #edf3ff; font-size: 18; padding: 0; }
+.brand-caption { color: #7f8da4; font-size: 10; padding: 0; }
+.top-menu { background: #00000000; border-color: none; padding: 12 5; item-height: 32; item-spacing: 2; item-padding: 0 10; min-width: 0; font-size: 13; color: #c5cfde; disabled-color: #657188; hover-background: #33425a; hover-color: #ffffff; selected-background: #536c98; selected-color: #ffffff; item-corner-radius: 6; active-bar-size: 0; }
+.body-dock { padding: 0; background: #111722; splitter-size: 5; splitter-color: #303c4e; splitter-hover-color: #5d85c6; splitter-active-color: #79a6ef; }
+.left-side, .workspace-shell { padding: 0; background: #151c27; border-color: none; }
+.palette-panel, .hierarchy-panel { padding: 12; spacing: 7; }
+.section-title { color: #e2e9f5; font-size: 16; padding: 2 0; }
+.compact-title { padding: 5 0; }
+.section-caption { color: #7f8da4; font-size: 12; padding: 2 0; }
+.palette-menu { background: #161e2a; border-color: #303c4e; border-width: 1; padding: 4; item-height: 30; item-spacing: 2; item-padding: 0 10; min-width: 224; font-size: 13; color: #bdc8d9; hover-background: #30415b; hover-color: #ffffff; selected-background: #506b98; selected-color: #ffffff; item-corner-radius: 5; active-bar-size: 0; }
+.hierarchy-tree { background: #161e2a; border-color: #303c4e; border-width: 1; corner-radius: 7; padding: 7; row-height: 28; row-spacing: 2; font-size: 13; color: #c6d0df; hover-background: #29384e; selected-background: #48658f; }
+.property-inspector { min-size: 280 560; padding: 12; header-height: 58; row-height: 34; label-width: 112; background: #1b2330; header-background: #18202c; category-background: #232e3e; row-background: #1b2330; border-color: #303c4e; title-color: #edf3ff; label-color: #aebbd0; value-color: #e2e9f5; muted-color: #77869d; accent-color: #6f9fe8; }
+.workspace-header { background: #18202c; }
+.workspace-title { color: #dbe5f4; font-size: 14; padding: 12 14; }
+.workspace-hint, .device-label { color: #8190a6; font-size: 12; padding: 13 12; }
+.device-label { color: #9fc2f6; }
+.canvas-frame { background: #0f141d; padding: 0; }
+.workspace-canvas { padding: 0; }
+.source-tabs { background: #151c27; border-color: #303c4e; border-width: 1; outer-padding: 0; tab-padding: 7 14; tab-spacing: 2; bar-background: #18202c; bar-content-gap: 0; font-size: 13; tab-min-width: 100; tab-bar-height: 34; active-tab-color: #506b98; inactive-tab-color: #253044; hover-tab-color: #33425a; active-text-color: #ffffff; inactive-text-color: #9eabc0; hover-text-color: #ffffff; content-padding: 8; }
+.source-preview { color: #93a2b8; font-size: 11; padding: 4; min-height: 120; }
+.status-frame { background: #18202c; }
+.status-label { color: #8d9bb0; font-size: 12; padding: 9 12; min-height: 30; }

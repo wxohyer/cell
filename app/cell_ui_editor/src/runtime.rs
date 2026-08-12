@@ -1,39 +1,98 @@
 use std::sync::Arc;
 
-use anyhow::Result;
-use math::Vec2;
+use eui::CursorIcon;
+use input::{InputFrame, InputManager, UiInputFrame};
+use math::{UiMesh, Vec2};
 use render::{
     UiMeshRenderer,
     core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface},
 };
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
-    dpi::{LogicalSize, PhysicalSize},
-    event::{ElementState, MouseButton, WindowEvent},
-    keyboard::{Key, NamedKey},
-    window::Window,
+    dpi::{LogicalPosition, LogicalSize, PhysicalSize},
+    event::{Event, MouseScrollDelta, WindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
 
 use crate::ui::UiEditor;
 
-pub fn run() -> Result<()> {
-    desktop::run()
+pub trait CellUiEditorApplication {
+    fn init() -> Self
+    where
+        Self: Sized;
+    fn font_atlas(&self) -> eui::SharedFontAtlas;
+    fn image_atlas(&self) -> eui::SharedImageAtlas;
+    fn apply_input(&mut self, input: &UiInputFrame);
+    fn update(&mut self, size: Vec2) -> eui::UiFrame;
+    fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
+    fn set_scale_factor(&mut self, _scale_factor: f32) {}
+    fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
 }
 
-struct State<'a> {
-    window: Arc<Window>,
+pub fn run() -> anyhow::Result<()> {
+    let _ = env_logger::try_init();
+    let event_loop = EventLoop::new()?;
+    let attributes = WindowAttributes::default()
+        .with_title("Cell UI Editor · EUI Declarative")
+        .with_inner_size(LogicalSize::new(1440, 860))
+        .with_min_inner_size(LogicalSize::new(1100, 700));
+    #[allow(deprecated)]
+    let window = Arc::new(event_loop.create_window(attributes)?);
+    window.set_ime_allowed(true);
+    let mut state = pollster::block_on(State::<UiEditor>::new(window.clone()))?;
+    #[allow(deprecated)]
+    event_loop.run(move |event, target| {
+        target.set_control_flow(ControlFlow::Poll);
+        match event {
+            Event::WindowEvent { event, window_id } if window_id == window.id() => {
+                state.input(&event);
+                match event {
+                    WindowEvent::CloseRequested => target.exit(),
+                    WindowEvent::Resized(size) => state.resize(size),
+                    WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
+                    WindowEvent::RedrawRequested => {
+                        if let Err(error) = state.render() {
+                            match error {
+                                CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
+                                    state.reconfigure_surface()
+                                }
+                                CurrentSurfaceTexture::Timeout
+                                | CurrentSurfaceTexture::Occluded
+                                | CurrentSurfaceTexture::Validation => {}
+                                CurrentSurfaceTexture::Success(_)
+                                | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::AboutToWait => {
+                state.advance_input();
+                window.request_redraw();
+            }
+            _ => {}
+        }
+    })?;
+    Ok(())
+}
+
+struct State<'a, U: CellUiEditorApplication> {
+    window: Arc<winit::window::Window>,
     bootstrap: RenderBootstrap<'a>,
     renderer: UiMeshRenderer,
-    ui: UiEditor,
+    ui: U,
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
-    command_down: bool,
-    shift_down: bool,
+    cursor_icon: Option<CursorIcon>,
+    input: InputManager,
+    last_input: InputFrame,
 }
 
-impl<'a> State<'a> {
-    async fn new(window: Arc<Window>) -> Result<Self, BootstrapError> {
-        let bootstrap = initialize(Arc::clone(&window)).await?;
+impl<'a, U: CellUiEditorApplication> State<'a, U> {
+    async fn new(window: Arc<winit::window::Window>) -> Result<Self, BootstrapError> {
+        let bootstrap = initialize(window.clone()).await?;
         let scale = window.scale_factor() as f32;
         let logical_size = Vec2::new(
             bootstrap.config.width as f32 / scale,
@@ -46,109 +105,81 @@ impl<'a> State<'a> {
             logical_size.x.round() as u32,
             logical_size.y.round() as u32,
         );
+        let mut ui = U::init();
+        ui.set_scale_factor(scale);
+        renderer.update_font_atlas(&bootstrap.context, &ui.font_atlas());
+        renderer.update_image_atlas(&bootstrap.context, &ui.image_atlas());
+        let mut input = InputManager::new();
+        input.set_pointer_scale_factor(scale);
         let mut state = Self {
             window,
             bootstrap,
             renderer,
-            ui: UiEditor::new(),
+            ui,
             physical_size,
             logical_size,
-            command_down: false,
-            shift_down: false,
+            cursor_icon: None,
+            input,
+            last_input: InputFrame::default(),
         };
-        state.update_gpu_state();
+        state.update_ui();
         Ok(state)
     }
-
-    fn handle_window_event(&mut self, event: &WindowEvent) {
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let scale = self.window.scale_factor() as f32;
-                self.ui.pointer_moved(
-                    Vec2::new(position.x as f32 / scale, position.y as f32 / scale),
-                    self.logical_size,
-                );
+    fn input(&mut self, event: &WindowEvent) {
+        self.input.handle_window_event(event);
+        if let WindowEvent::MouseWheel { delta, .. } = event {
+            let amount = match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
+            };
+            if amount.abs() > f32::EPSILON {
+                self.ui
+                    .handle_wheel_input(amount, self.input.pointer_position());
             }
-            WindowEvent::CursorLeft { .. } => self.ui.pointer_left(),
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => match state {
-                ElementState::Pressed => self.ui.primary_pressed(self.logical_size),
-                ElementState::Released => self.ui.primary_released(self.logical_size),
-            },
-            WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.ui.insert_text(text),
-            WindowEvent::ModifiersChanged(modifiers) => {
-                let state = modifiers.state();
-                self.command_down = state.super_key() || state.control_key();
-                self.shift_down = state.shift_key();
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                match &event.logical_key {
-                    Key::Named(NamedKey::Enter) => self.ui.commit_edit(),
-                    Key::Named(NamedKey::Escape) => self.ui.cancel_edit(),
-                    Key::Named(NamedKey::Backspace) => self.ui.backspace(),
-                    Key::Named(NamedKey::Delete) => self.ui.delete_selected(),
-                    Key::Character(value)
-                        if self.command_down && value.eq_ignore_ascii_case("s") =>
-                    {
-                        self.ui.save()
-                    }
-                    Key::Character(value)
-                        if self.command_down
-                            && value.eq_ignore_ascii_case("z")
-                            && self.shift_down =>
-                    {
-                        self.ui.redo()
-                    }
-                    Key::Character(value)
-                        if self.command_down && value.eq_ignore_ascii_case("z") =>
-                    {
-                        self.ui.undo()
-                    }
-                    Key::Character(value)
-                        if self.command_down && value.eq_ignore_ascii_case("d") =>
-                    {
-                        self.ui.duplicate_selected()
-                    }
-                    Key::Character(value)
-                        if self.command_down && value.eq_ignore_ascii_case("a") =>
-                    {
-                        self.ui.select_all_edit()
-                    }
-                    _ => {
-                        if !self.command_down
-                            && let Some(text) = &event.text
-                        {
-                            self.ui.insert_text(text);
-                        }
-                    }
-                }
-            }
-            WindowEvent::Focused(false) => {
-                self.command_down = false;
-                self.shift_down = false;
-            }
-            _ => {}
         }
     }
-
-    fn update_gpu_state(&mut self) {
-        let mesh = self.ui.build_mesh(self.logical_size);
+    fn advance_input(&mut self) {
+        self.last_input = self.input.next_frame();
+        self.update_ui();
+    }
+    fn update_ui(&mut self) {
+        self.ui.apply_input(self.last_input.ui());
+        let frame = self.ui.update(self.logical_size);
+        let icon = frame.cursor_icon;
+        let ime = frame.ime_position;
+        let mesh = self.ui.process_frame(frame, self.logical_size);
         self.renderer
             .update_font_atlas(&self.bootstrap.context, &self.ui.font_atlas());
         self.renderer
             .update_image_atlas(&self.bootstrap.context, &self.ui.image_atlas());
         self.renderer.upload_mesh(&self.bootstrap.context, &mesh);
+        self.apply_cursor(icon);
+        if let Some(p) = ime {
+            self.window.set_ime_allowed(true);
+            self.window.set_ime_cursor_area(
+                LogicalPosition::new(p.x as f64, p.y as f64),
+                LogicalSize::new(1.0, 24.0),
+            );
+        } else {
+            self.window.set_ime_allowed(false);
+        }
     }
-
+    fn apply_cursor(&mut self, icon: Option<CursorIcon>) {
+        if self.cursor_icon == icon {
+            return;
+        }
+        self.cursor_icon = icon;
+        self.window
+            .set_cursor(icon.map(map_cursor).unwrap_or(WinitCursorIcon::Default));
+    }
     fn resize(&mut self, size: PhysicalSize<u32>) {
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
             self.logical_size =
                 Vec2::new(config.width as f32 / scale, config.height as f32 / scale);
+            self.input.set_pointer_scale_factor(scale);
+            self.ui.set_scale_factor(scale);
             self.renderer.update_viewport(
                 &self.bootstrap.context,
                 self.logical_size.x.round() as u32,
@@ -156,77 +187,28 @@ impl<'a> State<'a> {
             );
         }
     }
-
-    fn render(&self) -> Result<(), CurrentSurfaceTexture> {
+    fn reconfigure_surface(&mut self) {
+        self.resize(self.physical_size);
+    }
+    fn render(&mut self) -> Result<(), CurrentSurfaceTexture> {
         self.renderer.render_to_surface(
             &self.bootstrap.context,
             Color {
                 r: 0.035,
-                g: 0.041,
-                b: 0.052,
+                g: 0.05,
+                b: 0.075,
                 a: 1.0,
             },
         )
     }
 }
 
-fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) {
-    match error {
-        CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-            state.resize(state.physical_size)
-        }
-        CurrentSurfaceTexture::Timeout
-        | CurrentSurfaceTexture::Occluded
-        | CurrentSurfaceTexture::Validation => {}
-        CurrentSurfaceTexture::Success(_) | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
-    }
-}
-
-mod desktop {
-    use super::*;
-    use winit::{
-        event::Event,
-        event_loop::{ControlFlow, EventLoop},
-        window::WindowAttributes,
-    };
-
-    pub fn run() -> Result<()> {
-        env_logger::init();
-        log::info!("starting Cell UI Editor");
-        let event_loop = EventLoop::new()?;
-        let attributes = WindowAttributes::default()
-            .with_title("Cell UI Editor")
-            .with_inner_size(LogicalSize::new(1440.0, 860.0))
-            .with_min_inner_size(LogicalSize::new(1100.0, 720.0));
-        #[allow(deprecated)]
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        window.set_ime_allowed(true);
-        let mut state = pollster::block_on(State::new(Arc::clone(&window)))?;
-        #[allow(deprecated)]
-        event_loop.run(move |event, target| {
-            target.set_control_flow(ControlFlow::Poll);
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                    state.handle_window_event(&event);
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(size) => state.resize(size),
-                        WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
-                        WindowEvent::RedrawRequested => {
-                            if let Err(error) = state.render() {
-                                handle_surface_error(&mut state, error);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Event::AboutToWait => {
-                    state.update_gpu_state();
-                    window.request_redraw();
-                }
-                _ => {}
-            }
-        })?;
-        Ok(())
+fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
+    match icon {
+        CursorIcon::Default => WinitCursorIcon::Default,
+        CursorIcon::EwResize => WinitCursorIcon::EwResize,
+        CursorIcon::NsResize => WinitCursorIcon::NsResize,
+        CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
+        CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
     }
 }

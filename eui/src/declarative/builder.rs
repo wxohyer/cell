@@ -15,10 +15,10 @@ use crate::{
     },
     widgets::{
         Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
-        FrameContainer, InputNumber, InputNumberEvent, Label, LabelStyle, Menu, MenuEntry,
-        MenuMode, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, SegmentedControl,
-        SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput, UiFrame, UiScene,
-        WidgetId, WidgetRef,
+        FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle, Label,
+        LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
+        TextInput, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -351,6 +351,8 @@ impl Builder<'_> {
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
+            "TreeView" => Box::new(self.build_tree_view(element, &style)?),
+            "Inspector" | "DetailsPanel" => Box::new(self.build_inspector(element, &style)?),
             "TabView" => Box::new(self.build_tab_view(element, &style)?),
             "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
             "Slider" => Box::new(self.build_slider(element, &style)?),
@@ -671,6 +673,100 @@ impl Builder<'_> {
             ));
         }
         Ok(Label::with_style(element_text(element), target))
+    }
+
+    fn build_tree_view(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TreeView, DeclarativeError> {
+        let mut target = TreeViewStyle::default();
+        if let Some(value) = color(element, style, "background")? {
+            target.background = value;
+        }
+        if let Some(value) = color(element, style, "border-color")? {
+            target.border_color = value;
+        }
+        if let Some(value) = number(element, style, "border-width")? {
+            target.border_width = value;
+        }
+        if let Some(value) = number(element, style, "corner-radius")? {
+            target.corner_radii = CornerRadii::same(value);
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "row-height")? {
+            target.row_height = value;
+        }
+        if let Some(value) = number(element, style, "row-spacing")? {
+            target.row_spacing = value;
+        }
+        if let Some(value) = number(element, style, "font-size")? {
+            target.font_size = value;
+        }
+        if let Some(Some(value)) = color(element, style, "color")? {
+            target.text_color = value;
+        }
+        if let Some(value) = color(element, style, "hover-background")?.flatten() {
+            target.hover_color = value;
+        }
+        if let Some(value) = color(element, style, "selected-background")?.flatten() {
+            target.selected_color = value;
+        }
+        let mut tree = TreeView::with_style(target);
+        for child in &element.children {
+            tree.add_root(build_tree_node(child)?);
+        }
+        Ok(tree)
+    }
+
+    fn build_inspector(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Inspector, DeclarativeError> {
+        let mut target = InspectorStyle::default();
+        if let Some(value) = vector(element, style, "min-size")? {
+            target.min_size = value;
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "header-height")? {
+            target.header_height = value;
+        }
+        if let Some(value) = number(element, style, "row-height")? {
+            target.row_height = value;
+        }
+        if let Some(value) = number(element, style, "label-width")? {
+            target.label_width = value;
+        }
+        for (name, slot) in [
+            ("background", &mut target.background),
+            ("header-background", &mut target.header_background),
+            ("category-background", &mut target.category_background),
+            ("row-background", &mut target.row_background),
+            ("border-color", &mut target.border_color),
+            ("title-color", &mut target.title_color),
+            ("label-color", &mut target.label_color),
+            ("value-color", &mut target.value_color),
+            ("muted-color", &mut target.muted_color),
+            ("accent-color", &mut target.accent_color),
+        ] {
+            if let Some(Some(value)) = color(element, style, name)? {
+                *slot = value;
+            }
+        }
+        let mut inspector =
+            Inspector::with_style(element.attribute("title").unwrap_or("Inspector"), target);
+        if let Some(subtitle) = element.attribute("subtitle") {
+            inspector.set_subtitle(subtitle);
+        }
+        if let Some(message) = element.attribute("empty-message") {
+            inspector.set_empty_message(message);
+        }
+        Ok(inspector)
     }
 
     fn build_input_number(
@@ -1304,6 +1400,27 @@ fn only_child(element: &UiElement) -> Result<&UiElement, DeclarativeError> {
     Ok(&element.children[0])
 }
 
+fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
+    if element.tag != "TreeNode" {
+        return Err(build_error(
+            element,
+            "TreeView children must use <TreeNode>",
+        ));
+    }
+    let mut node = TreeNode::new(
+        element
+            .attribute("label")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| element.text.as_str()),
+    );
+    node.expanded = bool_attribute(element, "expanded")?.unwrap_or(true);
+    node.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+    for child in &element.children {
+        node.add_child(build_tree_node(child)?);
+    }
+    Ok(node)
+}
+
 fn element_text(element: &UiElement) -> String {
     element
         .attribute("text")
@@ -1689,6 +1806,45 @@ mod tests {
             Color32::from_rgb(0, 21, 41)
         );
         assert_eq!(dropdown.style().popup_min_width, 188.0);
+    }
+
+    #[test]
+    fn builds_tree_view_and_inspector_from_xml() {
+        let mut output = build(
+            r#"
+            <DockPanel>
+              <Left size="220">
+                <TreeView id="hierarchy">
+                  <TreeNode label="Canvas" expanded="true">
+                    <TreeNode label="Button"/>
+                  </TreeNode>
+                </TreeView>
+              </Left>
+              <Center>
+                <Inspector id="details" title="Inspector" subtitle="Selected widget"/>
+              </Center>
+            </DockPanel>
+            "#,
+        );
+        let hierarchy = output.id("hierarchy").unwrap();
+        let details = output.id("details").unwrap();
+        let scene = scene_from(&mut output);
+        let tree = scene
+            .widget(hierarchy)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TreeView>()
+            .unwrap();
+        assert_eq!(tree.roots().len(), 1);
+        assert_eq!(tree.roots()[0].children.len(), 1);
+        assert!(
+            scene
+                .widget(details)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Inspector>()
+                .is_some()
+        );
     }
 
     #[test]

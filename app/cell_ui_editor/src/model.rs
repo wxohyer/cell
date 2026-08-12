@@ -152,6 +152,10 @@ impl Default for EditorDocument {
             node.name = "heading".into();
             node.text = "欢迎使用 Cell UI Editor".into();
             node.size.x = 320.0;
+            node.attributes
+                .insert("bind".into(), "dashboard.title".into());
+            node.attributes
+                .insert("bind-property".into(), "text".into());
         }
         let subtitle = document.add_node(content, WidgetKind::Label).unwrap();
         if let Some(node) = document.node_mut(subtitle) {
@@ -163,6 +167,8 @@ impl Default for EditorDocument {
         if let Some(node) = document.node_mut(button) {
             node.name = "primary_action".into();
             node.text = "开始编辑".into();
+            node.attributes
+                .insert("on-click".into(), "dashboard.start".into());
         }
         document
     }
@@ -249,6 +255,10 @@ impl EditorDocument {
                     .unwrap()
                     .attributes
                     .insert("class".into(), "primary".into());
+                self.node_mut(action)
+                    .unwrap()
+                    .attributes
+                    .insert("on-click".into(), "card.open".into());
                 Ok(card)
             }
             ComponentTemplate::LoginForm => {
@@ -274,6 +284,10 @@ impl EditorDocument {
                     .unwrap()
                     .attributes
                     .insert("class".into(), "primary".into());
+                self.node_mut(submit)
+                    .unwrap()
+                    .attributes
+                    .insert("on-click".into(), "auth.login".into());
                 Ok(form)
             }
             ComponentTemplate::Toolbar => {
@@ -730,5 +744,18 @@ mod tests {
     fn default_stylesheet_is_valid_eui_css() {
         let document = EditorDocument::empty("Test");
         assert!(eui::StyleSheet::parse(&document.stylesheet).is_ok());
+    }
+
+    #[test]
+    fn generated_assets_build_with_eui_binding_and_command_metadata() {
+        let document = EditorDocument::default();
+        let parsed = eui::UiDocument::parse(&document.to_xml()).unwrap();
+        let stylesheet = eui::StyleSheet::parse(&document.stylesheet).unwrap();
+        let output = parsed
+            .build(&stylesheet, &eui::WidgetFactoryRegistry::new())
+            .unwrap();
+        assert_eq!(output.bindings().len(), 1);
+        assert_eq!(output.bindings()[0].path, "dashboard.title");
+        assert_eq!(output.commands().len(), 1);
     }
 }

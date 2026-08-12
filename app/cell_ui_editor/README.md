@@ -11,6 +11,11 @@ theme switching, XML/CSS source tabs, Desktop/Tablet/Mobile and 1x/2x previews,
 plus Card, Login Form, and Toolbar component templates. Saving writes both
 `dashboard.eui.xml` and `dashboard.eui.css`.
 
+Version 3 adds EUI-compatible `bind`, `bind-property`, and `on-click` metadata,
+a ViewModel-powered live preview, interactive command dispatch, and a
+`BlueprintUiBridge`. The bridge forwards UI activity into Cell Blueprint's
+`ExecutionContext` under `ui.command.*` and `ui.binding.*` event namespaces.
+
 Run it with:
 
 ```bash

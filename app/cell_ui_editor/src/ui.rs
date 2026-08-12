@@ -1,5 +1,6 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
+use blueprint::{ExecutionContext, Value};
 use eui::{
     FontAtlas, Renderer, ResolvedStyle, SharedFontAtlas, SharedImageAtlas, StrokeStyle, StyleSheet,
     UiElement, UiTextureAtlas,
@@ -7,6 +8,7 @@ use eui::{
 use math::{Color32, Rect, UiMesh, Vec2};
 
 use crate::{
+    BlueprintUiBridge,
     layout::{EditorLayout, LEFT_WIDTH, contains, rect},
     model::{ComponentTemplate, EditorModel, NodeId, UiNode, WidgetKind},
 };
@@ -35,6 +37,9 @@ enum EditField {
     Name,
     Text,
     Class,
+    Binding,
+    BindProperty,
+    Command,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,12 @@ enum CodeTab {
     Css,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InspectorTab {
+    Layout,
+    Logic,
+}
+
 pub struct UiEditor {
     pub model: EditorModel,
     font_atlas: SharedFontAtlas,
@@ -90,6 +101,11 @@ pub struct UiEditor {
     dpi: f32,
     code_tab: CodeTab,
     theme_variant: usize,
+    inspector_tab: InspectorTab,
+    preview_active: bool,
+    view_model: BTreeMap<String, Value>,
+    bridge: BlueprintUiBridge,
+    blueprint_context: ExecutionContext,
 }
 
 impl Default for UiEditor {
@@ -116,6 +132,11 @@ impl UiEditor {
             dpi: 1.0,
             code_tab: CodeTab::Xml,
             theme_variant: 0,
+            inspector_tab: InspectorTab::Layout,
+            preview_active: false,
+            view_model: sample_view_model(),
+            bridge: BlueprintUiBridge::default(),
+            blueprint_context: ExecutionContext::default(),
         }
     }
 
@@ -206,6 +227,29 @@ impl UiEditor {
         if contains(layout.viewport, pointer) {
             self.commit_edit();
             if let Some(id) = self.hit_preview(pointer, layout) {
+                if self.preview_active {
+                    let node = self.model.document.node(id).unwrap().clone();
+                    if node.kind == WidgetKind::Button
+                        && let Some(command) = node.attributes.get("on-click")
+                    {
+                        self.bridge.emit_command(id, command.clone());
+                        let count = self.bridge.flush_into(&mut self.blueprint_context);
+                        self.status =
+                            format!("Blueprint Command · {} · 已投递 {} 个事件", command, count);
+                        return;
+                    }
+                    if node.kind == WidgetKind::Slider
+                        && let Some(path) = node.attributes.get("bind")
+                    {
+                        let value = self.slider_value_at(id, pointer, layout);
+                        self.view_model.insert(path.clone(), Value::Float(value));
+                        self.bridge
+                            .emit_binding_changed(id, path.clone(), Value::Float(value));
+                        self.bridge.flush_into(&mut self.blueprint_context);
+                        self.status = format!("Binding → Blueprint · {path} = {value:.2}");
+                        return;
+                    }
+                }
                 self.model.selected = id;
                 if id != self.model.document.root {
                     let position_start = self.model.document.node(id).unwrap().position;
@@ -359,6 +403,14 @@ impl UiEditor {
             self.status = format!("预览像素密度：{}×", self.dpi as u32);
         } else if contains(buttons.theme, pointer) {
             self.cycle_theme();
+        } else if contains(buttons.preview, pointer) {
+            self.preview_active = !self.preview_active;
+            self.status = if self.preview_active {
+                "运行预览已开启 · 绑定值已注入，按钮 Command 可触发 Blueprint"
+            } else {
+                "运行预览已关闭 · 返回设计模式"
+            }
+            .into();
         } else {
             return false;
         }
@@ -391,7 +443,30 @@ impl UiEditor {
 
     fn handle_inspector(&mut self, pointer: Vec2, layout: EditorLayout) -> bool {
         let controls = inspector_controls(layout);
+        let tabs = inspector_tabs(layout);
+        if contains(tabs.layout, pointer) {
+            self.commit_edit();
+            self.inspector_tab = InspectorTab::Layout;
+            return true;
+        }
+        if contains(tabs.logic, pointer) {
+            self.commit_edit();
+            self.inspector_tab = InspectorTab::Logic;
+            return true;
+        }
         let selected = self.model.selected;
+        if self.inspector_tab == InspectorTab::Logic {
+            if contains(controls.binding, pointer) {
+                self.begin_edit(EditField::Binding);
+            } else if contains(controls.bind_property, pointer) {
+                self.begin_edit(EditField::BindProperty);
+            } else if contains(controls.command, pointer) {
+                self.begin_edit(EditField::Command);
+            } else {
+                return false;
+            }
+            return true;
+        }
         if contains(controls.name, pointer) {
             self.begin_edit(EditField::Name);
         } else if contains(controls.text, pointer) {
@@ -433,6 +508,13 @@ impl UiEditor {
             EditField::Name => node.name.clone(),
             EditField::Text => node.text.clone(),
             EditField::Class => node.attributes.get("class").cloned().unwrap_or_default(),
+            EditField::Binding => node.attributes.get("bind").cloned().unwrap_or_default(),
+            EditField::BindProperty => node
+                .attributes
+                .get("bind-property")
+                .cloned()
+                .unwrap_or_else(|| default_bind_property(node.kind).into()),
+            EditField::Command => node.attributes.get("on-click").cloned().unwrap_or_default(),
         };
         self.editing = Some(field);
         self.status = "输入新值，按 Return 提交，Esc 取消".into();
@@ -471,6 +553,51 @@ impl UiEditor {
                     .is_some_and(|node| node.visible))
             .then_some(id)
         })
+    }
+
+    fn slider_value_at(&self, id: NodeId, point: Vec2, layout: EditorLayout) -> f64 {
+        let (document_rect, scale) =
+            document_view(&self.model, layout.viewport, self.device.size());
+        let bounds = self
+            .model
+            .document
+            .layout(Rect::from_min_max(Vec2::ZERO, self.device.size()))
+            .into_iter()
+            .find(|(candidate, _)| *candidate == id)
+            .map(|(_, bounds)| map_document_rect(bounds, document_rect.min, scale));
+        bounds
+            .map(|bounds| ((point.x - bounds.min.x) / bounds.width()).clamp(0.0, 1.0) as f64)
+            .unwrap_or(0.0)
+    }
+
+    fn preview_node(&self, node: &UiNode) -> UiNode {
+        let mut preview = node.clone();
+        if !self.preview_active {
+            return preview;
+        }
+        let Some(path) = node.attributes.get("bind") else {
+            return preview;
+        };
+        let Some(value) = self.view_model.get(path) else {
+            return preview;
+        };
+        match node
+            .attributes
+            .get("bind-property")
+            .map(String::as_str)
+            .unwrap_or_else(|| default_bind_property(node.kind))
+        {
+            "text" => preview.text = value.to_string_lossy(),
+            "value" => {
+                if let Some(number) = value.as_f64() {
+                    preview
+                        .attributes
+                        .insert("preview-value".into(), number.to_string());
+                }
+            }
+            _ => {}
+        }
+        preview
     }
 
     pub fn insert_text(&mut self, text: &str) {
@@ -514,6 +641,9 @@ impl UiEditor {
                             node.attributes.insert("class".into(), value);
                         }
                     }
+                    EditField::Binding => set_optional_attribute(node, "bind", value),
+                    EditField::BindProperty => set_optional_attribute(node, "bind-property", value),
+                    EditField::Command => set_optional_attribute(node, "on-click", value),
                 }
             });
             self.status = "属性已更新".into();
@@ -715,6 +845,21 @@ impl UiEditor {
             Color32::from_rgb(52, 43, 66),
             true,
         );
+        draw_button(
+            renderer,
+            buttons.preview,
+            if self.preview_active {
+                "停止预览"
+            } else {
+                "运行预览"
+            },
+            if self.preview_active {
+                Color32::from_rgb(39, 121, 79)
+            } else {
+                Color32::from_rgb(43, 62, 78)
+            },
+            true,
+        );
         renderer.draw_text(
             Vec2::new(layout.screen.max.x - 176.0, 20.0),
             "实时预览  ●",
@@ -864,7 +1009,11 @@ impl UiEditor {
         );
         renderer.draw_text(
             layout.viewport.min + Vec2::new(14.0, 10.0),
-            "DESIGN",
+            if self.preview_active {
+                "LIVE PREVIEW"
+            } else {
+                "DESIGN"
+            },
             MUTED,
             10.5,
             Some(80.0),
@@ -895,11 +1044,12 @@ impl UiEditor {
             }
             let node = self.model.document.node(*id).unwrap();
             if node.visible {
+                let preview = self.preview_node(node);
                 draw_preview_node(
                     renderer,
-                    node,
+                    &preview,
                     map_document_rect(*bounds, document_rect.min, scale),
-                    resolve_node_style(stylesheet, node).as_ref(),
+                    resolve_node_style(stylesheet, &preview).as_ref(),
                 );
             }
         }
@@ -1057,6 +1207,141 @@ impl UiEditor {
             Some(190.0),
         );
         let controls = inspector_controls(layout);
+        let tabs = inspector_tabs(layout);
+        for (tab, bounds, label) in [
+            (InspectorTab::Layout, tabs.layout, "布局样式"),
+            (InspectorTab::Logic, tabs.logic, "绑定逻辑"),
+        ] {
+            renderer.draw_rounded_rect(
+                bounds,
+                4.0,
+                Some(if self.inspector_tab == tab {
+                    Color32::from_rgb(42, 59, 73)
+                } else {
+                    SURFACE
+                }),
+                Some(StrokeStyle::new(
+                    if self.inspector_tab == tab {
+                        ACCENT
+                    } else {
+                        BORDER
+                    },
+                    1.0,
+                )),
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(13.0, 7.0),
+                label,
+                if self.inspector_tab == tab {
+                    TEXT
+                } else {
+                    MUTED
+                },
+                10.5,
+                Some(bounds.width() - 20.0),
+            );
+        }
+        if self.inspector_tab == InspectorTab::Logic {
+            draw_section_label(
+                renderer,
+                Vec2::new(layout.inspector.min.x + 16.0, controls.binding.min.y - 26.0),
+                "DATA BINDING",
+            );
+            draw_property(
+                renderer,
+                "Path",
+                controls.binding,
+                if self.editing == Some(EditField::Binding) {
+                    &self.edit_buffer
+                } else {
+                    node.attributes
+                        .get("bind")
+                        .map(String::as_str)
+                        .unwrap_or("—")
+                },
+                self.editing == Some(EditField::Binding),
+            );
+            draw_property(
+                renderer,
+                "Property",
+                controls.bind_property,
+                if self.editing == Some(EditField::BindProperty) {
+                    &self.edit_buffer
+                } else {
+                    node.attributes
+                        .get("bind-property")
+                        .map(String::as_str)
+                        .unwrap_or_else(|| default_bind_property(node.kind))
+                },
+                self.editing == Some(EditField::BindProperty),
+            );
+            draw_section_label(
+                renderer,
+                Vec2::new(layout.inspector.min.x + 16.0, controls.command.min.y - 25.0),
+                "BLUEPRINT COMMAND",
+            );
+            draw_property(
+                renderer,
+                "On Click",
+                controls.command,
+                if self.editing == Some(EditField::Command) {
+                    &self.edit_buffer
+                } else {
+                    node.attributes
+                        .get("on-click")
+                        .map(String::as_str)
+                        .unwrap_or("—")
+                },
+                self.editing == Some(EditField::Command),
+            );
+            let card_y = controls.command.max.y + 30.0;
+            renderer.draw_rounded_rect(
+                rect(
+                    layout.inspector.min.x + 16.0,
+                    card_y,
+                    layout.inspector.width() - 32.0,
+                    122.0,
+                ),
+                7.0,
+                Some(SURFACE),
+                Some(StrokeStyle::new(BORDER, 1.0)),
+            );
+            renderer.draw_text(
+                Vec2::new(layout.inspector.min.x + 29.0, card_y + 13.0),
+                "ViewModel Preview",
+                Color32::from_rgb(144, 186, 218),
+                11.0,
+                Some(190.0),
+            );
+            let bound_value = node
+                .attributes
+                .get("bind")
+                .and_then(|path| self.view_model.get(path))
+                .map(Value::to_string_lossy)
+                .unwrap_or_else(|| "没有匹配的模拟值".into());
+            renderer.draw_text(
+                Vec2::new(layout.inspector.min.x + 29.0, card_y + 38.0),
+                &bound_value,
+                TEXT,
+                11.0,
+                Some(layout.inspector.width() - 58.0),
+            );
+            renderer.draw_text(
+                Vec2::new(layout.inspector.min.x + 29.0, card_y + 69.0),
+                "事件命名空间",
+                MUTED,
+                10.0,
+                Some(110.0),
+            );
+            renderer.draw_text(
+                Vec2::new(layout.inspector.min.x + 29.0, card_y + 88.0),
+                "ui.command.* / ui.binding.*",
+                Color32::from_rgb(170, 180, 195),
+                10.5,
+                Some(240.0),
+            );
+            return;
+        }
         draw_section_label(
             renderer,
             Vec2::new(layout.inspector.min.x + 16.0, controls.name.min.y - 26.0),
@@ -1251,6 +1536,7 @@ struct ToolbarButtons {
     device: Rect,
     dpi: Rect,
     theme: Rect,
+    preview: Rect,
 }
 fn toolbar_buttons(_layout: EditorLayout) -> ToolbarButtons {
     let x = 300.0;
@@ -1263,6 +1549,7 @@ fn toolbar_buttons(_layout: EditorLayout) -> ToolbarButtons {
         device: rect(x + 378.0, 13.0, 82.0, 32.0),
         dpi: rect(x + 468.0, 13.0, 48.0, 32.0),
         theme: rect(x + 524.0, 13.0, 58.0, 32.0),
+        preview: rect(x + 592.0, 13.0, 84.0, 32.0),
     }
 }
 
@@ -1372,6 +1659,9 @@ struct InspectorControls {
     text: Rect,
     visible: Rect,
     class: Rect,
+    binding: Rect,
+    bind_property: Rect,
+    command: Rect,
     x_minus: Rect,
     x_plus: Rect,
     y_minus: Rect,
@@ -1384,7 +1674,7 @@ struct InspectorControls {
 fn inspector_controls(layout: EditorLayout) -> InspectorControls {
     let x = layout.inspector.min.x + 104.0;
     let width = layout.inspector.width() - 121.0;
-    let base = layout.inspector.min.y + 166.0;
+    let base = layout.inspector.min.y + 196.0;
     let numeric = |row: usize| {
         let y = base + 208.0 + row as f32 * 42.0;
         (
@@ -1401,6 +1691,9 @@ fn inspector_controls(layout: EditorLayout) -> InspectorControls {
         text: rect(x, base + 42.0, width, 31.0),
         visible: rect(x, base + 84.0, width, 31.0),
         class: rect(x, base + 126.0, width, 31.0),
+        binding: rect(x, base, width, 31.0),
+        bind_property: rect(x, base + 42.0, width, 31.0),
+        command: rect(x, base + 126.0, width, 31.0),
         x_minus,
         x_plus,
         y_minus,
@@ -1409,6 +1702,29 @@ fn inspector_controls(layout: EditorLayout) -> InspectorControls {
         w_plus,
         h_minus,
         h_plus,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct InspectorTabs {
+    layout: Rect,
+    logic: Rect,
+}
+
+fn inspector_tabs(layout: EditorLayout) -> InspectorTabs {
+    InspectorTabs {
+        layout: rect(
+            layout.inspector.min.x + 16.0,
+            layout.inspector.min.y + 122.0,
+            132.0,
+            30.0,
+        ),
+        logic: rect(
+            layout.inspector.min.x + 154.0,
+            layout.inspector.min.y + 122.0,
+            140.0,
+            30.0,
+        ),
     }
 }
 
@@ -1530,6 +1846,12 @@ fn draw_preview_node(
         }
         WidgetKind::Slider => {
             let y = bounds.min.y + bounds.height() * 0.5;
+            let value = node
+                .attributes
+                .get("preview-value")
+                .and_then(|value| value.parse::<f32>().ok())
+                .unwrap_or(0.58)
+                .clamp(0.0, 1.0);
             renderer.draw_rounded_rect(
                 rect(bounds.min.x, y - 2.0, bounds.width(), 4.0),
                 2.0,
@@ -1537,13 +1859,13 @@ fn draw_preview_node(
                 None,
             );
             renderer.draw_rounded_rect(
-                rect(bounds.min.x, y - 2.0, bounds.width() * 0.58, 4.0),
+                rect(bounds.min.x, y - 2.0, bounds.width() * value, 4.0),
                 2.0,
                 Some(background.unwrap_or(ACCENT)),
                 None,
             );
             renderer.draw_circle(
-                Vec2::new(bounds.min.x + bounds.width() * 0.58, y),
+                Vec2::new(bounds.min.x + bounds.width() * value, y),
                 7.0,
                 Some(Color32::white()),
                 Some(StrokeStyle::new(background.unwrap_or(ACCENT), 2.0)),
@@ -1702,6 +2024,34 @@ fn default_save_path() -> PathBuf {
         return workspace.join("target/cell_ui_editor/dashboard.eui.xml");
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/cell_ui_editor/dashboard.eui.xml")
+}
+
+fn set_optional_attribute(node: &mut UiNode, key: &str, value: String) {
+    if value.is_empty() {
+        node.attributes.remove(key);
+    } else {
+        node.attributes.insert(key.into(), value);
+    }
+}
+
+fn default_bind_property(kind: WidgetKind) -> &'static str {
+    match kind {
+        WidgetKind::Label | WidgetKind::Button | WidgetKind::TextInput => "text",
+        WidgetKind::Slider => "value",
+        _ => "text",
+    }
+}
+
+fn sample_view_model() -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        (
+            "dashboard.title".into(),
+            Value::Text("实时绑定 · 欢迎回来".into()),
+        ),
+        ("dashboard.progress".into(), Value::Float(0.72)),
+        ("profile.name".into(), Value::Text("Cell Creator".into())),
+        ("auth.email".into(), Value::Text("creator@cell.dev".into())),
+    ])
 }
 
 fn default_editor_stylesheet() -> &'static str {

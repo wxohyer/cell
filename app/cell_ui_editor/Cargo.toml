@@ -1,0 +1,16 @@
+[package]
+name = "cell_ui_editor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+eui = { path = "../../eui" }
+env_logger = { workspace = true }
+log = { workspace = true }
+math = { path = "../../math" }
+pollster = { workspace = true }
+render = { path = "../../render" }
+wgpu = { workspace = true }
+winit = { workspace = true }
+

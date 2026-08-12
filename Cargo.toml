@@ -9,6 +9,7 @@ members = [
     "eui",
     "app/cell_app",
     "app/cell_blueprint",
+    "app/cell_ui_editor",
     "app/eui_test",
     "app/web_eui_test",
     "app/wasm_debug_demo",

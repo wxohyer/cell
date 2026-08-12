@@ -35,5 +35,11 @@ log = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true }
 
+# wgpu-hal 29 and gpu-allocator 0.28 must share the same `windows` crate
+# version on the DX12 backend. Keep the resolver on the version expected by
+# wgpu-hal so clean Windows builds do not select the older 0.58 release.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
 [dev-dependencies]
 pollster = { workspace = true }

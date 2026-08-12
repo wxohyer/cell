@@ -40,6 +40,7 @@ thiserror = "2.0.19"
 uuid = "1.24.0"
 wgpu = { version = "29.0.4", features = ["wgsl"] }
 winit = "0.30.13"
+windows = "=0.62.2"
 web-sys = { version = "0.3", features = ["Performance", "Window"] }
 
 # Profiles belong to the workspace root. Package overrides preserve the

@@ -124,14 +124,12 @@ impl ContextMenu {
                     self.dirty = true;
                 }
 
-                if pointer.released {
-                    if let Some(index) = self.highlighted {
-                        if let Some(item) = self.items.get(index) {
-                            if item.enabled {
-                                event.selected = Some(item.id);
-                            }
-                        }
-                    }
+                if pointer.released
+                    && let Some(index) = self.highlighted
+                    && let Some(item) = self.items.get(index)
+                    && item.enabled
+                {
+                    event.selected = Some(item.id);
                 }
             } else {
                 if self.highlighted.is_some() {
@@ -147,10 +145,10 @@ impl ContextMenu {
             self.dirty = true;
         }
 
-        if let Some(index) = self.highlighted {
-            if let Some(item) = self.items.get(index) {
-                event.highlighted = Some(item.id);
-            }
+        if let Some(index) = self.highlighted
+            && let Some(item) = self.items.get(index)
+        {
+            event.highlighted = Some(item.id);
         }
 
         event

@@ -4,8 +4,9 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::{
-    FrameScheduler, UiMeshRenderer,
+    FrameScheduler, SurfaceErrorAction, UiMeshRenderer,
     core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface},
+    surface_error_action,
 };
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
@@ -58,15 +59,15 @@ pub fn run() -> anyhow::Result<()> {
                     if scheduler.is_active()
                         && let Err(error) = state.render()
                     {
-                        match error {
-                            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-                                state.reconfigure_surface()
+                        match surface_error_action(&error) {
+                            SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                            SurfaceErrorAction::SkipFrame => {}
+                            SurfaceErrorAction::PauseUntilVisible => {
+                                scheduler.set_occluded(true);
                             }
-                            CurrentSurfaceTexture::Timeout
-                            | CurrentSurfaceTexture::Occluded
-                            | CurrentSurfaceTexture::Validation => {}
-                            CurrentSurfaceTexture::Success(_)
-                            | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+                            SurfaceErrorAction::Report => {
+                                log::error!("render error: {error:?}");
+                            }
                         }
                     }
                 }

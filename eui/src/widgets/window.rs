@@ -37,7 +37,7 @@ impl ResizeEdges {
         self.left || self.right || self.top || self.bottom
     }
 
-    fn to_cursor_icon(&self) -> Option<CursorIcon> {
+    fn to_cursor_icon(self) -> Option<CursorIcon> {
         let horizontal = self.left || self.right;
         let vertical = self.top || self.bottom;
 
@@ -617,14 +617,12 @@ impl Window {
 
         if let Some(position) = pointer_position {
             let in_bounds = rect_contains(self.bounds, position);
-            if !in_bounds {
-                if !pointer_pressed {
-                    self.dragging = false;
-                    self.resizing = false;
-                    self.resize_edges = ResizeEdges::default();
-                    if !self.resizing {
-                        self.hover_edges = ResizeEdges::default();
-                    }
+            if !in_bounds && !pointer_pressed {
+                self.dragging = false;
+                self.resizing = false;
+                self.resize_edges = ResizeEdges::default();
+                if !self.resizing {
+                    self.hover_edges = ResizeEdges::default();
                 }
             }
 

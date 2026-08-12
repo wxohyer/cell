@@ -226,11 +226,11 @@ impl UiScene {
             self.dirty = true;
         }
 
-        if let Some(focused) = self.focused {
-            if !widget_exists(self.root(), focused) {
-                self.focused = None;
-                self.dirty = true;
-            }
+        if let Some(focused) = self.focused
+            && !widget_exists(self.root(), focused)
+        {
+            self.focused = None;
+            self.dirty = true;
         }
 
         if input.pointer_pressed {
@@ -242,10 +242,12 @@ impl UiScene {
             self.dirty = true;
         }
 
-        let mut frame = UiFrame::default();
-        frame.dropdown_overlay_owner = input
-            .pointer
-            .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position));
+        let mut frame = UiFrame {
+            dropdown_overlay_owner: input
+                .pointer
+                .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position)),
+            ..UiFrame::default()
+        };
         let mut focus_request = None;
         let focused_id = self.focused;
 
@@ -559,6 +561,9 @@ fn glyph_intersects(glyph: GlyphQuad, bounds: Rect) -> bool {
         && glyph.min.y < bounds.max.y
 }
 
+// Keeping traversal state explicit makes recursive reborrowing predictable and
+// avoids allocating a context object for every widget in the tree.
+#[allow(clippy::too_many_arguments)]
 fn update_widget_interactions(
     widget: &mut dyn Widget,
     pointer: Option<PointerState>,
@@ -1017,7 +1022,7 @@ fn update_widget_interactions(
     }
 }
 
-fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widget> {
+fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
     if let Some(window) = widget.as_any().downcast_ref::<Window>() {
         if !window.is_open() {
             return None;
@@ -1055,30 +1060,30 @@ fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widge
     }
 
     if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
-        if let Some(child) = dock.top() {
-            if let Some(found) = find_widget(child, id) {
-                return Some(found);
-            }
+        if let Some(child) = dock.top()
+            && let Some(found) = find_widget(child, id)
+        {
+            return Some(found);
         }
-        if let Some(child) = dock.bottom() {
-            if let Some(found) = find_widget(child, id) {
-                return Some(found);
-            }
+        if let Some(child) = dock.bottom()
+            && let Some(found) = find_widget(child, id)
+        {
+            return Some(found);
         }
-        if let Some(child) = dock.left() {
-            if let Some(found) = find_widget(child, id) {
-                return Some(found);
-            }
+        if let Some(child) = dock.left()
+            && let Some(found) = find_widget(child, id)
+        {
+            return Some(found);
         }
-        if let Some(child) = dock.right() {
-            if let Some(found) = find_widget(child, id) {
-                return Some(found);
-            }
+        if let Some(child) = dock.right()
+            && let Some(found) = find_widget(child, id)
+        {
+            return Some(found);
         }
-        if let Some(child) = dock.center() {
-            if let Some(found) = find_widget(child, id) {
-                return Some(found);
-            }
+        if let Some(child) = dock.center()
+            && let Some(found) = find_widget(child, id)
+        {
+            return Some(found);
         }
     }
 
@@ -1122,12 +1127,11 @@ fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widge
         }
     }
 
-    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
-        if let Some(child) = size_box.child() {
-            if let Some(found) = find_widget(child.as_ref(), id) {
-                return Some(found);
-            }
-        }
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>()
+        && let Some(child) = size_box.child()
+        && let Some(found) = find_widget(child.as_ref(), id)
+    {
+        return Some(found);
     }
 
     if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
@@ -1142,16 +1146,16 @@ fn find_widget<'a>(widget: &'a dyn Widget, id: WidgetId) -> Option<&'a dyn Widge
         }
     }
 
-    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
-        if let Some(child) = canvas.content() {
-            return find_widget(child.as_ref(), id);
-        }
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>()
+        && let Some(child) = canvas.content()
+    {
+        return find_widget(child.as_ref(), id);
     }
 
     None
 }
 
-fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a mut dyn Widget> {
+fn find_widget_mut(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Widget> {
     if widget.id() == id {
         return Some(widget);
     }
@@ -1253,10 +1257,10 @@ fn find_widget_mut<'a>(widget: &'a mut dyn Widget, id: WidgetId) -> Option<&'a m
         return None;
     } else if widget.as_any().is::<SizeBox>() {
         let size_box = widget.as_any_mut().downcast_mut::<SizeBox>().unwrap();
-        if let Some(child) = size_box.child_mut() {
-            if let Some(found) = find_widget_mut(child.as_mut(), id) {
-                return Some(found);
-            }
+        if let Some(child) = size_box.child_mut()
+            && let Some(found) = find_widget_mut(child.as_mut(), id)
+        {
+            return Some(found);
         }
         return None;
     } else if widget.as_any().is::<FrameContainer>() {
@@ -1325,30 +1329,30 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
     }
 
     if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
-        if let Some(child) = dock.top() {
-            if widget_exists(child, id) {
-                return true;
-            }
+        if let Some(child) = dock.top()
+            && widget_exists(child, id)
+        {
+            return true;
         }
-        if let Some(child) = dock.bottom() {
-            if widget_exists(child, id) {
-                return true;
-            }
+        if let Some(child) = dock.bottom()
+            && widget_exists(child, id)
+        {
+            return true;
         }
-        if let Some(child) = dock.left() {
-            if widget_exists(child, id) {
-                return true;
-            }
+        if let Some(child) = dock.left()
+            && widget_exists(child, id)
+        {
+            return true;
         }
-        if let Some(child) = dock.right() {
-            if widget_exists(child, id) {
-                return true;
-            }
+        if let Some(child) = dock.right()
+            && widget_exists(child, id)
+        {
+            return true;
         }
-        if let Some(child) = dock.center() {
-            if widget_exists(child, id) {
-                return true;
-            }
+        if let Some(child) = dock.center()
+            && widget_exists(child, id)
+        {
+            return true;
         }
     }
 
@@ -1392,12 +1396,11 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
         }
     }
 
-    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
-        if let Some(child) = size_box.child() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>()
+        && let Some(child) = size_box.child()
+        && widget_exists(child.as_ref(), id)
+    {
+        return true;
     }
 
     if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
@@ -1412,10 +1415,10 @@ fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
         }
     }
 
-    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
-        if let Some(child) = canvas.content() {
-            return widget_exists(child.as_ref(), id);
-        }
+    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>()
+        && let Some(child) = canvas.content()
+    {
+        return widget_exists(child.as_ref(), id);
     }
 
     false
@@ -1541,10 +1544,9 @@ fn dispatch_target_phase(
     if depth + 1 < path.len() {
         if let Some(halted) = with_child_mut(widget, path[depth + 1], |child| {
             dispatch_target_phase(child, path, depth + 1, event, frame)
-        }) {
-            if halted {
-                return true;
-            }
+        }) && halted
+        {
+            return true;
         }
         return false;
     }
@@ -1649,10 +1651,10 @@ where
     }
 
     if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
-        if let Some(child) = size_box.child_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
+        if let Some(child) = size_box.child_mut()
+            && child.id() == child_id
+        {
+            return Some(f(child.as_mut()));
         }
         return None;
     }
@@ -1665,10 +1667,10 @@ where
     }
 
     if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>() {
-        if let Some(child) = canvas.content_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
+        if let Some(child) = canvas.content_mut()
+            && child.id() == child_id
+        {
+            return Some(f(child.as_mut()));
         }
         return None;
     }
@@ -1734,11 +1736,11 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         if !modal.is_visible() {
             return None;
         }
-        if rect_contains(modal.content_bounds(), position) {
-            if let Some(mut path) = hit_test_path(modal.content().as_ref(), position) {
-                path.insert(0, modal.id());
-                return Some(path);
-            }
+        if rect_contains(modal.content_bounds(), position)
+            && let Some(mut path) = hit_test_path(modal.content().as_ref(), position)
+        {
+            path.insert(0, modal.id());
+            return Some(path);
         }
         if rect_contains(modal.bounds(), position) {
             return Some(vec![modal.id()]);
@@ -1751,19 +1753,19 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         return None;
     }
 
-    if let Some(context_menu) = widget.as_any().downcast_ref::<ContextMenu>() {
-        if !context_menu.is_visible() {
-            return None;
-        }
+    if let Some(context_menu) = widget.as_any().downcast_ref::<ContextMenu>()
+        && !context_menu.is_visible()
+    {
+        return None;
     }
 
-    if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
-        if rect_contains(panel.viewport_rect(), position) {
-            for child in panel.children().iter().rev() {
-                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                    path.insert(0, panel.id());
-                    return Some(path);
-                }
+    if let Some(panel) = widget.as_any().downcast_ref::<Panel>()
+        && rect_contains(panel.viewport_rect(), position)
+    {
+        for child in panel.children().iter().rev() {
+            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
+                path.insert(0, panel.id());
+                return Some(path);
             }
         }
     }
@@ -1772,45 +1774,40 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         if dock.hit_test_splitter(position) {
             return Some(vec![dock.id()]);
         }
-        if let Some(child) = dock.top() {
-            if rect_contains(child.bounds(), position) {
-                if let Some(mut path) = hit_test_path(child, position) {
-                    path.insert(0, dock.id());
-                    return Some(path);
-                }
-            }
+        if let Some(child) = dock.top()
+            && rect_contains(child.bounds(), position)
+            && let Some(mut path) = hit_test_path(child, position)
+        {
+            path.insert(0, dock.id());
+            return Some(path);
         }
-        if let Some(child) = dock.bottom() {
-            if rect_contains(child.bounds(), position) {
-                if let Some(mut path) = hit_test_path(child, position) {
-                    path.insert(0, dock.id());
-                    return Some(path);
-                }
-            }
+        if let Some(child) = dock.bottom()
+            && rect_contains(child.bounds(), position)
+            && let Some(mut path) = hit_test_path(child, position)
+        {
+            path.insert(0, dock.id());
+            return Some(path);
         }
-        if let Some(child) = dock.left() {
-            if rect_contains(child.bounds(), position) {
-                if let Some(mut path) = hit_test_path(child, position) {
-                    path.insert(0, dock.id());
-                    return Some(path);
-                }
-            }
+        if let Some(child) = dock.left()
+            && rect_contains(child.bounds(), position)
+            && let Some(mut path) = hit_test_path(child, position)
+        {
+            path.insert(0, dock.id());
+            return Some(path);
         }
-        if let Some(child) = dock.right() {
-            if rect_contains(child.bounds(), position) {
-                if let Some(mut path) = hit_test_path(child, position) {
-                    path.insert(0, dock.id());
-                    return Some(path);
-                }
-            }
+        if let Some(child) = dock.right()
+            && rect_contains(child.bounds(), position)
+            && let Some(mut path) = hit_test_path(child, position)
+        {
+            path.insert(0, dock.id());
+            return Some(path);
         }
-        if let Some(child) = dock.center() {
-            if rect_contains(child.bounds(), position) {
-                if let Some(mut path) = hit_test_path(child, position) {
-                    path.insert(0, dock.id());
-                    return Some(path);
-                }
-            }
+        if let Some(child) = dock.center()
+            && rect_contains(child.bounds(), position)
+            && let Some(mut path) = hit_test_path(child, position)
+        {
+            path.insert(0, dock.id());
+            return Some(path);
         }
         return Some(vec![dock.id()]);
     }
@@ -1819,13 +1816,12 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         if rect_contains(tab_view.tab_bar_bounds(), position) {
             return Some(vec![tab_view.id()]);
         }
-        if let Some(page) = tab_view.active_page() {
-            if rect_contains(page.content().bounds(), position) {
-                if let Some(mut path) = hit_test_path(page.content(), position) {
-                    path.insert(0, tab_view.id());
-                    return Some(path);
-                }
-            }
+        if let Some(page) = tab_view.active_page()
+            && rect_contains(page.content().bounds(), position)
+            && let Some(mut path) = hit_test_path(page.content(), position)
+        {
+            path.insert(0, tab_view.id());
+            return Some(path);
         }
         return Some(vec![tab_view.id()]);
     }
@@ -1875,30 +1871,28 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         }
     }
 
-    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
-        if let Some(child) = size_box.child() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, size_box.id());
-                return Some(path);
-            }
-        }
+    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>()
+        && let Some(child) = size_box.child()
+        && let Some(mut path) = hit_test_path(child.as_ref(), position)
+    {
+        path.insert(0, size_box.id());
+        return Some(path);
     }
 
-    if let Some(frame) = widget.as_any().downcast_ref::<FrameContainer>() {
-        if let Some(mut path) = hit_test_path(frame.content().as_ref(), position) {
-            path.insert(0, frame.id());
-            return Some(path);
-        }
+    if let Some(frame) = widget.as_any().downcast_ref::<FrameContainer>()
+        && let Some(mut path) = hit_test_path(frame.content().as_ref(), position)
+    {
+        path.insert(0, frame.id());
+        return Some(path);
     }
 
     if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
-        if rect_contains(canvas.viewport_rect(), position) {
-            if let Some(child) = canvas.content() {
-                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                    path.insert(0, canvas.id());
-                    return Some(path);
-                }
-            }
+        if rect_contains(canvas.viewport_rect(), position)
+            && let Some(child) = canvas.content()
+            && let Some(mut path) = hit_test_path(child.as_ref(), position)
+        {
+            path.insert(0, canvas.id());
+            return Some(path);
         }
         return Some(vec![canvas.id()]);
     }
@@ -1941,12 +1935,14 @@ mod tests {
         let phases = frame
             .ui_events
             .iter()
-            .filter(|record| match record.event.kind {
-                UiEventKind::Pointer(PointerEvent {
-                    kind: PointerEventKind::Down,
-                    ..
-                }) => true,
-                _ => false,
+            .filter(|record| {
+                matches!(
+                    record.event.kind,
+                    UiEventKind::Pointer(PointerEvent {
+                        kind: PointerEventKind::Down,
+                        ..
+                    })
+                )
             })
             .map(|record| (record.phase, record.widget))
             .collect::<Vec<_>>();
@@ -1985,12 +1981,14 @@ mod tests {
         let down_events: Vec<_> = frame
             .ui_events
             .iter()
-            .filter(|record| match record.event.kind {
-                UiEventKind::Pointer(PointerEvent {
-                    kind: PointerEventKind::Down,
-                    ..
-                }) => true,
-                _ => false,
+            .filter(|record| {
+                matches!(
+                    record.event.kind,
+                    UiEventKind::Pointer(PointerEvent {
+                        kind: PointerEventKind::Down,
+                        ..
+                    })
+                )
             })
             .collect();
         assert_eq!(down_events.len(), 2);
@@ -2030,12 +2028,14 @@ mod tests {
         let down_events = frame
             .ui_events
             .iter()
-            .filter(|record| match record.event.kind {
-                UiEventKind::Pointer(PointerEvent {
-                    kind: PointerEventKind::Down,
-                    ..
-                }) => true,
-                _ => false,
+            .filter(|record| {
+                matches!(
+                    record.event.kind,
+                    UiEventKind::Pointer(PointerEvent {
+                        kind: PointerEventKind::Down,
+                        ..
+                    })
+                )
             })
             .collect::<Vec<_>>();
         // Expect capture at root, target at leaf, bubble at interceptor only

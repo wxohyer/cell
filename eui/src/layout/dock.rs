@@ -301,30 +301,30 @@ impl DockPanel {
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
-        if let Some(child) = self.top.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.top.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.bottom.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.bottom.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.left.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.left.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.right.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.right.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.center.as_mut() {
-            if child.id() == id {
-                return Some(child.as_mut());
-            }
+        if let Some(child) = self.center.as_mut()
+            && child.id() == id
+        {
+            return Some(child.as_mut());
         }
         None
     }
@@ -406,21 +406,21 @@ impl DockPanel {
                 });
             }
 
-            if pointer.pressed {
-                if let Some(index) = hovered {
-                    let boundary = self.splitter_boundary(index);
-                    let axis = self.splitters[index].axis;
-                    let grab_offset = match axis {
-                        SplitterAxis::Horizontal => pointer.position.y - boundary,
-                        SplitterAxis::Vertical => pointer.position.x - boundary,
-                    };
-                    self.dragging_splitter = Some(index);
-                    self.drag_state = Some(DragState {
-                        splitter: index,
-                        grab_offset,
-                    });
-                    self.dirty = true;
-                }
+            if pointer.pressed
+                && let Some(index) = hovered
+            {
+                let boundary = self.splitter_boundary(index);
+                let axis = self.splitters[index].axis;
+                let grab_offset = match axis {
+                    SplitterAxis::Horizontal => pointer.position.y - boundary,
+                    SplitterAxis::Vertical => pointer.position.x - boundary,
+                };
+                self.dragging_splitter = Some(index);
+                self.drag_state = Some(DragState {
+                    splitter: index,
+                    grab_offset,
+                });
+                self.dirty = true;
             }
 
             if let Some(drag) = self.drag_state {
@@ -437,12 +437,10 @@ impl DockPanel {
                 }
             }
 
-            if pointer.released {
-                if self.dragging_splitter.is_some() || self.drag_state.is_some() {
-                    self.dragging_splitter = None;
-                    self.drag_state = None;
-                    self.dirty = true;
-                }
+            if pointer.released && (self.dragging_splitter.is_some() || self.drag_state.is_some()) {
+                self.dragging_splitter = None;
+                self.drag_state = None;
+                self.dirty = true;
             }
         } else {
             if self.hovered_splitter.is_some() {

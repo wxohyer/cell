@@ -77,10 +77,12 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
 
     let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
 
-    let mut device_descriptor = DeviceDescriptor::default();
-    device_descriptor.label = Some("render.bootstrap.device");
-    device_descriptor.required_features = required_features;
-    device_descriptor.required_limits = required_limits;
+    let device_descriptor = DeviceDescriptor {
+        label: Some("render.bootstrap.device"),
+        required_features,
+        required_limits,
+        ..DeviceDescriptor::default()
+    };
 
     let (device, queue) = adapter
         .request_device(&device_descriptor)

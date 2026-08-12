@@ -10,6 +10,8 @@ use flume::bounded;
 use image::{ImageBuffer, Rgba, RgbaImage};
 use wgpu::util::DeviceExt;
 
+use super::GPU_READBACK_TIMEOUT;
+
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
 /// 输出 PNG 的相对目录。
 const OUTPUT_DIR: &str = "assets/sdfs";
@@ -412,8 +414,8 @@ async fn generate_shape(
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
 
-        let dispatch_x = (resolution.0 + WORKGROUP_SIZE.0 - 1) / WORKGROUP_SIZE.0;
-        let dispatch_y = (resolution.1 + WORKGROUP_SIZE.1 - 1) / WORKGROUP_SIZE.1;
+        let dispatch_x = resolution.0.div_ceil(WORKGROUP_SIZE.0);
+        let dispatch_y = resolution.1.div_ceil(WORKGROUP_SIZE.1);
         pass.dispatch_workgroups(dispatch_x, dispatch_y, 1);
     }
 
@@ -458,12 +460,14 @@ async fn generate_shape(
         sender.send(res).ok();
     });
     device
-        .poll(wgpu::PollType::wait_indefinitely())
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_READBACK_TIMEOUT),
+        })
         .map_err(|e| anyhow!("device poll failed: {e}"))?;
     let map_result = receiver
-        .recv_async()
-        .await
-        .context("map receiver dropped")?;
+        .try_recv()
+        .context("map receiver did not complete")?;
     map_result.context("map_async returned error")?;
 
     let image = {
@@ -497,7 +501,7 @@ async fn generate_shape(
 
 fn align_to(value: u32, alignment: u32) -> u32 {
     // WebGPU 行对齐规则：bytes_per_row 必须是 alignment 的倍数。
-    ((value + alignment - 1) / alignment) * alignment
+    value.div_ceil(alignment) * alignment
 }
 
 fn write_image(name: &str, image: &image::RgbaImage) -> anyhow::Result<()> {
@@ -565,7 +569,7 @@ fn cpu_render_sdf(spec: &SdfShapeSpec) -> anyhow::Result<RgbaImage> {
                 let mut p = [uv[0] * 2.0 - 1.0, uv[1] * 2.0 - 1.0];
                 p[0] *= aspect;
 
-                let sdf = cpu_decode_shape_sdf(&spec, p);
+                let sdf = cpu_decode_shape_sdf(spec, p);
                 let distance_px = sdf * pixel_scale;
                 fill_accum += cpu_compute_fill(distance_px, spec.edge_softness);
                 stroke_accum +=
@@ -583,7 +587,7 @@ fn cpu_render_sdf(spec: &SdfShapeSpec) -> anyhow::Result<RgbaImage> {
             ];
             let mut center_p = [center_uv[0] * 2.0 - 1.0, center_uv[1] * 2.0 - 1.0];
             center_p[0] *= aspect;
-            let center_sdf = cpu_decode_shape_sdf(&spec, center_p);
+            let center_sdf = cpu_decode_shape_sdf(spec, center_p);
             let distance_px = center_sdf * pixel_scale;
             let encoded = cpu_encode_sdf(
                 distance_px,
@@ -799,44 +803,45 @@ fn glow_alpha(dist: f32, inner: f32, outer: f32) -> f32 {
 }
 
 pub fn generate_ui_sdf_images() -> Vec<SdfImage> {
-    let mut images = Vec::new();
-
-    images.push(SdfImage {
-        name: "ui_circle_stroke_20".to_string(),
-        image: render_circle_stroke(20, 3.0, [1.0, 1.0, 1.0, 1.0]),
-    });
-
-    images.push(SdfImage {
-        name: "ui_circle_fill_stroke_20".to_string(),
-        image: render_circle_fill_stroke(20, 3.0, [0.88, 0.92, 0.96, 1.0], [1.0, 1.0, 1.0, 1.0]),
-    });
-
-    images.push(SdfImage {
-        name: "ui_slider_track".to_string(),
-        image: render_slider_track(256, 32),
-    });
-
-    images.push(SdfImage {
-        name: "ui_button_round_rect_outline".to_string(),
-        image: render_round_rect_asset(
-            220,
-            72,
-            18.0,
-            Some([0.0, 0.0, 0.0, 0.0]),
-            Some(([1.0, 1.0, 1.0, 1.0], 4.0)),
-        ),
-    });
-
-    images.push(SdfImage {
-        name: "ui_button_round_rect_filled".to_string(),
-        image: render_round_rect_asset(
-            220,
-            72,
-            18.0,
-            Some([0.16, 0.27, 0.47, 1.0]),
-            Some(([0.96, 0.99, 1.0, 1.0], 3.0)),
-        ),
-    });
+    let mut images = vec![
+        SdfImage {
+            name: "ui_circle_stroke_20".to_string(),
+            image: render_circle_stroke(20, 3.0, [1.0, 1.0, 1.0, 1.0]),
+        },
+        SdfImage {
+            name: "ui_circle_fill_stroke_20".to_string(),
+            image: render_circle_fill_stroke(
+                20,
+                3.0,
+                [0.88, 0.92, 0.96, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            ),
+        },
+        SdfImage {
+            name: "ui_slider_track".to_string(),
+            image: render_slider_track(256, 32),
+        },
+        SdfImage {
+            name: "ui_button_round_rect_outline".to_string(),
+            image: render_round_rect_asset(
+                220,
+                72,
+                18.0,
+                Some([0.0, 0.0, 0.0, 0.0]),
+                Some(([1.0, 1.0, 1.0, 1.0], 4.0)),
+            ),
+        },
+        SdfImage {
+            name: "ui_button_round_rect_filled".to_string(),
+            image: render_round_rect_asset(
+                220,
+                72,
+                18.0,
+                Some([0.16, 0.27, 0.47, 1.0]),
+                Some(([0.96, 0.99, 1.0, 1.0], 3.0)),
+            ),
+        },
+    ];
 
     for &size in &[8u32, 16, 32, 64, 128] {
         images.push(SdfImage {

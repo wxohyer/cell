@@ -1,3 +1,7 @@
+// Demo themes intentionally build related style variants incrementally so the
+// visual differences stay readable next to each other.
+#![allow(clippy::field_reassign_with_default)]
+
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, DockItem, DockPanel, DockRegion, DockSize, Frame, FrameContainer, HBox,
@@ -35,6 +39,12 @@ pub struct DockTabUi {
     tab_titles: HashMap<TabId, String>,
     next_tab_index: usize,
     sidebar_visible: bool,
+}
+
+impl Default for DockTabUi {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DockTabUi {
@@ -180,17 +190,15 @@ impl DockTabUi {
         }
 
         for (id, event) in &frame.segmented_events {
-            if *id == self.render_mode_segmented_id {
-                if let SegmentedEvent::SelectionChanged { index, .. } = event {
-                    if let Some(mode) = Self::render_mode_from_index(*index) {
-                        if self.render_mode_selected != mode {
-                            self.render_mode_selected = mode;
-                            ui_changed |= self.update_render_mode_status_label();
-                            let label = Self::render_mode_label(mode);
-                            info!("UI render mode changed: {label}");
-                        }
-                    }
-                }
+            if *id == self.render_mode_segmented_id
+                && let SegmentedEvent::SelectionChanged { index, .. } = event
+                && let Some(mode) = Self::render_mode_from_index(*index)
+                && self.render_mode_selected != mode
+            {
+                self.render_mode_selected = mode;
+                ui_changed |= self.update_render_mode_status_label();
+                let label = Self::render_mode_label(mode);
+                info!("UI render mode changed: {label}");
             }
         }
 
@@ -520,11 +528,11 @@ impl DockTabUi {
         } else {
             "显示侧边栏"
         };
-        if let Some(button) = self.sidebar_button_mut() {
-            if button.label() != label {
-                button.set_label(label);
-                return true;
-            }
+        if let Some(button) = self.sidebar_button_mut()
+            && button.label() != label
+        {
+            button.set_label(label);
+            return true;
         }
         false
     }
@@ -536,11 +544,10 @@ impl DockTabUi {
             .scene_mut()
             .widget_mut(id)
             .and_then(|widget| widget.as_any_mut().downcast_mut::<Label>())
+            && label.text() != new_text
         {
-            if label.text() != new_text {
-                label.set_text(new_text);
-                return true;
-            }
+            label.set_text(new_text);
+            return true;
         }
         false
     }

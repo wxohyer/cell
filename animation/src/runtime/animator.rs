@@ -13,6 +13,12 @@ pub struct Animator {
     pub events: Vec<AnimationEvent>,
 }
 
+impl Default for Animator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Animator {
     pub fn new() -> Self {
         Self {

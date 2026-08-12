@@ -80,8 +80,10 @@ impl SceneLights {
 
     /// 转换为 GPU Uniform 结构。
     pub fn to_uniform(&self) -> LightUniform {
-        let mut uniform = LightUniform::default();
-        uniform.ambient = AmbientLightRaw::from(&self.ambient);
+        let mut uniform = LightUniform {
+            ambient: AmbientLightRaw::from(&self.ambient),
+            ..LightUniform::default()
+        };
 
         for (dst, src) in uniform
             .directional

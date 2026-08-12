@@ -162,7 +162,7 @@ fn read_inverse_bind_matrices(
     buffers: &[BufferData],
     joint_count: usize,
 ) -> Result<Vec<Mat4>> {
-    if let Some(_) = skin.inverse_bind_matrices() {
+    if skin.inverse_bind_matrices().is_some() {
         let reader = skin.reader(|buffer| Some(&buffers[buffer.index()]));
         let matrices = reader
             .read_inverse_bind_matrices()

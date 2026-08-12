@@ -78,6 +78,12 @@ pub struct Canvas {
     last_pointer_position: Vec2,
 }
 
+impl Default for Canvas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Canvas {
     /// Construct an empty canvas with default configuration.
     pub fn new() -> Self {

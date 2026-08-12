@@ -156,8 +156,8 @@ impl SkyboxProjectionSettings {
     }
 
     /// 将当前设置转换为 GPU Uniform 所需的原始数据格式。
-    fn to_raw(&self) -> SkyboxParamsRaw {
-        SkyboxParamsRaw::from_settings(self)
+    fn to_raw(self) -> SkyboxParamsRaw {
+        SkyboxParamsRaw::from_settings(&self)
     }
 
     /// 计算旋转矩阵（列主序），方便 CPU 与 GPU 保持一致行为。
@@ -1497,10 +1497,12 @@ mod tests {
         };
         assert!(width > 0 && height > 0);
 
-        let mut settings = SkyboxProjectionSettings::default();
-        settings.projection_center = Vec3::new(0.02, -0.05, 0.0);
-        settings.projection_size = Vec3::new(1.05, 0.95, 1.0);
-        settings.rotation = Vec3::new(0.0, 0.0, -2.5);
+        let settings = SkyboxProjectionSettings {
+            projection_center: Vec3::new(0.02, -0.05, 0.0),
+            projection_size: Vec3::new(1.05, 0.95, 1.0),
+            rotation: Vec3::new(0.0, 0.0, -2.5),
+            ..SkyboxProjectionSettings::default()
+        };
 
         let output = reproject_equirect(&hdr, width, height, 512, 256, &settings);
         let dir = create_temp_output_dir("hdr")?;

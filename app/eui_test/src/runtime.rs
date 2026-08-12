@@ -2,7 +2,10 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{FrameScheduler, UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer};
+use render::{
+    FrameScheduler, SurfaceErrorAction, UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer,
+    surface_error_action,
+};
 use std::sync::Arc;
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
@@ -89,16 +92,15 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
                             if scheduler.is_active()
                                 && let Err(err) = state.render()
                             {
-                                match err {
-                                    CurrentSurfaceTexture::Lost
-                                    | CurrentSurfaceTexture::Outdated => {
-                                        state.reconfigure_surface()
+                                match surface_error_action(&err) {
+                                    SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        scheduler.set_occluded(true);
                                     }
-                                    CurrentSurfaceTexture::Timeout
-                                    | CurrentSurfaceTexture::Occluded
-                                    | CurrentSurfaceTexture::Validation => {}
-                                    CurrentSurfaceTexture::Success(_)
-                                    | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+                                    SurfaceErrorAction::Report => {
+                                        log::error!("render error: {err:?}");
+                                    }
                                 }
                             }
                         }

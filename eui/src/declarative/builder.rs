@@ -1411,7 +1411,7 @@ fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
         element
             .attribute("label")
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| element.text.as_str()),
+            .unwrap_or(element.text.as_str()),
     );
     node.expanded = bool_attribute(element, "expanded")?.unwrap_or(true);
     node.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);

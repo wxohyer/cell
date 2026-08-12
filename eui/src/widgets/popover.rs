@@ -6,17 +6,12 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction};
 use crate::renderer::{Renderer, StrokeStyle};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PopoverEvent {
+    #[default]
     None,
     Opened,
     Closed,
-}
-
-impl Default for PopoverEvent {
-    fn default() -> Self {
-        PopoverEvent::None
-    }
 }
 
 #[derive(Clone, Debug)]

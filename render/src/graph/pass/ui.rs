@@ -5,6 +5,12 @@ use crate::ui::surface::UiSurface;
 
 pub struct UiPass;
 
+impl Default for UiPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl UiPass {
     pub fn new() -> Self {
         Self

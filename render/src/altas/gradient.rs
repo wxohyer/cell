@@ -10,6 +10,8 @@ use flume::bounded;
 use image::{ImageBuffer, Rgba, RgbaImage};
 use wgpu::util::DeviceExt;
 
+use super::GPU_READBACK_TIMEOUT;
+
 const WORKGROUP_SIZE: (u32, u32) = (8, 8);
 /// 输出目录相对于 `render` 包的路径，可根据需要调整。
 const OUTPUT_DIR: &str = "assets/gradients";
@@ -355,8 +357,8 @@ async fn generate_gradient(
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
 
-        let dispatch_x = (size.0 + WORKGROUP_SIZE.0 - 1) / WORKGROUP_SIZE.0;
-        let dispatch_y = (size.1 + WORKGROUP_SIZE.1 - 1) / WORKGROUP_SIZE.1;
+        let dispatch_x = size.0.div_ceil(WORKGROUP_SIZE.0);
+        let dispatch_y = size.1.div_ceil(WORKGROUP_SIZE.1);
         pass.dispatch_workgroups(dispatch_x, dispatch_y, 1);
     }
 
@@ -401,12 +403,14 @@ async fn generate_gradient(
         sender.send(res).ok();
     });
     device
-        .poll(wgpu::PollType::wait_indefinitely())
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(GPU_READBACK_TIMEOUT),
+        })
         .map_err(|e| anyhow!("device poll failed: {e}"))?;
     let map_result = receiver
-        .recv_async()
-        .await
-        .context("map receiver dropped")?;
+        .try_recv()
+        .context("map receiver did not complete")?;
     map_result.context("map_async returned error")?;
 
     let image = {
@@ -521,8 +525,9 @@ fn sample_color(stops: &[GradientStopSpec], t: f32) -> [f32; 4] {
             let denom = (next.t - current.t).max(1e-5);
             let local_t = ((t - current.t) / denom).clamp(0.0, 1.0);
             let mut color = [0.0; 4];
-            for c in 0..4 {
-                color[c] = current.color[c] + (next.color[c] - current.color[c]) * local_t;
+            for (channel, value) in color.iter_mut().enumerate() {
+                *value = current.color[channel]
+                    + (next.color[channel] - current.color[channel]) * local_t;
             }
             return color;
         }
@@ -533,7 +538,7 @@ fn sample_color(stops: &[GradientStopSpec], t: f32) -> [f32; 4] {
 
 fn align_to(value: u32, alignment: u32) -> u32 {
     // 按照 WebGPU 的行对齐要求进行补齐。
-    ((value + alignment - 1) / alignment) * alignment
+    value.div_ceil(alignment) * alignment
 }
 
 fn write_image(name: &str, image: &image::RgbaImage) -> anyhow::Result<()> {

@@ -132,7 +132,7 @@ async fn request_device() -> anyhow::Result<Option<(wgpu::Device, wgpu::Queue)>>
     let mut last_error: Option<wgpu::RequestDeviceError> = None;
 
     for options in request_variants {
-        if let Some(adapter) = instance.request_adapter(&options).await.ok() {
+        if let Ok(adapter) = instance.request_adapter(&options).await {
             match adapter
                 .request_device(&wgpu::DeviceDescriptor {
                     label: Some("ui-atlas-device"),

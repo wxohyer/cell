@@ -354,21 +354,20 @@ impl CellUiEditorApplication for UiEditor {
     }
 }
 
+type RuntimeBuild = (
+    UiRuntime,
+    BuildOutput,
+    BTreeMap<String, UiValue>,
+    LayoutIds,
+    HashMap<TreeNodeId, NodeId>,
+);
+
 fn build_runtime(
     editor: &EditorModel,
     size: Vec2,
     status: &str,
     device: &str,
-) -> Result<
-    (
-        UiRuntime,
-        BuildOutput,
-        BTreeMap<String, UiValue>,
-        LayoutIds,
-        HashMap<TreeNodeId, NodeId>,
-    ),
-    DeclarativeError,
-> {
+) -> Result<RuntimeBuild, DeclarativeError> {
     let authored = editor.document.to_xml();
     let fragment = authored.lines().skip(1).collect::<Vec<_>>().join("\n");
     let xml = SHELL_XML.replace("{{DOCUMENT}}", &fragment);

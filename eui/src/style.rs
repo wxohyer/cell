@@ -5,19 +5,10 @@ use math::{Color32, CornerRadii, Stroke, Vec2};
 use crate::frame::{Margin, Shadow};
 
 /// 用于构建统一视觉框架的共享样式信息。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Style {
     pub spacing: Spacing,
     pub visuals: Visuals,
-}
-
-impl Default for Style {
-    fn default() -> Self {
-        Self {
-            spacing: Spacing::default(),
-            visuals: Visuals::default(),
-        }
-    }
 }
 
 /// 定义不同 Frame 类别使用的默认间距。

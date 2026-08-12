@@ -1,6 +1,6 @@
-//! Shared foreground/background frame pacing for desktop windows.
+//! Shared foreground/background frame pacing for application windows.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use winit::{event::WindowEvent, event_loop::ControlFlow, window::Window};
 
@@ -12,12 +12,34 @@ pub enum ActivityTransition {
     Resumed,
 }
 
-/// Caps foreground rendering and completely pauses GPU work while a window is
-/// unfocused, occluded, or the application is suspended.
+const DEFAULT_BACKGROUND_FPS: u32 = 10;
+
+/// Returns a monotonic timestamp in seconds on desktop and WebAssembly.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn frame_time_seconds() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// Returns a monotonic timestamp in seconds on desktop and WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub fn frame_time_seconds() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now() / 1_000.0)
+        .unwrap_or(0.0)
+}
+
+/// Caps foreground rendering, throttles visible unfocused windows, and pauses
+/// GPU work only while a window is occluded or the application is suspended.
 #[derive(Debug)]
 pub struct FrameScheduler {
-    frame_interval: Duration,
-    next_frame: Instant,
+    foreground_interval: f64,
+    background_interval: f64,
+    next_frame_seconds: f64,
     focused: bool,
     occluded: bool,
     suspended: bool,
@@ -31,10 +53,14 @@ impl Default for FrameScheduler {
 
 impl FrameScheduler {
     pub fn new(target_fps: u32) -> Self {
-        let frame_interval = Duration::from_secs_f64(1.0 / target_fps.max(1) as f64);
+        Self::with_background_fps(target_fps, DEFAULT_BACKGROUND_FPS)
+    }
+
+    pub fn with_background_fps(target_fps: u32, background_fps: u32) -> Self {
         Self {
-            frame_interval,
-            next_frame: Instant::now(),
+            foreground_interval: 1.0 / target_fps.max(1) as f64,
+            background_interval: 1.0 / background_fps.max(1) as f64,
+            next_frame_seconds: frame_time_seconds(),
             focused: true,
             occluded: false,
             suspended: false,
@@ -42,7 +68,7 @@ impl FrameScheduler {
     }
 
     pub fn is_active(&self) -> bool {
-        self.focused && !self.occluded && !self.suspended
+        !self.occluded && !self.suspended
     }
 
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> ActivityTransition {
@@ -59,7 +85,8 @@ impl FrameScheduler {
 
     pub fn control_flow(&self) -> ControlFlow {
         if self.is_active() {
-            ControlFlow::wait_duration(self.next_frame.saturating_duration_since(Instant::now()))
+            let wait_seconds = (self.next_frame_seconds - frame_time_seconds()).max(0.0);
+            ControlFlow::wait_duration(Duration::from_secs_f64(wait_seconds))
         } else {
             ControlFlow::Wait
         }
@@ -71,21 +98,33 @@ impl FrameScheduler {
         if !self.is_active() {
             return false;
         }
-        let now = Instant::now();
-        if now < self.next_frame {
+        let now = frame_time_seconds();
+        if now < self.next_frame_seconds {
             return false;
         }
-        self.next_frame = now + self.frame_interval;
+        self.next_frame_seconds = now + self.current_frame_interval();
         window.request_redraw();
         true
     }
 
     fn set_focused(&mut self, focused: bool) -> ActivityTransition {
-        self.update_activity(|scheduler| scheduler.focused = focused)
+        if self.focused != focused {
+            self.focused = focused;
+            self.next_frame_seconds = frame_time_seconds();
+        }
+        ActivityTransition::None
     }
 
-    fn set_occluded(&mut self, occluded: bool) -> ActivityTransition {
+    pub fn set_occluded(&mut self, occluded: bool) -> ActivityTransition {
         self.update_activity(|scheduler| scheduler.occluded = occluded)
+    }
+
+    fn current_frame_interval(&self) -> f64 {
+        if self.focused {
+            self.foreground_interval
+        } else {
+            self.background_interval
+        }
     }
 
     fn update_activity(&mut self, update: impl FnOnce(&mut Self)) -> ActivityTransition {
@@ -95,7 +134,7 @@ impl FrameScheduler {
         match (was_active, is_active) {
             (true, false) => ActivityTransition::Paused,
             (false, true) => {
-                self.next_frame = Instant::now();
+                self.next_frame_seconds = frame_time_seconds();
                 ActivityTransition::Resumed
             }
             _ => ActivityTransition::None,
@@ -108,19 +147,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inactive_window_waits_without_a_frame_deadline() {
+    fn unfocused_window_remains_active_at_a_lower_rate() {
+        let mut scheduler = FrameScheduler::with_background_fps(60, 10);
+        let foreground_interval = scheduler.current_frame_interval();
+        assert_eq!(scheduler.set_focused(false), ActivityTransition::None);
+        assert!(scheduler.is_active());
+        assert!(scheduler.current_frame_interval() > foreground_interval);
+        assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
+
+    #[test]
+    fn occluded_window_waits_without_a_frame_deadline() {
         let mut scheduler = FrameScheduler::default();
-        assert_eq!(scheduler.set_focused(false), ActivityTransition::Paused);
+        assert_eq!(scheduler.set_occluded(true), ActivityTransition::Paused);
         assert!(!scheduler.is_active());
         assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
     }
 
     #[test]
+    fn frame_clock_is_monotonic() {
+        let before = frame_time_seconds();
+        let after = frame_time_seconds();
+        assert!(after >= before);
+    }
+
+    #[test]
     fn all_pause_reasons_must_clear_before_resuming() {
         let mut scheduler = FrameScheduler::default();
-        scheduler.set_focused(false);
+        scheduler.set_occluded(true);
         scheduler.set_suspended(true);
-        assert_eq!(scheduler.set_focused(true), ActivityTransition::None);
+        assert_eq!(scheduler.set_occluded(false), ActivityTransition::None);
         assert_eq!(scheduler.set_suspended(false), ActivityTransition::Resumed);
         assert!(scheduler.is_active());
         assert_ne!(scheduler.control_flow(), ControlFlow::Wait);

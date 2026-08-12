@@ -14,6 +14,12 @@ pub struct GridCanvasUi {
     zoom_label: String,
 }
 
+impl Default for GridCanvasUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GridCanvasUi {
     pub fn new() -> Self {
         let font =

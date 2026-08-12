@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Instant};
 
 use bytemuck::{Pod, Zeroable};
 use log::{error, info};
-use render::FrameScheduler;
+use render::{FrameScheduler, SurfaceErrorAction, surface_error_action};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -326,14 +326,19 @@ impl ApplicationHandler for App {
                     return;
                 }
                 state.update();
-                match state.render() {
-                    Ok(_) => {}
-                    Err(wgpu::CurrentSurfaceTexture::Lost) => {
-                        info!("Surface lost; reconfiguring");
-                        state.resize(state.size);
-                    }
-                    Err(err) => {
-                        error!("Failed to render frame: {err:?}");
+                if let Err(err) = state.render() {
+                    match surface_error_action(&err) {
+                        SurfaceErrorAction::Reconfigure => {
+                            info!("Surface changed; reconfiguring");
+                            state.resize(state.size);
+                        }
+                        SurfaceErrorAction::SkipFrame => {}
+                        SurfaceErrorAction::PauseUntilVisible => {
+                            self.scheduler.set_occluded(true);
+                        }
+                        SurfaceErrorAction::Report => {
+                            error!("Failed to render frame: {err:?}");
+                        }
                     }
                 }
             }

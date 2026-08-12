@@ -36,6 +36,12 @@ pub struct Panel {
     in_layout: bool,
 }
 
+impl Default for Panel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Panel {
     pub fn new() -> Self {
         Self::with_style(PanelStyle::default())

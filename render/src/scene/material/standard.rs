@@ -203,23 +203,23 @@ fn parse_clearcoat_extension(material: &mut StandardMaterial, value: &JsonValue)
         material.clearcoat.roughness = roughness as f32;
     }
 
-    if let Some(slot_value) = object.get("clearcoatTexture") {
-        if let Some(slot) = texture_slot_from_json(slot_value, false) {
-            material.textures.clearcoat = Some(slot);
-        }
+    if let Some(slot_value) = object.get("clearcoatTexture")
+        && let Some(slot) = texture_slot_from_json(slot_value, false)
+    {
+        material.textures.clearcoat = Some(slot);
     }
 
-    if let Some(slot_value) = object.get("clearcoatRoughnessTexture") {
-        if let Some(slot) = texture_slot_from_json(slot_value, false) {
-            material.textures.clearcoat_roughness = Some(slot);
-        }
+    if let Some(slot_value) = object.get("clearcoatRoughnessTexture")
+        && let Some(slot) = texture_slot_from_json(slot_value, false)
+    {
+        material.textures.clearcoat_roughness = Some(slot);
     }
 
     if let Some(normal_value) = object.get("clearcoatNormalTexture") {
-        if let Some(normal_object) = normal_value.as_object() {
-            if let Some(scale) = normal_object.get("scale").and_then(JsonValue::as_f64) {
-                material.clearcoat.normal_scale = scale as f32;
-            }
+        if let Some(normal_object) = normal_value.as_object()
+            && let Some(scale) = normal_object.get("scale").and_then(JsonValue::as_f64)
+        {
+            material.clearcoat.normal_scale = scale as f32;
         }
         if let Some(slot) = texture_slot_from_json(normal_value, false) {
             material.textures.clearcoat_normal = Some(slot);
@@ -243,16 +243,16 @@ fn parse_sheen_extension(material: &mut StandardMaterial, value: &JsonValue) {
         material.sheen.roughness = roughness as f32;
     }
 
-    if let Some(slot_value) = object.get("sheenColorTexture") {
-        if let Some(slot) = texture_slot_from_json(slot_value, true) {
-            material.textures.sheen_color = Some(slot);
-        }
+    if let Some(slot_value) = object.get("sheenColorTexture")
+        && let Some(slot) = texture_slot_from_json(slot_value, true)
+    {
+        material.textures.sheen_color = Some(slot);
     }
 
-    if let Some(slot_value) = object.get("sheenRoughnessTexture") {
-        if let Some(slot) = texture_slot_from_json(slot_value, false) {
-            material.textures.sheen_roughness = Some(slot);
-        }
+    if let Some(slot_value) = object.get("sheenRoughnessTexture")
+        && let Some(slot) = texture_slot_from_json(slot_value, false)
+    {
+        material.textures.sheen_roughness = Some(slot);
     }
 }
 
@@ -267,7 +267,7 @@ fn json_value_to_vec3(value: &JsonValue) -> Option<Vec3> {
     if array.len() < 3 {
         return None;
     }
-    let x = array.get(0)?.as_f64()? as f32;
+    let x = array.first()?.as_f64()? as f32;
     let y = array.get(1)?.as_f64()? as f32;
     let z = array.get(2)?.as_f64()? as f32;
     Some(Vec3::new(x, y, z))
@@ -480,11 +480,11 @@ fn color_temperature_to_rgb(kelvin: f32) -> Vec3 {
 
     if temperature <= 66.0 {
         red = 1.0;
-        green = (0.39008158 * temperature.ln() - 0.63184144).clamp(0.0, 1.0);
+        green = (0.39008158 * temperature.ln() - 0.631_841_4).clamp(0.0, 1.0);
         blue = if temperature <= 19.0 {
             0.0
         } else {
-            (0.54320679 * (temperature - 10.0).ln() - 1.19625409).clamp(0.0, 1.0)
+            (0.543_206_8 * (temperature - 10.0).ln() - 1.196_254_1).clamp(0.0, 1.0)
         };
     } else {
         red = (1.2929362 * (temperature - 60.0).powf(-0.13320476)).clamp(0.0, 1.0);

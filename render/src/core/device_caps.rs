@@ -16,7 +16,7 @@ impl DeviceCaps {
         Self {
             max_texture_dimension_2d: limits.max_texture_dimension_2d,
             max_bind_groups: limits.max_bind_groups,
-            max_uniform_buffer_binding_size: limits.max_uniform_buffer_binding_size as u64,
+            max_uniform_buffer_binding_size: limits.max_uniform_buffer_binding_size,
             features: device.features(),
             limits,
         }

@@ -6,19 +6,14 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PopconfirmEvent {
+    #[default]
     None,
     Opened,
     Confirmed,
     Cancelled,
     Closed,
-}
-
-impl Default for PopconfirmEvent {
-    fn default() -> Self {
-        PopconfirmEvent::None
-    }
 }
 
 #[derive(Clone, Debug)]

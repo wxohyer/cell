@@ -6,18 +6,13 @@ use uuid::Uuid;
 use super::widget::{TextEditState, Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum InputNumberEvent {
+    #[default]
     None,
     Changed(f64),
     Incremented(f64),
     Decremented(f64),
-}
-
-impl Default for InputNumberEvent {
-    fn default() -> Self {
-        InputNumberEvent::None
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +40,12 @@ pub struct InputNumber {
     edit_buffer: String,
     cursor: usize,
     dirty: bool,
+}
+
+impl Default for InputNumber {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl InputNumber {
@@ -126,15 +127,15 @@ impl InputNumber {
 
     fn clamp_value(&self, value: f64) -> f64 {
         let mut clamped = value;
-        if let Some(min) = self.min {
-            if clamped < min {
-                clamped = min;
-            }
+        if let Some(min) = self.min
+            && clamped < min
+        {
+            clamped = min;
         }
-        if let Some(max) = self.max {
-            if clamped > max {
-                clamped = max;
-            }
+        if let Some(max) = self.max
+            && clamped > max
+        {
+            clamped = max;
         }
         clamped
     }
@@ -227,18 +228,14 @@ impl InputNumber {
             }
         }
 
-        if edit.move_to_start {
-            if self.cursor != 0 {
-                self.cursor = 0;
-                changed = true;
-            }
+        if edit.move_to_start && self.cursor != 0 {
+            self.cursor = 0;
+            changed = true;
         }
 
-        if edit.move_to_end {
-            if self.cursor != self.edit_buffer.len() {
-                self.cursor = self.edit_buffer.len();
-                changed = true;
-            }
+        if edit.move_to_end && self.cursor != self.edit_buffer.len() {
+            self.cursor = self.edit_buffer.len();
+            changed = true;
         }
 
         changed
@@ -254,26 +251,26 @@ impl InputNumber {
                 self.dirty = true;
             }
 
-            if pointer.pressed {
-                if matches!(
+            if pointer.pressed
+                && matches!(
                     region,
                     Some(InputRegion::Increment | InputRegion::Decrement)
-                ) {
-                    self.active = region;
-                }
+                )
+            {
+                self.active = region;
             }
 
             if pointer.released {
-                if let (Some(active), Some(hit)) = (self.active, region) {
-                    if active == hit {
-                        let event = match active {
-                            InputRegion::Increment => self.adjust_by_step(1.0),
-                            InputRegion::Decrement => self.adjust_by_step(-1.0),
-                            InputRegion::Field => None,
-                        };
-                        if let Some(event) = event {
-                            result = event;
-                        }
+                if let (Some(active), Some(hit)) = (self.active, region)
+                    && active == hit
+                {
+                    let event = match active {
+                        InputRegion::Increment => self.adjust_by_step(1.0),
+                        InputRegion::Decrement => self.adjust_by_step(-1.0),
+                        InputRegion::Field => None,
+                    };
+                    if let Some(event) = event {
+                        result = event;
                     }
                 }
                 self.active = None;
@@ -299,16 +296,16 @@ impl InputNumber {
             }
         }
 
-        if self.focused {
-            if let Some(edit) = interaction.text_edit {
-                if self.apply_text_edit(&edit) {
-                    self.dirty = true;
-                }
-                if edit.submit {
-                    if let Some(event) = self.commit_edit_buffer() {
-                        result = event;
-                    }
-                }
+        if self.focused
+            && let Some(edit) = interaction.text_edit
+        {
+            if self.apply_text_edit(&edit) {
+                self.dirty = true;
+            }
+            if edit.submit
+                && let Some(event) = self.commit_edit_buffer()
+            {
+                result = event;
             }
         }
 

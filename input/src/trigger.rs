@@ -148,7 +148,7 @@ pub(crate) fn evaluate_triggers(
 
         let state = if states.iter().all(|state| *state == TriggerState::Triggered) {
             TriggerState::Triggered
-        } else if input.active || states.iter().any(|state| *state == TriggerState::Ongoing) {
+        } else if input.active || states.contains(&TriggerState::Ongoing) {
             TriggerState::Ongoing
         } else {
             TriggerState::None

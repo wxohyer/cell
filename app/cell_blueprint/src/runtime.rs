@@ -3,9 +3,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use math::Vec2;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{UiGridRenderer, UiMeshRenderer};
 #[cfg(not(target_arch = "wasm32"))]
 use render::{ActivityTransition, FrameScheduler};
+use render::{SurfaceErrorAction, UiGridRenderer, UiMeshRenderer, surface_error_action};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
@@ -239,16 +239,14 @@ fn now_seconds() -> f64 {
         .unwrap_or(0.0)
 }
 
-fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) {
-    match error {
-        CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-            state.reconfigure_surface()
-        }
-        CurrentSurfaceTexture::Timeout
-        | CurrentSurfaceTexture::Occluded
-        | CurrentSurfaceTexture::Validation => {}
-        CurrentSurfaceTexture::Success(_) | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) -> SurfaceErrorAction {
+    let action = surface_error_action(&error);
+    match action {
+        SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+        SurfaceErrorAction::SkipFrame | SurfaceErrorAction::PauseUntilVisible => {}
+        SurfaceErrorAction::Report => log::error!("render error: {error:?}"),
     }
+    action
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -287,8 +285,10 @@ mod desktop {
                         }
                         if scheduler.is_active()
                             && let Err(error) = state.render()
+                            && handle_surface_error(&mut state, error)
+                                == SurfaceErrorAction::PauseUntilVisible
                         {
-                            handle_surface_error(&mut state, error);
+                            scheduler.set_occluded(true);
                         }
                     }
                     _ => {}

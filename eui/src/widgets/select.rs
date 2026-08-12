@@ -6,18 +6,13 @@ use uuid::Uuid;
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SelectEvent {
+    #[default]
     None,
     Opened,
     Closed,
     Changed(usize),
-}
-
-impl Default for SelectEvent {
-    fn default() -> Self {
-        SelectEvent::None
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -60,10 +55,10 @@ impl Select {
 
     pub fn set_options(&mut self, options: Vec<String>) {
         self.options = options;
-        if let Some(selected) = self.selected {
-            if selected >= self.options.len() {
-                self.selected = None;
-            }
+        if let Some(selected) = self.selected
+            && selected >= self.options.len()
+        {
+            self.selected = None;
         }
         self.option_bounds.resize(
             self.options.len(),
@@ -160,10 +155,8 @@ impl Select {
                 if in_field {
                     self.open = !self.open;
                     self.update_dropdown_bounds();
-                    if !self.open {
-                        if self.hovered.take().is_some() {
-                            self.dirty = true;
-                        }
+                    if !self.open && self.hovered.take().is_some() {
+                        self.dirty = true;
                     }
                     self.dirty = true;
                     event = if self.open {

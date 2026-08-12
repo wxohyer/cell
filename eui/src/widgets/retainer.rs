@@ -20,18 +20,10 @@ pub enum RetainerUpdateMode {
     Interval(u32),
 }
 
+#[derive(Default)]
 struct RetainerCache {
     mesh: UiMesh,
     frames_since_redraw: u32,
-}
-
-impl Default for RetainerCache {
-    fn default() -> Self {
-        Self {
-            mesh: UiMesh::default(),
-            frames_since_redraw: 0,
-        }
-    }
 }
 
 /// 使用离屏缓存的容器控件，可减少复杂子树的重复绘制。

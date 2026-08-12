@@ -111,6 +111,12 @@ pub struct ColorPicker {
     dirty: bool,
 }
 
+impl Default for ColorPicker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ColorPicker {
     pub fn new() -> Self {
         Self::with_style(ColorPickerStyle::default())
@@ -354,21 +360,23 @@ impl ColorPicker {
                 }
             }
 
-            if pointer.pressed {
-                if self.format_dropdown_visible && !over_format_dropdown && !over_format_popup {
-                    self.format_dropdown_visible = false;
-                    if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
-                        self.hovered = None;
-                    }
-                    if matches!(
-                        self.dragging,
-                        Some(ColorPickerPart::FormatDropdownOption(_))
-                    ) {
-                        self.dragging = None;
-                    }
-                    self.dirty = true;
-                    self.update_sub_rects();
+            if pointer.pressed
+                && self.format_dropdown_visible
+                && !over_format_dropdown
+                && !over_format_popup
+            {
+                self.format_dropdown_visible = false;
+                if matches!(self.hovered, Some(ColorPickerPart::FormatDropdownOption(_))) {
+                    self.hovered = None;
                 }
+                if matches!(
+                    self.dragging,
+                    Some(ColorPickerPart::FormatDropdownOption(_))
+                ) {
+                    self.dragging = None;
+                }
+                self.dirty = true;
+                self.update_sub_rects();
             }
 
             let allow_popup_interaction = self.popup_visible && !(pointer.pressed && over_trigger);
@@ -411,33 +419,29 @@ impl ColorPicker {
                         part,
                         ColorPickerPart::FormatDropdown | ColorPickerPart::FormatDropdownOption(_)
                     );
-                    if !skip_drag_apply {
-                        if self.apply_pointer(part, pointer.position) {
-                            changed_part = Some(part);
-                        }
+                    if !skip_drag_apply && self.apply_pointer(part, pointer.position) {
+                        changed_part = Some(part);
                     }
                     if pointer.released {
-                        if skip_drag_apply {
-                            if self.apply_pointer(part, pointer.position) {
-                                changed_part = Some(part);
-                            }
+                        if skip_drag_apply && self.apply_pointer(part, pointer.position) {
+                            changed_part = Some(part);
                         }
                         self.dragging = None;
                         self.dirty = true;
                     }
-                } else if pointer.released {
-                    if let Some(part) = hit {
-                        match part {
-                            ColorPickerPart::FormatDropdown
-                            | ColorPickerPart::FormatDropdownOption(_) => {
-                                if self.apply_pointer(part, pointer.position) {
-                                    changed_part = Some(part);
-                                }
+                } else if pointer.released
+                    && let Some(part) = hit
+                {
+                    match part {
+                        ColorPickerPart::FormatDropdown
+                        | ColorPickerPart::FormatDropdownOption(_) => {
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
                             }
-                            _ => {
-                                if self.apply_pointer(part, pointer.position) {
-                                    changed_part = Some(part);
-                                }
+                        }
+                        _ => {
+                            if self.apply_pointer(part, pointer.position) {
+                                changed_part = Some(part);
                             }
                         }
                     }
@@ -493,41 +497,36 @@ impl ColorPicker {
         } else if rect_contains(self.hue_rect, position) {
             Some(ColorPickerPart::Hue)
         } else {
-            if self.format_dropdown_visible {
-                if let Some(popup_rect) = self.format_dropdown_popup_rect {
-                    if rect_contains(popup_rect, position) {
-                        if let Some((index, _)) = self
-                            .format_option_rects
-                            .iter()
-                            .enumerate()
-                            .find(|(_, rect)| rect_contains(**rect, position))
-                        {
-                            return Some(ColorPickerPart::FormatDropdownOption(index));
-                        }
-                    }
-                }
+            if self.format_dropdown_visible
+                && let Some(popup_rect) = self.format_dropdown_popup_rect
+                && rect_contains(popup_rect, position)
+                && let Some((index, _)) = self
+                    .format_option_rects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, rect)| rect_contains(**rect, position))
+            {
+                return Some(ColorPickerPart::FormatDropdownOption(index));
             }
-            if let Some(alpha_rect) = self.alpha_rect {
-                if rect_contains(alpha_rect, position) {
-                    return Some(ColorPickerPart::Alpha);
-                }
+            if let Some(alpha_rect) = self.alpha_rect
+                && rect_contains(alpha_rect, position)
+            {
+                return Some(ColorPickerPart::Alpha);
             }
-            if let Some(area) = self.preset_area_rect {
-                if rect_contains(area, position) {
-                    if let Some((index, _)) = self
-                        .preset_rects
-                        .iter()
-                        .enumerate()
-                        .find(|(_, rect)| rect_contains(**rect, position))
-                    {
-                        return Some(ColorPickerPart::Preset(index));
-                    }
-                }
+            if let Some(area) = self.preset_area_rect
+                && rect_contains(area, position)
+                && let Some((index, _)) = self
+                    .preset_rects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, rect)| rect_contains(**rect, position))
+            {
+                return Some(ColorPickerPart::Preset(index));
             }
-            if let Some(dropdown_rect) = self.format_dropdown_rect {
-                if rect_contains(dropdown_rect, position) {
-                    return Some(ColorPickerPart::FormatDropdown);
-                }
+            if let Some(dropdown_rect) = self.format_dropdown_rect
+                && rect_contains(dropdown_rect, position)
+            {
+                return Some(ColorPickerPart::FormatDropdown);
             }
             None
         }
@@ -699,8 +698,8 @@ impl ColorPicker {
         }
 
         if self.style.show_presets && !self.preset_colors.is_empty() {
-            let columns = self.style.preset_columns.max(1) as usize;
-            let rows = (self.preset_colors.len() + columns - 1) / columns;
+            let columns = self.style.preset_columns.max(1);
+            let rows = self.preset_colors.len().div_ceil(columns);
             if rows > 0 {
                 let preset_total_height = rows as f32 * self.style.preset_item_size.y
                     + (rows.saturating_sub(1)) as f32 * self.style.preset_spacing.y;
@@ -1042,8 +1041,8 @@ impl ColorPicker {
 
         if self.style.show_presets && !self.preset_colors.is_empty() {
             current_y += self.style.preset_section_spacing;
-            let columns = self.style.preset_columns.max(1) as usize;
-            let rows = (self.preset_colors.len() + columns - 1) / columns;
+            let columns = self.style.preset_columns.max(1);
+            let rows = self.preset_colors.len().div_ceil(columns);
             let preset_min = Vec2::new(body_rect.min.x + padding.x, current_y);
             let total_height = rows as f32 * self.style.preset_item_size.y
                 + (rows.saturating_sub(1)) as f32 * self.style.preset_spacing.y;
@@ -1179,6 +1178,9 @@ impl Widget for ColorPicker {
         self.id
     }
 
+    // The widget's preferred size is the closed trigger; style.preferred_size
+    // belongs to the expanded picker popup.
+    #[allow(clippy::misnamed_getters)]
     fn preferred_size(&self) -> Vec2 {
         self.style.trigger_size
     }
@@ -1315,36 +1317,37 @@ impl Widget for ColorPicker {
             &self.style,
         );
 
-        if let Some(preview_rect) = self.slider_preview_rect {
-            if preview_rect.width() > f32::EPSILON && preview_rect.height() > f32::EPSILON {
-                renderer.draw_rounded_rect(
-                    preview_rect,
-                    self.style.slider_preview_corner_radii,
-                    Some(self.style.slider_preview_background_color),
-                    self.style.slider_preview_border_color.map(|color| {
-                        StrokeStyle::new(color, self.style.slider_preview_border_width)
-                    }),
-                );
-                let inner = inset_rect(preview_rect, self.style.slider_preview_padding);
-                if inner.width() > f32::EPSILON && inner.height() > f32::EPSILON {
-                    if self.style.slider_preview_checkerboard {
-                        draw_checkerboard(
-                            renderer,
-                            inner,
-                            self.style.slider_preview_checker_size,
-                            self.style.slider_preview_checker_light,
-                            self.style.slider_preview_checker_dark,
-                        );
-                    }
-                    renderer.draw_rounded_rect(
+        if let Some(preview_rect) = self.slider_preview_rect
+            && preview_rect.width() > f32::EPSILON
+            && preview_rect.height() > f32::EPSILON
+        {
+            renderer.draw_rounded_rect(
+                preview_rect,
+                self.style.slider_preview_corner_radii,
+                Some(self.style.slider_preview_background_color),
+                self.style
+                    .slider_preview_border_color
+                    .map(|color| StrokeStyle::new(color, self.style.slider_preview_border_width)),
+            );
+            let inner = inset_rect(preview_rect, self.style.slider_preview_padding);
+            if inner.width() > f32::EPSILON && inner.height() > f32::EPSILON {
+                if self.style.slider_preview_checkerboard {
+                    draw_checkerboard(
+                        renderer,
                         inner,
-                        self.style.slider_preview_color_corner_radii,
-                        Some(current_color),
-                        self.style.slider_preview_color_border_color.map(|color| {
-                            StrokeStyle::new(color, self.style.slider_preview_color_border_width)
-                        }),
+                        self.style.slider_preview_checker_size,
+                        self.style.slider_preview_checker_light,
+                        self.style.slider_preview_checker_dark,
                     );
                 }
+                renderer.draw_rounded_rect(
+                    inner,
+                    self.style.slider_preview_color_corner_radii,
+                    Some(current_color),
+                    self.style.slider_preview_color_border_color.map(|color| {
+                        StrokeStyle::new(color, self.style.slider_preview_color_border_width)
+                    }),
+                );
             }
         }
 
@@ -1426,145 +1429,148 @@ impl Widget for ColorPicker {
             );
         }
 
-        if let Some(row_rect) = self.format_row_rect {
-            if row_rect.width() > f32::EPSILON && row_rect.height() > f32::EPSILON {
-                if let Some(color) = self.style.format_row_background_color {
-                    renderer.draw_rounded_rect(
-                        row_rect,
-                        self.style.format_row_corner_radii,
-                        Some(color),
-                        self.style.format_row_border_color.map(|border_color| {
-                            StrokeStyle::new(border_color, self.style.format_row_border_width)
-                        }),
-                    );
-                }
-
-                if let Some(dropdown_rect) = self.format_dropdown_rect {
-                    if dropdown_rect.width() > f32::EPSILON && dropdown_rect.height() > f32::EPSILON
-                    {
-                        draw_format_field(
-                            renderer,
-                            dropdown_rect,
-                            &self.style,
-                            self.current_format_label(),
-                            true,
-                        );
-                    }
-                }
-
-                let component_values = self.format_component_values();
-                for (rect, value) in self.format_value_rects.iter().zip(component_values.iter()) {
-                    if rect.width() > f32::EPSILON && rect.height() > f32::EPSILON {
-                        draw_format_field(renderer, *rect, &self.style, value.as_str(), false);
-                    }
-                }
-
-                if let Some(alpha_rect) = self.format_alpha_rect {
-                    if alpha_rect.width() > f32::EPSILON && alpha_rect.height() > f32::EPSILON {
-                        let alpha_value = self.format_alpha_value();
-                        draw_format_field(
-                            renderer,
-                            alpha_rect,
-                            &self.style,
-                            alpha_value.as_str(),
-                            false,
-                        );
-                    }
-                }
-            }
-        }
-
-        if self.format_dropdown_visible {
-            if let Some(popup_rect) = self.format_dropdown_popup_rect {
-                renderer.draw_rounded_rect_with_shadow(
-                    popup_rect,
-                    self.style.format_dropdown_popup_corner_radii,
-                    Some(self.style.format_dropdown_popup_background_color),
-                    self.style.format_dropdown_popup_border_color.map(|color| {
-                        StrokeStyle::new(color, self.style.format_dropdown_popup_border_width)
-                    }),
-                    self.style.format_dropdown_popup_shadow,
-                );
-
-                for (index, rect) in self.format_option_rects.iter().enumerate() {
-                    let label = self
-                        .format_labels
-                        .get(index)
-                        .map(|s| s.as_str())
-                        .unwrap_or_default();
-                    let mut background = self.style.format_option_background_color;
-                    let mut text_color = self.style.format_option_text_color;
-                    if self.format.index() == index {
-                        background = self.style.format_option_selected_background_color;
-                    }
-                    if matches!(
-                        self.hovered,
-                        Some(ColorPickerPart::FormatDropdownOption(i)) if i == index
-                    ) {
-                        background = self.style.format_option_hover_background_color;
-                        text_color = adjust_luminance(text_color, 12);
-                    }
-                    renderer.draw_rounded_rect(
-                        *rect,
-                        self.style.format_option_corner_radii,
-                        Some(background),
-                        self.style.format_option_border_color.map(|color| {
-                            StrokeStyle::new(color, self.style.format_option_border_width)
-                        }),
-                    );
-                    let text_origin = Vec2::new(
-                        rect.min.x + self.style.format_option_padding.x,
-                        rect.min.y + self.style.format_option_padding.y,
-                    );
-                    let max_width = rect.width() - self.style.format_option_padding.x * 2.0;
-                    renderer.draw_text(
-                        text_origin,
-                        label,
-                        text_color,
-                        self.style.format_option_font_size,
-                        Some(max_width.max(0.0)),
-                    );
-                }
-            }
-        }
-
-        if self.style.show_presets && !self.preset_colors.is_empty() {
-            if let Some(area) = self.preset_area_rect {
+        if let Some(row_rect) = self.format_row_rect
+            && row_rect.width() > f32::EPSILON
+            && row_rect.height() > f32::EPSILON
+        {
+            if let Some(color) = self.style.format_row_background_color {
                 renderer.draw_rounded_rect(
-                    area,
-                    self.style.preset_corner_radii,
-                    Some(self.style.preset_background_color),
-                    self.style
-                        .preset_border_color
-                        .map(|color| StrokeStyle::new(color, self.style.preset_border_width)),
+                    row_rect,
+                    self.style.format_row_corner_radii,
+                    Some(color),
+                    self.style.format_row_border_color.map(|border_color| {
+                        StrokeStyle::new(border_color, self.style.format_row_border_width)
+                    }),
                 );
-                for (index, rect) in self.preset_rects.iter().enumerate() {
-                    if let Some(color) = self.preset_colors.get(index) {
-                        let inset = Vec2::splat(self.style.preset_item_padding);
-                        let swatch_rect = inset_rect(*rect, inset);
-                        let hovered = matches!(
-                            self.hovered,
-                            Some(ColorPickerPart::Preset(i)) if i == index
-                        );
-                        let selected = self.selected_preset == Some(index);
-                        let mut border_color = self.style.preset_item_border_color;
-                        let mut border_width = self.style.preset_item_border_width;
-                        let mut fill = *color;
-                        if hovered {
-                            fill = adjust_luminance(fill, 18);
-                            border_color = Some(self.style.preset_item_hover_border);
-                        }
-                        if selected {
-                            border_color = Some(self.style.preset_item_selected_border);
-                            border_width = self.style.preset_item_border_width.max(2.0);
-                        }
-                        renderer.draw_rounded_rect(
-                            swatch_rect,
-                            self.style.preset_item_corner_radii,
-                            Some(fill),
-                            border_color.map(|color| StrokeStyle::new(color, border_width)),
-                        );
+            }
+
+            if let Some(dropdown_rect) = self.format_dropdown_rect
+                && dropdown_rect.width() > f32::EPSILON
+                && dropdown_rect.height() > f32::EPSILON
+            {
+                draw_format_field(
+                    renderer,
+                    dropdown_rect,
+                    &self.style,
+                    self.current_format_label(),
+                    true,
+                );
+            }
+
+            let component_values = self.format_component_values();
+            for (rect, value) in self.format_value_rects.iter().zip(component_values.iter()) {
+                if rect.width() > f32::EPSILON && rect.height() > f32::EPSILON {
+                    draw_format_field(renderer, *rect, &self.style, value.as_str(), false);
+                }
+            }
+
+            if let Some(alpha_rect) = self.format_alpha_rect
+                && alpha_rect.width() > f32::EPSILON
+                && alpha_rect.height() > f32::EPSILON
+            {
+                let alpha_value = self.format_alpha_value();
+                draw_format_field(
+                    renderer,
+                    alpha_rect,
+                    &self.style,
+                    alpha_value.as_str(),
+                    false,
+                );
+            }
+        }
+
+        if self.format_dropdown_visible
+            && let Some(popup_rect) = self.format_dropdown_popup_rect
+        {
+            renderer.draw_rounded_rect_with_shadow(
+                popup_rect,
+                self.style.format_dropdown_popup_corner_radii,
+                Some(self.style.format_dropdown_popup_background_color),
+                self.style.format_dropdown_popup_border_color.map(|color| {
+                    StrokeStyle::new(color, self.style.format_dropdown_popup_border_width)
+                }),
+                self.style.format_dropdown_popup_shadow,
+            );
+
+            for (index, rect) in self.format_option_rects.iter().enumerate() {
+                let label = self
+                    .format_labels
+                    .get(index)
+                    .map(|s| s.as_str())
+                    .unwrap_or_default();
+                let mut background = self.style.format_option_background_color;
+                let mut text_color = self.style.format_option_text_color;
+                if self.format.index() == index {
+                    background = self.style.format_option_selected_background_color;
+                }
+                if matches!(
+                    self.hovered,
+                    Some(ColorPickerPart::FormatDropdownOption(i)) if i == index
+                ) {
+                    background = self.style.format_option_hover_background_color;
+                    text_color = adjust_luminance(text_color, 12);
+                }
+                renderer.draw_rounded_rect(
+                    *rect,
+                    self.style.format_option_corner_radii,
+                    Some(background),
+                    self.style.format_option_border_color.map(|color| {
+                        StrokeStyle::new(color, self.style.format_option_border_width)
+                    }),
+                );
+                let text_origin = Vec2::new(
+                    rect.min.x + self.style.format_option_padding.x,
+                    rect.min.y + self.style.format_option_padding.y,
+                );
+                let max_width = rect.width() - self.style.format_option_padding.x * 2.0;
+                renderer.draw_text(
+                    text_origin,
+                    label,
+                    text_color,
+                    self.style.format_option_font_size,
+                    Some(max_width.max(0.0)),
+                );
+            }
+        }
+
+        if self.style.show_presets
+            && !self.preset_colors.is_empty()
+            && let Some(area) = self.preset_area_rect
+        {
+            renderer.draw_rounded_rect(
+                area,
+                self.style.preset_corner_radii,
+                Some(self.style.preset_background_color),
+                self.style
+                    .preset_border_color
+                    .map(|color| StrokeStyle::new(color, self.style.preset_border_width)),
+            );
+            for (index, rect) in self.preset_rects.iter().enumerate() {
+                if let Some(color) = self.preset_colors.get(index) {
+                    let inset = Vec2::splat(self.style.preset_item_padding);
+                    let swatch_rect = inset_rect(*rect, inset);
+                    let hovered = matches!(
+                        self.hovered,
+                        Some(ColorPickerPart::Preset(i)) if i == index
+                    );
+                    let selected = self.selected_preset == Some(index);
+                    let mut border_color = self.style.preset_item_border_color;
+                    let mut border_width = self.style.preset_item_border_width;
+                    let mut fill = *color;
+                    if hovered {
+                        fill = adjust_luminance(fill, 18);
+                        border_color = Some(self.style.preset_item_hover_border);
                     }
+                    if selected {
+                        border_color = Some(self.style.preset_item_selected_border);
+                        border_width = self.style.preset_item_border_width.max(2.0);
+                    }
+                    renderer.draw_rounded_rect(
+                        swatch_rect,
+                        self.style.preset_item_corner_radii,
+                        Some(fill),
+                        border_color.map(|color| StrokeStyle::new(color, border_width)),
+                    );
                 }
             }
         }
@@ -1996,18 +2002,17 @@ fn draw_bar_handle(renderer: &mut Renderer, center: Vec2, active: bool, style: &
     if style.bar_handle_radius <= f32::EPSILON {
         return;
     }
-    if active {
-        if let Some(color) = style.bar_handle_active_ring_color {
-            if style.bar_handle_active_ring_width > f32::EPSILON {
-                let radius = style.bar_handle_radius + style.bar_handle_active_ring_offset.max(0.0);
-                renderer.draw_circle(
-                    center,
-                    radius,
-                    None,
-                    Some(StrokeStyle::new(color, style.bar_handle_active_ring_width)),
-                );
-            }
-        }
+    if active
+        && let Some(color) = style.bar_handle_active_ring_color
+        && style.bar_handle_active_ring_width > f32::EPSILON
+    {
+        let radius = style.bar_handle_radius + style.bar_handle_active_ring_offset.max(0.0);
+        renderer.draw_circle(
+            center,
+            radius,
+            None,
+            Some(StrokeStyle::new(color, style.bar_handle_active_ring_width)),
+        );
     }
     let mut fill = style.bar_handle_fill;
     if active && style.bar_handle_active_luminance_offset != 0 {
@@ -2034,15 +2039,15 @@ fn draw_bar_handle(renderer: &mut Renderer, center: Vec2, active: bool, style: &
             );
         }
     }
-    if let Some(inner_color) = style.bar_handle_inner_color {
-        if style.bar_handle_inner_radius > f32::EPSILON {
-            renderer.draw_circle(
-                center,
-                style.bar_handle_inner_radius.min(style.bar_handle_radius),
-                Some(inner_color),
-                None,
-            );
-        }
+    if let Some(inner_color) = style.bar_handle_inner_color
+        && style.bar_handle_inner_radius > f32::EPSILON
+    {
+        renderer.draw_circle(
+            center,
+            style.bar_handle_inner_radius.min(style.bar_handle_radius),
+            Some(inner_color),
+            None,
+        );
     }
 }
 

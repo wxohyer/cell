@@ -31,6 +31,12 @@ pub struct ScrollbarState {
     pub thumb_drag_anchor: f32,
 }
 
+impl Default for ScrollbarState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScrollbarState {
     pub fn new() -> Self {
         Self {

@@ -31,11 +31,19 @@ pub struct ScrollView {
     in_layout: bool,
 }
 
+impl Default for ScrollView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScrollView {
     /// 使用默认面板样式（无阴影）创建一个空的滚动视图。
     pub fn new() -> Self {
-        let mut style = PanelStyle::default();
-        style.shadow = None;
+        let style = PanelStyle {
+            shadow: None,
+            ..PanelStyle::default()
+        };
         Self::with_style(style)
     }
 

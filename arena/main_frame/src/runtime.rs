@@ -4,7 +4,7 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{FrameScheduler, UiMeshRenderer};
+use render::{FrameScheduler, SurfaceErrorAction, UiMeshRenderer, surface_error_action};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
@@ -68,15 +68,15 @@ pub fn run_app<U: MainFrameApplication + 'static>(title: &str, window_size: (u32
                         if scheduler.is_active()
                             && let Err(error) = state.render()
                         {
-                            match error {
-                                CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-                                    state.reconfigure_surface();
+                            match surface_error_action(&error) {
+                                SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                SurfaceErrorAction::SkipFrame => {}
+                                SurfaceErrorAction::PauseUntilVisible => {
+                                    scheduler.set_occluded(true);
                                 }
-                                CurrentSurfaceTexture::Timeout
-                                | CurrentSurfaceTexture::Occluded
-                                | CurrentSurfaceTexture::Validation => {}
-                                CurrentSurfaceTexture::Success(_)
-                                | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+                                SurfaceErrorAction::Report => {
+                                    eprintln!("render error: {error:?}");
+                                }
                             }
                         }
                     }

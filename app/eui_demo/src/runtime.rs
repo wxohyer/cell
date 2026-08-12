@@ -4,7 +4,10 @@ use eui::CursorIcon;
 use input::{InputFrame, InputManager};
 use math::{UiMesh, Vec2};
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{FrameScheduler, UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer};
+use render::{
+    FrameScheduler, SurfaceErrorAction, UiDebugMode, UiGridRenderer, UiGridState, UiMeshRenderer,
+    surface_error_action,
+};
 use wgpu::CurrentSurfaceTexture;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{Event, MouseScrollDelta, WindowEvent};
@@ -74,9 +77,15 @@ pub fn run_app<U: DemoUi + 'static>(title: &str, window_size: (u32, u32)) {
                             if scheduler.is_active()
                                 && let Err(err) = state.render()
                             {
-                                match err {
-                                    CurrentSurfaceTexture::Lost => state.reconfigure_surface(),
-                                    other => eprintln!("render error: {other:?}"),
+                                match surface_error_action(&err) {
+                                    SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        scheduler.set_occluded(true);
+                                    }
+                                    SurfaceErrorAction::Report => {
+                                        eprintln!("render error: {err:?}");
+                                    }
                                 }
                             }
                         }

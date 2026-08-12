@@ -339,14 +339,8 @@ impl FontAtlas {
 }
 
 /// 字体句柄：引用 FontAtlas 中注册的字体。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u16);
-
-impl Default for FontId {
-    fn default() -> Self {
-        FontId(0)
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -368,8 +362,10 @@ mod tests {
 
     #[test]
     fn atlas_growth_preserves_existing_glyph_texel_coordinates() {
-        let mut atlas = FontAtlas::default();
-        atlas.height = 32;
+        let mut atlas = FontAtlas {
+            height: 32,
+            ..FontAtlas::default()
+        };
         atlas.atlas.resize((atlas.width * atlas.height) as usize, 0);
         atlas.cursor_y = 7;
         let first = atlas.layout_text("A", 18.0, Vec2::ZERO, None);

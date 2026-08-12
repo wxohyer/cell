@@ -8,6 +8,8 @@ pub mod web_runtime;
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::field_reassign_with_default)]
+
     use eui::{
         ColorPicker, InputNumber, InputNumberEvent, Message, MessageEvent, MessageKind,
         MessageStyle, Popover, PopoverEvent, Select, SelectEvent, Switch, SwitchEvent, Widget,

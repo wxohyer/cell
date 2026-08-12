@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use render::FrameScheduler;
+use render::{FrameScheduler, SurfaceErrorAction, surface_error_action};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -305,9 +305,13 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if let Err(err) = state.render() {
-                    match err {
-                        wgpu::CurrentSurfaceTexture::Lost => state.resize(state.size),
-                        other => eprintln!("render error: {other:?}"),
+                    match surface_error_action(&err) {
+                        SurfaceErrorAction::Reconfigure => state.resize(state.size),
+                        SurfaceErrorAction::SkipFrame => {}
+                        SurfaceErrorAction::PauseUntilVisible => {
+                            self.scheduler.set_occluded(true);
+                        }
+                        SurfaceErrorAction::Report => eprintln!("render error: {err:?}"),
                     }
                 }
             }

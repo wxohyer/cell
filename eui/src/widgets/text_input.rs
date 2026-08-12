@@ -26,6 +26,12 @@ pub struct TextInput {
     caret_rect: Cell<Option<Rect>>,
 }
 
+impl Default for TextInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TextInput {
     pub fn new() -> Self {
         Self::with_style(TextInputStyle::default())
@@ -154,11 +160,9 @@ impl TextInput {
                 }
                 self.dirty = true;
             }
-        } else {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
+        } else if self.hovered {
+            self.hovered = false;
+            self.dirty = true;
         }
 
         if self.focused != interaction.focus {
@@ -166,86 +170,86 @@ impl TextInput {
             self.dirty = true;
         }
 
-        if self.focused {
-            if let Some(edit) = interaction.text_edit {
-                if edit.select_all {
-                    self.select_all();
+        if self.focused
+            && let Some(edit) = interaction.text_edit
+        {
+            if edit.select_all {
+                self.select_all();
+            }
+            if let Some(mut insert) = edit.insert {
+                if !self.multiline {
+                    insert.retain(|ch| ch != '\n');
                 }
-                if let Some(mut insert) = edit.insert {
-                    if !self.multiline {
-                        insert.retain(|ch| ch != '\n');
-                    }
-                    if !insert.is_empty() {
-                        self.delete_selection();
-                        self.text.insert_str(self.cursor, &insert);
-                        self.cursor += insert.len();
-                        event.changed = true;
-                        self.dirty = true;
-                    }
-                }
-
-                let mut backspace = edit.backspace;
-                if backspace > 0 && self.delete_selection() {
-                    backspace -= 1;
+                if !insert.is_empty() {
+                    self.delete_selection();
+                    self.text.insert_str(self.cursor, &insert);
+                    self.cursor += insert.len();
                     event.changed = true;
                     self.dirty = true;
                 }
-                for _ in 0..backspace {
-                    if self.delete_prev_char() {
-                        event.changed = true;
-                        self.dirty = true;
-                    }
-                }
+            }
 
-                let mut delete = edit.delete;
-                if delete > 0 && self.delete_selection() {
-                    delete -= 1;
+            let mut backspace = edit.backspace;
+            if backspace > 0 && self.delete_selection() {
+                backspace -= 1;
+                event.changed = true;
+                self.dirty = true;
+            }
+            for _ in 0..backspace {
+                if self.delete_prev_char() {
                     event.changed = true;
                     self.dirty = true;
                 }
-                for _ in 0..delete {
-                    if self.delete_next_char() {
-                        event.changed = true;
-                        self.dirty = true;
-                    }
-                }
+            }
 
-                for _ in 0..edit.move_left {
-                    if self.collapse_selection(false) || self.move_cursor_left() {
-                        self.dirty = true;
-                    }
+            let mut delete = edit.delete;
+            if delete > 0 && self.delete_selection() {
+                delete -= 1;
+                event.changed = true;
+                self.dirty = true;
+            }
+            for _ in 0..delete {
+                if self.delete_next_char() {
+                    event.changed = true;
+                    self.dirty = true;
                 }
+            }
 
-                for _ in 0..edit.move_right {
-                    if self.collapse_selection(true) || self.move_cursor_right() {
-                        self.dirty = true;
-                    }
+            for _ in 0..edit.move_left {
+                if self.collapse_selection(false) || self.move_cursor_left() {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.move_to_start {
-                    self.selection_anchor = None;
-                    if self.set_cursor_internal(0) {
-                        self.dirty = true;
-                    }
+            for _ in 0..edit.move_right {
+                if self.collapse_selection(true) || self.move_cursor_right() {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.move_to_end {
-                    self.selection_anchor = None;
-                    if self.set_cursor_internal(self.text.len()) {
-                        self.dirty = true;
-                    }
+            if edit.move_to_start {
+                self.selection_anchor = None;
+                if self.set_cursor_internal(0) {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.submit {
-                    if self.multiline {
-                        let newline = '\n';
-                        self.text.insert(self.cursor, newline);
-                        self.cursor += newline.len_utf8();
-                        event.changed = true;
-                        self.dirty = true;
-                    } else {
-                        event.submitted = true;
-                    }
+            if edit.move_to_end {
+                self.selection_anchor = None;
+                if self.set_cursor_internal(self.text.len()) {
+                    self.dirty = true;
+                }
+            }
+
+            if edit.submit {
+                if self.multiline {
+                    let newline = '\n';
+                    self.text.insert(self.cursor, newline);
+                    self.cursor += newline.len_utf8();
+                    event.changed = true;
+                    self.dirty = true;
+                } else {
+                    event.submitted = true;
                 }
             }
         }
@@ -358,9 +362,9 @@ impl TextInput {
         }
         let mut iter = self.text[..self.cursor].char_indices();
         if let Some((index, _)) = iter.next_back() {
-            return self.set_cursor_internal(index);
+            self.set_cursor_internal(index)
         } else {
-            return self.set_cursor_internal(0);
+            self.set_cursor_internal(0)
         }
     }
 
@@ -370,9 +374,9 @@ impl TextInput {
         }
         let mut iter = self.text[self.cursor..].char_indices();
         if let Some((_, ch)) = iter.next() {
-            return self.set_cursor_internal(self.cursor + ch.len_utf8());
+            self.set_cursor_internal(self.cursor + ch.len_utf8())
         } else {
-            return self.set_cursor_internal(self.text.len());
+            self.set_cursor_internal(self.text.len())
         }
     }
 

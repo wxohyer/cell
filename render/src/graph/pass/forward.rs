@@ -8,6 +8,12 @@ use crate::ui::surface::UiSurface;
 /// should live.
 pub struct ForwardPass;
 
+impl Default for ForwardPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ForwardPass {
     pub fn new() -> Self {
         Self

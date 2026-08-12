@@ -534,7 +534,7 @@ impl Image {
             return;
         }
 
-        let tile_size = tiling.tile_size.unwrap_or_else(|| source.size);
+        let tile_size = tiling.tile_size.unwrap_or(source.size);
         if tile_size.x <= 0.0 || tile_size.y <= 0.0 {
             return;
         }

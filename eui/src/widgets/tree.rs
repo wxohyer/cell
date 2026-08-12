@@ -87,6 +87,12 @@ struct RowInfo {
     label: String,
 }
 
+impl Default for TreeView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TreeView {
     pub fn new() -> Self {
         Self::with_style(TreeViewStyle::default())
@@ -136,11 +142,11 @@ impl TreeView {
     }
 
     pub fn set_node_expanded(&mut self, id: TreeNodeId, expanded: bool) {
-        if let Some(node) = find_node_mut(&mut self.roots, id) {
-            if node.expanded != expanded {
-                node.expanded = expanded;
-                self.dirty = true;
-            }
+        if let Some(node) = find_node_mut(&mut self.roots, id)
+            && node.expanded != expanded
+        {
+            node.expanded = expanded;
+            self.dirty = true;
         }
     }
 
@@ -176,33 +182,32 @@ impl TreeView {
 
             if pointer.released {
                 self.pointer_down = false;
-                if let Some(target) = self.press_target {
-                    if let Some(index) = self.rows.iter().position(|row| row.id == target) {
-                        let (toggle_rect, has_children, enabled, bounds) = {
-                            let row = &self.rows[index];
-                            (row.toggle, row.has_children, row.enabled, row.bounds)
-                        };
-                        let toggle_hit = toggle_rect
-                            .map(|rect| rect_contains(rect, pointer.position))
-                            .unwrap_or(false);
-                        if self.press_on_toggle && toggle_hit && has_children {
-                            if let Some(node) = find_node_mut(&mut self.roots, target) {
-                                node.expanded = !node.expanded;
-                                toggled = Some((target, node.expanded));
-                                self.rebuild_rows();
-                                if self.selected != previous_selected {
-                                    selection_changed = true;
-                                }
-                            }
-                        } else if rect_contains(bounds, pointer.position) {
-                            if enabled {
-                                if self.selected != Some(target) {
-                                    self.selected = Some(target);
-                                    self.dirty = true;
-                                    selection_changed = true;
-                                }
+                if let Some(target) = self.press_target
+                    && let Some(index) = self.rows.iter().position(|row| row.id == target)
+                {
+                    let (toggle_rect, has_children, enabled, bounds) = {
+                        let row = &self.rows[index];
+                        (row.toggle, row.has_children, row.enabled, row.bounds)
+                    };
+                    let toggle_hit = toggle_rect
+                        .map(|rect| rect_contains(rect, pointer.position))
+                        .unwrap_or(false);
+                    if self.press_on_toggle && toggle_hit && has_children {
+                        if let Some(node) = find_node_mut(&mut self.roots, target) {
+                            node.expanded = !node.expanded;
+                            toggled = Some((target, node.expanded));
+                            self.rebuild_rows();
+                            if self.selected != previous_selected {
+                                selection_changed = true;
                             }
                         }
+                    } else if rect_contains(bounds, pointer.position)
+                        && enabled
+                        && self.selected != Some(target)
+                    {
+                        self.selected = Some(target);
+                        self.dirty = true;
+                        selection_changed = true;
                     }
                 }
                 self.press_target = None;
@@ -225,25 +230,24 @@ impl TreeView {
             self.press_on_toggle = false;
         }
 
-        if interaction.activate && interaction.focus {
-            if let Some(target) = self.hovered.or(self.selected) {
-                if let Some(node) = find_node_mut(&mut self.roots, target) {
-                    if node.enabled {
-                        if !node.children.is_empty() {
-                            node.expanded = !node.expanded;
-                            toggled = Some((target, node.expanded));
-                            self.rebuild_rows();
-                            if self.selected != previous_selected {
-                                selection_changed = true;
-                            }
-                        }
-                        if self.selected != Some(target) {
-                            self.selected = Some(target);
-                            self.dirty = true;
-                            selection_changed = true;
-                        }
-                    }
+        if interaction.activate
+            && interaction.focus
+            && let Some(target) = self.hovered.or(self.selected)
+            && let Some(node) = find_node_mut(&mut self.roots, target)
+            && node.enabled
+        {
+            if !node.children.is_empty() {
+                node.expanded = !node.expanded;
+                toggled = Some((target, node.expanded));
+                self.rebuild_rows();
+                if self.selected != previous_selected {
+                    selection_changed = true;
                 }
+            }
+            if self.selected != Some(target) {
+                self.selected = Some(target);
+                self.dirty = true;
+                selection_changed = true;
             }
         }
 
@@ -357,21 +361,21 @@ impl TreeView {
             &mut cursor_y,
             &mut self.rows,
         );
-        if let Some(selected) = self.selected {
-            if !self.rows.iter().any(|row| row.id == selected) {
-                self.selected = None;
-            }
+        if let Some(selected) = self.selected
+            && !self.rows.iter().any(|row| row.id == selected)
+        {
+            self.selected = None;
         }
-        if let Some(hovered) = self.hovered {
-            if !self.rows.iter().any(|row| row.id == hovered) {
-                self.hovered = None;
-            }
+        if let Some(hovered) = self.hovered
+            && !self.rows.iter().any(|row| row.id == hovered)
+        {
+            self.hovered = None;
         }
-        if let Some(pressed) = self.press_target {
-            if !self.rows.iter().any(|row| row.id == pressed) {
-                self.press_target = None;
-                self.pointer_down = false;
-            }
+        if let Some(pressed) = self.press_target
+            && !self.rows.iter().any(|row| row.id == pressed)
+        {
+            self.press_target = None;
+            self.pointer_down = false;
         }
         self.dirty = true;
     }

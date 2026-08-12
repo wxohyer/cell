@@ -23,6 +23,33 @@ pub enum WidgetKind {
     Slider,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentTemplate {
+    Card,
+    LoginForm,
+    Toolbar,
+}
+
+impl ComponentTemplate {
+    pub const ALL: [Self; 3] = [Self::Card, Self::LoginForm, Self::Toolbar];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Card => "信息卡片",
+            Self::LoginForm => "登录表单",
+            Self::Toolbar => "操作栏",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Card => "标题、正文与操作按钮",
+            Self::LoginForm => "账号、密码与登录按钮",
+            Self::Toolbar => "水平排列的快捷操作",
+        }
+    }
+}
+
 impl WidgetKind {
     pub const PALETTE: [Self; 8] = [
         Self::Canvas,
@@ -106,6 +133,7 @@ pub struct EditorDocument {
     pub title: String,
     pub root: NodeId,
     pub nodes: BTreeMap<NodeId, UiNode>,
+    pub stylesheet: String,
     next_id: u64,
 }
 
@@ -147,12 +175,16 @@ impl EditorDocument {
         root_node.name = "root".into();
         root_node.position = Vec2::ZERO;
         root_node.size = Vec2::new(960.0, 600.0);
+        root_node
+            .attributes
+            .insert("stylesheet".into(), "dashboard.eui.css".into());
         let mut nodes = BTreeMap::new();
         nodes.insert(root, root_node);
         Self {
             title: title.into(),
             root,
             nodes,
+            stylesheet: default_stylesheet(),
             next_id: 2,
         }
     }
@@ -184,6 +216,86 @@ impl EditorDocument {
         self.nodes.insert(id, UiNode::new(id, kind));
         self.nodes.get_mut(&parent).unwrap().children.push(id);
         Ok(id)
+    }
+
+    pub fn add_template(
+        &mut self,
+        parent: NodeId,
+        template: ComponentTemplate,
+    ) -> Result<NodeId, String> {
+        match template {
+            ComponentTemplate::Card => {
+                let card = self.add_node(parent, WidgetKind::VBox)?;
+                let node = self.node_mut(card).unwrap();
+                node.name = "info_card".into();
+                node.size = Vec2::new(360.0, 220.0);
+                node.attributes.insert("class".into(), "card".into());
+                node.attributes.insert("gap".into(), "12".into());
+                let heading = self.add_node(card, WidgetKind::Label)?;
+                self.node_mut(heading).unwrap().text = "卡片标题".into();
+                self.node_mut(heading)
+                    .unwrap()
+                    .attributes
+                    .insert("class".into(), "title".into());
+                let body = self.add_node(card, WidgetKind::Label)?;
+                self.node_mut(body).unwrap().text = "这里展示一段简洁的说明内容。".into();
+                self.node_mut(body)
+                    .unwrap()
+                    .attributes
+                    .insert("class".into(), "muted".into());
+                let action = self.add_node(card, WidgetKind::Button)?;
+                self.node_mut(action).unwrap().text = "查看详情".into();
+                self.node_mut(action)
+                    .unwrap()
+                    .attributes
+                    .insert("class".into(), "primary".into());
+                Ok(card)
+            }
+            ComponentTemplate::LoginForm => {
+                let form = self.add_node(parent, WidgetKind::VBox)?;
+                let node = self.node_mut(form).unwrap();
+                node.name = "login_form".into();
+                node.size = Vec2::new(380.0, 280.0);
+                node.attributes.insert("class".into(), "card".into());
+                node.attributes.insert("gap".into(), "14".into());
+                let heading = self.add_node(form, WidgetKind::Label)?;
+                self.node_mut(heading).unwrap().text = "欢迎回来".into();
+                self.node_mut(heading)
+                    .unwrap()
+                    .attributes
+                    .insert("class".into(), "title".into());
+                let account = self.add_node(form, WidgetKind::TextInput)?;
+                self.node_mut(account).unwrap().text = "邮箱地址".into();
+                let password = self.add_node(form, WidgetKind::TextInput)?;
+                self.node_mut(password).unwrap().text = "密码".into();
+                let submit = self.add_node(form, WidgetKind::Button)?;
+                self.node_mut(submit).unwrap().text = "登录".into();
+                self.node_mut(submit)
+                    .unwrap()
+                    .attributes
+                    .insert("class".into(), "primary".into());
+                Ok(form)
+            }
+            ComponentTemplate::Toolbar => {
+                let toolbar = self.add_node(parent, WidgetKind::HBox)?;
+                let node = self.node_mut(toolbar).unwrap();
+                node.name = "action_toolbar".into();
+                node.size = Vec2::new(440.0, 74.0);
+                node.attributes.insert("class".into(), "toolbar".into());
+                node.attributes.insert("gap".into(), "10".into());
+                for (text, class) in [
+                    ("新建", "primary"),
+                    ("复制", "secondary"),
+                    ("删除", "danger"),
+                ] {
+                    let button = self.add_node(toolbar, WidgetKind::Button)?;
+                    let node = self.node_mut(button).unwrap();
+                    node.text = text.into();
+                    node.attributes.insert("class".into(), class.into());
+                }
+                Ok(toolbar)
+            }
+        }
     }
 
     pub fn duplicate_node(&mut self, id: NodeId) -> Result<NodeId, String> {
@@ -447,6 +559,31 @@ impl EditorDocument {
         }
         fs::write(path, self.to_xml())
     }
+
+    pub fn save_assets(
+        &self,
+        xml_path: impl AsRef<Path>,
+        css_path: impl AsRef<Path>,
+    ) -> std::io::Result<()> {
+        self.save(xml_path)?;
+        if let Some(parent) = css_path.as_ref().parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(css_path, &self.stylesheet)
+    }
+}
+
+fn default_stylesheet() -> String {
+    r#"Canvas { background: #f7f8fb; color: #26303d; }
+.card { background: #ffffff; border-color: #d9dee7; border-width: 1; corner-radius: 10; }
+.toolbar { background: #eef2f7; border-color: #d6dce6; corner-radius: 8; }
+.title { color: #1f2a37; font-size: 22; }
+.muted { color: #738094; }
+.primary { background: #3784c2; color: #ffffff; }
+.secondary { background: #e8edf3; color: #344052; }
+.danger { background: #b64d5c; color: #ffffff; }
+"#
+    .into()
 }
 
 fn escape_xml(value: &str) -> String {
@@ -574,5 +711,24 @@ mod tests {
         let first = layout.iter().find(|(id, _)| id == &children[0]).unwrap().1;
         let second = layout.iter().find(|(id, _)| id == &children[1]).unwrap().1;
         assert!(second.min.y > first.max.y);
+    }
+
+    #[test]
+    fn component_template_creates_a_complete_subtree() {
+        let mut document = EditorDocument::empty("Test");
+        let card = document
+            .add_template(document.root, ComponentTemplate::Card)
+            .unwrap();
+        assert_eq!(document.node(card).unwrap().children.len(), 3);
+        assert_eq!(
+            document.node(card).unwrap().attributes.get("class"),
+            Some(&"card".to_string())
+        );
+    }
+
+    #[test]
+    fn default_stylesheet_is_valid_eui_css() {
+        let document = EditorDocument::empty("Test");
+        assert!(eui::StyleSheet::parse(&document.stylesheet).is_ok());
     }
 }

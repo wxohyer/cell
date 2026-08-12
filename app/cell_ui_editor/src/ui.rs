@@ -1,11 +1,14 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
-use eui::{FontAtlas, Renderer, SharedFontAtlas, SharedImageAtlas, StrokeStyle, UiTextureAtlas};
+use eui::{
+    FontAtlas, Renderer, ResolvedStyle, SharedFontAtlas, SharedImageAtlas, StrokeStyle, StyleSheet,
+    UiElement, UiTextureAtlas,
+};
 use math::{Color32, Rect, UiMesh, Vec2};
 
 use crate::{
     layout::{EditorLayout, LEFT_WIDTH, contains, rect},
-    model::{EditorModel, NodeId, UiNode, WidgetKind},
+    model::{ComponentTemplate, EditorModel, NodeId, UiNode, WidgetKind},
 };
 
 const ACCENT: Color32 = Color32::from_rgb(77, 157, 224);
@@ -19,6 +22,7 @@ const MUTED: Color32 = Color32::from_rgb(127, 138, 154);
 enum DragState {
     None,
     Palette(WidgetKind),
+    Template(ComponentTemplate),
     Move {
         id: NodeId,
         pointer_start: Vec2,
@@ -30,6 +34,46 @@ enum DragState {
 enum EditField {
     Name,
     Text,
+    Class,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DevicePreset {
+    Desktop,
+    Tablet,
+    Mobile,
+}
+
+impl DevicePreset {
+    fn next(self) -> Self {
+        match self {
+            Self::Desktop => Self::Tablet,
+            Self::Tablet => Self::Mobile,
+            Self::Mobile => Self::Desktop,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Desktop => "Desktop",
+            Self::Tablet => "Tablet",
+            Self::Mobile => "Mobile",
+        }
+    }
+
+    fn size(self) -> Vec2 {
+        match self {
+            Self::Desktop => Vec2::new(960.0, 600.0),
+            Self::Tablet => Vec2::new(768.0, 1024.0),
+            Self::Mobile => Vec2::new(390.0, 844.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeTab {
+    Xml,
+    Css,
 }
 
 pub struct UiEditor {
@@ -42,6 +86,10 @@ pub struct UiEditor {
     edit_buffer: String,
     status: String,
     save_path: PathBuf,
+    device: DevicePreset,
+    dpi: f32,
+    code_tab: CodeTab,
+    theme_variant: usize,
 }
 
 impl Default for UiEditor {
@@ -64,6 +112,10 @@ impl UiEditor {
             edit_buffer: String::new(),
             status: "版本 1 · 从控件库拖入控件，修改会立即反映在预览中".into(),
             save_path: default_save_path(),
+            device: DevicePreset::Desktop,
+            dpi: 1.0,
+            code_tab: CodeTab::Xml,
+            theme_variant: 0,
         }
     }
 
@@ -86,9 +138,15 @@ impl UiEditor {
             return;
         };
         let layout = EditorLayout::new(size);
-        let (_, scale) = document_view(&self.model, layout.viewport);
+        let (_, scale) = document_view(&self.model, layout.viewport, self.device.size());
         let delta = (pointer - pointer_start) / scale.max(0.01);
-        self.model.document.node_mut(id).unwrap().position = position_start + delta;
+        let position = clamp_node_position(
+            &self.model.document,
+            id,
+            position_start + delta,
+            self.device.size(),
+        );
+        self.model.document.node_mut(id).unwrap().position = position;
         self.model.dirty = true;
     }
 
@@ -112,6 +170,16 @@ impl UiEditor {
             self.status = format!("拖放 {} 到画布", kind.tag());
             return;
         }
+        if let Some(template) = template_cards(layout)
+            .into_iter()
+            .find(|(_, bounds)| contains(*bounds, pointer))
+            .map(|(template, _)| template)
+        {
+            self.commit_edit();
+            self.drag = DragState::Template(template);
+            self.status = format!("拖放组件模板：{}", template.label());
+            return;
+        }
         if let Some((id, _, _bounds)) = hierarchy_rows(&self.model, layout)
             .into_iter()
             .find(|(_, _, bounds)| contains(*bounds, pointer))
@@ -123,6 +191,17 @@ impl UiEditor {
         }
         if contains(layout.inspector, pointer) && self.handle_inspector(pointer, layout) {
             return;
+        }
+        if contains(layout.code, pointer) {
+            let tabs = code_tabs(layout);
+            if contains(tabs.xml, pointer) {
+                self.code_tab = CodeTab::Xml;
+                return;
+            }
+            if contains(tabs.css, pointer) {
+                self.code_tab = CodeTab::Css;
+                return;
+            }
         }
         if contains(layout.viewport, pointer) {
             self.commit_edit();
@@ -161,7 +240,8 @@ impl UiEditor {
         match drag {
             DragState::Palette(kind) if contains(layout.viewport, pointer) => {
                 let parent = self.insertion_parent();
-                let (document_rect, scale) = document_view(&self.model, layout.viewport);
+                let (document_rect, scale) =
+                    document_view(&self.model, layout.viewport, self.device.size());
                 let document_point = (pointer - document_rect.min) / scale.max(0.01);
                 let id = self
                     .model
@@ -190,14 +270,48 @@ impl UiEditor {
                                 .unwrap_or(Vec2::ZERO)
                         };
                         let size = self.model.document.node(id).unwrap().size;
-                        self.model.document.node_mut(id).unwrap().position =
-                            document_point - parent_origin - size * 0.5;
+                        let position = clamp_node_position(
+                            &self.model.document,
+                            id,
+                            document_point - parent_origin - size * 0.5,
+                            self.device.size(),
+                        );
+                        self.model.document.node_mut(id).unwrap().position = position;
                     }
                     self.model.selected = id;
                     self.status = format!("已添加 {} · Node {}", kind.tag(), id);
                 }
             }
             DragState::Palette(_) => self.status = "已取消添加控件".into(),
+            DragState::Template(template) if contains(layout.viewport, pointer) => {
+                let parent = self.insertion_parent();
+                let (document_rect, scale) =
+                    document_view(&self.model, layout.viewport, self.device.size());
+                let document_point = (pointer - document_rect.min) / scale.max(0.01);
+                match self
+                    .model
+                    .edit(|document| document.add_template(parent, template))
+                {
+                    Ok(id) => {
+                        if self.model.document.node(parent).is_some_and(|node| {
+                            matches!(node.kind, WidgetKind::Canvas | WidgetKind::Panel)
+                        }) {
+                            let size = self.model.document.node(id).unwrap().size;
+                            let position = clamp_node_position(
+                                &self.model.document,
+                                id,
+                                document_point - size * 0.5,
+                                self.device.size(),
+                            );
+                            self.model.document.node_mut(id).unwrap().position = position;
+                        }
+                        self.model.selected = id;
+                        self.status = format!("已实例化组件模板：{}", template.label());
+                    }
+                    Err(error) => self.status = error,
+                }
+            }
+            DragState::Template(_) => self.status = "已取消添加组件模板".into(),
             DragState::Move { id, .. } => self.status = format!("已移动 Node {id}"),
             DragState::None => {}
         }
@@ -232,6 +346,19 @@ impl UiEditor {
             self.duplicate_selected();
         } else if contains(buttons.delete, pointer) {
             self.delete_selected();
+        } else if contains(buttons.device, pointer) {
+            self.device = self.device.next();
+            self.status = format!(
+                "设备预览：{} · {:.0} × {:.0}",
+                self.device.label(),
+                self.device.size().x,
+                self.device.size().y
+            );
+        } else if contains(buttons.dpi, pointer) {
+            self.dpi = if self.dpi < 1.5 { 2.0 } else { 1.0 };
+            self.status = format!("预览像素密度：{}×", self.dpi as u32);
+        } else if contains(buttons.theme, pointer) {
+            self.cycle_theme();
         } else {
             return false;
         }
@@ -269,6 +396,8 @@ impl UiEditor {
             self.begin_edit(EditField::Name);
         } else if contains(controls.text, pointer) {
             self.begin_edit(EditField::Text);
+        } else if contains(controls.class, pointer) {
+            self.begin_edit(EditField::Class);
         } else if contains(controls.visible, pointer) {
             self.commit_edit();
             self.model.edit(|document| {
@@ -303,6 +432,7 @@ impl UiEditor {
         self.edit_buffer = match field {
             EditField::Name => node.name.clone(),
             EditField::Text => node.text.clone(),
+            EditField::Class => node.attributes.get("class").cloned().unwrap_or_default(),
         };
         self.editing = Some(field);
         self.status = "输入新值，按 Return 提交，Esc 取消".into();
@@ -325,12 +455,12 @@ impl UiEditor {
     }
 
     fn hit_preview(&self, point: Vec2, layout: EditorLayout) -> Option<NodeId> {
-        let (document_rect, scale) = document_view(&self.model, layout.viewport);
-        let root_size = self.model.document.node(self.model.document.root)?.size;
+        let (document_rect, scale) =
+            document_view(&self.model, layout.viewport, self.device.size());
         let logical = self
             .model
             .document
-            .layout(Rect::from_min_max(Vec2::ZERO, root_size));
+            .layout(Rect::from_min_max(Vec2::ZERO, self.device.size()));
         logical.into_iter().rev().find_map(|(id, bounds)| {
             let screen = map_document_rect(bounds, document_rect.min, scale);
             (contains(screen, point)
@@ -377,6 +507,13 @@ impl UiEditor {
                 match field {
                     EditField::Name => node.name = value,
                     EditField::Text => node.text = value,
+                    EditField::Class => {
+                        if value.is_empty() {
+                            node.attributes.remove("class");
+                        } else {
+                            node.attributes.insert("class".into(), value);
+                        }
+                    }
                 }
             });
             self.status = "属性已更新".into();
@@ -393,10 +530,14 @@ impl UiEditor {
 
     pub fn save(&mut self) {
         self.commit_edit();
-        match self.model.document.save(&self.save_path) {
+        let css_path = self.save_path.with_file_name("dashboard.eui.css");
+        match self.model.document.save_assets(&self.save_path, &css_path) {
             Ok(()) => {
                 self.model.dirty = false;
-                self.status = format!("已保存到 {}", self.save_path.display());
+                self.status = format!(
+                    "已保存 XML + CSS 到 {}",
+                    self.save_path.parent().unwrap().display()
+                );
             }
             Err(error) => self.status = format!("保存失败：{error}"),
         }
@@ -453,15 +594,33 @@ impl UiEditor {
         }
     }
 
+    fn cycle_theme(&mut self) {
+        self.commit_edit();
+        self.theme_variant = (self.theme_variant + 1) % 3;
+        let stylesheet = match self.theme_variant {
+            1 => warm_stylesheet(),
+            2 => midnight_stylesheet(),
+            _ => default_editor_stylesheet(),
+        };
+        self.model
+            .edit(|document| document.stylesheet = stylesheet.into());
+        self.code_tab = CodeTab::Css;
+        self.status = format!(
+            "已切换样式主题：{}",
+            ["Ocean", "Warm", "Midnight"][self.theme_variant]
+        );
+    }
+
     pub fn build_mesh(&mut self, size: Vec2) -> UiMesh {
         let layout = EditorLayout::new(size);
         let mut font = self.font_atlas.borrow_mut();
         let images = self.image_atlas.borrow();
         let mut renderer = Renderer::new(&mut font, Some(&images));
+        let stylesheet = StyleSheet::parse(&self.model.document.stylesheet).ok();
         self.draw_toolbar(&mut renderer, layout);
         self.draw_palette(&mut renderer, layout);
         self.draw_hierarchy(&mut renderer, layout);
-        self.draw_viewport(&mut renderer, layout);
+        self.draw_viewport(&mut renderer, layout, stylesheet.as_ref());
         self.draw_code(&mut renderer, layout);
         self.draw_inspector(&mut renderer, layout);
         self.draw_status(&mut renderer, layout);
@@ -535,6 +694,27 @@ impl UiEditor {
             Color32::from_rgb(74, 39, 44),
             self.model.selected != self.model.document.root,
         );
+        draw_button(
+            renderer,
+            buttons.device,
+            self.device.label(),
+            Color32::from_rgb(38, 49, 61),
+            true,
+        );
+        draw_button(
+            renderer,
+            buttons.dpi,
+            &format!("{}×", self.dpi as u32),
+            Color32::from_rgb(38, 49, 61),
+            true,
+        );
+        draw_button(
+            renderer,
+            buttons.theme,
+            "主题",
+            Color32::from_rgb(52, 43, 66),
+            true,
+        );
         renderer.draw_text(
             Vec2::new(layout.screen.max.x - 176.0, 20.0),
             "实时预览  ●",
@@ -584,6 +764,34 @@ impl UiEditor {
                 TEXT,
                 11.5,
                 Some(bounds.width() - 52.0),
+            );
+        }
+        renderer.draw_text(
+            Vec2::new(13.0, layout.palette.min.y + 314.0),
+            "组件模板",
+            Color32::from_rgb(132, 146, 163),
+            10.0,
+            Some(90.0),
+        );
+        for (template, bounds) in template_cards(layout) {
+            let active =
+                matches!(self.drag, DragState::Template(candidate) if candidate == template);
+            renderer.draw_rounded_rect(
+                bounds,
+                5.0,
+                Some(if active {
+                    Color32::from_rgb(51, 57, 75)
+                } else {
+                    Color32::from_rgb(36, 40, 48)
+                }),
+                Some(StrokeStyle::new(if active { ACCENT } else { BORDER }, 1.0)),
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(7.0, 7.0),
+                template.label(),
+                TEXT,
+                9.8,
+                Some(bounds.width() - 12.0),
             );
         }
     }
@@ -643,7 +851,12 @@ impl UiEditor {
         renderer.pop_clip();
     }
 
-    fn draw_viewport(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+    fn draw_viewport(
+        &self,
+        renderer: &mut Renderer<'_>,
+        layout: EditorLayout,
+        stylesheet: Option<&StyleSheet>,
+    ) {
         renderer.draw_rect(
             layout.viewport,
             Some(Color32::from_rgb(35, 38, 44)),
@@ -656,23 +869,25 @@ impl UiEditor {
             10.5,
             Some(80.0),
         );
-        let (document_rect, scale) = document_view(&self.model, layout.viewport);
-        renderer.draw_rounded_rect(
-            document_rect,
-            4.0,
-            Some(Color32::from_rgb(246, 247, 250)),
-            Some(StrokeStyle::new(Color32::from_rgb(82, 90, 102), 1.0)),
-        );
-        let root_size = self
+        let (document_rect, scale) =
+            document_view(&self.model, layout.viewport, self.device.size());
+        let root_style = self
             .model
             .document
             .node(self.model.document.root)
-            .unwrap()
-            .size;
+            .and_then(|node| resolve_node_style(stylesheet, node));
+        let canvas_background = style_color(root_style.as_ref(), "background")
+            .unwrap_or(Color32::from_rgb(246, 247, 250));
+        renderer.draw_rounded_rect(
+            document_rect,
+            4.0,
+            Some(canvas_background),
+            Some(StrokeStyle::new(Color32::from_rgb(82, 90, 102), 1.0)),
+        );
         let document_layout = self
             .model
             .document
-            .layout(Rect::from_min_max(Vec2::ZERO, root_size));
+            .layout(Rect::from_min_max(Vec2::ZERO, self.device.size()));
         renderer.push_clip(document_rect);
         for (id, bounds) in &document_layout {
             if *id == self.model.document.root {
@@ -684,6 +899,7 @@ impl UiEditor {
                     renderer,
                     node,
                     map_document_rect(*bounds, document_rect.min, scale),
+                    resolve_node_style(stylesheet, node).as_ref(),
                 );
             }
         }
@@ -732,6 +948,19 @@ impl UiEditor {
             10.5,
             Some(70.0),
         );
+        renderer.draw_text(
+            Vec2::new(document_rect.min.x, document_rect.max.y + 8.0),
+            &format!(
+                "{}  {:.0}×{:.0}  {}× DPI",
+                self.device.label(),
+                self.device.size().x,
+                self.device.size().y,
+                self.dpi as u32
+            ),
+            MUTED,
+            10.5,
+            Some(260.0),
+        );
     }
 
     fn draw_code(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
@@ -740,22 +969,50 @@ impl UiEditor {
             Some(Color32::from_rgb(18, 20, 25)),
             Some(StrokeStyle::new(BORDER, 1.0)),
         );
+        let tabs = code_tabs(layout);
+        for (tab, bounds, label) in [
+            (CodeTab::Xml, tabs.xml, "XML"),
+            (CodeTab::Css, tabs.css, "CSS"),
+        ] {
+            renderer.draw_rounded_rect(
+                bounds,
+                4.0,
+                Some(if self.code_tab == tab {
+                    Color32::from_rgb(44, 59, 74)
+                } else {
+                    Color32::from_rgb(25, 28, 34)
+                }),
+                Some(StrokeStyle::new(
+                    if self.code_tab == tab { ACCENT } else { BORDER },
+                    1.0,
+                )),
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(10.0, 5.0),
+                label,
+                if self.code_tab == tab { TEXT } else { MUTED },
+                10.0,
+                Some(bounds.width() - 16.0),
+            );
+        }
         renderer.draw_text(
-            layout.code.min + Vec2::new(14.0, 10.0),
-            "XML PREVIEW",
-            Color32::from_rgb(135, 164, 190),
-            10.5,
-            Some(110.0),
-        );
-        renderer.draw_text(
-            layout.code.min + Vec2::new(126.0, 10.0),
-            "由编辑器文档实时生成",
+            layout.code.min + Vec2::new(112.0, 11.0),
+            if self.code_tab == CodeTab::Xml {
+                "结构由编辑器实时生成"
+            } else {
+                "EUI CSS 已解析并应用到画布"
+            },
             MUTED,
             10.5,
             Some(180.0),
         );
         renderer.push_clip(layout.code);
-        for (index, line) in self.model.document.to_xml().lines().take(7).enumerate() {
+        let source = if self.code_tab == CodeTab::Xml {
+            self.model.document.to_xml()
+        } else {
+            self.model.document.stylesheet.clone()
+        };
+        for (index, line) in source.lines().take(7).enumerate() {
             renderer.draw_text(
                 layout.code.min + Vec2::new(15.0, 34.0 + index as f32 * 17.0),
                 &format!("{:>2}  {}", index + 1, line),
@@ -835,6 +1092,20 @@ impl UiEditor {
             controls.visible,
             if node.visible { "True" } else { "False" },
             false,
+        );
+        draw_property(
+            renderer,
+            "Class",
+            controls.class,
+            if self.editing == Some(EditField::Class) {
+                &self.edit_buffer
+            } else {
+                node.attributes
+                    .get("class")
+                    .map(String::as_str)
+                    .unwrap_or("—")
+            },
+            self.editing == Some(EditField::Class),
         );
         draw_section_label(
             renderer,
@@ -936,8 +1207,13 @@ impl UiEditor {
     }
 
     fn draw_drag(&self, renderer: &mut Renderer<'_>) {
-        let (DragState::Palette(kind), Some(pointer)) = (self.drag, self.pointer) else {
+        let Some(pointer) = self.pointer else {
             return;
+        };
+        let (label, color) = match self.drag {
+            DragState::Palette(kind) => (kind.tag(), kind_color(kind)),
+            DragState::Template(template) => (template.label(), Color32::from_rgb(129, 108, 188)),
+            DragState::None | DragState::Move { .. } => return,
         };
         let bounds = Rect::from_min_max(
             pointer + Vec2::new(14.0, 12.0),
@@ -952,12 +1228,12 @@ impl UiEditor {
         renderer.draw_circle(
             Vec2::new(bounds.min.x + 17.0, bounds.min.y + 17.0),
             5.0,
-            Some(kind_color(kind)),
+            Some(color),
             None,
         );
         renderer.draw_text(
             bounds.min + Vec2::new(30.0, 8.0),
-            kind.tag(),
+            label,
             TEXT,
             11.5,
             Some(90.0),
@@ -972,6 +1248,9 @@ struct ToolbarButtons {
     redo: Rect,
     duplicate: Rect,
     delete: Rect,
+    device: Rect,
+    dpi: Rect,
+    theme: Rect,
 }
 fn toolbar_buttons(_layout: EditorLayout) -> ToolbarButtons {
     let x = 300.0;
@@ -981,6 +1260,9 @@ fn toolbar_buttons(_layout: EditorLayout) -> ToolbarButtons {
         redo: rect(x + 154.0, 13.0, 62.0, 32.0),
         duplicate: rect(x + 226.0, 13.0, 62.0, 32.0),
         delete: rect(x + 298.0, 13.0, 62.0, 32.0),
+        device: rect(x + 378.0, 13.0, 82.0, 32.0),
+        dpi: rect(x + 468.0, 13.0, 48.0, 32.0),
+        theme: rect(x + 524.0, 13.0, 58.0, 32.0),
     }
 }
 
@@ -1002,6 +1284,47 @@ fn palette_cards(layout: EditorLayout) -> Vec<(WidgetKind, Rect)> {
             )
         })
         .collect()
+}
+
+fn template_cards(layout: EditorLayout) -> Vec<(ComponentTemplate, Rect)> {
+    ComponentTemplate::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, template)| {
+            (
+                template,
+                rect(
+                    12.0 + index as f32 * 79.0,
+                    layout.palette.min.y + 334.0,
+                    73.0,
+                    29.0,
+                ),
+            )
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+struct CodeTabs {
+    xml: Rect,
+    css: Rect,
+}
+
+fn code_tabs(layout: EditorLayout) -> CodeTabs {
+    CodeTabs {
+        xml: rect(
+            layout.code.min.x + 12.0,
+            layout.code.min.y + 7.0,
+            42.0,
+            23.0,
+        ),
+        css: rect(
+            layout.code.min.x + 59.0,
+            layout.code.min.y + 7.0,
+            42.0,
+            23.0,
+        ),
+    }
 }
 
 fn hierarchy_rows(model: &EditorModel, layout: EditorLayout) -> Vec<(NodeId, usize, Rect)> {
@@ -1048,6 +1371,7 @@ struct InspectorControls {
     name: Rect,
     text: Rect,
     visible: Rect,
+    class: Rect,
     x_minus: Rect,
     x_plus: Rect,
     y_minus: Rect,
@@ -1062,7 +1386,7 @@ fn inspector_controls(layout: EditorLayout) -> InspectorControls {
     let width = layout.inspector.width() - 121.0;
     let base = layout.inspector.min.y + 166.0;
     let numeric = |row: usize| {
-        let y = base + 166.0 + row as f32 * 42.0;
+        let y = base + 208.0 + row as f32 * 42.0;
         (
             rect(x, y, 32.0, 30.0),
             rect(x + width - 32.0, y, 32.0, 30.0),
@@ -1076,6 +1400,7 @@ fn inspector_controls(layout: EditorLayout) -> InspectorControls {
         name: rect(x, base, width, 31.0),
         text: rect(x, base + 42.0, width, 31.0),
         visible: rect(x, base + 84.0, width, 31.0),
+        class: rect(x, base + 126.0, width, 31.0),
         x_minus,
         x_plus,
         y_minus,
@@ -1087,8 +1412,7 @@ fn inspector_controls(layout: EditorLayout) -> InspectorControls {
     }
 }
 
-fn document_view(model: &EditorModel, viewport: Rect) -> (Rect, f32) {
-    let size = model.document.node(model.document.root).unwrap().size;
+fn document_view(_model: &EditorModel, viewport: Rect, size: Vec2) -> (Rect, f32) {
     let available = viewport.size() - Vec2::new(72.0, 76.0);
     let scale = (available.x / size.x)
         .min(available.y / size.y)
@@ -1106,37 +1430,82 @@ fn map_document_rect(bounds: Rect, origin: Vec2, scale: f32) -> Rect {
     Rect::from_min_max(origin + bounds.min * scale, origin + bounds.max * scale)
 }
 
-fn draw_preview_node(renderer: &mut Renderer<'_>, node: &UiNode, bounds: Rect) {
+fn clamp_node_position(
+    document: &crate::model::EditorDocument,
+    id: NodeId,
+    position: Vec2,
+    root_size: Vec2,
+) -> Vec2 {
+    let Some(node) = document.node(id) else {
+        return position;
+    };
+    let parent_size = document
+        .parent_of(id)
+        .and_then(|parent| {
+            if parent == document.root {
+                Some(root_size)
+            } else {
+                document.node(parent).map(|node| node.size)
+            }
+        })
+        .unwrap_or(root_size);
+    Vec2::new(
+        position
+            .x
+            .clamp(0.0, (parent_size.x - node.size.x - 36.0).max(0.0)),
+        position
+            .y
+            .clamp(0.0, (parent_size.y - node.size.y - 36.0).max(0.0)),
+    )
+}
+
+fn draw_preview_node(
+    renderer: &mut Renderer<'_>,
+    node: &UiNode,
+    bounds: Rect,
+    style: Option<&ResolvedStyle>,
+) {
+    let foreground = style_color(style, "color").unwrap_or(Color32::from_rgb(39, 47, 58));
+    let background = style_color(style, "background");
+    let border = style_color(style, "border-color");
+    let border_width = style_f32(style, "border-width").unwrap_or(1.0);
+    let corner_radius = style_f32(style, "corner-radius").unwrap_or(5.0);
     match node.kind {
         WidgetKind::Canvas => {}
         WidgetKind::Panel | WidgetKind::VBox | WidgetKind::HBox => {
             renderer.draw_rounded_rect(
                 bounds,
-                5.0,
-                Some(Color32::from_rgb(237, 240, 244)),
-                Some(StrokeStyle::new(Color32::from_rgb(201, 207, 216), 1.0)),
+                corner_radius,
+                Some(background.unwrap_or(Color32::from_rgb(237, 240, 244))),
+                Some(StrokeStyle::new(
+                    border.unwrap_or(Color32::from_rgb(201, 207, 216)),
+                    border_width,
+                )),
             );
         }
         WidgetKind::Label => {
             renderer.draw_text(
                 bounds.min + Vec2::new(2.0, 4.0),
                 &node.text,
-                Color32::from_rgb(39, 47, 58),
-                (bounds.height() * 0.48).clamp(10.0, 18.0),
+                foreground,
+                style_f32(style, "font-size").unwrap_or((bounds.height() * 0.48).clamp(10.0, 18.0)),
                 Some(bounds.width() - 4.0),
             );
         }
         WidgetKind::Button => {
             renderer.draw_rounded_rect(
                 bounds,
-                6.0,
-                Some(Color32::from_rgb(55, 132, 194)),
-                Some(StrokeStyle::new(Color32::from_rgb(35, 106, 166), 1.0)),
+                corner_radius.max(4.0),
+                Some(background.unwrap_or(Color32::from_rgb(55, 132, 194))),
+                Some(StrokeStyle::new(
+                    border.unwrap_or(Color32::from_rgb(35, 106, 166)),
+                    border_width,
+                )),
             );
             renderer.draw_text(
                 bounds.min + Vec2::new(13.0, (bounds.height() - 14.0) * 0.5),
                 &node.text,
-                Color32::white(),
+                style_color(style, "color").unwrap_or(Color32::white()),
                 12.0,
                 Some(bounds.width() - 24.0),
             );
@@ -1145,13 +1514,16 @@ fn draw_preview_node(renderer: &mut Renderer<'_>, node: &UiNode, bounds: Rect) {
             renderer.draw_rounded_rect(
                 bounds,
                 5.0,
-                Some(Color32::white()),
-                Some(StrokeStyle::new(Color32::from_rgb(178, 186, 198), 1.0)),
+                Some(background.unwrap_or(Color32::white())),
+                Some(StrokeStyle::new(
+                    border.unwrap_or(Color32::from_rgb(178, 186, 198)),
+                    border_width,
+                )),
             );
             renderer.draw_text(
                 bounds.min + Vec2::new(10.0, (bounds.height() - 14.0) * 0.5),
                 &node.text,
-                Color32::from_rgb(116, 125, 138),
+                foreground,
                 11.5,
                 Some(bounds.width() - 20.0),
             );
@@ -1167,17 +1539,36 @@ fn draw_preview_node(renderer: &mut Renderer<'_>, node: &UiNode, bounds: Rect) {
             renderer.draw_rounded_rect(
                 rect(bounds.min.x, y - 2.0, bounds.width() * 0.58, 4.0),
                 2.0,
-                Some(ACCENT),
+                Some(background.unwrap_or(ACCENT)),
                 None,
             );
             renderer.draw_circle(
                 Vec2::new(bounds.min.x + bounds.width() * 0.58, y),
                 7.0,
                 Some(Color32::white()),
-                Some(StrokeStyle::new(ACCENT, 2.0)),
+                Some(StrokeStyle::new(background.unwrap_or(ACCENT), 2.0)),
             );
         }
     }
+}
+
+fn resolve_node_style(stylesheet: Option<&StyleSheet>, node: &UiNode) -> Option<ResolvedStyle> {
+    stylesheet?
+        .resolve(&UiElement {
+            tag: node.kind.tag().into(),
+            attributes: node.attributes.clone(),
+            children: Vec::new(),
+            text: node.text.clone(),
+        })
+        .ok()
+}
+
+fn style_color(style: Option<&ResolvedStyle>, property: &str) -> Option<Color32> {
+    Color32::from_hex_str(style?.get(property)?).ok()
+}
+
+fn style_f32(style: Option<&ResolvedStyle>, property: &str) -> Option<f32> {
+    style?.get(property)?.parse().ok()
 }
 
 fn panel_header(renderer: &mut Renderer<'_>, bounds: Rect, title: &str, subtitle: &str) {
@@ -1311,4 +1702,40 @@ fn default_save_path() -> PathBuf {
         return workspace.join("target/cell_ui_editor/dashboard.eui.xml");
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/cell_ui_editor/dashboard.eui.xml")
+}
+
+fn default_editor_stylesheet() -> &'static str {
+    r#"Canvas { background: #f7f8fb; color: #26303d; }
+.card { background: #ffffff; border-color: #d9dee7; border-width: 1; corner-radius: 10; }
+.toolbar { background: #eef2f7; border-color: #d6dce6; corner-radius: 8; }
+.title { color: #1f2a37; font-size: 22; }
+.muted { color: #738094; }
+.primary { background: #3784c2; color: #ffffff; }
+.secondary { background: #e8edf3; color: #344052; }
+.danger { background: #b64d5c; color: #ffffff; }
+"#
+}
+
+fn warm_stylesheet() -> &'static str {
+    r#"Canvas { background: #fff8ef; color: #46372d; }
+.card { background: #fffdf9; border-color: #e8cfb4; border-width: 1; corner-radius: 12; }
+.toolbar { background: #f6e7d5; border-color: #dec1a2; corner-radius: 8; }
+.title { color: #6b3f27; font-size: 22; }
+.muted { color: #8e7563; }
+.primary { background: #c56d3d; color: #ffffff; }
+.secondary { background: #f0dfcc; color: #5f4737; }
+.danger { background: #b94f55; color: #ffffff; }
+"#
+}
+
+fn midnight_stylesheet() -> &'static str {
+    r#"Canvas { background: #161b24; color: #e5eaf2; }
+.card { background: #222a36; border-color: #3c485b; border-width: 1; corner-radius: 10; }
+.toolbar { background: #202936; border-color: #3b4759; corner-radius: 8; }
+.title { color: #f1f5fb; font-size: 22; }
+.muted { color: #9aa8bb; }
+.primary { background: #4f9bd3; color: #ffffff; }
+.secondary { background: #344154; color: #e9eef6; }
+.danger { background: #b95062; color: #ffffff; }
+"#
 }

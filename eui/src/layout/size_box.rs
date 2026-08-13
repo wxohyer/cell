@@ -79,11 +79,19 @@ impl SizeBox {
         }
     }
 
+    pub fn width(&self) -> Option<f32> {
+        self.width
+    }
+
     pub fn set_height(&mut self, height: Option<f32>) {
         if self.height != height {
             self.height = height;
             self.dirty = true;
         }
+    }
+
+    pub fn height(&self) -> Option<f32> {
+        self.height
     }
 
     pub fn set_min_width(&mut self, min_width: Option<f32>) {

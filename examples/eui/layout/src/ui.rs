@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DeclarativeError, FontAtlas, Panel, SizeBox, StyleSheet, UiDocument,
-    UiFrame, UiRuntime, UiScene, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, ButtonEvent, DeclarativeError, DeclarativeUi, FontAtlas, UiFrame, UiRuntime,
+    UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -30,11 +30,9 @@ struct LayoutIds {
 }
 
 pub struct LayoutDemo {
-    runtime: UiRuntime,
-    output: BuildOutput,
-    view_model: BTreeMap<String, UiValue>,
+    declarative: DeclarativeUi,
+    #[cfg_attr(not(test), allow(dead_code))]
     ids: LayoutIds,
-    size: Vec2,
 }
 
 impl LayoutDemo {
@@ -43,47 +41,37 @@ impl LayoutDemo {
     }
 
     fn new_with_size(size: Vec2) -> Self {
-        let view_model = default_view_model();
-        let (runtime, output) = build_runtime(size, &view_model)
-            .expect("failed to build declarative EUI layout example");
-        let ids = LayoutIds::from_output(&output)
-            .expect("declarative layout example is missing required ids");
-        Self {
-            runtime,
-            output,
-            view_model,
-            ids,
+        let declarative = DeclarativeUi::new(
+            LAYOUT_XML,
+            LAYOUT_CSS,
+            &WidgetFactoryRegistry::new(),
+            default_view_model(),
+            "layout-root",
+            "LayoutExample",
             size,
-        }
-    }
-
-    fn update_size(&mut self, size: Vec2) {
-        if (size - self.size).length_squared() <= f32::EPSILON {
-            return;
-        }
-        self.size = size;
-        if let Some(root) = self
-            .runtime
-            .scene_mut()
-            .widget_mut(self.ids.root)
-            .and_then(|widget| widget.as_any_mut().downcast_mut::<SizeBox>())
-        {
-            root.set_width(Some(size.x));
-            root.set_height(Some(size.y));
-        }
+            Color32::from_rgb(16, 20, 27),
+            FontAtlas::from_bytes(include_bytes!("../../../../eui/assets/fonts/simsun.ttf")),
+        )
+        .expect("failed to build declarative EUI layout example");
+        let ids = LayoutIds::from_output(declarative.output())
+            .expect("declarative layout example is missing required ids");
+        Self { declarative, ids }
     }
 
     fn set_status(&mut self, message: impl Into<String>) {
-        self.view_model
+        self.declarative
+            .view_model_mut()
             .insert("status.text".into(), UiValue::Text(message.into()));
     }
 
     fn execute(&mut self, command: &str) -> bool {
         match command {
             "reset-layout" => {
-                self.view_model
+                self.declarative
+                    .view_model_mut()
                     .insert("layout.gap".into(), UiValue::Number(12.0));
-                self.view_model
+                self.declarative
+                    .view_model_mut()
                     .insert("layout.compact".into(), UiValue::Bool(false));
                 self.set_status("已重置间距与紧凑模式");
                 true
@@ -102,36 +90,33 @@ impl EuiApplication for LayoutDemo {
     }
 
     fn runtime(&self) -> &UiRuntime {
-        &self.runtime
+        self.declarative.runtime()
     }
 
     fn runtime_mut(&mut self) -> &mut UiRuntime {
-        &mut self.runtime
+        self.declarative.runtime_mut()
     }
 
     fn update(&mut self, size: Vec2) -> UiFrame {
-        self.update_size(size);
-        self.runtime.update(size)
+        self.declarative.resize(size);
+        self.declarative.runtime_mut().update(size)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        let mut changed =
-            self.output
-                .capture_bindings(self.runtime.scene(), &frame, &mut self.view_model);
+        let mut changed = self.declarative.capture_bindings(&frame);
 
         for (widget, event) in &frame.button_events {
             if matches!(event, ButtonEvent::Clicked)
-                && let Some(command) = self.output.commands().command_for(*widget)
+                && let Some(command) = self.declarative.command_for(*widget).map(str::to_owned)
             {
-                changed |= self.execute(&command.to_string());
+                changed |= self.execute(&command);
             }
         }
 
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
-            self.output
-                .apply_bindings(&mut self.runtime.scene_mut(), &self.view_model);
-            self.runtime.render(size)
+            self.declarative.apply_bindings();
+            self.declarative.runtime_mut().render(size)
         } else {
             frame.mesh
         };
@@ -148,41 +133,6 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             UiValue::Text("就绪 · 布局由 layout_demo.eui.xml 声明".into()),
         ),
     ])
-}
-
-fn build_runtime(
-    size: Vec2,
-    view_model: &BTreeMap<String, UiValue>,
-) -> Result<(UiRuntime, BuildOutput), DeclarativeError> {
-    let document = UiDocument::parse(LAYOUT_XML)?;
-    let styles = StyleSheet::parse(LAYOUT_CSS)?;
-    let mut output = document.build(&styles, &WidgetFactoryRegistry::new())?;
-    let root_id = output
-        .id("layout-root")
-        .ok_or_else(|| DeclarativeError::Build {
-            tag: "LayoutExample".into(),
-            message: "required id 'layout-root' is missing".into(),
-        })?;
-
-    let mut root = Panel::new();
-    root.set_padding(0.0);
-    root.set_spacing(0.0);
-    root.style_mut().background = Some(Color32::from_rgb(16, 20, 27));
-    root.add_child(output.take_root());
-
-    let font = FontAtlas::from_bytes(include_bytes!("../../../../eui/assets/fonts/simsun.ttf"));
-    let mut scene = UiScene::with_font(root, font);
-    output.apply_bindings(&mut scene, view_model);
-
-    if let Some(size_box) = scene
-        .widget_mut(root_id)
-        .and_then(|widget| widget.as_any_mut().downcast_mut::<SizeBox>())
-    {
-        size_box.set_width(Some(size.x));
-        size_box.set_height(Some(size.y));
-    }
-
-    Ok((UiRuntime::new(scene), output))
 }
 
 impl LayoutIds {
@@ -219,14 +169,14 @@ mod tests {
     #[test]
     fn declarative_layout_builds_all_supported_layout_components() {
         let demo = LayoutDemo::new_with_size(INITIAL_SIZE);
-        let scene = demo.runtime.scene();
+        let scene = demo.declarative.runtime().scene();
 
         assert!(
             scene
                 .widget(demo.ids.root)
                 .unwrap()
                 .as_any()
-                .downcast_ref::<SizeBox>()
+                .downcast_ref::<eui::SizeBox>()
                 .is_some()
         );
         assert!(
@@ -282,7 +232,7 @@ mod tests {
                 .widget(demo.ids.size_box_demo)
                 .unwrap()
                 .as_any()
-                .downcast_ref::<SizeBox>()
+                .downcast_ref::<eui::SizeBox>()
                 .is_some()
         );
         assert!(
@@ -290,7 +240,7 @@ mod tests {
                 .widget(demo.ids.scroll_panel)
                 .unwrap()
                 .as_any()
-                .downcast_ref::<Panel>()
+                .downcast_ref::<eui::Panel>()
                 .is_some()
         );
         assert!(
@@ -314,7 +264,7 @@ mod tests {
     #[test]
     fn declarative_layout_produces_a_visible_first_frame() {
         let mut demo = LayoutDemo::new_with_size(INITIAL_SIZE);
-        let mesh = demo.runtime.render(INITIAL_SIZE);
+        let mesh = demo.declarative.runtime_mut().render(INITIAL_SIZE);
         assert!(
             !mesh.vertices.is_empty() || !mesh.glyphs.is_empty(),
             "declarative layout example must render a visible first frame"
@@ -324,18 +274,20 @@ mod tests {
     #[test]
     fn reset_command_restores_default_bindings() {
         let mut demo = LayoutDemo::new_with_size(INITIAL_SIZE);
-        demo.view_model
+        demo.declarative
+            .view_model_mut()
             .insert("layout.gap".into(), UiValue::Number(30.0));
-        demo.view_model
+        demo.declarative
+            .view_model_mut()
             .insert("layout.compact".into(), UiValue::Bool(true));
 
         assert!(demo.execute("reset-layout"));
         assert_eq!(
-            demo.view_model.get("layout.gap"),
+            demo.declarative.view_model().get("layout.gap"),
             Some(&UiValue::Number(12.0))
         );
         assert_eq!(
-            demo.view_model.get("layout.compact"),
+            demo.declarative.view_model().get("layout.compact"),
             Some(&UiValue::Bool(false))
         );
     }

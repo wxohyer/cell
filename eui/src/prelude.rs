@@ -5,8 +5,9 @@
 //! 既保持结构清晰，也利于阅读和查找。
 
 pub use crate::declarative::{
-    BindingProperty, BuildOutput, CommandMap, DeclarativeError, ResolvedStyle, StyleSheet,
-    UiBinding, UiDocument, UiElement, UiValue, WidgetFactoryRegistry,
+    BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
+    DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
+    WidgetFactoryRegistry,
 };
 pub use crate::frame::{Frame, Margin, Shadow};
 pub use crate::renderer::{Renderer, StrokeStyle};

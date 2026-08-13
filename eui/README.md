@@ -19,6 +19,11 @@
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - GPU 提交由 `render` 或应用 runtime 完成。
 
+声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。它统一负责
+XML/CSS 构建、绑定同步以及根 `SizeBox` 随窗口尺寸更新；需要保留构建性能数据的应用
+可通过 profiled 构造函数观察 `xml_parse`、`css_parse`、`widget_build`、`root_setup`、
+`resource_setup` 和 `scene_bindings` 阶段。
+
 ## 验证
 
 ```bash

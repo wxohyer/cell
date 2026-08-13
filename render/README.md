@@ -50,3 +50,15 @@ playground.render(&mut encoder, surface_view);
 ```
 
 更多细节可参考源码中的中文注释以及 `arena/render_playground` 示例应用。
+
+## 依赖边界
+
+- `render` 当前直接依赖 `math`、`eui` 和 `input`。
+- GPU 资源、surface 错误和绘制提交属于 render；应用业务和工程持久化不属于 render。
+- `arena/render_playground` 可以依赖 render，render 不得反向依赖 arena。
+
+## 验证
+
+```bash
+cargo test -p render
+```

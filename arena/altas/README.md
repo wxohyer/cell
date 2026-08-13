@@ -2,6 +2,8 @@
 
 `altas` 模块现在仅保留针对 UI 素材生成流程的功能性测试。实际的渐变、SDF 以及 UI 图集生成逻辑已经迁移到 `render` 模块中的 [`render::altas`](../../render/src/altas/)。
 
+详细设计与迁移说明见 [Texture Atlas](docs/texture-atlas.md)。
+
 运行测试：
 
 ```bash

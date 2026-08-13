@@ -1,0 +1,38 @@
+# 模块边界
+
+## 正式模块
+
+| 模块 | 负责 | 不负责 |
+| --- | --- | --- |
+| `math` | 数学类型、几何、算法、网格数据与格式转换 | 窗口、GPU 生命周期、编辑器状态 |
+| `core` | 可复用的基础运行时类型 | UI、渲染或应用装配 |
+| `blueprint` | 运行时图、节点语义、执行、调试接口 | 画布交互和节点绘制 |
+| `doc` | 工程模型、事务、历史与持久化 | Blueprint 执行或渲染 |
+| `input` | 输入采集、Context、Action、Trigger 和帧快照 | 业务命令和窗口布局 |
+| `eui` | Widget、布局、事件传播、样式和 UI 绘制描述 | 应用业务状态和 Blueprint 执行 |
+| `render` | GPU 上下文、场景、资源和绘制流程 | 工程持久化和编辑器业务规则 |
+| `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
+| `animation` | 曲线、序列、目标绑定和按帧调度 | 应用主循环所有权 |
+
+## 组合与实验
+
+- `app/*` 可以依赖正式模块，负责窗口、平台生命周期和模块装配。
+- `arena/*` 用于探索和回归验证；正式模块不得反向依赖它。
+- 实验成熟后应先迁移实现和测试，再由正式模块对外暴露稳定 API。
+
+## 编辑器边界
+
+```mermaid
+flowchart LR
+    UI["UI 交互"] --> Editor["Editor graph"]
+    Editor --> Compiler["compile_runtime_graph"]
+    Compiler --> Runtime["Blueprint runtime graph"]
+    Editor --> Shape["Shape 只读表现"]
+    Runtime --> Result["日志、消息与调试状态"]
+    Result --> UI
+```
+
+- `editor` 是可视图状态的权威来源。
+- Shape 根据状态绘制，不保存另一份业务真相。
+- Runtime 只执行编译后的图，不直接读取 UI 控件状态。
+- 平台事件循环负责推进输入、时间和重绘，但不拥有领域语义。

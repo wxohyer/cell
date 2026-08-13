@@ -1,0 +1,33 @@
+# 架构决策记录
+
+ADR 用于记录影响多个模块、难以从代码直接看出原因的长期决定。
+
+## 状态
+
+- `Proposed`：等待评审。
+- `Accepted`：当前采用。
+- `Superseded`：已由另一份 ADR 取代。
+- `Rejected`：讨论过但未采用。
+
+## 模板
+
+```md
+# ADR-NNNN：标题
+
+- 状态：Proposed
+- 日期：YYYY-MM-DD
+
+## 背景
+
+## 决策
+
+## 后果
+
+## 替代方案
+```
+
+## 当前决策
+
+- [ADR-0001：工作区分层与依赖方向](0001-workspace-layering.md)
+- [ADR-0002：编辑器图与运行时图分离](0002-editor-runtime-separation.md)
+- [ADR-0003：桌面与 Web 共享核心逻辑](0003-cross-platform-ui.md)

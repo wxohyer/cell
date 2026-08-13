@@ -389,6 +389,8 @@ impl<'a> PlaygroundApp<'a> {
         );
 
         let surface_format = config.format;
+        let enviro_dome_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/skybox/EnviroDome.glb");
         let mut renderer = PlaygroundRenderer::new(
             context.device(),
             context.queue(),
@@ -397,6 +399,7 @@ impl<'a> PlaygroundApp<'a> {
             config.height,
             self.ui.font_atlas(),
             self.ui.image_atlas(),
+            Some(enviro_dome_path.as_path()),
         );
         renderer.resize(
             context.device(),
@@ -632,7 +635,7 @@ impl<'a> PlaygroundApp<'a> {
 
             let snapshot = renderer.skybox().projection_settings();
             self.ui
-                .set_projection_controls(snapshot.projection_center, snapshot.projection_size);
+                .set_projection_controls(snapshot.projection_center, snapshot.dome_radius);
         }
 
         self.ui.set_skybox(self.skybox_selection, label.as_deref());
@@ -664,7 +667,7 @@ impl<'a> PlaygroundApp<'a> {
             camera.target = center;
             camera.up = Vec3::Y;
             camera.near = (radius * 0.05).max(0.01);
-            camera.far = radius * 20.0;
+            camera.far = (radius * 20.0).max(600.0);
         }
 
         self.orbit_controller.focus(center, distance);
@@ -862,7 +865,8 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_skybox {
                     self.cycle_skybox();
                 }
-                if (ui_actions.projection_center.is_some() || ui_actions.projection_size.is_some())
+                if (ui_actions.projection_center.is_some()
+                    || ui_actions.projection_dome_radius.is_some())
                     && let (Some(context), Some(renderer)) =
                         (self.context.as_ref(), self.renderer.as_mut())
                 {
@@ -871,10 +875,10 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                             .skybox_mut()
                             .set_projection_center(context.queue(), center);
                     }
-                    if let Some(size) = ui_actions.projection_size {
+                    if let Some(dome_radius) = ui_actions.projection_dome_radius {
                         renderer
                             .skybox_mut()
-                            .set_projection_size(context.queue(), size);
+                            .set_dome_radius(context.queue(), dome_radius);
                     }
                 }
                 let cursor_icon = ui_frame.cursor_icon;
@@ -989,15 +993,15 @@ struct PlaygroundUi {
     skybox_button: WidgetId,
     center_labels: [WidgetId; 3],
     center_sliders: [WidgetId; 3],
-    size_labels: [WidgetId; 3],
-    size_sliders: [WidgetId; 3],
+    dome_radius_label: WidgetId,
+    dome_radius_slider: WidgetId,
     current_mode: ControllerMode,
     current_render_mode: RenderMode,
     current_model: ModelSelection,
     current_skybox: SkyboxSelection,
     current_skybox_label: Option<String>,
     current_center: Vec3,
-    current_size: Vec3,
+    current_dome_radius: f32,
 }
 
 const AXIS_LABELS: [&str; 3] = ["X", "Y", "Z"];
@@ -1035,16 +1039,17 @@ impl PlaygroundUi {
             panel.push(slider)
         });
 
-        panel.push(Label::new("投影尺寸调节"));
-        let size_labels =
-            AXIS_LABELS.map(|axis| panel.push(Label::new(format!("尺寸 {axis}：1.00"))));
-        let size_sliders = AXIS_LABELS.map(|_| {
-            let mut slider = Slider::new(0.2, 2.5);
-            slider.set_step(Some(0.01));
-            slider.style_mut().preferred_size = Vec2::new(240.0, 28.0);
-            slider.set_value(1.0);
-            panel.push(slider)
-        });
+        let default_projection = SkyboxProjectionSettings::default();
+        panel.push(Label::new("穹顶半径调节"));
+        let dome_radius_label = panel.push(Label::new(format!(
+            "穹顶半径：{:.0}",
+            default_projection.dome_radius
+        )));
+        let mut dome_radius_slider = Slider::new(1.0, 500.0);
+        dome_radius_slider.set_step(Some(1.0));
+        dome_radius_slider.style_mut().preferred_size = Vec2::new(240.0, 28.0);
+        dome_radius_slider.set_value(default_projection.dome_radius);
+        let dome_radius_slider = panel.push(dome_radius_slider);
 
         let runtime = UiRuntime::new(eui::UiScene::new(panel));
         let mut ui = Self {
@@ -1056,21 +1061,21 @@ impl PlaygroundUi {
             skybox_button,
             center_labels,
             center_sliders,
-            size_labels,
-            size_sliders,
+            dome_radius_label,
+            dome_radius_slider,
             current_mode: initial_mode,
             current_render_mode: initial_render_mode,
             current_model: initial_model,
             current_skybox: initial_skybox,
             current_skybox_label: None,
             current_center: Vec3::ZERO,
-            current_size: Vec3::splat(1.0),
+            current_dome_radius: default_projection.dome_radius,
         };
         ui.set_mode(initial_mode);
         ui.set_render_mode(initial_render_mode);
         ui.set_model(initial_model);
         ui.set_skybox(initial_skybox, None);
-        ui.set_projection_controls(Vec3::ZERO, Vec3::splat(1.0));
+        ui.set_projection_controls(Vec3::ZERO, default_projection.dome_radius);
         ui
     }
 
@@ -1107,7 +1112,7 @@ impl PlaygroundUi {
             }
         }
         let mut center_changed = false;
-        let mut size_changed = false;
+        let mut dome_radius_changed = false;
         for (id, response) in &frame.slider_events {
             if !response.changed {
                 continue;
@@ -1120,22 +1125,18 @@ impl PlaygroundUi {
                 self.current_center[axis] = response.value;
                 center_changed = true;
                 self.refresh_projection_label(axis, true);
-            } else if let Some(axis) = self
-                .size_sliders
-                .iter()
-                .position(|slider_id| slider_id == id)
-            {
-                self.current_size[axis] = response.value;
-                size_changed = true;
-                self.refresh_projection_label(axis, false);
+            } else if *id == self.dome_radius_slider {
+                self.current_dome_radius = response.value;
+                dome_radius_changed = true;
+                self.refresh_dome_radius_label();
             }
         }
         if center_changed {
             actions.projection_center = Some(self.current_center);
             actions.projection_changed = true;
         }
-        if size_changed {
-            actions.projection_size = Some(self.current_size);
+        if dome_radius_changed {
+            actions.projection_dome_radius = Some(self.current_dome_radius);
             actions.projection_changed = true;
         }
         actions
@@ -1193,30 +1194,30 @@ impl PlaygroundUi {
         self.update_skybox_button();
     }
 
-    fn set_projection_controls(&mut self, center: Vec3, size: Vec3) {
+    fn set_projection_controls(&mut self, center: Vec3, dome_radius: f32) {
         self.current_center = center;
-        self.current_size = size;
+        self.current_dome_radius = dome_radius;
         self.refresh_all_projection_widgets();
     }
 
-    fn refresh_projection_label(&mut self, axis: usize, is_center: bool) {
-        let value = if is_center {
-            self.current_center[axis]
-        } else {
-            self.current_size[axis]
-        };
-        let prefix = if is_center { "中心" } else { "尺寸" };
+    fn refresh_projection_label(&mut self, axis: usize, _is_center: bool) {
+        let value = self.current_center[axis];
         let scene = self.runtime.scene_mut();
         let panel = scene.root_mut();
-        let labels = if is_center {
-            &self.center_labels
-        } else {
-            &self.size_labels
-        };
         Self::set_label_text(
             panel,
-            labels[axis],
-            format!("{prefix} {}：{value:.2}", AXIS_LABELS[axis]),
+            self.center_labels[axis],
+            format!("中心 {}：{value:.2}", AXIS_LABELS[axis]),
+        );
+    }
+
+    fn refresh_dome_radius_label(&mut self) {
+        let scene = self.runtime.scene_mut();
+        let panel = scene.root_mut();
+        Self::set_label_text(
+            panel,
+            self.dome_radius_label,
+            format!("穹顶半径：{:.0}", self.current_dome_radius),
         );
     }
 
@@ -1230,13 +1231,13 @@ impl PlaygroundUi {
                 format!("中心 {}：{:.2}", axis_label, self.current_center[axis]),
             );
             Self::set_slider_value(panel, self.center_sliders[axis], self.current_center[axis]);
-            Self::set_label_text(
-                panel,
-                self.size_labels[axis],
-                format!("尺寸 {}：{:.2}", axis_label, self.current_size[axis]),
-            );
-            Self::set_slider_value(panel, self.size_sliders[axis], self.current_size[axis]);
         }
+        Self::set_label_text(
+            panel,
+            self.dome_radius_label,
+            format!("穹顶半径：{:.0}", self.current_dome_radius),
+        );
+        Self::set_slider_value(panel, self.dome_radius_slider, self.current_dome_radius);
     }
 
     fn set_label_text(panel: &mut Panel, id: WidgetId, text: String) {
@@ -1307,7 +1308,7 @@ struct UiActions {
     cycle_model: bool,
     cycle_skybox: bool,
     projection_center: Option<Vec3>,
-    projection_size: Option<Vec3>,
+    projection_dome_radius: Option<f32>,
     projection_changed: bool,
 }
 

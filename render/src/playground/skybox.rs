@@ -1,8 +1,4 @@
-use std::{
-    borrow::Cow,
-    f32::consts::PI,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, f32::consts::PI, path::Path};
 
 use anyhow::{Context, Result, anyhow};
 use bytemuck::{bytes_of, cast_slice};
@@ -197,6 +193,7 @@ impl SkyboxRenderer {
         surface_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
         camera_layout: &wgpu::BindGroupLayout,
+        enviro_dome_path: Option<&Path>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("render.playground.skybox_shader"),
@@ -390,12 +387,15 @@ impl SkyboxRenderer {
             .expect("failed to create procedural sphere skybox mesh");
         let cube_mesh = generate_cube_skybox_mesh(device)
             .expect("failed to create procedural cube skybox mesh");
-        let enviro_dome_mesh = match load_enviro_dome_mesh(device) {
-            Ok(mesh) => Some(mesh),
-            Err(err) => {
-                warn!("加载 EnviroDome 天空盒模型失败：{err}");
-                None
-            }
+        let enviro_dome_mesh = match enviro_dome_path {
+            Some(path) => match load_enviro_dome_mesh(device, path) {
+                Ok(mesh) => Some(mesh),
+                Err(err) => {
+                    warn!("加载 EnviroDome 天空盒模型失败：{err}");
+                    None
+                }
+            },
+            None => None,
         };
         let mesh_mode = if enviro_dome_mesh.is_some() {
             SkyboxMeshMode::EnviroDome
@@ -505,7 +505,6 @@ impl SkyboxRenderer {
 
     /// Set mesh mode, falling back to full sphere if the EnviroDome mesh is unavailable.
     pub fn set_mesh_mode(&mut self, mode: SkyboxMeshMode) -> SkyboxMeshMode {
-        let previous = self.mesh_mode;
         self.mesh_mode = match mode {
             SkyboxMeshMode::EnviroDome => {
                 if self.enviro_dome_mesh.is_some() {
@@ -528,7 +527,7 @@ impl SkyboxRenderer {
                 SkyboxMeshMode::Cube
             }
         };
-        previous
+        self.mesh_mode
     }
 
     fn draw_geometry<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
@@ -1001,15 +1000,7 @@ fn generate_cube_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
     })
 }
 
-fn enviro_dome_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root")
-        .join("arena/render_playground/assets/skybox/EnviroDome.glb")
-}
-
-fn load_enviro_dome_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
-    let path = enviro_dome_path();
+fn load_enviro_dome_mesh(device: &wgpu::Device, path: &Path) -> Result<SkyboxMesh> {
     let (document, buffers, _images) = gltf::import(&path)
         .with_context(|| format!("无法加载 EnviroDome 模型：{}", path.display()))?;
 

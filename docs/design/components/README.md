@@ -1,0 +1,18 @@
+# 组件视觉稿
+
+这里保存 EUI 通用组件的视觉稿。每个组件至少覆盖与其能力相符的状态：默认、悬停、
+按下、键盘聚焦、禁用、错误和加载。
+
+推荐按组件建目录：
+
+```text
+components/
+└── button/
+    ├── README.md
+    ├── button-states-v1.svg
+    └── button-density-v1.png
+```
+
+组件说明应链接到 [`../../product/ui/design-system.md`](../../product/ui/design-system.md)
+以及对应的 `eui/src/widgets/` 实现。只属于某个应用的业务组件应放在该应用的产品视觉
+稿目录，不应在这里伪装成通用组件。

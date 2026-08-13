@@ -3,12 +3,17 @@
 ## 信息归属
 
 - 项目入口：根 `README.md`。
+- 视觉探索、页面稿和评审导出：`docs/design/`。
+- 已确认的 UI 行为和设计规则：`docs/product/ui/`。
 - 跨 crate 架构：`docs/architecture/`。
 - 单 crate 设计和使用：crate 的 `README.md` 与 `docs/`。
 - API 契约：Rustdoc。
 - 设计决策：`docs/adr/`。
 - 待办和排期：Issue 或里程碑。
 - Codex 的持久执行规则：`AGENTS.md`。
+
+视觉稿不是运行时资源。程序实际加载的共享资源放在 `eui/assets/`，应用专属资源放在
+对应的 `app/*/assets/`；设计源文件和评审快照不应从这些目录加载。
 
 ## 写作要求
 

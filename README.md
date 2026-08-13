@@ -48,6 +48,8 @@ Web EUI 的准备与启动方式见
 
 - [文档中心](docs/README.md)
 - [产品愿景](docs/product/vision.md)
+- [视觉设计工作区](docs/design/README.md)
+- [UI 产品规范](docs/product/ui/README.md)
 - [系统架构](docs/architecture/overview.md)
 - [模块边界](docs/architecture/module-boundaries.md)
 - [依赖规则](docs/architecture/dependencies.md)

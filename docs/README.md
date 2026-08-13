@@ -7,6 +7,14 @@
 
 - [愿景与目标](product/vision.md)
 - [术语表](product/terminology.md)
+- [UI 产品规范](product/ui/README.md)
+
+## 视觉设计
+
+- [视觉设计工作区](design/README.md)
+- [视觉基础](design/foundations/README.md)
+- [组件视觉稿](design/components/README.md)
+- [Blueprint 编辑器视觉稿](design/products/cell-blueprint/README.md)
 
 ## 架构
 
@@ -41,5 +49,5 @@
 - [Performance](../perf/README.md)
 - [Cell Blueprint 应用](../app/cell_blueprint/README.md)
 
-阅读顺序建议：先看系统概览，再进入目标模块 README；只有需要理解历史决策时才
-阅读 ADR。
+阅读顺序建议：开发功能时先看系统概览，再进入目标模块 README；实现界面时同时
+查看 UI 产品规范和对应视觉稿。只有需要理解历史决策时才阅读 ADR。

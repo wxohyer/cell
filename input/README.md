@@ -12,7 +12,7 @@
 - 可启停且有优先级的 Context，以及阻止事件下传的 `consume`；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
-- Winit 适配、`InputEvent` 直注入、逻辑像素指针坐标和 EUI 输入收集；
+- Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标和 EUI 输入收集；
 - RON 解析、完整校验，以及可选的 `eui` / `ecs` 集成。
 
 ## 快速开始

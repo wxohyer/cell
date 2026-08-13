@@ -16,7 +16,7 @@ use render::{
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
-    event::{Event, MouseScrollDelta, WindowEvent},
+    event::{Event, WindowEvent},
     event_loop::EventLoop,
     window::{CursorIcon as WinitCursorIcon, WindowAttributes},
 };
@@ -40,7 +40,6 @@ pub trait CellUiEditorApplication {
         Vec::new()
     }
     fn set_scale_factor(&mut self, _scale_factor: f32) {}
-    fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -191,16 +190,6 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
     }
     fn input(&mut self, event: &WindowEvent) {
         self.input.handle_window_event(event);
-        if let WindowEvent::MouseWheel { delta, .. } = event {
-            let amount = match delta {
-                MouseScrollDelta::LineDelta(_, y) => *y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
-            };
-            if amount.abs() > f32::EPSILON {
-                self.ui
-                    .handle_wheel_input(amount, self.input.pointer_position());
-            }
-        }
     }
     fn update_ui(&mut self, mut timer: Option<&mut FrameTimer>) {
         let started = Instant::now();

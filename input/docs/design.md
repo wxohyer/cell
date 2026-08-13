@@ -95,7 +95,8 @@ WindowEvent ── handle_window_event ─┬─> UiInputCollector
 ```
 
 `handle_window_event` 是 Winit 适配层：物理键盘键、鼠标、指针和触控板手势会被转换
-成 `InputEvent`；IME、逻辑键和指针状态同时送入 UI 收集器。`handle_input_event` 则
+成 `InputEvent`；IME、逻辑键、指针状态和归一化滚动同时送入 UI 收集器。
+`handle_input_event` 则
 绕过 Winit，适合测试、回放或其它窗口后端。直注入只进入 Action/Context 路径，不会
 自行生成 EUI 文本、光标位置或逻辑键事件。
 

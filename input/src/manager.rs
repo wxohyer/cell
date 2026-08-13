@@ -300,6 +300,7 @@ impl InputManager {
             WindowEvent::MouseWheel { delta, .. } => {
                 let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);
                 if delta.length_squared() > 1.0e-6 {
+                    self.ui.scroll(normalize_ui_scroll_delta(delta, unit));
                     return self.handle_input_event(InputEvent::PointerScroll { delta, unit });
                 }
             }
@@ -765,6 +766,14 @@ fn normalize_scroll_delta(delta: &MouseScrollDelta, scale_factor: f32) -> (Vec2,
             ScrollUnit::Pixel,
         ),
     }
+}
+
+fn normalize_ui_scroll_delta(delta: Vec2, unit: ScrollUnit) -> Vec2 {
+    let sensitivity = match unit {
+        ScrollUnit::Line => -38.0,
+        ScrollUnit::Pixel => -1.0,
+    };
+    delta * sensitivity
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1302,10 +1311,36 @@ mod tests {
         );
         assert_eq!(unit, ScrollUnit::Pixel);
         assert_eq!(delta, Vec2::new(10.0, -5.0));
+        assert_eq!(
+            normalize_ui_scroll_delta(delta, unit),
+            Vec2::new(-10.0, 5.0)
+        );
 
         let (delta, unit) = normalize_scroll_delta(&MouseScrollDelta::LineDelta(1.0, -2.0), 2.0);
         assert_eq!(unit, ScrollUnit::Line);
         assert_eq!(delta, Vec2::new(1.0, -2.0));
+        assert_eq!(
+            normalize_ui_scroll_delta(delta, unit),
+            Vec2::new(-38.0, 76.0)
+        );
+    }
+
+    #[test]
+    fn window_scroll_is_exposed_through_the_ui_frame_once() {
+        let mut manager = InputManager::new();
+        manager.set_pointer_scale_factor(2.0);
+        let event = WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(12.0, -8.0)),
+            phase: winit::event::TouchPhase::Moved,
+        };
+
+        manager.handle_window_event(&event);
+        assert_eq!(
+            manager.next_frame().ui().scroll_delta(),
+            Vec2::new(-6.0, 4.0)
+        );
+        assert_eq!(manager.next_frame().ui().scroll_delta(), Vec2::ZERO);
     }
 
     #[test]

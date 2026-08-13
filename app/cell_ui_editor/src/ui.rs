@@ -482,11 +482,6 @@ impl CellUiEditorApplication for UiEditor {
     fn set_scale_factor(&mut self, value: f32) {
         self.declarative.runtime_mut().set_scale_factor(value);
     }
-    fn handle_wheel_input(&mut self, delta: f32, _cursor: Option<Vec2>) {
-        self.declarative
-            .runtime_mut()
-            .scroll(Vec2::new(0.0, -delta * 38.0));
-    }
 }
 
 fn benchmark_action(scenario: &str) -> &str {

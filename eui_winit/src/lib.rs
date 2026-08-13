@@ -7,10 +7,7 @@
 use std::sync::Arc;
 
 use eui::{CursorIcon, UiFrame, UiRuntime};
-use input::{
-    ActionConfig, ActionKind, BindingConfig, ContextConfig, InputConfig, InputFrame, InputManager,
-    ScrollUnit,
-};
+use input::{InputConfig, InputFrame, InputManager};
 use math::{UiMesh, Vec2};
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer,
@@ -24,9 +21,6 @@ use winit::{
     event_loop::EventLoop,
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
-
-const LINE_SCROLL_ACTION: &str = "eui.host.scroll_line";
-const PIXEL_SCROLL_ACTION: &str = "eui.host.scroll_pixel";
 
 /// Window and surface presentation settings owned by the platform host.
 #[derive(Clone, Debug)]
@@ -203,7 +197,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         renderer.update_image_atlas(&bootstrap.context, &app.runtime().image_atlas());
 
         let mut input = InputManager::new();
-        input.apply_config(host_input_config(U::input_config()))?;
+        input.apply_config(U::input_config())?;
         input.set_pointer_scale_factor(scale);
         let mut state = Self {
             window,
@@ -240,10 +234,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     fn update_ui(&mut self, input: &InputFrame) {
         input.ui().apply(self.app.runtime_mut());
-        let scroll = input.axis2d(LINE_SCROLL_ACTION) + input.axis2d(PIXEL_SCROLL_ACTION);
-        if scroll.length_squared() > f32::EPSILON {
-            self.app.runtime_mut().scroll(scroll);
-        }
         self.app.process_input(input, self.logical_size);
 
         let frame = self.app.update(self.logical_size);
@@ -311,30 +301,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 }
 
-fn host_input_config(mut application: InputConfig) -> InputConfig {
-    application.contexts.push(
-        ContextConfig::new("eui.host")
-            .with_priority(u32::MAX)
-            .with_action(
-                ActionConfig::new(LINE_SCROLL_ACTION, ActionKind::Axis2D).with_binding(
-                    BindingConfig::PointerScroll {
-                        unit: ScrollUnit::Line,
-                        sensitivity: -38.0,
-                    },
-                ),
-            )
-            .with_action(
-                ActionConfig::new(PIXEL_SCROLL_ACTION, ActionKind::Axis2D).with_binding(
-                    BindingConfig::PointerScroll {
-                        unit: ScrollUnit::Pixel,
-                        sensitivity: -1.0,
-                    },
-                ),
-            ),
-    );
-    application
-}
-
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
         CursorIcon::Default => WinitCursorIcon::Default,
@@ -342,20 +308,5 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
         CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn host_scroll_actions_are_valid_and_unit_specific() {
-        let config = host_input_config(InputConfig::default());
-        config.validate().unwrap();
-        let actions = &config.contexts[0].actions;
-        assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0].name, LINE_SCROLL_ACTION);
-        assert_eq!(actions[1].name, PIXEL_SCROLL_ACTION);
     }
 }

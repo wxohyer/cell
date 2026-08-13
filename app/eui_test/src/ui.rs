@@ -1,3 +1,7 @@
+// Demo themes intentionally build related style variants incrementally so the
+// visual differences stay readable next to each other.
+#![allow(clippy::field_reassign_with_default)]
+
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, Checkbox, CheckboxEvent, ColorPicker, ColorPickerPart, ContextMenu, Frame,
@@ -77,6 +81,12 @@ pub struct TestUi {
     tree_selected: Option<TreeNodeId>,
     tree_last_toggled: Option<(TreeNodeId, bool)>,
     last_size: Option<Vec2>,
+}
+
+impl Default for TestUi {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TestUi {
@@ -711,11 +721,11 @@ impl TestUi {
                 }
             } else if *id == self.layout_modal_open_button_id {
                 if matches!(event, ButtonEvent::Clicked) {
-                    if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id) {
-                        if !modal.is_visible() {
-                            modal.set_visible(true);
-                            ui_changed = true;
-                        }
+                    if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id)
+                        && !modal.is_visible()
+                    {
+                        modal.set_visible(true);
+                        ui_changed = true;
                     }
                     ui_changed |= self.set_label_text(
                         self.layout_modal_status_label_id,
@@ -723,32 +733,30 @@ impl TestUi {
                     );
                     info!("Layout modal opened via button");
                 }
-            } else if *id == self.layout_modal_close_button_id {
-                if matches!(event, ButtonEvent::Clicked) {
-                    if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id) {
-                        if modal.is_visible() {
-                            modal.set_visible(false);
-                            ui_changed = true;
-                        }
-                    }
-                    ui_changed |= self.set_label_text(
-                        self.layout_modal_status_label_id,
-                        "布局 Modal：通过内部按钮关闭",
-                    );
-                    info!("Layout modal closed via internal button");
+            } else if *id == self.layout_modal_close_button_id
+                && matches!(event, ButtonEvent::Clicked)
+            {
+                if let Some(modal) = self.widget_mut::<Modal>(self.layout_modal_id)
+                    && modal.is_visible()
+                {
+                    modal.set_visible(false);
+                    ui_changed = true;
                 }
+                ui_changed |= self.set_label_text(
+                    self.layout_modal_status_label_id,
+                    "布局 Modal：通过内部按钮关闭",
+                );
+                info!("Layout modal closed via internal button");
             }
         }
 
         for (id, event) in &frame.modal_events {
-            if *id == self.layout_modal_id {
-                if *event == ModalEvent::Dismissed {
-                    ui_changed |= self.set_label_text(
-                        self.layout_modal_status_label_id,
-                        "布局 Modal：点击背景关闭",
-                    );
-                    info!("Layout modal dismissed via background tap");
-                }
+            if *id == self.layout_modal_id && *event == ModalEvent::Dismissed {
+                ui_changed |= self.set_label_text(
+                    self.layout_modal_status_label_id,
+                    "布局 Modal：点击背景关闭",
+                );
+                info!("Layout modal dismissed via background tap");
             }
         }
 
@@ -828,30 +836,28 @@ impl TestUi {
 
         for (id, event) in &frame.context_menu_events {
             if *id == self.context_menu_id {
-                if let Some(highlighted) = event.highlighted {
-                    if let Some(label) = self
+                if let Some(highlighted) = event.highlighted
+                    && let Some(label) = self
                         .context_menu_label(highlighted)
                         .map(|label| label.to_string())
-                    {
-                        ui_changed |= self.set_label_text(
-                            self.context_menu_status_label_id,
-                            format!("上下文菜单：悬停 {label}"),
-                        );
-                        info!("Context menu highlight: {}", label);
-                    }
+                {
+                    ui_changed |= self.set_label_text(
+                        self.context_menu_status_label_id,
+                        format!("上下文菜单：悬停 {label}"),
+                    );
+                    info!("Context menu highlight: {}", label);
                 }
 
-                if let Some(selected) = event.selected {
-                    if let Some(label) = self
+                if let Some(selected) = event.selected
+                    && let Some(label) = self
                         .context_menu_label(selected)
                         .map(|label| label.to_string())
-                    {
-                        ui_changed |= self.set_label_text(
-                            self.context_menu_status_label_id,
-                            format!("上下文菜单：选择了 {label}"),
-                        );
-                        info!("Context menu selected: {}", label);
-                    }
+                {
+                    ui_changed |= self.set_label_text(
+                        self.context_menu_status_label_id,
+                        format!("上下文菜单：选择了 {label}"),
+                    );
+                    info!("Context menu selected: {}", label);
                 }
 
                 if event.dismissed {
@@ -924,73 +930,67 @@ impl TestUi {
 
         for (id, event) in &frame.checkbox_events {
             if *id == self.checkbox_music_id {
-                if let CheckboxEvent::Changed(value) = event {
-                    if self.checkbox_music_checked != *value {
-                        self.checkbox_music_checked = *value;
-                        ui_changed |= self.update_checkbox_status_label();
-                        info!("Music checkbox changed: {}", value);
-                    }
+                if let CheckboxEvent::Changed(value) = event
+                    && self.checkbox_music_checked != *value
+                {
+                    self.checkbox_music_checked = *value;
+                    ui_changed |= self.update_checkbox_status_label();
+                    info!("Music checkbox changed: {}", value);
                 }
-            } else if *id == self.checkbox_news_id {
-                if let CheckboxEvent::Changed(value) = event {
-                    if self.checkbox_news_checked != *value {
-                        self.checkbox_news_checked = *value;
-                        ui_changed |= self.update_checkbox_status_label();
-                        info!("News checkbox changed: {}", value);
-                    }
-                }
+            } else if *id == self.checkbox_news_id
+                && let CheckboxEvent::Changed(value) = event
+                && self.checkbox_news_checked != *value
+            {
+                self.checkbox_news_checked = *value;
+                ui_changed |= self.update_checkbox_status_label();
+                info!("News checkbox changed: {}", value);
             }
         }
 
         for (id, event) in &frame.radio_button_events {
             if (*id == self.radio_keyboard_id || *id == self.radio_gamepad_id)
                 && *event == RadioButtonEvent::Selected
+                && self.radio_selected != Some(*id)
             {
-                if self.radio_selected != Some(*id) {
-                    if let Some(previous) = self.radio_selected {
-                        if previous != *id {
-                            if let Some(radio) = self.widget_mut::<RadioButton>(previous) {
-                                if radio.is_selected() {
-                                    radio.set_selected(false);
-                                    ui_changed = true;
-                                }
-                            }
-                        }
-                    }
-                    self.radio_selected = Some(*id);
-                    ui_changed |= self.update_radio_status_label();
-                    let label = if *id == self.radio_keyboard_id {
-                        "键盘控制"
-                    } else {
-                        "手柄控制"
-                    };
-                    info!("Radio button selected: {label}");
+                if let Some(previous) = self.radio_selected
+                    && previous != *id
+                    && let Some(radio) = self.widget_mut::<RadioButton>(previous)
+                    && radio.is_selected()
+                {
+                    radio.set_selected(false);
+                    ui_changed = true;
                 }
+                self.radio_selected = Some(*id);
+                ui_changed |= self.update_radio_status_label();
+                let label = if *id == self.radio_keyboard_id {
+                    "键盘控制"
+                } else {
+                    "手柄控制"
+                };
+                info!("Radio button selected: {label}");
             }
         }
 
         for (id, event) in &frame.segmented_events {
             if *id == self.segmented_id {
-                if let SegmentedEvent::SelectionChanged { index, .. } = event {
-                    if self.segmented_selected != Some(*index) {
-                        self.segmented_selected = Some(*index);
-                        ui_changed |= self.update_segmented_status_label();
-                        if let Some(label) = self.segmented_labels.get(*index) {
-                            info!("Segmented control selected: {label}");
-                        }
+                if let SegmentedEvent::SelectionChanged { index, .. } = event
+                    && self.segmented_selected != Some(*index)
+                {
+                    self.segmented_selected = Some(*index);
+                    ui_changed |= self.update_segmented_status_label();
+                    if let Some(label) = self.segmented_labels.get(*index) {
+                        info!("Segmented control selected: {label}");
                     }
                 }
-            } else if *id == self.render_mode_segmented_id {
-                if let SegmentedEvent::SelectionChanged { index, .. } = event {
-                    if let Some(mode) = Self::render_mode_from_index(*index) {
-                        if self.render_mode_selected != mode {
-                            self.render_mode_selected = mode;
-                            ui_changed |= self.update_render_mode_status_label();
-                            let label = Self::render_mode_label(mode);
-                            info!("UI render mode changed: {label}");
-                        }
-                    }
-                }
+            } else if *id == self.render_mode_segmented_id
+                && let SegmentedEvent::SelectionChanged { index, .. } = event
+                && let Some(mode) = Self::render_mode_from_index(*index)
+                && self.render_mode_selected != mode
+            {
+                self.render_mode_selected = mode;
+                ui_changed |= self.update_render_mode_status_label();
+                let label = Self::render_mode_label(mode);
+                info!("UI render mode changed: {label}");
             }
         }
 
@@ -1040,15 +1040,15 @@ impl TestUi {
                 };
                 ui_changed |= self.update_window_label(Some(event_text));
 
-                if event.moved {
-                    if let Some((_, _, position, _)) = self.window_snapshot() {
-                        info!("Window moved to ({:.1}, {:.1})", position.x, position.y);
-                    }
+                if event.moved
+                    && let Some((_, _, position, _)) = self.window_snapshot()
+                {
+                    info!("Window moved to ({:.1}, {:.1})", position.x, position.y);
                 }
-                if event.resized {
-                    if let Some((_, _, _, size)) = self.window_snapshot() {
-                        info!("Window resized to {:.1}x{:.1}", size.x, size.y);
-                    }
+                if event.resized
+                    && let Some((_, _, _, size)) = self.window_snapshot()
+                {
+                    info!("Window resized to {:.1}x{:.1}", size.x, size.y);
                 }
                 if let Some(collapsed) = event.collapsed {
                     if collapsed {
@@ -1079,11 +1079,11 @@ impl TestUi {
 
     fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
         let new_text = text.into();
-        if let Some(label) = self.widget_mut::<Label>(id) {
-            if label.text() != new_text {
-                label.set_text(new_text);
-                return true;
-            }
+        if let Some(label) = self.widget_mut::<Label>(id)
+            && label.text() != new_text
+        {
+            label.set_text(new_text);
+            return true;
         }
         false
     }
@@ -1252,11 +1252,11 @@ impl TestUi {
 
     fn apply_context_menu_visibility(&mut self) -> bool {
         let desired = self.context_menu_visible;
-        if let Some(menu) = self.widget_mut::<ContextMenu>(self.context_menu_id) {
-            if menu.is_visible() != desired {
-                menu.set_visible(desired);
-                return true;
-            }
+        if let Some(menu) = self.widget_mut::<ContextMenu>(self.context_menu_id)
+            && menu.is_visible() != desired
+        {
+            menu.set_visible(desired);
+            return true;
         }
         false
     }
@@ -1618,7 +1618,7 @@ mod tests {
         )
     }
 
-    fn find_window<'a>(panel: &'a Panel, id: WidgetId) -> &'a Window {
+    fn find_window(panel: &Panel, id: WidgetId) -> &Window {
         panel
             .children()
             .iter()
@@ -1627,7 +1627,7 @@ mod tests {
             .expect("window not found")
     }
 
-    fn find_checkbox<'a>(panel: &'a Panel, id: WidgetId) -> &'a Checkbox {
+    fn find_checkbox(panel: &Panel, id: WidgetId) -> &Checkbox {
         panel
             .children()
             .iter()
@@ -1636,7 +1636,7 @@ mod tests {
             .expect("checkbox not found")
     }
 
-    fn find_radio_button<'a>(panel: &'a Panel, id: WidgetId) -> &'a RadioButton {
+    fn find_radio_button(panel: &Panel, id: WidgetId) -> &RadioButton {
         panel
             .children()
             .iter()

@@ -1,5 +1,9 @@
 //! Asset generation utilities for gradients, SDF textures, and UI atlases.
 
+use std::time::Duration;
+
+pub(crate) const GPU_READBACK_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub mod atlas;
 pub mod gradient;
 pub mod sdf;

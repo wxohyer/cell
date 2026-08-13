@@ -229,7 +229,7 @@ impl SkeletalAnimator {
         }
         let mut time = self.time + dt;
         if self.looping {
-            time = time % self.clip.duration;
+            time %= self.clip.duration;
             if time < 0.0 {
                 time += self.clip.duration;
             }

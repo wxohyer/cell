@@ -1,3 +1,7 @@
+//! 按行列放置子节点的网格布局。
+//!
+//! 行列数量由子节点声明的最大 `row`/`column` 推导，适合属性面板等二维排列。
+
 use std::slice::{Iter, IterMut};
 
 use math::{Rect, Vec2};
@@ -50,6 +54,7 @@ impl<'a> DoubleEndedIterator for GridChildrenMut<'a> {
     }
 }
 
+/// 根据子节点行列坐标计算尺寸并放置子节点的容器。
 pub struct GridPanel {
     id: WidgetId,
     children: Vec<GridChild>,

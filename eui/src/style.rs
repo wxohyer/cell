@@ -1,24 +1,17 @@
+//! 可复用的主题样式，集中描述间距、颜色、描边、圆角和阴影。
+
 use math::{Color32, CornerRadii, Stroke, Vec2};
 
 use crate::frame::{Margin, Shadow};
 
-/// Shared style information for building consistent UI frames.
-#[derive(Clone, Debug, PartialEq)]
+/// 用于构建统一视觉框架的共享样式信息。
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Style {
     pub spacing: Spacing,
     pub visuals: Visuals,
 }
 
-impl Default for Style {
-    fn default() -> Self {
-        Self {
-            spacing: Spacing::default(),
-            visuals: Visuals::default(),
-        }
-    }
-}
-
-/// Defines default spacing for different frame categories.
+/// 定义不同 Frame 类别使用的默认间距。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spacing {
     pub group_inner_margin: Margin,
@@ -40,7 +33,7 @@ impl Default for Spacing {
     }
 }
 
-/// Visual defaults for common frame variants.
+/// 常用 Frame 变体的视觉默认值。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Visuals {
     pub none: FrameVisuals,
@@ -86,7 +79,7 @@ impl Default for Visuals {
     }
 }
 
-/// Visual configuration for a particular frame variant.
+/// 某一种 Frame 变体的视觉配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameVisuals {
     pub fill: Option<Color32>,

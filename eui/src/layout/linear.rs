@@ -1,3 +1,8 @@
+//! `VBox` 与 `HBox` 共用的线性布局实现。
+//!
+//! 算法沿主轴依次放置子节点，交叉轴使用父容器提供的可用空间，最后根据实际
+//! 放置结果计算自身边界。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -127,6 +132,7 @@ impl LinearPanel {
     }
 
     pub(crate) fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        // 先扣除内边距，再从内容起点沿主轴移动布局游标。
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
         let mut cursor = content_origin;
         let mut last_end = content_origin;

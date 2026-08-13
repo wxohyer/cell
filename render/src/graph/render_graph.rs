@@ -8,6 +8,12 @@ pub struct RenderGraph {
     pub nodes: Vec<Box<dyn RenderPassNode>>,
 }
 
+impl Default for RenderGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RenderGraph {
     /// 创建空的渲染图。
     pub fn new() -> Self {

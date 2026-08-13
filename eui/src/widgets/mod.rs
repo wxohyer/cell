@@ -1,16 +1,22 @@
-//! UI 控件模块：包含基础控件、容器以及场景封装
+//! UI 控件模块：包含基础控件、复合控件、场景以及事件基础设施。
+//!
+//! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
+//! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
 pub mod button;
 pub mod checkbox;
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
 pub mod divider;
+pub mod dropdown;
 pub mod frame_container;
 pub mod icon;
 pub mod image;
 pub mod input_number;
+pub mod inspector;
 pub mod label;
 pub mod list;
+pub mod menu;
 pub mod message;
 pub mod modal;
 pub mod popconfirm;
@@ -35,12 +41,15 @@ pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
-pub use button::{Button, ButtonEvent, ButtonStyle};
+pub use button::{Button, ButtonEvent, ButtonStyle, ButtonVisual};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use dropdown::{
+    Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
+};
 pub use frame_container::FrameContainer;
 pub use icon::{Icon, IconStyle};
 pub use image::{
@@ -48,8 +57,16 @@ pub use image::{
     ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling, VerticalAlignment,
 };
 pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
+pub use inspector::{
+    DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorProperty,
+    InspectorResponse, InspectorStyle, InspectorValue,
+};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use menu::{
+    Menu, MenuEntry, MenuError, MenuEvent, MenuMode, MenuStyle, NavigationMenuGroup,
+    NavigationMenuItem, NavigationSubMenu,
+};
 pub use message::{Message, MessageEvent, MessageKind, MessageStyle};
 pub use modal::{Modal, ModalEvent, ModalStyle};
 pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};

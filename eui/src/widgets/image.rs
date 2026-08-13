@@ -1,3 +1,5 @@
+//! 图片控件和绘制策略，包括拉伸、适配、平铺与九宫格。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -532,7 +534,7 @@ impl Image {
             return;
         }
 
-        let tile_size = tiling.tile_size.unwrap_or_else(|| source.size);
+        let tile_size = tiling.tile_size.unwrap_or(source.size);
         if tile_size.x <= 0.0 || tile_size.y <= 0.0 {
             return;
         }

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Validate repository Markdown structure without third-party dependencies."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import unquote
+
+
+ROOT = Path(__file__).resolve().parent.parent
+LINK_RE = re.compile(r"]\(([^)]+)\)")
+SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
+
+
+def markdown_files() -> list[Path]:
+    return sorted(
+        path
+        for path in ROOT.rglob("*.md")
+        if not any(part in {".git", "target"} for part in path.parts)
+    )
+
+
+def check_package_readmes(errors: list[str]) -> None:
+    result = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    metadata = json.loads(result.stdout)
+    for package in metadata["packages"]:
+        package_dir = Path(package["manifest_path"]).parent
+        readme = package_dir / "README.md"
+        if not readme.is_file():
+            errors.append(f"missing package README: {readme.relative_to(ROOT)}")
+
+
+def check_links(files: list[Path], errors: list[str]) -> None:
+    for source in files:
+        for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            for raw_target in LINK_RE.findall(line):
+                target = raw_target.strip().removeprefix("<").removesuffix(">")
+                target = unquote(target.split("#", 1)[0].split("?", 1)[0])
+                if not target or target.startswith("#") or SCHEME_RE.match(target):
+                    continue
+                resolved = (source.parent / target).resolve()
+                if not resolved.exists():
+                    relative = source.relative_to(ROOT)
+                    errors.append(f"broken link: {relative}:{line_number}: {raw_target}")
+
+
+def check_locations(files: list[Path], errors: list[str]) -> None:
+    for source in files:
+        relative = source.relative_to(ROOT)
+        if "src" in relative.parts:
+            errors.append(f"standalone Markdown under src/: {relative}")
+
+
+def main() -> int:
+    errors: list[str] = []
+    files = markdown_files()
+    check_package_readmes(errors)
+    check_links(files, errors)
+    check_locations(files, errors)
+    if errors:
+        print("Documentation checks failed:")
+        for error in errors:
+            print(f"- {error}")
+        return 1
+    print(f"Documentation checks passed ({len(files)} Markdown files).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

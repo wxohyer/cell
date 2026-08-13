@@ -1,22 +1,20 @@
+//! 二态开关控件，负责显示开关状态并产生切换事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction};
 use crate::renderer::{Renderer, StrokeStyle};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitchEvent {
+    #[default]
     None,
     Toggled(bool),
 }
 
-impl Default for SwitchEvent {
-    fn default() -> Self {
-        SwitchEvent::None
-    }
-}
-
 #[derive(Clone, Debug)]
+/// 表示开/关状态的二态控件。
 pub struct Switch {
     id: WidgetId,
     bounds: Rect,
@@ -27,6 +25,12 @@ pub struct Switch {
     pressed: bool,
     enabled: bool,
     dirty: bool,
+}
+
+impl Default for Switch {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Switch {
@@ -132,11 +136,9 @@ impl Switch {
                 self.dirty = true;
             }
 
-            if inside && pointer.pressed {
-                if !self.pressed {
-                    self.pressed = true;
-                    self.dirty = true;
-                }
+            if inside && pointer.pressed && !self.pressed {
+                self.pressed = true;
+                self.dirty = true;
             }
 
             if pointer.released {

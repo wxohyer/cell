@@ -37,6 +37,12 @@ pub struct HandlePool<T> {
     items: HashMap<String, Arc<T>>,
 }
 
+impl<T> Default for HandlePool<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> HandlePool<T> {
     pub fn new() -> Self {
         Self {

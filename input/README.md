@@ -141,8 +141,20 @@ Hold、在时限内释放的 Tap，以及要求另一个语义 Action 已 Trigge
 
 参考：[Enhanced Input in Unreal Engine](https://dev.epicgames.com/documentation/unreal-engine/enhanced-input-in-unreal-engine)。
 
+## 边界与依赖
+
+- 核心输入处理依赖 `math` 和 winit，不拥有应用业务状态。
+- `eui` 与 `ecs` 是可选集成 feature；关闭默认 feature 后可只使用 Action 核心。
+- 宿主负责事件循环，并且每个应用帧只生成一次 `InputFrame`。
+
+## 验证
+
+```bash
+cargo test -p input
+```
+
 ## 进一步阅读
 
-- [使用手册](../doc/input/user_guide.md)：事件循环、查询、DPI、EUI/ECS 和直注入；
-- [配置参考](../doc/input/configuration.md)：完整 RON 结构、7 类 Binding 与类型矩阵；
-- [设计说明](../doc/input/design.md)：数据流、优先级、消费规则和帧生命周期。
+- [使用手册](docs/user-guide.md)：事件循环、查询、DPI、EUI/ECS 和直注入；
+- [配置参考](docs/configuration.md)：完整 RON 结构、7 类 Binding 与类型矩阵；
+- [设计说明](docs/design.md)：数据流、优先级、消费规则和帧生命周期。

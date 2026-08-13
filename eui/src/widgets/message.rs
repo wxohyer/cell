@@ -1,3 +1,5 @@
+//! 轻量消息提示控件及其显示状态。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -12,16 +14,11 @@ pub enum MessageKind {
     Error,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum MessageEvent {
+    #[default]
     None,
     Closed,
-}
-
-impl Default for MessageEvent {
-    fn default() -> Self {
-        MessageEvent::None
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -116,12 +113,13 @@ impl Message {
             return MessageEvent::None;
         }
 
-        if let Some(pointer) = interaction.pointer {
-            if pointer.pressed && rect_contains(self.close_bounds, pointer.position) {
-                self.visible = false;
-                self.dirty = true;
-                return MessageEvent::Closed;
-            }
+        if let Some(pointer) = interaction.pointer
+            && pointer.pressed
+            && rect_contains(self.close_bounds, pointer.position)
+        {
+            self.visible = false;
+            self.dirty = true;
+            return MessageEvent::Closed;
         }
 
         MessageEvent::None

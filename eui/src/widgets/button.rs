@@ -1,3 +1,5 @@
+//! 按钮控件：维护 hover、focus、pressed 状态并产生点击事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -8,22 +10,18 @@ use crate::{
 };
 
 /// 按钮事件，用于反馈不同的交互阶段
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonEvent {
+    #[default]
     None,
     Pressed,
     Released,
     Clicked,
 }
 
-impl Default for ButtonEvent {
-    fn default() -> Self {
-        ButtonEvent::None
-    }
-}
-
 /// 保留式的按钮控件，会累计 hover / focus / press 状态
 #[derive(Clone, Debug)]
+/// 可点击按钮，内部保留交互状态并通过 `ButtonEvent` 输出结果。
 pub struct Button {
     id: WidgetId,
     label: String,
@@ -85,11 +83,9 @@ impl Button {
     pub fn set_hovered(&mut self, hovered: bool) {
         if !self.enabled {
             self.hovered = false;
-        } else {
-            if self.hovered != hovered {
-                self.hovered = hovered;
-                self.dirty = true;
-            }
+        } else if self.hovered != hovered {
+            self.hovered = hovered;
+            self.dirty = true;
         }
     }
 
@@ -100,11 +96,9 @@ impl Button {
     pub fn set_focused(&mut self, focused: bool) {
         if !self.enabled {
             self.focused = false;
-        } else {
-            if self.focused != focused {
-                self.focused = focused;
-                self.dirty = true;
-            }
+        } else if self.focused != focused {
+            self.focused = focused;
+            self.dirty = true;
         }
     }
 
@@ -162,37 +156,29 @@ impl Button {
                 self.dirty = true;
             }
 
-            if inside && pointer.pressed {
-                if !self.pressed {
-                    self.pressed = true;
-                    self.dirty = true;
-                    event = ButtonEvent::Pressed;
+            if inside && pointer.pressed && !self.pressed {
+                self.pressed = true;
+                self.dirty = true;
+                event = ButtonEvent::Pressed;
+            }
+
+            if pointer.released && self.pressed {
+                self.pressed = false;
+                self.dirty = true;
+                if inside {
+                    event = ButtonEvent::Clicked;
+                } else {
+                    event = ButtonEvent::Released;
                 }
             }
 
-            if pointer.released {
-                if self.pressed {
-                    self.pressed = false;
-                    self.dirty = true;
-                    if inside {
-                        event = ButtonEvent::Clicked;
-                    } else {
-                        event = ButtonEvent::Released;
-                    }
-                }
-            }
-
-            if !inside && !pointer.pressed {
-                if self.hovered {
-                    self.hovered = false;
-                    self.dirty = true;
-                }
-            }
-        } else {
-            if self.hovered {
+            if !inside && !pointer.pressed && self.hovered {
                 self.hovered = false;
                 self.dirty = true;
             }
+        } else if self.hovered {
+            self.hovered = false;
+            self.dirty = true;
         }
 
         if interaction.activate && self.focused {

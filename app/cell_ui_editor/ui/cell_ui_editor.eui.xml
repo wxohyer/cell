@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SizeBox id="root-shell" class="root-shell" width="1440" height="860">
+  <DockPanel class="shell">
+    <Top size="58">
+      <Frame class="surface header-frame">
+        <DockPanel class="header">
+          <Left size="250">
+            <VBox class="brand">
+              <Label class="brand-title">CELL · UI EDITOR</Label>
+              <Label class="brand-caption">EUI DECLARATIVE AUTHORING</Label>
+            </VBox>
+          </Left>
+          <Center>
+            <Menu id="main-menu" class="top-menu" mode="horizontal" selectable="false">
+              <MenuItem key="document.save" label="保存"/>
+              <MenuItem key="document.undo" label="撤销"/>
+              <MenuItem key="document.redo" label="恢复"/>
+              <MenuItem key="document.duplicate" label="复制"/>
+              <MenuItem key="document.delete" label="删除" danger="true"/>
+              <MenuItem key="node.up" label="上移"/>
+              <MenuItem key="node.down" label="下移"/>
+              <MenuItem key="node.indent" label="缩进"/>
+              <MenuItem key="node.outdent" label="减少缩进"/>
+            </Menu>
+          </Center>
+          <Right size="330">
+            <Menu id="view-menu" class="top-menu" mode="horizontal" selectable="false">
+              <MenuItem key="device.desktop" label="桌面"/>
+              <MenuItem key="device.tablet" label="平板"/>
+              <MenuItem key="device.mobile" label="手机"/>
+              <MenuItem key="preview.toggle" label="预览"/>
+            </Menu>
+          </Right>
+        </DockPanel>
+      </Frame>
+    </Top>
+    <Bottom size="34">
+      <Frame class="surface status-frame">
+        <Label id="status-label" class="status-label" bind="ui.status"/>
+      </Frame>
+    </Bottom>
+    <Center>
+      <DockPanel class="body-dock">
+        <Left size="278" min-size="230" max-size="420" resizable="true">
+          <DockPanel class="left-side">
+            <Top size="450">
+              <Frame class="surface palette-frame">
+                <VBox class="palette-panel">
+                  <Label class="section-title">控件库</Label>
+                  <Label class="section-caption">使用 EUI 原生控件构建界面</Label>
+                  <Menu id="palette-menu" class="palette-menu" mode="vertical" selectable="false">
+                    <MenuItem key="palette.Canvas" label="Canvas 画布"/>
+                    <MenuItem key="palette.Panel" label="Panel 面板"/>
+                    <MenuItem key="palette.VBox" label="VBox 垂直布局"/>
+                    <MenuItem key="palette.HBox" label="HBox 水平布局"/>
+                    <MenuItem key="palette.Label" label="Label 标签"/>
+                    <MenuItem key="palette.Button" label="Button 按钮"/>
+                    <MenuItem key="palette.TextInput" label="TextInput 输入框"/>
+                    <MenuItem key="palette.Slider" label="Slider 滑块"/>
+                  </Menu>
+                  <Label class="section-title compact-title">组件模板</Label>
+                  <Menu id="template-menu" class="palette-menu" mode="vertical" selectable="false">
+                    <MenuItem key="template.Card" label="信息卡片"/>
+                    <MenuItem key="template.LoginForm" label="登录表单"/>
+                    <MenuItem key="template.Toolbar" label="操作栏"/>
+                  </Menu>
+                </VBox>
+              </Frame>
+            </Top>
+            <Center>
+              <Frame class="surface hierarchy-frame">
+                <VBox class="hierarchy-panel">
+                  <Label class="section-title">层级</Label>
+                  <TreeView id="hierarchy-tree" class="hierarchy-tree"/>
+                </VBox>
+              </Frame>
+            </Center>
+          </DockPanel>
+        </Left>
+        <Right size="330" min-size="280" max-size="480" resizable="true">
+          <Inspector id="property-inspector" class="property-inspector" title="Inspector" subtitle="编辑当前 EUI 控件" empty-message="请选择一个控件"/>
+        </Right>
+        <Center>
+          <DockPanel class="workspace-shell">
+            <Top size="44">
+              <Frame class="surface workspace-header">
+                <DockPanel class="workspace-toolbar">
+                  <Left size="220"><Label class="workspace-title">设计画布 · EUI 实时预览</Label></Left>
+                  <Center><Label class="workspace-hint">结构、菜单与属性均由 eui.xml 声明</Label></Center>
+                  <Right size="150"><Label class="device-label" bind="ui.device"/></Right>
+                </DockPanel>
+              </Frame>
+            </Top>
+            <Bottom size="178">
+              <TabView class="source-tabs" selected="0">
+                <Tab title="EUI XML"><Label class="source-preview" bind="source.xml"/></Tab>
+                <Tab title="EUI CSS"><Label class="source-preview" bind="source.css"/></Tab>
+              </TabView>
+            </Bottom>
+            <Center>
+              <Frame class="surface canvas-frame">
+                <Retainer id="preview-cache" clip-content="true">
+                  {{DOCUMENT}}
+                </Retainer>
+              </Frame>
+            </Center>
+          </DockPanel>
+        </Center>
+      </DockPanel>
+    </Center>
+  </DockPanel>
+</SizeBox>

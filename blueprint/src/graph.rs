@@ -8,6 +8,9 @@ pub type NodeId = String;
 /// 节点类型定义。
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind {
+    BeginPlay,
+    Branch,
+    Delay,
     Input {
         name: String,
         ty: ValueType,
@@ -30,6 +33,11 @@ pub enum NodeKind {
     ConsoleLog {
         prefix: Option<String>,
     },
+    PrintString,
+    FormatText {
+        arguments: usize,
+    },
+    Append,
     SubGraph {
         graph: Arc<Graph>,
         entry: NodeId,
@@ -54,6 +62,8 @@ pub struct Node {
     pub input_types: HashMap<String, ValueType>,
     pub output_types: HashMap<String, ValueType>,
     pub outputs: Vec<String>,
+    /// 执行输出 pin -> 后继节点。
+    pub execution_outputs: HashMap<String, NodeId>,
 }
 
 impl Node {
@@ -61,6 +71,15 @@ impl Node {
         let mut input_types = HashMap::new();
         let mut output_types = HashMap::new();
         let outputs: Vec<String> = match &kind {
+            NodeKind::BeginPlay => vec![],
+            NodeKind::Branch => {
+                input_types.insert("condition".into(), ValueType::Bool);
+                vec![]
+            }
+            NodeKind::Delay => {
+                input_types.insert("duration".into(), ValueType::Float);
+                vec![]
+            }
             NodeKind::Input { ty, .. } => {
                 output_types.insert("out".into(), *ty);
                 vec!["out".into()]
@@ -107,6 +126,30 @@ impl Node {
                 output_types.insert("out".into(), ValueType::Any);
                 vec!["out".into()]
             }
+            NodeKind::PrintString => {
+                input_types.insert("in".into(), ValueType::Str);
+                input_types.insert("print_to_screen".into(), ValueType::Bool);
+                input_types.insert("print_to_log".into(), ValueType::Bool);
+                input_types.insert("text_color".into(), ValueType::Color);
+                input_types.insert("duration".into(), ValueType::Float);
+                input_types.insert("key".into(), ValueType::Name);
+                output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
+            NodeKind::FormatText { arguments } => {
+                input_types.insert("format".into(), ValueType::Str);
+                for index in 0..*arguments {
+                    input_types.insert(format!("arg{index}"), ValueType::Str);
+                }
+                output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
+            NodeKind::Append => {
+                input_types.insert("a".into(), ValueType::Str);
+                input_types.insert("b".into(), ValueType::Str);
+                output_types.insert("out".into(), ValueType::Str);
+                vec!["out".into()]
+            }
             NodeKind::SubGraph {
                 output_pin,
                 output_ty,
@@ -133,6 +176,7 @@ impl Node {
             input_types,
             output_types,
             outputs,
+            execution_outputs: HashMap::new(),
         }
     }
 
@@ -188,5 +232,55 @@ impl Graph {
                 .insert(to_pin.into(), (from_node.into(), from_pin.into()));
         }
         Ok(())
+    }
+
+    /// Connects one execution output to the execution input of another node.
+    pub fn connect_execution(
+        &mut self,
+        from_node: &str,
+        from_pin: &str,
+        to_node: &str,
+    ) -> Result<(), String> {
+        let from = self
+            .nodes
+            .get(from_node)
+            .ok_or_else(|| format!("from node {} not found", from_node))?;
+        let to = self
+            .nodes
+            .get(to_node)
+            .ok_or_else(|| format!("to node {} not found", to_node))?;
+        if !from.kind.has_execution_output(from_pin) {
+            return Err(format!(
+                "execution output {}.{} not found",
+                from_node, from_pin
+            ));
+        }
+        if !to.kind.has_execution_input() {
+            return Err(format!("node {} has no execution input", to_node));
+        }
+        self.nodes
+            .get_mut(from_node)
+            .expect("validated execution source")
+            .execution_outputs
+            .insert(from_pin.into(), to_node.into());
+        Ok(())
+    }
+}
+
+impl NodeKind {
+    pub fn has_execution_input(&self) -> bool {
+        matches!(
+            self,
+            Self::Branch | Self::Delay | Self::ConsoleLog { .. } | Self::PrintString
+        )
+    }
+
+    pub fn has_execution_output(&self, pin: &str) -> bool {
+        match self {
+            Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
+            Self::Branch => matches!(pin, "true" | "false"),
+            Self::Delay => pin == "completed",
+            _ => false,
+        }
     }
 }

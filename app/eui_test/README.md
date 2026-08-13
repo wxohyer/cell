@@ -1,6 +1,6 @@
 # eui_test
 
-`eui_test` 提供了一组用于验证 [EUI](../../eui) 控件的独立示例程序。
+`eui_test` 提供了一组用于验证 [EUI](../../eui/README.md) 控件的独立示例程序。
 
 ## 可执行程序
 

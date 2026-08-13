@@ -21,6 +21,8 @@
 2. 使用 `scene::Scene` 组织相机与渲染对象，可选地结合 `scene::camera_controller` 中的控制器更新相机。
 3. 如需快速验证模型渲染效果，可直接实例化 `playground::PlaygroundRenderer`，调用 `load_gltf` 加载模型后在每帧调用 `render`。
 4. 输入系统通过 `input` crate 提供，直接 `use input::{InputManager, InputFrame}` 即可获取输入状态。
+5. 2D 编辑器网格通过 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、
+   主次网格颜色与透明度、主网格间隔和坐标轴强度；不覆盖样式时保持默认主题。
 
 ## 示例
 
@@ -50,3 +52,19 @@ playground.render(&mut encoder, surface_view);
 ```
 
 更多细节可参考源码中的中文注释以及 `arena/render_playground` 示例应用。
+
+## 依赖边界
+
+- `render` 当前直接依赖 `math`、`eui` 和 `input`。
+- GPU 资源、surface 错误和绘制提交属于 render；应用业务和工程持久化不属于 render。
+- `arena/render_playground` 可以依赖 render，render 不得反向依赖 arena。
+
+## 验证
+
+```bash
+cargo test -p render
+cargo bench -p render --bench ui_offscreen
+```
+
+离屏 benchmark 分别测量复用 UI mesh 和每帧重新上传 UI mesh 的端到端 GPU 完成耗时；
+详细口径见[性能基准测试](../docs/development/performance-benchmarking.md)。

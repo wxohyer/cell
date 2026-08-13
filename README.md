@@ -1,69 +1,66 @@
-# 图形化编程语言（代号：Cell）
+# Cell
 
-面向教学与创作场景的图形化编程语言，以“像搭积木一样写代码”为愿景，覆盖桌面、Web 与移动多端，提供一套完整的编辑、运行、调试体验。
-
-## 愿景与目标
-- 让初学者和创作者都能低门槛进入编程世界，保留视觉化编程的直观性。
-- 首发 Web 端，兼容 Windows/macOS 以及 iOS、Android 等平台，做到一次构建、多端分发。
-- 提供所见即所得的调试体验，实时定位问题，增强学习反馈。
-- 构建自研 IR 与解释执行环境，为后续编译优化与原生加速预留空间。
-
-## 设计原则
-- **易用**：界面与交互优先，配套课程与示例降低学习曲线。
-- **跨平台**：统一渲染与输入抽象，确保同一工程在不同设备上表现一致。
-- **可观察**：完善的调试与状态可视化工具，帮助开发者理解运行时行为。
-- **可扩展**：IR、渲染管线和持久化层均可演进，为未来的插件与生态扩张做好接口。
-
-## 系统总览
-Cell 以“编辑器—语言核心—运行时—渲染”的流水线组织功能：
-1. 编辑器 UI 负责图形化节点编排，生成并操作蓝图数据。
-2. `blueprint` 模块解析蓝图，生成自研 IR 并驱动执行。
-3. `doc` 管理版本化工程文件，支撑多人协作与撤销恢复。
-4. 运行时通过 `render` 与 `input` 将执行状态映射到跨平台渲染与交互层。
-5. 调试工具链贯穿上述环节，提供断点、状态快照与日志等能力。
-
-### 核心模块
-- `blueprint/`：语言核心、IR 定义以及解释执行器。
-- `doc/`：项目数据模型、序列化格式与持久化策略。
-- `render/`：基于 `wgpu` 的跨平台渲染器，维护画布状态。
-- `input/`：统一多端输入事件，提供抽象的交互语义。
-- `math/`：向量、矩阵及几何运算支撑渲染与物理。
-- `app/`：桌面端入口程序，将编辑器与运行时整合为体验包。
-- `editor/` 与 `eui/`：编辑器框架与 UI 组件库（进行中）。
-
-### 研发试验场：`arena/`
-用于验证前沿渲染与交互能力，成熟后迁入正式模块：
-- `altas/`：UI 素材生成流程的功能测试。
-- `console/`：调试控制台，负责日志展示与交互指令。
-- `sdf/`：基于距离场的渲染试验，探索抗锯齿与矢量效果。
-
-## 技术栈
-- 核心语言：Rust（2024 edition）。
-- 渲染与窗口：`wgpu`、`winit`，计划纳入 `egui` 提供编辑器 UI。
-- Web 目标：`wasm-bindgen` 及相关工具链（`wasm-pack`、`trunk` 等）。
-- 调试与日志：`log` + `env_logger` 提供分级日志与运行时过滤。
-
-## 工作区导览
-- `blueprint/`：语言与执行引擎。
-- `doc/`：工程文件、版本控制与协作。
-- `render/`：渲染管线、资源管理与视图层。
-- `input/`：输入设备适配。
-- `math/`：通用数学库。
-- `app/`：桌面端运行入口。
-- `arena/`：前沿技术预研。
-- `doc/`、`README` 等补充文档保存于 `doc/` 与各子模块目录中。
+Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
+端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
 ## 快速开始
-1. 安装 Rust 稳定版，并添加 `wasm32-unknown-unknown` 目标（针对 Web 构建）。
-2. 在项目根目录执行 `cargo run -p cell_app` 体验桌面端示例（默认展示旋转立方体）。
-3. 设置环境变量 `RUST_LOG=info` 以启用结构化日志，辅助调试。
-4. 安装 Trunk 后运行 `./scripts/serve_web_eui_test.sh`，再用 Chrome 打开 <http://127.0.0.1:8080/>，即可在 WebGPU 环境运行与桌面版相同的 EUI 测试界面。详见 [`app/web_eui_test/README.md`](app/web_eui_test/README.md)。
 
-## 近期路线图
-- [ ] 完成 `doc` 模块的数据模型与持久化格式，实现可靠的工程存储。
-- [ ] 在 `render` 中接入编辑器基础视图与核心操作手势。
-- [ ] 定义 `blueprint` 最小可用节点集合与执行引擎，支持示例项目。
-- [ ] 集成断点调试协议，打通与前端的调试信息通道。
-- [ ] 搭建 Web 构建流程，验证浏览器端运行体验。
+运行蓝图编辑器：
 
-> 每个子模块将陆续完善独立的 README，用于记录深入设计与开发指南。
+```bash
+cargo run -p cell_blueprint
+```
+
+运行 EUI 验证程序：
+
+```bash
+cargo run -p eui_test
+```
+
+运行工作区测试：
+
+```bash
+cargo test --workspace --all-targets
+```
+
+Web EUI 的准备与启动方式见
+[`app/web_eui_test/README.md`](app/web_eui_test/README.md)。
+
+## 工作区
+
+| 区域 | 职责 |
+| --- | --- |
+| `math/`、`core/` | 数学、几何和基础运行时类型 |
+| `blueprint/` | 运行时图、节点语义、执行与调试 |
+| `doc/` | Cell 工程文档模型、事务、历史与持久化 |
+| `input/` | 平台事件到语义 Action 的转换 |
+| `eui/` | 保留式 UI、布局、控件和事件传播 |
+| `render/` | wgpu 渲染上下文、场景和绘制能力 |
+| `editor/` | 平台无关的蓝图编辑状态与图编译 |
+| `animation/` | 动画曲线、序列和运行时调度 |
+| `perf/` | 与应用无关的性能样本、统计和报告格式 |
+| `app/` | 可执行应用与组合根 |
+| `arena/` | 实验、原型和回归验证程序 |
+
+`doc/` 是正式的持久化 crate；项目级文档统一位于 `docs/`。
+
+## 文档导航
+
+- [文档中心](docs/README.md)
+- [产品愿景](docs/product/vision.md)
+- [系统架构](docs/architecture/overview.md)
+- [模块边界](docs/architecture/module-boundaries.md)
+- [依赖规则](docs/architecture/dependencies.md)
+- [构建与测试](docs/development/build-and-test.md)
+- [性能基准测试](docs/development/performance-benchmarking.md)
+- [架构决策记录](docs/adr/README.md)
+- [Arena 演练场](arena/README.md)
+
+## 支持范围
+
+工作区以 Rust、wgpu 和 winit 为主要技术基础，多数 crate 使用 Rust 2024 edition。
+桌面端是日常开发和
+调试入口；部分应用同时支持 `wasm32-unknown-unknown`。具体支持范围以各应用
+README 和[平台模型](docs/architecture/platform-model.md)为准。
+
+尚未完成的功能应记录在 Issue 或里程碑中；README 只描述当前可以验证的能力。

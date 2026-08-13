@@ -1,3 +1,5 @@
+//! 等尺寸网格布局，适合素材卡片、图标面板等重复单元。
+
 use std::slice::{Iter, IterMut};
 
 use math::{Rect, Vec2};
@@ -50,6 +52,7 @@ impl<'a> DoubleEndedIterator for UniformGridChildrenMut<'a> {
     }
 }
 
+/// 每个单元尺寸一致的网格容器。
 pub struct UniformGridPanel {
     id: WidgetId,
     children: Vec<UniformGridChild>,

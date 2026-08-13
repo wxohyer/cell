@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::time::SystemTime;
 
 use crate::graph::{Graph, Node, NodeId, NodeKind};
@@ -16,6 +17,14 @@ pub struct ExecutionRecord {
     pub inputs: HashMap<String, Value>,
     pub output_pin: String,
     pub output: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenMessage {
+    pub text: String,
+    pub color: [f32; 4],
+    pub duration: Duration,
+    pub key: Option<String>,
 }
 
 /// 运行时值推送接口，供编辑器显示 Live Values。
@@ -37,6 +46,11 @@ pub struct ExecutionContext {
     pub async_inbox: HashMap<String, Value>,
     pub log: Vec<ExecutionRecord>,
     pub console_messages: Vec<String>,
+    /// Control-flow nodes visited in execution order.
+    pub flow_trace: Vec<NodeId>,
+    /// Delays requested by the graph, retained for diagnostics and tests.
+    pub scheduled_delays: Vec<Duration>,
+    pub screen_messages: Vec<ScreenMessage>,
 }
 
 impl ExecutionContext {
@@ -53,6 +67,9 @@ impl ExecutionContext {
             async_inbox: HashMap::new(),
             log: Vec::new(),
             console_messages: Vec::new(),
+            flow_trace: Vec::new(),
+            scheduled_delays: Vec::new(),
+            screen_messages: Vec::new(),
         }
     }
 
@@ -63,6 +80,45 @@ impl ExecutionContext {
     pub fn push_async_result(&mut self, key: impl Into<String>, value: Value) {
         self.async_inbox.insert(key.into(), value);
     }
+
+    fn push_screen_message(&mut self, message: ScreenMessage) {
+        if let Some(key) = message.key.as_deref()
+            && let Some(existing) = self
+                .screen_messages
+                .iter_mut()
+                .find(|existing| existing.key.as_deref() == Some(key))
+        {
+            *existing = message;
+            return;
+        }
+        self.screen_messages.push(message);
+    }
+}
+
+/// Resumable state for execution-pin-driven graphs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlowExecution {
+    next_node: Option<NodeId>,
+    delay_remaining: Option<Duration>,
+    last_value: Value,
+    steps: usize,
+}
+
+impl FlowExecution {
+    pub fn new(entry: impl Into<NodeId>) -> Self {
+        Self {
+            next_node: Some(entry.into()),
+            delay_remaining: None,
+            last_value: Value::None,
+            steps: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FlowStatus {
+    Delayed(Duration),
+    Complete(Value),
 }
 
 impl Default for ExecutionContext {
@@ -135,6 +191,79 @@ impl<'a> Executor<'a> {
 
     pub fn request_step_out(&mut self, current_depth: usize) {
         self.step_action = Some(StepAction::Out(current_depth));
+    }
+
+    /// Advances an execution-pin graph without blocking the caller. A Delay
+    /// returns `Delayed`; call this method again with elapsed time to resume.
+    pub fn advance_flow(
+        &mut self,
+        execution: &mut FlowExecution,
+        ctx: &mut ExecutionContext,
+        elapsed: Duration,
+    ) -> Result<FlowStatus, String> {
+        if let Some(remaining) = execution.delay_remaining {
+            if elapsed < remaining {
+                let remaining = remaining - elapsed;
+                execution.delay_remaining = Some(remaining);
+                return Ok(FlowStatus::Delayed(remaining));
+            }
+            execution.delay_remaining = None;
+        }
+
+        while let Some(node_id) = execution.next_node.take() {
+            execution.steps += 1;
+            if execution.steps > self.graph.nodes.len().saturating_mul(2).max(1) {
+                return Err("invalid control flow: cycle or excessive execution".into());
+            }
+            let node = self
+                .graph
+                .nodes
+                .get(&node_id)
+                .ok_or_else(|| format!("control-flow node not found: {node_id}"))?;
+            ctx.flow_trace.push(node_id.clone());
+
+            let next_pin = match &node.kind {
+                NodeKind::BeginPlay => "then",
+                NodeKind::Branch => {
+                    let mut inputs = HashMap::new();
+                    let condition = self.read_input(&node, "condition", ctx, &mut inputs)?;
+                    match condition.cast_to(ValueType::Bool) {
+                        Some(Value::Bool(true)) => "true",
+                        Some(Value::Bool(false)) => "false",
+                        _ => return Err(format!("Branch expects bool on {}.condition", node.id)),
+                    }
+                }
+                NodeKind::Delay => {
+                    let mut inputs = HashMap::new();
+                    let duration = self
+                        .read_input(&node, "duration", ctx, &mut inputs)?
+                        .as_f64()
+                        .ok_or_else(|| format!("Delay expects number on {}.duration", node.id))?;
+                    if !duration.is_finite() || duration < 0.0 {
+                        return Err(format!(
+                            "Delay duration must be finite and non-negative on {}",
+                            node.id
+                        ));
+                    }
+                    execution.next_node = node.execution_outputs.get("completed").cloned();
+                    let duration = Duration::from_secs_f64(duration);
+                    if !duration.is_zero() {
+                        execution.delay_remaining = Some(duration);
+                        ctx.scheduled_delays.push(duration);
+                        return Ok(FlowStatus::Delayed(duration));
+                    }
+                    continue;
+                }
+                NodeKind::ConsoleLog { .. } | NodeKind::PrintString => {
+                    execution.last_value = self.eval_node(&node_id, ctx)?;
+                    "then"
+                }
+                _ => return Err(format!("node {} cannot execute through flow pins", node.id)),
+            };
+            execution.next_node = node.execution_outputs.get(next_pin).cloned();
+        }
+
+        Ok(FlowStatus::Complete(execution.last_value.clone()))
     }
 
     pub fn eval_node(
@@ -234,6 +363,10 @@ impl<'a> Executor<'a> {
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
         match &node.kind {
+            NodeKind::BeginPlay | NodeKind::Branch | NodeKind::Delay => Err(format!(
+                "node {} requires execution-pin evaluation",
+                node.id
+            )),
             NodeKind::Input { name, .. } => ctx
                 .inputs
                 .get(name)
@@ -314,6 +447,7 @@ impl<'a> Executor<'a> {
                 // Propagate log for replay
                 ctx.log.extend(sub_ctx.log);
                 ctx.console_messages.extend(sub_ctx.console_messages);
+                ctx.screen_messages.extend(sub_ctx.screen_messages);
                 Ok(value)
             }
             NodeKind::Output { name, .. } => {
@@ -332,6 +466,78 @@ impl<'a> Executor<'a> {
                 stdout.flush().ok();
                 ctx.console_messages.push(msg);
                 Ok(value)
+            }
+            NodeKind::PrintString => {
+                let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                let message = value.to_string_lossy();
+                let print_to_screen = self
+                    .read_input(node, "print_to_screen", ctx, inspected_inputs)?
+                    .cast_to(ValueType::Bool);
+                let print_to_log = self
+                    .read_input(node, "print_to_log", ctx, inspected_inputs)?
+                    .cast_to(ValueType::Bool);
+                let text_color = self.read_input(node, "text_color", ctx, inspected_inputs)?;
+                let duration = self
+                    .read_input(node, "duration", ctx, inspected_inputs)?
+                    .as_f64()
+                    .ok_or_else(|| {
+                        format!("Print String expects number on {}.duration", node.id)
+                    })?;
+                let key = self.read_input(node, "key", ctx, inspected_inputs)?;
+                let print_to_screen = matches!(print_to_screen, Some(Value::Bool(true)));
+                let print_to_log = matches!(print_to_log, Some(Value::Bool(true)));
+                let Value::Color(text_color) = text_color else {
+                    return Err(format!(
+                        "Print String expects color on {}.text_color",
+                        node.id
+                    ));
+                };
+                let key = match key {
+                    Value::Name(key) | Value::Str(key) if !key.is_empty() => Some(key),
+                    Value::Name(_) | Value::Str(_) => None,
+                    _ => return Err(format!("Print String expects name on {}.key", node.id)),
+                };
+                if print_to_log {
+                    let mut stdout = io::stdout();
+                    writeln!(stdout, "{}", message).ok();
+                    stdout.flush().ok();
+                    ctx.console_messages.push(message.clone());
+                }
+                if print_to_screen {
+                    let seconds = if duration.is_finite() && duration >= 0.0 {
+                        duration
+                    } else {
+                        2.0
+                    };
+                    ctx.push_screen_message(ScreenMessage {
+                        text: message,
+                        color: text_color,
+                        duration: Duration::from_secs_f64(seconds),
+                        key,
+                    });
+                }
+                Ok(value)
+            }
+            NodeKind::FormatText { arguments } => {
+                let mut text = self
+                    .read_input(node, "format", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                for index in 0..*arguments {
+                    let value = self
+                        .read_input(node, &format!("arg{index}"), ctx, inspected_inputs)?
+                        .to_string_lossy();
+                    text = text.replace(&format!("{{{index}}}"), &value);
+                }
+                Ok(Value::Str(text))
+            }
+            NodeKind::Append => {
+                let a = self
+                    .read_input(node, "a", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                let b = self
+                    .read_input(node, "b", ctx, inspected_inputs)?
+                    .to_string_lossy();
+                Ok(Value::Str(format!("{a}{b}")))
             }
         }
     }
@@ -642,5 +848,101 @@ mod tests {
         assert_eq!(value, Value::Int(11));
         assert_eq!(ctx.outputs.get("result"), Some(&Value::Int(11)));
         assert_eq!(ctx.console_messages, vec!["Value: 11".to_string()]);
+    }
+
+    #[test]
+    fn print_string_routes_log_and_replaces_screen_message_by_key() {
+        let mut graph = Graph::new();
+        for (id, text) in [("first", "Health: 100"), ("second", "Health: 90")] {
+            let value_id = format!("{id}_value");
+            graph.add_node(Node::new(
+                &value_id,
+                NodeKind::Const {
+                    value: Value::Str(text.into()),
+                },
+            ));
+            graph.add_node(Node::new(id, NodeKind::PrintString));
+            graph.connect(&value_id, "out", id, "in").unwrap();
+            for (pin, suffix, value) in [
+                ("print_to_screen", "screen", Value::Bool(true)),
+                ("print_to_log", "log", Value::Bool(false)),
+                ("text_color", "color", Value::Color([1.0, 0.2, 0.1, 1.0])),
+                ("duration", "duration", Value::Float(3.0)),
+                ("key", "key", Value::Name("Health".into())),
+            ] {
+                let default_id = format!("{id}_{suffix}");
+                graph.add_node(Node::new(&default_id, NodeKind::Const { value }));
+                graph.connect(&default_id, "out", id, pin).unwrap();
+            }
+        }
+
+        let mut context = ExecutionContext::default();
+        let mut executor = Executor::new(&graph);
+        executor.eval_node(&"first".into(), &mut context).unwrap();
+        executor.eval_node(&"second".into(), &mut context).unwrap();
+
+        assert!(context.console_messages.is_empty());
+        assert_eq!(context.screen_messages.len(), 1);
+        assert_eq!(context.screen_messages[0].text, "Health: 90");
+        assert_eq!(context.screen_messages[0].duration, Duration::from_secs(3));
+        assert_eq!(context.screen_messages[0].key.as_deref(), Some("Health"));
+    }
+
+    #[test]
+    fn format_text_substitutes_each_connected_argument() {
+        let mut graph = Graph::new();
+        for (id, value) in [
+            ("format", "Hello {0}, {1}!"),
+            ("first", "Cell"),
+            ("second", "Blueprint"),
+        ] {
+            graph.add_node(Node::new(
+                id,
+                NodeKind::Const {
+                    value: Value::Str(value.into()),
+                },
+            ));
+        }
+        graph.add_node(Node::new(
+            "format_text",
+            NodeKind::FormatText { arguments: 2 },
+        ));
+        graph
+            .connect("format", "out", "format_text", "format")
+            .unwrap();
+        graph
+            .connect("first", "out", "format_text", "arg0")
+            .unwrap();
+        graph
+            .connect("second", "out", "format_text", "arg1")
+            .unwrap();
+
+        let mut executor = Executor::new(&graph);
+        let value = executor
+            .eval_node(&"format_text".into(), &mut ExecutionContext::default())
+            .unwrap();
+        assert_eq!(value, Value::Str("Hello Cell, Blueprint!".into()));
+    }
+
+    #[test]
+    fn append_concatenates_two_strings() {
+        let mut graph = Graph::new();
+        for (id, value) in [("a", "Hello, "), ("b", "Cell!")] {
+            graph.add_node(Node::new(
+                id,
+                NodeKind::Const {
+                    value: Value::Str(value.into()),
+                },
+            ));
+        }
+        graph.add_node(Node::new("append", NodeKind::Append));
+        graph.connect("a", "out", "append", "a").unwrap();
+        graph.connect("b", "out", "append", "b").unwrap();
+
+        let mut executor = Executor::new(&graph);
+        let value = executor
+            .eval_node(&"append".into(), &mut ExecutionContext::default())
+            .unwrap();
+        assert_eq!(value, Value::Str("Hello, Cell!".into()));
     }
 }

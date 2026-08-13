@@ -1,3 +1,5 @@
+//! 用于分隔面板区域的细线控件。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

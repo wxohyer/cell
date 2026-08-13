@@ -1,11 +1,14 @@
-use math::{Color32, Rect, Vec2};
+//! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
+
+use math::{Color32, CornerRadii, Rect, Vec2};
 use std::cell::Cell;
+use std::ops::Range;
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction};
 use crate::renderer::{Renderer, StrokeStyle};
 
-/// 单行文本输入控件，支持基础的插入 / 删除 / 光标移动
+/// 单行文本输入控件，支持基础的插入、删除和光标移动。
 #[derive(Clone, Debug)]
 pub struct TextInput {
     id: WidgetId,
@@ -14,11 +17,19 @@ pub struct TextInput {
     style: TextInputStyle,
     bounds: Rect,
     cursor: usize,
+    selection_anchor: Option<usize>,
+    pointer_selecting: bool,
     focused: bool,
     hovered: bool,
     multiline: bool,
     dirty: bool,
     caret_rect: Cell<Option<Rect>>,
+}
+
+impl Default for TextInput {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TextInput {
@@ -34,6 +45,8 @@ impl TextInput {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cursor: 0,
+            selection_anchor: None,
+            pointer_selecting: false,
             focused: false,
             hovered: false,
             multiline: false,
@@ -59,9 +72,11 @@ impl TextInput {
         if self.text != new_text {
             self.text = new_text;
             self.cursor = self.text.len();
+            self.selection_anchor = None;
             self.dirty = true;
         } else {
             self.cursor = self.text.len();
+            self.selection_anchor = None;
         }
     }
 
@@ -71,6 +86,23 @@ impl TextInput {
 
     pub fn set_cursor(&mut self, cursor: usize) {
         self.set_cursor_internal(cursor);
+        self.selection_anchor = None;
+    }
+
+    /// 返回当前选中的 UTF-8 字节范围；没有有效选区时返回 `None`。
+    pub fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.selection_anchor?;
+        if anchor == self.cursor {
+            return None;
+        }
+        Some(anchor.min(self.cursor)..anchor.max(self.cursor))
+    }
+
+    /// 选中输入框中的全部文字。
+    pub fn select_all(&mut self) {
+        self.selection_anchor = Some(0);
+        self.cursor = self.text.len();
+        self.dirty = true;
     }
 
     pub fn is_multiline(&self) -> bool {
@@ -105,18 +137,32 @@ impl TextInput {
                 self.hovered = inside;
                 self.dirty = true;
             }
-            if inside && pointer.pressed {
+            if inside && pointer.pressed && !self.pointer_selecting {
                 let cursor = self.cursor_from_pointer(pointer.position);
+                self.selection_anchor = Some(cursor);
+                self.pointer_selecting = true;
                 if self.set_cursor_internal(cursor) {
                     self.dirty = true;
                 }
                 event.focus_requested = true;
             }
-        } else {
-            if self.hovered {
-                self.hovered = false;
+            // 场景会捕获按下路径，所以拖出输入框后仍能继续扩展选区。
+            if self.pointer_selecting && pointer.pressed {
+                let cursor = self.cursor_from_pointer(pointer.position);
+                if self.set_cursor_internal(cursor) {
+                    self.dirty = true;
+                }
+            }
+            if self.pointer_selecting && pointer.released {
+                self.pointer_selecting = false;
+                if self.selection_range().is_none() {
+                    self.selection_anchor = None;
+                }
                 self.dirty = true;
             }
+        } else if self.hovered {
+            self.hovered = false;
+            self.dirty = true;
         }
 
         if self.focused != interaction.focus {
@@ -124,68 +170,86 @@ impl TextInput {
             self.dirty = true;
         }
 
-        if self.focused {
-            if let Some(edit) = interaction.text_edit {
-                if let Some(mut insert) = edit.insert {
-                    if !self.multiline {
-                        insert.retain(|ch| ch != '\n');
-                    }
-                    if !insert.is_empty() {
-                        self.text.insert_str(self.cursor, &insert);
-                        self.cursor += insert.len();
-                        event.changed = true;
-                        self.dirty = true;
-                    }
+        if self.focused
+            && let Some(edit) = interaction.text_edit
+        {
+            if edit.select_all {
+                self.select_all();
+            }
+            if let Some(mut insert) = edit.insert {
+                if !self.multiline {
+                    insert.retain(|ch| ch != '\n');
                 }
-
-                for _ in 0..edit.backspace {
-                    if self.delete_prev_char() {
-                        event.changed = true;
-                        self.dirty = true;
-                    }
+                if !insert.is_empty() {
+                    self.delete_selection();
+                    self.text.insert_str(self.cursor, &insert);
+                    self.cursor += insert.len();
+                    event.changed = true;
+                    self.dirty = true;
                 }
+            }
 
-                for _ in 0..edit.delete {
-                    if self.delete_next_char() {
-                        event.changed = true;
-                        self.dirty = true;
-                    }
+            let mut backspace = edit.backspace;
+            if backspace > 0 && self.delete_selection() {
+                backspace -= 1;
+                event.changed = true;
+                self.dirty = true;
+            }
+            for _ in 0..backspace {
+                if self.delete_prev_char() {
+                    event.changed = true;
+                    self.dirty = true;
                 }
+            }
 
-                for _ in 0..edit.move_left {
-                    if self.move_cursor_left() {
-                        self.dirty = true;
-                    }
+            let mut delete = edit.delete;
+            if delete > 0 && self.delete_selection() {
+                delete -= 1;
+                event.changed = true;
+                self.dirty = true;
+            }
+            for _ in 0..delete {
+                if self.delete_next_char() {
+                    event.changed = true;
+                    self.dirty = true;
                 }
+            }
 
-                for _ in 0..edit.move_right {
-                    if self.move_cursor_right() {
-                        self.dirty = true;
-                    }
+            for _ in 0..edit.move_left {
+                if self.collapse_selection(false) || self.move_cursor_left() {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.move_to_start {
-                    if self.set_cursor_internal(0) {
-                        self.dirty = true;
-                    }
+            for _ in 0..edit.move_right {
+                if self.collapse_selection(true) || self.move_cursor_right() {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.move_to_end {
-                    if self.set_cursor_internal(self.text.len()) {
-                        self.dirty = true;
-                    }
+            if edit.move_to_start {
+                self.selection_anchor = None;
+                if self.set_cursor_internal(0) {
+                    self.dirty = true;
                 }
+            }
 
-                if edit.submit {
-                    if self.multiline {
-                        let newline = '\n';
-                        self.text.insert(self.cursor, newline);
-                        self.cursor += newline.len_utf8();
-                        event.changed = true;
-                        self.dirty = true;
-                    } else {
-                        event.submitted = true;
-                    }
+            if edit.move_to_end {
+                self.selection_anchor = None;
+                if self.set_cursor_internal(self.text.len()) {
+                    self.dirty = true;
+                }
+            }
+
+            if edit.submit {
+                if self.multiline {
+                    let newline = '\n';
+                    self.text.insert(self.cursor, newline);
+                    self.cursor += newline.len_utf8();
+                    event.changed = true;
+                    self.dirty = true;
+                } else {
+                    event.submitted = true;
                 }
             }
         }
@@ -256,6 +320,27 @@ impl TextInput {
         }
     }
 
+    fn delete_selection(&mut self) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        let start = range.start;
+        self.text.drain(range);
+        self.cursor = start;
+        self.selection_anchor = None;
+        self.dirty = true;
+        true
+    }
+
+    fn collapse_selection(&mut self, to_end: bool) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        self.cursor = if to_end { range.end } else { range.start };
+        self.selection_anchor = None;
+        true
+    }
+
     fn delete_next_char(&mut self) -> bool {
         if self.cursor >= self.text.len() {
             return false;
@@ -277,9 +362,9 @@ impl TextInput {
         }
         let mut iter = self.text[..self.cursor].char_indices();
         if let Some((index, _)) = iter.next_back() {
-            return self.set_cursor_internal(index);
+            self.set_cursor_internal(index)
         } else {
-            return self.set_cursor_internal(0);
+            self.set_cursor_internal(0)
         }
     }
 
@@ -289,9 +374,9 @@ impl TextInput {
         }
         let mut iter = self.text[self.cursor..].char_indices();
         if let Some((_, ch)) = iter.next() {
-            return self.set_cursor_internal(self.cursor + ch.len_utf8());
+            self.set_cursor_internal(self.cursor + ch.len_utf8())
         } else {
-            return self.set_cursor_internal(self.text.len());
+            self.set_cursor_internal(self.text.len())
         }
     }
 
@@ -348,11 +433,22 @@ impl Widget for TextInput {
             (self.style.background, self.style.border_color)
         };
 
-        renderer.draw_rect(
-            self.bounds,
-            Some(background),
-            Some(StrokeStyle::new(border_color, self.style.border_width)),
-        );
+        // 背景铺满控件；描边向内缩半个线宽，避免贴着父级裁剪边界时
+        // 左边或上边只剩半条线，从而出现四边粗细不一致。
+        renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(background), None);
+        if self.style.border_width > 0.0 {
+            let half = self.style.border_width * 0.5;
+            let border_bounds = Rect::from_min_max(
+                self.bounds.min + Vec2::splat(half),
+                self.bounds.max - Vec2::splat(half),
+            );
+            renderer.draw_rounded_rect(
+                border_bounds,
+                self.style.corner_radii.shrink(half),
+                None,
+                Some(StrokeStyle::new(border_color, self.style.border_width)),
+            );
+        }
 
         let padding = self.style.padding;
         let available_width = (self.bounds.width() - padding.x * 2.0).max(1.0);
@@ -366,6 +462,30 @@ impl Widget for TextInput {
             }
         } else {
             let layout = self.layout_text_at_field(renderer, &self.text, available_width);
+            if self.focused
+                && let Some(selection) = self.selection_range()
+            {
+                let start_layout = self.layout_text_at_field(
+                    renderer,
+                    &self.text[..selection.start],
+                    available_width,
+                );
+                let end_layout = self.layout_text_at_field(
+                    renderer,
+                    &self.text[..selection.end],
+                    available_width,
+                );
+                let start_x = layout_end_x(&start_layout, layout.bounds.min.x);
+                let end_x = layout_end_x(&end_layout, layout.bounds.min.x);
+                let top = self.bounds.min.y + padding.y;
+                let bottom = self.bounds.max.y - padding.y;
+                renderer.draw_rounded_rect(
+                    Rect::from_min_max(Vec2::new(start_x, top), Vec2::new(end_x, bottom)),
+                    CornerRadii::same(2.0),
+                    Some(self.style.selection_color),
+                    None,
+                );
+            }
             renderer.draw_text_layout(&layout, self.style.text_color);
             text_layout = Some(layout);
         }
@@ -435,10 +555,13 @@ pub struct TextInputStyle {
     pub border_color: Color32,
     pub border_focus: Color32,
     pub border_width: f32,
+    /// 输入框四角半径；设置为零时等价于普通矩形。
+    pub corner_radii: CornerRadii,
     pub text_color: Color32,
     pub placeholder_color: Color32,
     pub caret_color: Color32,
     pub caret_width: f32,
+    pub selection_color: Color32,
 }
 
 impl Default for TextInputStyle {
@@ -453,10 +576,12 @@ impl Default for TextInputStyle {
             border_color: Color32::from_rgb(72, 72, 80),
             border_focus: Color32::from_rgb(110, 160, 255),
             border_width: 1.0,
+            corner_radii: CornerRadii::same(7.0),
             text_color: Color32::white(),
             placeholder_color: Color32::from_rgb(150, 150, 160),
             caret_color: Color32::from_rgb(255, 255, 255),
             caret_width: 2.0,
+            selection_color: Color32::from_rgba_unmultiplied(112, 86, 210, 170),
         }
     }
 }
@@ -488,4 +613,65 @@ fn clamp_byte_index(text: &str, index: usize) -> usize {
         last_boundary = byte_index;
     }
     last_boundary
+}
+
+fn layout_end_x(layout: &crate::font::TextLayout, fallback: f32) -> f32 {
+    layout
+        .glyphs
+        .last()
+        .map(|glyph| glyph.rect.max.x)
+        .unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{PointerState, TextEditState, WidgetInteraction};
+
+    #[test]
+    fn selected_text_is_replaced_by_insert() {
+        let mut input = TextInput::new();
+        input.set_text("中文 abc");
+        input.select_all();
+
+        let event = input.update_interaction(WidgetInteraction {
+            focus: true,
+            text_edit: Some(TextEditState {
+                insert: Some("新内容".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+
+        assert!(event.changed);
+        assert_eq!(input.text(), "新内容");
+        assert!(input.selection_range().is_none());
+    }
+
+    #[test]
+    fn pointer_drag_creates_a_selection() {
+        let mut input = TextInput::new();
+        input.set_text("abcdef");
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+
+        input.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(9.0, 16.0),
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        input.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(180.0, 16.0),
+                pressed: true,
+                released: false,
+            }),
+            focus: true,
+            ..Default::default()
+        });
+
+        assert_eq!(input.selection_range(), Some(0..6));
+    }
 }

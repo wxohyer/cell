@@ -4,6 +4,7 @@ pub mod light;
 pub mod material;
 pub mod scene_graph;
 
+#[allow(clippy::module_inception)]
 mod scene;
 
 /// Trait implemented by renderable scene primitives.

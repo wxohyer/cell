@@ -1,3 +1,5 @@
+//! 水平线性布局的公开包装类型。
+
 use math::{Rect, Vec2};
 
 use crate::{
@@ -6,6 +8,7 @@ use crate::{
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
 
+/// 沿水平方向依次排列子节点的容器。
 pub struct HBox {
     inner: LinearPanel,
 }

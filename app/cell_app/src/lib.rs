@@ -1,8 +1,11 @@
-use std::{iter, sync::Arc, time::Instant};
+use std::{iter, sync::Arc};
 
 use anyhow::Context;
 use input::{InputConfig, InputFrame, InputManager};
 use math::core::{Mat4, Point3, Quat, Transform3, Vec3, Vec4};
+#[cfg(not(target_arch = "wasm32"))]
+use render::{ActivityTransition, FrameScheduler};
+use render::{SurfaceErrorAction, frame_time_seconds, surface_error_action};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
@@ -234,7 +237,7 @@ pub struct State {
     camera_bind_group: wgpu::BindGroup,
     input: InputManager,
     last_input: InputFrame,
-    last_update: Instant,
+    last_update_seconds: f64,
     exit_requested: bool,
     instances: Vec<Instance>,
     #[allow(dead_code)]
@@ -517,7 +520,7 @@ impl State {
             camera_bind_group,
             input,
             last_input,
-            last_update: Instant::now(),
+            last_update_seconds: frame_time_seconds(),
             exit_requested: false,
             instances,
             instance_buffer,
@@ -557,10 +560,10 @@ impl State {
         }
     }
     fn update(&mut self) {
-        let now = Instant::now();
+        let now = frame_time_seconds();
         // Avoid a large jump when rendering resumes after a pause.
-        let delta_seconds = now.duration_since(self.last_update).as_secs_f32().min(0.1);
-        self.last_update = now;
+        let delta_seconds = (now - self.last_update_seconds).clamp(0.0, 0.1) as f32;
+        self.last_update_seconds = now;
         let frame = self.input.next_frame();
         if frame.triggered("system.exit") {
             self.exit_requested = true;
@@ -578,6 +581,11 @@ impl State {
         self.last_input = frame;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_frame_clock(&mut self) {
+        self.last_update_seconds = frame_time_seconds();
+    }
+
     fn take_exit_request(&mut self) -> bool {
         if self.exit_requested {
             self.exit_requested = false;
@@ -588,6 +596,7 @@ impl State {
     }
 
     fn render(&mut self) -> Result<(), wgpu::CurrentSurfaceTexture> {
+        #[cfg(target_arch = "wasm32")]
         self.window.request_redraw();
 
         // We can't render unless the surface is configured
@@ -660,6 +669,8 @@ pub struct App {
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<State>>,
     state: Option<State>,
+    #[cfg(not(target_arch = "wasm32"))]
+    scheduler: FrameScheduler,
 }
 
 impl App {
@@ -668,6 +679,8 @@ impl App {
         let proxy = Some(event_loop.create_proxy());
         Self {
             state: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            scheduler: FrameScheduler::default(),
             #[cfg(target_arch = "wasm32")]
             proxy,
         }
@@ -683,6 +696,15 @@ impl Default for App {
 
 impl ApplicationHandler<State> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.scheduler.set_suspended(false) == ActivityTransition::Resumed
+            && let Some(state) = self.state.as_mut()
+        {
+            state.reset_frame_clock();
+        }
+        if self.state.is_some() {
+            return;
+        }
         #[allow(unused_mut)]
         let mut window_attributes = Window::default_attributes()
             .with_title("Cell App")
@@ -763,6 +785,12 @@ impl ApplicationHandler<State> for App {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed
+            && let Some(state) = self.state.as_mut()
+        {
+            state.reset_frame_clock();
+        }
         let state = match &mut self.state {
             Some(canvas) => canvas,
             None => return,
@@ -774,27 +802,51 @@ impl ApplicationHandler<State> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 state.update();
                 if state.take_exit_request() {
                     event_loop.exit();
                     return;
                 }
-                match state.render() {
-                    Ok(_) => {}
-                    // Reconfigure the surface if it's lost or outdated
-                    Err(
-                        wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated,
-                    ) => {
-                        let size = state.window.inner_size();
-                        state.resize(size.width, size.height);
-                    }
-                    Err(e) => {
-                        log::error!("Unable to render {:?}", e);
+                if let Err(error) = state.render() {
+                    match surface_error_action(&error) {
+                        SurfaceErrorAction::Reconfigure => {
+                            let size = state.window.inner_size();
+                            state.resize(size.width, size.height);
+                        }
+                        SurfaceErrorAction::SkipFrame => {}
+                        SurfaceErrorAction::PauseUntilVisible => {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.scheduler.set_occluded(true);
+                        }
+                        SurfaceErrorAction::Report => {
+                            log::error!("Unable to render {error:?}");
+                        }
                     }
                 }
             }
             _ => {}
         }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.scheduler.set_suspended(true);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(state) = self.state.as_ref() {
+                self.scheduler.request_redraw_if_due(state.window());
+            }
+            event_loop.set_control_flow(self.scheduler.control_flow());
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = event_loop;
     }
 }
 

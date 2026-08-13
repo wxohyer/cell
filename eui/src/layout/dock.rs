@@ -1,3 +1,7 @@
+//! Dock 布局：先放置顶部、底部、左右区域，再把剩余空间交给中心区域。
+//!
+//! 可调整大小的 Dock 子区域会保存拖动后的当前尺寸，下一帧布局时继续使用。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -16,6 +20,7 @@ pub enum DockRegion {
     Center,
 }
 
+/// Dock 子区域的尺寸约束：固定逻辑像素或可用空间比例。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DockSize {
     Pixels(f32),
@@ -56,6 +61,7 @@ impl Default for DockPanelStyle {
     }
 }
 
+/// Dock 面板的一个边缘或中心子节点及其尺寸约束。
 pub struct DockItem {
     widget: WidgetRef,
     size: DockSize,
@@ -295,30 +301,30 @@ impl DockPanel {
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
-        if let Some(child) = self.top.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.top.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.bottom.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.bottom.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.left.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.left.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.right.as_mut() {
-            if child.id() == id {
-                return Some(child.widget_mut());
-            }
+        if let Some(child) = self.right.as_mut()
+            && child.id() == id
+        {
+            return Some(child.widget_mut());
         }
-        if let Some(child) = self.center.as_mut() {
-            if child.id() == id {
-                return Some(child.as_mut());
-            }
+        if let Some(child) = self.center.as_mut()
+            && child.id() == id
+        {
+            return Some(child.as_mut());
         }
         None
     }
@@ -400,21 +406,21 @@ impl DockPanel {
                 });
             }
 
-            if pointer.pressed {
-                if let Some(index) = hovered {
-                    let boundary = self.splitter_boundary(index);
-                    let axis = self.splitters[index].axis;
-                    let grab_offset = match axis {
-                        SplitterAxis::Horizontal => pointer.position.y - boundary,
-                        SplitterAxis::Vertical => pointer.position.x - boundary,
-                    };
-                    self.dragging_splitter = Some(index);
-                    self.drag_state = Some(DragState {
-                        splitter: index,
-                        grab_offset,
-                    });
-                    self.dirty = true;
-                }
+            if pointer.pressed
+                && let Some(index) = hovered
+            {
+                let boundary = self.splitter_boundary(index);
+                let axis = self.splitters[index].axis;
+                let grab_offset = match axis {
+                    SplitterAxis::Horizontal => pointer.position.y - boundary,
+                    SplitterAxis::Vertical => pointer.position.x - boundary,
+                };
+                self.dragging_splitter = Some(index);
+                self.drag_state = Some(DragState {
+                    splitter: index,
+                    grab_offset,
+                });
+                self.dirty = true;
             }
 
             if let Some(drag) = self.drag_state {
@@ -431,12 +437,10 @@ impl DockPanel {
                 }
             }
 
-            if pointer.released {
-                if self.dragging_splitter.is_some() || self.drag_state.is_some() {
-                    self.dragging_splitter = None;
-                    self.drag_state = None;
-                    self.dirty = true;
-                }
+            if pointer.released && (self.dragging_splitter.is_some() || self.drag_state.is_some()) {
+                self.dragging_splitter = None;
+                self.drag_state = None;
+                self.dirty = true;
             }
         } else {
             if self.hovered_splitter.is_some() {
@@ -678,6 +682,7 @@ impl Widget for DockPanel {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        // 按 Top/Bottom/Left/Right 的顺序逐步收缩可用矩形，最后区域留给 Center。
         self.in_layout = true;
         let panel_width = max_size.x.max(0.0);
         let panel_height = max_size.y.max(0.0);

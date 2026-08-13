@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Canvas id="root" width="960" height="600" stylesheet="dashboard.eui.css">
+  <VBox id="content" x="64" y="52" width="420" height="260" gap="14">
+    <Label id="heading" x="28" y="28" width="320" height="30" bind="dashboard.title" bind-property="text">欢迎使用 Cell UI Editor</Label>
+    <Label id="subtitle" x="28" y="28" width="340" height="30">从左侧拖入控件，在右侧编辑属性</Label>
+    <TextInput id="textinput6" x="29" y="28" width="210" height="38">请输入内容</TextInput>
+    <Button id="primary_action" x="28" y="28" width="132" height="38" on-click="dashboard.start">开始编辑</Button>
+  </VBox>
+</Canvas>

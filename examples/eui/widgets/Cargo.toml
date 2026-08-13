@@ -1,0 +1,16 @@
+[package]
+name = "widgets"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+pollster = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+eui = { path = "../../../eui" }
+input = { path = "../../../input", default-features = false, features = ["eui"] }
+math = { path = "../../../math" }
+render = { path = "../../../render" }

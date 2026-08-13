@@ -1,3 +1,7 @@
+// This showcase mutates default styles in stages to demonstrate each visual
+// state; struct literals would obscure the comparison being demonstrated.
+#![allow(clippy::field_reassign_with_default)]
+
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use crate::runtime::DemoUi;
@@ -159,16 +163,16 @@ fn integrate_velocity(world: &mut World) {
 
 fn auto_increment_counter(world: &mut World) {
     let mut new_value = None;
-    if let Some(counter) = world.resource_mut::<CounterState>() {
-        if counter.auto_increment {
-            counter.value = counter.value.saturating_add(1);
-            new_value = Some(counter.value);
-        }
+    if let Some(counter) = world.resource_mut::<CounterState>()
+        && counter.auto_increment
+    {
+        counter.value = counter.value.saturating_add(1);
+        new_value = Some(counter.value);
     }
-    if let Some(value) = new_value {
-        if let Some(log) = world.resource_mut::<UiLog>() {
-            log.push(format!("自动计数 -> {}", value));
-        }
+    if let Some(value) = new_value
+        && let Some(log) = world.resource_mut::<UiLog>()
+    {
+        log.push(format!("自动计数 -> {}", value));
     }
 }
 
@@ -218,10 +222,10 @@ fn handle_input_actions(world: &mut World) {
         toggled = Some(counter.auto_increment);
     }
 
-    if let Some(new_state) = toggled {
-        if let Some(requests) = world.resource_mut::<PanelRequests>() {
-            requests.set_auto = Some(new_state);
-        }
+    if let Some(new_state) = toggled
+        && let Some(requests) = world.resource_mut::<PanelRequests>()
+    {
+        requests.set_auto = Some(new_state);
     }
 }
 
@@ -236,13 +240,11 @@ fn apply_panel_requests(world: &mut World) {
         None => return,
     };
 
-    if increment {
-        if let Some(counter) = world.resource_mut::<CounterState>() {
-            counter.value = counter.value.saturating_add(1);
-            let value = counter.value;
-            if let Some(log) = world.resource_mut::<UiLog>() {
-                log.push(format!("手动计数 -> {}", value));
-            }
+    if increment && let Some(counter) = world.resource_mut::<CounterState>() {
+        counter.value = counter.value.saturating_add(1);
+        let value = counter.value;
+        if let Some(log) = world.resource_mut::<UiLog>() {
+            log.push(format!("手动计数 -> {}", value));
         }
     }
 
@@ -509,23 +511,22 @@ impl DemoUi for EcsDemoUi {
         let mut request_generated = false;
 
         for (id, event) in &frame.button_events {
-            if *id == self.increment_button && matches!(event, ButtonEvent::Clicked) {
-                if let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>() {
-                    requests.increment = true;
-                    request_generated = true;
-                }
+            if *id == self.increment_button
+                && matches!(event, ButtonEvent::Clicked)
+                && let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>()
+            {
+                requests.increment = true;
+                request_generated = true;
             }
         }
 
         for (id, event) in &frame.switch_events {
-            if *id == self.auto_switch {
-                if let SwitchEvent::Toggled(state) = event {
-                    if let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>()
-                    {
-                        requests.set_auto = Some(*state);
-                        request_generated = true;
-                    }
-                }
+            if *id == self.auto_switch
+                && let SwitchEvent::Toggled(state) = event
+                && let Some(requests) = self.ecs_app.world_mut().resource_mut::<PanelRequests>()
+            {
+                requests.set_auto = Some(*state);
+                request_generated = true;
             }
         }
 
@@ -562,25 +563,23 @@ impl EcsDemoUi {
 
     fn set_label_text(&mut self, id: WidgetId, text: impl Into<String>) -> bool {
         let new_text = text.into();
-        if let Some(widget) = self.runtime.scene_mut().widget_mut(id) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                if label.text() != new_text {
-                    label.set_text(new_text);
-                    return true;
-                }
-            }
+        if let Some(widget) = self.runtime.scene_mut().widget_mut(id)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+            && label.text() != new_text
+        {
+            label.set_text(new_text);
+            return true;
         }
         false
     }
 
     fn set_switch_state(&mut self, id: WidgetId, checked: bool) -> bool {
-        if let Some(widget) = self.runtime.scene_mut().widget_mut(id) {
-            if let Some(switch) = widget.as_any_mut().downcast_mut::<Switch>() {
-                if switch.checked() != checked {
-                    switch.set_checked(checked);
-                    return true;
-                }
-            }
+        if let Some(widget) = self.runtime.scene_mut().widget_mut(id)
+            && let Some(switch) = widget.as_any_mut().downcast_mut::<Switch>()
+            && switch.checked() != checked
+        {
+            switch.set_checked(checked);
+            return true;
         }
         false
     }

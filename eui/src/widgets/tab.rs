@@ -1,3 +1,5 @@
+//! 标签页控件：维护页面集合和当前活动页面。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -11,6 +13,12 @@ use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, estimate_tex
 /// 选项卡的唯一标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(Uuid);
+
+impl Default for TabId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl TabId {
     pub fn new() -> Self {
@@ -231,11 +239,11 @@ impl TabView {
     }
 
     pub fn set_active(&mut self, id: TabId) {
-        if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
-            if self.active != Some(index) {
-                self.active = Some(index);
-                self.dirty = true;
-            }
+        if let Some(index) = self.pages.iter().position(|page| page.id() == id)
+            && self.active != Some(index)
+        {
+            self.active = Some(index);
+            self.dirty = true;
         }
     }
 
@@ -352,11 +360,9 @@ impl TabView {
                     }
                     self.dirty = true;
                 } else if let Some(index) = self.pressed_tab.take() {
-                    if hovered_tab == Some(index) {
-                        if self.active != Some(index) {
-                            self.active = Some(index);
-                            event = TabEvent::Selected(self.pages[index].id());
-                        }
+                    if hovered_tab == Some(index) && self.active != Some(index) {
+                        self.active = Some(index);
+                        event = TabEvent::Selected(self.pages[index].id());
                     }
                     self.dirty = true;
                 }

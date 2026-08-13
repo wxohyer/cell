@@ -1,3 +1,5 @@
+//! 布局容器共用的视觉配置和背景绘制辅助函数。
+
 use math::{Color32, CornerRadii, Rect};
 
 use crate::{

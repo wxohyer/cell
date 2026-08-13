@@ -1,3 +1,5 @@
+//! 自动换行布局：主轴空间不足时将子节点放到下一行或下一列。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -6,6 +8,7 @@ use crate::{
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
 
+/// 根据可用空间自动换行的容器。
 pub struct WrapBox {
     id: WidgetId,
     children: Vec<WidgetRef>,

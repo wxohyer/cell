@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "perf",
     "input",
     "doc",
     "math",
@@ -7,8 +8,11 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "animation",
+    "core",
     "app/cell_app",
     "app/cell_blueprint",
+    "app/cell_ui_editor",
     "app/eui_test",
     "app/web_eui_test",
     "app/wasm_debug_demo",
@@ -18,8 +22,9 @@ members = [
     "arena/console",
     "arena/render_demo",
     "arena/render_playground",
-    "animation",
-    "core",
+    "arena/main_frame",
+    "examples/eui/layout",
+    "examples/eui/widgets",
 ]
 resolver = "3"
 
@@ -27,6 +32,7 @@ resolver = "3"
 anyhow = "1.0.104"
 ahash = "0.8.12"
 bytemuck = { version = "1.25.2", features = ["derive"] }
+criterion = { version = "0.7.0", features = ["html_reports"] }
 env_logger = "0.11.11"
 gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
 image = { version = "0.25.10", default-features = false }
@@ -38,6 +44,13 @@ thiserror = "2.0.19"
 uuid = "1.24.0"
 wgpu = { version = "29.0.4", features = ["wgsl"] }
 winit = "0.30.13"
+windows = "=0.62.2"
+web-sys = { version = "0.3", features = ["Performance", "Window"] }
+
+[profile.perf]
+inherits = "release"
+debug = 2
+strip = "none"
 
 # Profiles belong to the workspace root. Package overrides preserve the
 # application-specific debug/size settings without silently being ignored.

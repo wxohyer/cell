@@ -1,3 +1,5 @@
+//! 分段选择控件，用于在少量互斥选项之间切换。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -7,6 +9,12 @@ use crate::renderer::{Renderer, StrokeStyle};
 /// 每个分段的唯一标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SegmentId(Uuid);
+
+impl Default for SegmentId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SegmentId {
     pub fn new() -> Self {
@@ -146,11 +154,11 @@ impl SegmentedControl {
     }
 
     pub fn set_selected(&mut self, id: SegmentId) {
-        if let Some(index) = self.segments.iter().position(|s| s.id == id) {
-            if self.selected != Some(index) {
-                self.selected = Some(index);
-                self.dirty = true;
-            }
+        if let Some(index) = self.segments.iter().position(|s| s.id == id)
+            && self.selected != Some(index)
+        {
+            self.selected = Some(index);
+            self.dirty = true;
         }
     }
 
@@ -219,16 +227,14 @@ impl SegmentedControl {
 }
 
 /// 控件状态变化产生的事件。
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum SegmentedEvent {
+    #[default]
     None,
-    SelectionChanged { id: SegmentId, index: usize },
-}
-
-impl Default for SegmentedEvent {
-    fn default() -> Self {
-        SegmentedEvent::None
-    }
+    SelectionChanged {
+        id: SegmentId,
+        index: usize,
+    },
 }
 
 impl Widget for SegmentedControl {
@@ -398,15 +404,13 @@ impl SegmentedControl {
 
         if let Some(pointer) = interaction.pointer {
             self.update_hovered(pointer.position);
-            if pointer.pressed {
-                if let Some(index) = self.hovered {
-                    if self.segments.get(index).map(|s| s.enabled).unwrap_or(false) {
-                        if self.pressed != Some(index) {
-                            self.pressed = Some(index);
-                            self.dirty = true;
-                        }
-                    }
-                }
+            if pointer.pressed
+                && let Some(index) = self.hovered
+                && self.segments.get(index).map(|s| s.enabled).unwrap_or(false)
+                && self.pressed != Some(index)
+            {
+                self.pressed = Some(index);
+                self.dirty = true;
             }
 
             if pointer.released {
@@ -415,14 +419,13 @@ impl SegmentedControl {
                     self.dirty = true;
                     if self.segments.get(index).map(|s| s.enabled).unwrap_or(false)
                         && self.hovered == Some(index)
+                        && self.selected != Some(index)
                     {
-                        if self.selected != Some(index) {
-                            self.selected = Some(index);
-                            event = SegmentedEvent::SelectionChanged {
-                                id: self.segments[index].id,
-                                index,
-                            };
-                        }
+                        self.selected = Some(index);
+                        event = SegmentedEvent::SelectionChanged {
+                            id: self.segments[index].id,
+                            index,
+                        };
                     }
                 }
                 if event != SegmentedEvent::None {

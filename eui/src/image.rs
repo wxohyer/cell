@@ -1,3 +1,5 @@
+//! UI 图片图集：管理纹理句柄、图片元数据和共享纹理资源。
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -1,3 +1,5 @@
+//! 可滚动视图，连接内容区域、视口、滚动条和指针事件。
+
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -29,11 +31,19 @@ pub struct ScrollView {
     in_layout: bool,
 }
 
+impl Default for ScrollView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ScrollView {
     /// 使用默认面板样式（无阴影）创建一个空的滚动视图。
     pub fn new() -> Self {
-        let mut style = PanelStyle::default();
-        style.shadow = None;
+        let style = PanelStyle {
+            shadow: None,
+            ..PanelStyle::default()
+        };
         Self::with_style(style)
     }
 

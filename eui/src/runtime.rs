@@ -50,6 +50,11 @@ impl UiRuntime {
         self.scene.font_atlas()
     }
 
+    /// 设置显示器缩放倍率，让字体图集按真实设备像素生成。
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.scene.set_scale_factor(scale_factor)
+    }
+
     /// 返回共享图片图集。
     pub fn image_atlas(&self) -> crate::SharedImageAtlas {
         self.scene.image_atlas()
@@ -77,7 +82,7 @@ impl UiRuntime {
         self.pointer_released_event = true;
     }
 
-    /// Accumulate a logical-pixel scroll delta for the next UI frame.
+    /// 累积下一帧要消费的逻辑像素滚动量。
     pub fn scroll(&mut self, delta: Vec2) {
         if delta.x.is_finite() && delta.y.is_finite() {
             self.scroll_delta += delta;
@@ -142,8 +147,15 @@ impl UiRuntime {
         self.text_edit_pending = true;
     }
 
+    /// 选中当前获得焦点的文本输入框中的全部文字。
+    pub fn select_all(&mut self) {
+        self.text_edit_state.select_all = true;
+        self.text_edit_pending = true;
+    }
+
     /// 推进一帧，根据累积的输入驱动场景并返回渲染结果与控件事件。
     pub fn update(&mut self, size: Vec2) -> UiFrame {
+        // 输入在这里集中消费一次，之后由场景统一命中测试和分发事件。
         let pointer = self.pointer_position.map(|position| PointerState {
             position,
             pressed: self.pointer_down,
@@ -179,6 +191,7 @@ impl UiRuntime {
 
     /// 仅执行布局与绘制，用于在外部修改控件后刷新网格数据。
     pub fn render(&mut self, size: Vec2) -> UiMesh {
+        // 场景内部会复用缓存；只有脏标记或窗口尺寸变化时才重新生成网格。
         self.scene.render(size)
     }
 }
@@ -233,6 +246,9 @@ mod tests {
 
         let first = runtime.render(Vec2::new(64.0, 64.0));
         assert!(!first.vertices.is_empty() || !first.glyphs.is_empty());
+
+        let cached = runtime.update(Vec2::new(64.0, 64.0));
+        assert!(!cached.mesh_changed);
 
         runtime.pointer_moved(Vec2::new(1.0, 1.0));
         runtime.pointer_pressed();

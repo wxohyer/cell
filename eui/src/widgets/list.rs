@@ -1,3 +1,5 @@
+//! 列表控件及列表项选择、激活事件。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -46,6 +48,12 @@ pub struct ListView {
     hovered: Option<usize>,
     selected: Option<usize>,
     dirty: bool,
+}
+
+impl Default for ListView {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ListView {
@@ -146,21 +154,18 @@ impl ListView {
                     hovered_changed = true;
                 }
 
-                if pointer.released {
-                    if let Some(index) = self.hovered {
-                        if self
-                            .items
-                            .get(index)
-                            .map(|item| item.enabled)
-                            .unwrap_or(false)
-                        {
-                            if self.selected != Some(index) {
-                                self.selected = Some(index);
-                                self.dirty = true;
-                                selection_changed = true;
-                            }
-                        }
-                    }
+                if pointer.released
+                    && let Some(index) = self.hovered
+                    && self
+                        .items
+                        .get(index)
+                        .map(|item| item.enabled)
+                        .unwrap_or(false)
+                    && self.selected != Some(index)
+                {
+                    self.selected = Some(index);
+                    self.dirty = true;
+                    selection_changed = true;
                 }
             } else if self.hovered.is_some() {
                 self.hovered = None;
@@ -173,21 +178,19 @@ impl ListView {
             hovered_changed = true;
         }
 
-        if interaction.activate && interaction.focus {
-            if let Some(index) = self.selected.or(self.hovered) {
-                if self
-                    .items
-                    .get(index)
-                    .map(|item| item.enabled)
-                    .unwrap_or(false)
-                {
-                    if self.selected != Some(index) {
-                        self.selected = Some(index);
-                        self.dirty = true;
-                        selection_changed = true;
-                    }
-                }
-            }
+        if interaction.activate
+            && interaction.focus
+            && let Some(index) = self.selected.or(self.hovered)
+            && self
+                .items
+                .get(index)
+                .map(|item| item.enabled)
+                .unwrap_or(false)
+            && self.selected != Some(index)
+        {
+            self.selected = Some(index);
+            self.dirty = true;
+            selection_changed = true;
         }
 
         if hovered_changed {

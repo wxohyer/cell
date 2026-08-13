@@ -1,3 +1,8 @@
+//! EUI 布局容器集合。
+//!
+//! 这里的类型主要负责测量子节点、分配矩形区域，以及维护裁剪、滚动和分割线。
+//! 背景、描边、阴影等视觉装饰应通过 `Frame` 或 `FrameContainer` 组合完成。
+
 pub mod canvas;
 pub mod container;
 pub mod dock;

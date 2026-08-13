@@ -1,3 +1,7 @@
+// The showcase constructs visual variants incrementally to keep their state
+// differences readable; struct literals would duplicate most style fields.
+#![allow(clippy::field_reassign_with_default)]
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -13,13 +17,15 @@ use eui::{
 };
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{Color32, CornerRadii, Hsva, UiMesh, Vec2};
-use render::UiMeshRenderer;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
+use render::{
+    ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, surface_error_action,
+};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::PhysicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::EventLoop,
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
 
@@ -195,17 +201,12 @@ struct AnimatedShared {
     progress: f32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 enum PlayState {
+    #[default]
     Idle,
     Playing,
     Finished,
-}
-
-impl Default for PlayState {
-    fn default() -> Self {
-        PlayState::Idle
-    }
 }
 
 impl<'a> AnimationApp<'a> {
@@ -292,6 +293,10 @@ impl<'a> AnimationApp<'a> {
         self.update_ui(dt);
     }
 
+    fn reset_frame_clock(&mut self) {
+        self.last_frame = Instant::now();
+    }
+
     fn update_ui(&mut self, dt: f32) {
         self.ui.apply_input(self.last_input.ui());
         let size = Vec2::new(
@@ -341,10 +346,11 @@ impl<'a> AnimationApp<'a> {
 
     fn update_animation(&mut self, dt: f32) {
         self.animator.update(dt);
-        if let Some(shared) = self.shared.lock().ok() {
-            if matches!(self.play_state, PlayState::Playing) && shared.progress >= 1.0 {
-                self.play_state = PlayState::Finished;
-            }
+        if let Ok(shared) = self.shared.lock()
+            && matches!(self.play_state, PlayState::Playing)
+            && shared.progress >= 1.0
+        {
+            self.play_state = PlayState::Finished;
         }
 
         if !self.animator.events.is_empty() {
@@ -622,82 +628,82 @@ impl AnimationUi {
         let scene = self.runtime.scene_mut();
         let root = scene.root_mut();
 
-        if let Some(widget) = root.child_mut(self.title_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 36.0;
-                style.text_color = Color32::from_rgb(226, 232, 255);
-                style.background = None;
-            }
+        if let Some(widget) = root.child_mut(self.title_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 36.0;
+            style.text_color = Color32::from_rgb(226, 232, 255);
+            style.background = None;
         }
 
-        if let Some(widget) = root.child_mut(self.tagline_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 18.0;
-                style.text_color = Color32::from_rgb(170, 182, 210);
-                style.background = None;
-                style.padding = Vec2::new(2.0, 0.0);
-            }
+        if let Some(widget) = root.child_mut(self.tagline_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 18.0;
+            style.text_color = Color32::from_rgb(170, 182, 210);
+            style.background = None;
+            style.padding = Vec2::new(2.0, 0.0);
         }
 
-        if let Some(widget) = root.child_mut(nav_id) {
-            if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
-                for id in &self.nav_ids {
-                    if let Some(button) = hbox
-                        .child_mut(*id)
-                        .and_then(|w| w.as_any_mut().downcast_mut::<Button>())
-                    {
-                        button.set_enabled(false);
-                    }
+        if let Some(widget) = root.child_mut(nav_id)
+            && let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>()
+        {
+            for id in &self.nav_ids {
+                if let Some(button) = hbox
+                    .child_mut(*id)
+                    .and_then(|w| w.as_any_mut().downcast_mut::<Button>())
+                {
+                    button.set_enabled(false);
                 }
             }
         }
 
-        if let Some(widget) = root.child_mut(self.active_title_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 22.0;
-                style.text_color = Color32::from_rgb(210, 220, 252);
-                style.background = None;
-            }
+        if let Some(widget) = root.child_mut(self.active_title_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 22.0;
+            style.text_color = Color32::from_rgb(210, 220, 252);
+            style.background = None;
         }
 
-        if let Some(widget) = root.child_mut(self.preview_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 16.0;
-                style.text_color = Color32::from_rgb(160, 178, 210);
-                style.background = Some(Color32::from_rgba_unmultiplied(30, 34, 44, 200));
-                style.padding = Vec2::new(12.0, 10.0);
-                style.border_color = Some(Color32::from_rgb(54, 62, 80));
-            }
+        if let Some(widget) = root.child_mut(self.preview_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 16.0;
+            style.text_color = Color32::from_rgb(160, 178, 210);
+            style.background = Some(Color32::from_rgba_unmultiplied(30, 34, 44, 200));
+            style.padding = Vec2::new(12.0, 10.0);
+            style.border_color = Some(Color32::from_rgb(54, 62, 80));
         }
 
-        if let Some(widget) = root.child_mut(self.status_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 16.0;
-                style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 48, 200));
-                style.text_color = Color32::from_rgb(210, 220, 246);
-                style.padding = Vec2::new(12.0, 10.0);
-                style.border_color = Some(Color32::from_rgb(52, 60, 78));
-            }
+        if let Some(widget) = root.child_mut(self.status_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 16.0;
+            style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 48, 200));
+            style.text_color = Color32::from_rgb(210, 220, 246);
+            style.padding = Vec2::new(12.0, 10.0);
+            style.border_color = Some(Color32::from_rgb(52, 60, 78));
         }
 
-        if let Some(widget) = root.child_mut(self.progress_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                let style = label.style_mut();
-                style.font_size = 15.0;
-                style.text_color = Color32::from_rgb(198, 208, 240);
-                style.background = None;
-            }
+        if let Some(widget) = root.child_mut(self.progress_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            let style = label.style_mut();
+            style.font_size = 15.0;
+            style.text_color = Color32::from_rgb(198, 208, 240);
+            style.background = None;
         }
 
-        if let Some(widget) = root.child_mut(self.play_button) {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_enabled(true);
-            }
+        if let Some(widget) = root.child_mut(self.play_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+        {
+            button.set_enabled(true);
         }
     }
 
@@ -708,38 +714,38 @@ impl AnimationUi {
         let scene = self.runtime.scene_mut();
         let root = scene.root_mut();
 
-        if let Some(widget) = root.child_mut(self.active_title_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("{} · {}", preset.title, preset.subtitle));
-                let style = label.style_mut();
-                style.text_color = Color32::from_rgb(220, 228, 255);
-            }
+        if let Some(widget) = root.child_mut(self.active_title_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            label.set_text(format!("{} · {}", preset.title, preset.subtitle));
+            let style = label.style_mut();
+            style.text_color = Color32::from_rgb(220, 228, 255);
         }
 
-        if let Some(widget) = root.child_mut(self.preview_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("预览提示：{}", preset.preview));
-            }
+        if let Some(widget) = root.child_mut(self.preview_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            label.set_text(format!("预览提示：{}", preset.preview));
         }
 
-        if let Some(widget) = root.child_mut(self.progress_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("进度：0% · {}", preset.title));
-            }
+        if let Some(widget) = root.child_mut(self.progress_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            label.set_text(format!("进度：0% · {}", preset.title));
         }
 
-        if let Some(widget) = root.child_mut(self.progress_bar) {
-            if let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>() {
-                bar.set_value(0.0);
-                let style = bar.style_mut();
-                style.fill_color = preset.accent;
-            }
+        if let Some(widget) = root.child_mut(self.progress_bar)
+            && let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>()
+        {
+            bar.set_value(0.0);
+            let style = bar.style_mut();
+            style.fill_color = preset.accent;
         }
 
-        if let Some(widget) = root.child_mut(self.play_button) {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                *button.style_mut() = primary_button_style(preset.accent);
-            }
+        if let Some(widget) = root.child_mut(self.play_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+        {
+            *button.style_mut() = primary_button_style(preset.accent);
         }
 
         self.set_status_highlight(None, preset.title, preset.description);
@@ -752,20 +758,18 @@ impl AnimationUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.progress_bar)
+            && let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>()
         {
-            if let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>() {
-                bar.set_value(0.0);
-            }
+            bar.set_value(0.0);
         }
         if let Some(widget) = self
             .runtime
             .scene_mut()
             .root_mut()
             .child_mut(self.progress_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
         {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text("进度：0%");
-            }
+            label.set_text("进度：0%");
         }
     }
 
@@ -774,18 +778,18 @@ impl AnimationUi {
         let scene = self.runtime.scene_mut();
         let root = scene.root_mut();
 
-        if let Some(widget) = root.child_mut(self.progress_bar) {
-            if let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>() {
-                bar.set_value(progress);
-                let style = bar.style_mut();
-                style.fill_color = preset.accent;
-            }
+        if let Some(widget) = root.child_mut(self.progress_bar)
+            && let Some(bar) = widget.as_any_mut().downcast_mut::<ProgressBar>()
+        {
+            bar.set_value(progress);
+            let style = bar.style_mut();
+            style.fill_color = preset.accent;
         }
 
-        if let Some(widget) = root.child_mut(self.progress_label) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("进度：{:.0}% · {}", progress * 100.0, preset.title));
-            }
+        if let Some(widget) = root.child_mut(self.progress_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            label.set_text(format!("进度：{:.0}% · {}", progress * 100.0, preset.title));
         }
 
         tint_color(self.active_accent, 0.7, 1.1, 220)
@@ -797,10 +801,9 @@ impl AnimationUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.play_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
         {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_label(text);
-            }
+            button.set_label(text);
         }
     }
 
@@ -810,19 +813,18 @@ impl AnimationUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.status_label)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
         {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(format!("{} · {}", title, subtitle));
-                let style = label.style_mut();
-                if let Some(color) = highlight {
-                    style.background = Some(tint_color(color, 0.6, 0.55, 200));
-                    style.border_color = Some(tint_color(color, 0.8, 0.7, 240));
-                    style.text_color = Color32::from_rgb(240, 244, 255);
-                } else {
-                    style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 48, 200));
-                    style.border_color = Some(Color32::from_rgb(52, 60, 78));
-                    style.text_color = Color32::from_rgb(210, 220, 246);
-                }
+            label.set_text(format!("{} · {}", title, subtitle));
+            let style = label.style_mut();
+            if let Some(color) = highlight {
+                style.background = Some(tint_color(color, 0.6, 0.55, 200));
+                style.border_color = Some(tint_color(color, 0.8, 0.7, 240));
+                style.text_color = Color32::from_rgb(240, 244, 255);
+            } else {
+                style.background = Some(Color32::from_rgba_unmultiplied(32, 36, 48, 200));
+                style.border_color = Some(Color32::from_rgb(52, 60, 78));
+                style.text_color = Color32::from_rgb(210, 220, 246);
             }
         }
     }
@@ -830,32 +832,32 @@ impl AnimationUi {
     fn apply_card_styles(&mut self, selected: usize) {
         let scene = self.runtime.scene_mut();
         let root = scene.root_mut();
-        let mut content_hbox = match root.child_mut(self.content_row) {
+        let content_hbox = match root.child_mut(self.content_row) {
             Some(widget) => widget.as_any_mut().downcast_mut::<HBox>(),
             None => None,
         };
 
-        if let Some(hbox) = content_hbox.as_deref_mut() {
+        if let Some(hbox) = content_hbox {
             for card in &self.cards {
-                if let Some(column_widget) = hbox.child_mut(card.column) {
-                    if let Some(panel) = column_widget.as_any_mut().downcast_mut::<Panel>() {
-                        if let Some(button) = panel.child_button_mut(card.button) {
-                            if card.preset_index == selected {
-                                *button.style_mut() = card.styles.selected;
-                            } else {
-                                *button.style_mut() = card.styles.normal;
-                            }
+                if let Some(column_widget) = hbox.child_mut(card.column)
+                    && let Some(panel) = column_widget.as_any_mut().downcast_mut::<Panel>()
+                {
+                    if let Some(button) = panel.child_button_mut(card.button) {
+                        if card.preset_index == selected {
+                            *button.style_mut() = card.styles.selected;
+                        } else {
+                            *button.style_mut() = card.styles.normal;
                         }
-                        if let Some(widget) = panel.child_mut(card.subtitle) {
-                            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                                let style = label.style_mut();
-                                style.text_color = if card.preset_index == selected {
-                                    card.subtitle_selected
-                                } else {
-                                    card.subtitle_normal
-                                };
-                            }
-                        }
+                    }
+                    if let Some(widget) = panel.child_mut(card.subtitle)
+                        && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+                    {
+                        let style = label.style_mut();
+                        style.text_color = if card.preset_index == selected {
+                            card.subtitle_selected
+                        } else {
+                            card.subtitle_normal
+                        };
                     }
                 }
             }
@@ -898,21 +900,21 @@ fn column_panel_style() -> PanelStyle {
 }
 
 fn configure_column_heading(panel: &mut Panel, heading_id: WidgetId, subtitle_id: WidgetId) {
-    if let Some(widget) = panel.child_mut(heading_id) {
-        if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-            let style = label.style_mut();
-            style.font_size = 22.0;
-            style.text_color = Color32::from_rgb(220, 230, 255);
-            style.background = None;
-        }
+    if let Some(widget) = panel.child_mut(heading_id)
+        && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+    {
+        let style = label.style_mut();
+        style.font_size = 22.0;
+        style.text_color = Color32::from_rgb(220, 230, 255);
+        style.background = None;
     }
-    if let Some(widget) = panel.child_mut(subtitle_id) {
-        if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-            let style = label.style_mut();
-            style.font_size = 15.0;
-            style.text_color = Color32::from_rgb(160, 176, 210);
-            style.background = None;
-        }
+    if let Some(widget) = panel.child_mut(subtitle_id)
+        && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+    {
+        let style = label.style_mut();
+        style.font_size = 15.0;
+        style.text_color = Color32::from_rgb(160, 176, 210);
+        style.background = None;
     }
 }
 
@@ -1089,40 +1091,58 @@ fn main() {
 
     let mut app = pollster::block_on(AnimationApp::new(window.clone()))
         .expect("failed to initialize animation app");
+    let mut scheduler = FrameScheduler::default();
 
     #[allow(deprecated)]
     event_loop
-        .run(move |event, target| {
-            target.set_control_flow(ControlFlow::Poll);
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                    if !app.handle_window_event(&event) {
-                        match event {
-                            WindowEvent::CloseRequested => target.exit(),
-                            WindowEvent::Resized(size) => app.resize(size),
-                            WindowEvent::ScaleFactorChanged { .. } => {
-                                app.resize(window.inner_size());
+        .run(move |event, target| match event {
+            Event::WindowEvent { event, window_id } if window_id == window.id() => {
+                if scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                    app.reset_frame_clock();
+                }
+                if !app.handle_window_event(&event) {
+                    match event {
+                        WindowEvent::CloseRequested => target.exit(),
+                        WindowEvent::Resized(size) => app.resize(size),
+                        WindowEvent::ScaleFactorChanged { .. } => {
+                            app.resize(window.inner_size());
+                        }
+                        WindowEvent::RedrawRequested => {
+                            if scheduler.is_active() {
+                                app.advance();
                             }
-                            WindowEvent::RedrawRequested => {
-                                if let Err(err) = app.render() {
-                                    match err {
-                                        CurrentSurfaceTexture::Lost => app.reconfigure_surface(),
-                                        other => {
-                                            log::error!("render error: {other:?}");
-                                        }
+                            if scheduler.is_active()
+                                && let Err(err) = app.render()
+                            {
+                                match surface_error_action(&err) {
+                                    SurfaceErrorAction::Reconfigure => app.reconfigure_surface(),
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        scheduler.set_occluded(true);
+                                    }
+                                    SurfaceErrorAction::Report => {
+                                        log::error!("render error: {err:?}");
                                     }
                                 }
                             }
-                            _ => {}
                         }
+                        _ => {}
                     }
                 }
-                Event::AboutToWait => {
-                    app.advance();
-                    window.request_redraw();
-                }
-                _ => {}
             }
+            Event::Suspended => {
+                scheduler.set_suspended(true);
+            }
+            Event::Resumed => {
+                if scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    app.reset_frame_clock();
+                }
+            }
+            Event::AboutToWait => {
+                scheduler.request_redraw_if_due(&window);
+                target.set_control_flow(scheduler.control_flow());
+            }
+            _ => {}
         })
         .expect("event loop exited with error");
 }

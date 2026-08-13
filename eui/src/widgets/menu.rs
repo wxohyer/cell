@@ -1,0 +1,1056 @@
+//! 页面导航菜单，支持水平、垂直和内嵌三种排列模式。
+//!
+//! `Menu` 是常驻在页面结构中的导航控件；临时弹出的右键菜单仍由
+//! [`crate::widgets::ContextMenu`] 负责。菜单项使用稳定字符串 `key`，方便
+//! 声明式 XML、ViewModel 和业务路由之间传递选择结果。
+
+use std::fmt;
+
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::renderer::{Renderer, StrokeStyle};
+
+/// 菜单的排列方式，与常见导航菜单的 horizontal、vertical、inline 对应。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuMode {
+    Horizontal,
+    #[default]
+    Vertical,
+    Inline,
+}
+
+/// 可选择的叶子菜单项。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavigationMenuItem {
+    pub key: String,
+    pub label: String,
+    pub enabled: bool,
+    pub danger: bool,
+    /// 可选的前缀文本。后续接入 Icon 控件时可以替换成真正的图标资源。
+    pub icon: Option<String>,
+    /// 右侧补充内容，例如快捷键提示。
+    pub extra: Option<String>,
+}
+
+impl NavigationMenuItem {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            enabled: true,
+            danger: false,
+            icon: None,
+            extra: None,
+        }
+    }
+
+    pub fn disabled(mut self) -> Self {
+        self.enabled = false;
+        self
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_extra(mut self, extra: impl Into<String>) -> Self {
+        self.extra = Some(extra.into());
+        self
+    }
+}
+
+/// 可展开的子菜单。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavigationSubMenu {
+    pub key: String,
+    pub label: String,
+    pub children: Vec<MenuEntry>,
+    pub enabled: bool,
+    pub open: bool,
+}
+
+impl NavigationSubMenu {
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            children: Vec::new(),
+            enabled: true,
+            open: false,
+        }
+    }
+
+    pub fn with_children(mut self, children: impl IntoIterator<Item = MenuEntry>) -> Self {
+        self.children.extend(children);
+        self
+    }
+
+    pub fn opened(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+}
+
+/// 菜单分组，只承担视觉分组，不会产生选择事件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavigationMenuGroup {
+    pub label: String,
+    pub children: Vec<MenuEntry>,
+}
+
+impl NavigationMenuGroup {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            children: Vec::new(),
+        }
+    }
+
+    pub fn with_children(mut self, children: impl IntoIterator<Item = MenuEntry>) -> Self {
+        self.children.extend(children);
+        self
+    }
+}
+
+/// 菜单树中的节点类型。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+    Item(NavigationMenuItem),
+    SubMenu(NavigationSubMenu),
+    Group(NavigationMenuGroup),
+    Divider,
+}
+
+impl MenuEntry {
+    pub fn item(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::Item(NavigationMenuItem::new(key, label))
+    }
+
+    pub fn sub_menu(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::SubMenu(NavigationSubMenu::new(key, label))
+    }
+
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Item(item) => Some(&item.key),
+            Self::SubMenu(menu) => Some(&menu.key),
+            Self::Group(_) | Self::Divider => None,
+        }
+    }
+}
+
+/// 菜单结构错误。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuError {
+    EmptyKey,
+    DuplicateKey(String),
+}
+
+impl fmt::Display for MenuError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyKey => formatter.write_str("menu key cannot be empty"),
+            Self::DuplicateKey(key) => write!(formatter, "duplicate menu key '{key}'"),
+        }
+    }
+}
+
+impl std::error::Error for MenuError {}
+
+/// 一帧内产生的菜单事件。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MenuEvent {
+    /// 用户点击的叶子项；重复点击当前选中项也会产生 clicked。
+    pub clicked: Option<String>,
+    /// 选择确实发生变化时的新 key。
+    pub selected: Option<String>,
+    pub selection_changed: bool,
+    /// 子菜单展开状态发生变化时的 `(key, open)`。
+    pub open_changed: Option<(String, bool)>,
+}
+
+impl MenuEvent {
+    pub fn is_empty(&self) -> bool {
+        self.clicked.is_none() && !self.selection_changed && self.open_changed.is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowKind {
+    Item,
+    SubMenu,
+    Group,
+    Divider,
+}
+
+#[derive(Clone, Debug)]
+struct MenuRow {
+    kind: RowKind,
+    key: Option<String>,
+    label: String,
+    icon: Option<String>,
+    extra: Option<String>,
+    bounds: Rect,
+    depth: usize,
+    enabled: bool,
+    danger: bool,
+    open: bool,
+}
+
+/// 常驻导航菜单控件。
+#[derive(Clone, Debug)]
+pub struct Menu {
+    id: WidgetId,
+    entries: Vec<MenuEntry>,
+    style: MenuStyle,
+    mode: MenuMode,
+    bounds: Rect,
+    rows: Vec<MenuRow>,
+    selected_key: Option<String>,
+    hovered_key: Option<String>,
+    pressed_key: Option<String>,
+    pointer_down: bool,
+    selectable: bool,
+    dirty: bool,
+}
+
+impl Menu {
+    pub fn new() -> Self {
+        Self::with_style(MenuStyle::default())
+    }
+
+    pub fn with_style(style: MenuStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            entries: Vec::new(),
+            style,
+            mode: MenuMode::Vertical,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            rows: Vec::new(),
+            selected_key: None,
+            hovered_key: None,
+            pressed_key: None,
+            pointer_down: false,
+            selectable: true,
+            dirty: true,
+        }
+    }
+
+    pub fn entries(&self) -> &[MenuEntry] {
+        &self.entries
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.rows.clear();
+        self.selected_key = None;
+        self.hovered_key = None;
+        self.dirty = true;
+    }
+
+    /// 追加节点，同时校验整棵菜单树中的 key 唯一性。
+    pub fn push(&mut self, entry: MenuEntry) -> Result<(), MenuError> {
+        validate_entry_keys(&entry, &mut Vec::new())?;
+        let mut existing = Vec::new();
+        collect_keys(&self.entries, &mut existing);
+        let mut incoming = Vec::new();
+        collect_keys(std::slice::from_ref(&entry), &mut incoming);
+        if let Some(duplicate) = incoming.iter().find(|key| existing.contains(key)) {
+            return Err(MenuError::DuplicateKey((*duplicate).to_string()));
+        }
+        self.entries.push(entry);
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn mode(&self) -> MenuMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: MenuMode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.dirty = true;
+        }
+    }
+
+    pub fn selectable(&self) -> bool {
+        self.selectable
+    }
+
+    pub fn set_selectable(&mut self, selectable: bool) {
+        if self.selectable != selectable {
+            self.selectable = selectable;
+            self.dirty = true;
+        }
+    }
+
+    pub fn selected_key(&self) -> Option<&str> {
+        self.selected_key.as_deref()
+    }
+
+    pub fn set_selected_key(&mut self, key: Option<&str>) -> bool {
+        let valid = key.filter(|key| find_item(&self.entries, key).is_some());
+        if self.selected_key.as_deref() == valid {
+            return false;
+        }
+        self.selected_key = valid.map(str::to_owned);
+        self.dirty = true;
+        true
+    }
+
+    pub fn set_open(&mut self, key: &str, open: bool) -> bool {
+        let Some(submenu) = find_submenu_mut(&mut self.entries, key) else {
+            return false;
+        };
+        if submenu.open == open {
+            return false;
+        }
+        submenu.open = open;
+        self.dirty = true;
+        true
+    }
+
+    pub fn style(&self) -> &MenuStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut MenuStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> MenuEvent {
+        let mut event = MenuEvent::default();
+        let pointer_key = interaction.pointer.and_then(|pointer| {
+            self.rows
+                .iter()
+                .find(|row| row.enabled && rect_contains(row.bounds, pointer.position))
+                .and_then(|row| row.key.clone())
+        });
+
+        if self.hovered_key != pointer_key {
+            self.hovered_key = pointer_key.clone();
+            self.dirty = true;
+        }
+
+        if let Some(pointer) = interaction.pointer {
+            if pointer.pressed && !self.pointer_down {
+                self.pointer_down = true;
+                self.pressed_key = pointer_key.clone();
+            }
+            if pointer.released {
+                self.pointer_down = false;
+                if self.pressed_key == pointer_key
+                    && let Some(key) = pointer_key
+                {
+                    self.activate_key(&key, &mut event);
+                }
+                self.pressed_key = None;
+            }
+            if !pointer.pressed && !pointer.released {
+                self.pointer_down = false;
+                self.pressed_key = None;
+            }
+        } else {
+            self.hovered_key = None;
+            self.pointer_down = false;
+            self.pressed_key = None;
+        }
+
+        if interaction.activate
+            && interaction.focus
+            && let Some(key) = self.hovered_key.clone().or(self.selected_key.clone())
+        {
+            self.activate_key(&key, &mut event);
+        }
+        event
+    }
+
+    fn activate_key(&mut self, key: &str, event: &mut MenuEvent) {
+        if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
+            if !submenu.enabled {
+                return;
+            }
+            submenu.open = !submenu.open;
+            event.open_changed = Some((key.to_owned(), submenu.open));
+            self.rebuild_rows();
+            return;
+        }
+        let Some(item) = find_item(&self.entries, key) else {
+            return;
+        };
+        if !item.enabled {
+            return;
+        }
+        event.clicked = Some(key.to_owned());
+        if self.selectable && self.selected_key.as_deref() != Some(key) {
+            self.selected_key = Some(key.to_owned());
+            event.selected = Some(key.to_owned());
+            event.selection_changed = true;
+            self.dirty = true;
+        }
+    }
+
+    fn preferred_metrics(&self) -> Vec2 {
+        if self.mode == MenuMode::Horizontal {
+            let width = self
+                .entries
+                .iter()
+                .map(|entry| match entry {
+                    MenuEntry::Item(item) => item.label.as_str(),
+                    MenuEntry::SubMenu(menu) => menu.label.as_str(),
+                    MenuEntry::Group(group) => group.label.as_str(),
+                    MenuEntry::Divider => "",
+                })
+                .map(|label| {
+                    estimate_text_size(label, self.style.font_size).x
+                        + self.style.item_padding.x * 2.0
+                })
+                .sum::<f32>();
+            return Vec2::new(
+                width + self.style.padding.x * 2.0,
+                self.style.item_height + self.style.padding.y * 2.0,
+            );
+        }
+
+        let mut row_count = 0usize;
+        let mut max_width = self.style.min_width;
+        measure_entries(
+            &self.entries,
+            0,
+            &self.style,
+            &mut row_count,
+            &mut max_width,
+        );
+        Vec2::new(
+            max_width + self.style.padding.x * 2.0,
+            self.style.padding.y * 2.0
+                + row_count as f32 * self.style.item_height
+                + row_count.saturating_sub(1) as f32 * self.style.item_spacing,
+        )
+    }
+
+    fn rebuild_rows(&mut self) {
+        self.rows.clear();
+        if self.mode == MenuMode::Horizontal {
+            let mut cursor_x = self.bounds.min.x + self.style.padding.x;
+            for entry in &self.entries {
+                let (kind, key, label, enabled, danger, open) = match entry {
+                    MenuEntry::Item(item) => (
+                        RowKind::Item,
+                        Some(item.key.clone()),
+                        item.label.clone(),
+                        item.enabled,
+                        item.danger,
+                        false,
+                    ),
+                    MenuEntry::SubMenu(menu) => (
+                        RowKind::SubMenu,
+                        Some(menu.key.clone()),
+                        menu.label.clone(),
+                        menu.enabled,
+                        false,
+                        menu.open,
+                    ),
+                    MenuEntry::Group(group) => (
+                        RowKind::Group,
+                        None,
+                        group.label.clone(),
+                        false,
+                        false,
+                        false,
+                    ),
+                    MenuEntry::Divider => {
+                        (RowKind::Divider, None, String::new(), false, false, false)
+                    }
+                };
+                let width = estimate_text_size(&label, self.style.font_size).x
+                    + self.style.item_padding.x * 2.0;
+                let bounds = Rect::from_min_max(
+                    Vec2::new(cursor_x, self.bounds.min.y + self.style.padding.y),
+                    Vec2::new(cursor_x + width, self.bounds.max.y - self.style.padding.y),
+                );
+                self.rows.push(MenuRow {
+                    kind,
+                    key,
+                    label,
+                    icon: None,
+                    extra: None,
+                    bounds,
+                    depth: 0,
+                    enabled,
+                    danger,
+                    open,
+                });
+                cursor_x = bounds.max.x + self.style.item_spacing;
+            }
+        } else {
+            let mut cursor_y = self.bounds.min.y + self.style.padding.y;
+            append_vertical_rows(
+                &self.entries,
+                0,
+                self.bounds,
+                &self.style,
+                &mut cursor_y,
+                &mut self.rows,
+            );
+        }
+        self.dirty = true;
+    }
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for Menu {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.preferred_metrics()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let preferred = self.preferred_metrics();
+        let width = if max_size.x.is_finite() {
+            max_size.x.max(self.style.min_width)
+        } else {
+            preferred.x
+        };
+        let height = preferred.y.min(max_size.y.max(self.style.item_height));
+        let bounds = Rect::from_min_max(origin, origin + Vec2::new(width, height));
+        if self.bounds != bounds {
+            self.bounds = bounds;
+            self.dirty = true;
+        }
+        self.rebuild_rows();
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        let stroke = self
+            .style
+            .border_color
+            .map(|color| StrokeStyle::new(color, self.style.border_width));
+        renderer.draw_rounded_rect(
+            self.bounds,
+            self.style.corner_radii,
+            Some(self.style.background),
+            stroke,
+        );
+
+        for row in &self.rows {
+            if row.kind == RowKind::Divider {
+                let center_y = (row.bounds.min.y + row.bounds.max.y) * 0.5;
+                renderer.draw_polyline(
+                    &[
+                        Vec2::new(row.bounds.min.x, center_y),
+                        Vec2::new(row.bounds.max.x, center_y),
+                    ],
+                    StrokeStyle::new(self.style.divider_color, 1.0),
+                    false,
+                );
+                continue;
+            }
+
+            let key = row.key.as_deref();
+            let selected = key.is_some() && key == self.selected_key.as_deref();
+            let hovered = key.is_some() && key == self.hovered_key.as_deref() && row.enabled;
+            let fill = if selected {
+                Some(self.style.selected_background)
+            } else if hovered {
+                Some(self.style.hover_background)
+            } else {
+                None
+            };
+            if let Some(fill) = fill {
+                renderer.draw_rounded_rect(
+                    row.bounds,
+                    self.style.item_corner_radii,
+                    Some(fill),
+                    None,
+                );
+            }
+
+            let text_color = if row.kind == RowKind::Group {
+                self.style.group_text_color
+            } else if !row.enabled {
+                self.style.disabled_text_color
+            } else if row.danger {
+                if hovered {
+                    self.style.danger_hover_color
+                } else {
+                    self.style.danger_text_color
+                }
+            } else if selected {
+                self.style.selected_text_color
+            } else if hovered {
+                self.style.hover_text_color
+            } else {
+                self.style.text_color
+            };
+
+            let mut text_x = row.bounds.min.x
+                + self.style.item_padding.x
+                + row.depth as f32 * self.style.inline_indent;
+            if let Some(icon) = &row.icon {
+                renderer.draw_text(
+                    Vec2::new(text_x, text_origin_y(row.bounds, self.style.font_size)),
+                    icon,
+                    text_color,
+                    self.style.font_size,
+                    None,
+                );
+                text_x += estimate_text_size(icon, self.style.font_size).x + self.style.icon_gap;
+            }
+            renderer.draw_text(
+                Vec2::new(text_x, text_origin_y(row.bounds, self.style.font_size)),
+                &row.label,
+                text_color,
+                self.style.font_size,
+                None,
+            );
+
+            if let Some(extra) = &row.extra {
+                let width = estimate_text_size(extra, self.style.extra_font_size).x;
+                renderer.draw_text(
+                    Vec2::new(
+                        row.bounds.max.x - self.style.item_padding.x - width,
+                        text_origin_y(row.bounds, self.style.extra_font_size),
+                    ),
+                    extra,
+                    self.style.extra_text_color,
+                    self.style.extra_font_size,
+                    None,
+                );
+            }
+
+            if row.kind == RowKind::SubMenu {
+                draw_chevron(renderer, row.bounds, row.open, &self.style);
+            }
+            if selected {
+                draw_active_bar(renderer, row.bounds, self.mode, &self.style);
+            }
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// 菜单视觉配置。默认值参考现代导航菜单的尺寸与交互层级。
+#[derive(Clone, Copy, Debug)]
+pub struct MenuStyle {
+    pub background: Color32,
+    pub border_color: Option<Color32>,
+    pub border_width: f32,
+    pub corner_radii: CornerRadii,
+    pub item_corner_radii: CornerRadii,
+    pub padding: Vec2,
+    pub item_padding: Vec2,
+    pub item_height: f32,
+    pub item_spacing: f32,
+    pub inline_indent: f32,
+    pub min_width: f32,
+    pub font_size: f32,
+    pub extra_font_size: f32,
+    pub text_color: Color32,
+    pub extra_text_color: Color32,
+    pub disabled_text_color: Color32,
+    pub group_text_color: Color32,
+    pub hover_background: Color32,
+    pub hover_text_color: Color32,
+    pub selected_background: Color32,
+    pub selected_text_color: Color32,
+    pub danger_text_color: Color32,
+    pub danger_hover_color: Color32,
+    pub divider_color: Color32,
+    pub active_bar_color: Color32,
+    pub active_bar_size: f32,
+    pub icon_gap: f32,
+    pub chevron_size: f32,
+}
+
+impl Default for MenuStyle {
+    fn default() -> Self {
+        Self {
+            background: Color32::from_rgb(255, 255, 255),
+            border_color: None,
+            border_width: 1.0,
+            corner_radii: CornerRadii::ZERO,
+            item_corner_radii: CornerRadii::same(8.0),
+            padding: Vec2::new(4.0, 4.0),
+            item_padding: Vec2::new(16.0, 0.0),
+            item_height: 40.0,
+            item_spacing: 4.0,
+            inline_indent: 24.0,
+            min_width: 180.0,
+            font_size: 14.0,
+            extra_font_size: 12.0,
+            text_color: Color32::from_rgb(31, 31, 31),
+            extra_text_color: Color32::from_rgb(140, 140, 140),
+            disabled_text_color: Color32::from_rgb(190, 190, 190),
+            group_text_color: Color32::from_rgb(120, 120, 120),
+            hover_background: Color32::from_rgb(245, 245, 245),
+            hover_text_color: Color32::from_rgb(31, 31, 31),
+            selected_background: Color32::from_rgb(230, 244, 255),
+            selected_text_color: Color32::from_rgb(22, 119, 255),
+            danger_text_color: Color32::from_rgb(255, 77, 79),
+            danger_hover_color: Color32::from_rgb(255, 77, 79),
+            divider_color: Color32::from_rgb(235, 235, 235),
+            active_bar_color: Color32::from_rgb(22, 119, 255),
+            active_bar_size: 2.0,
+            icon_gap: 10.0,
+            chevron_size: 7.0,
+        }
+    }
+}
+
+fn append_vertical_rows(
+    entries: &[MenuEntry],
+    depth: usize,
+    bounds: Rect,
+    style: &MenuStyle,
+    cursor_y: &mut f32,
+    rows: &mut Vec<MenuRow>,
+) {
+    for entry in entries {
+        let (kind, key, label, icon, extra, enabled, danger, open) = match entry {
+            MenuEntry::Item(item) => (
+                RowKind::Item,
+                Some(item.key.clone()),
+                item.label.clone(),
+                item.icon.clone(),
+                item.extra.clone(),
+                item.enabled,
+                item.danger,
+                false,
+            ),
+            MenuEntry::SubMenu(menu) => (
+                RowKind::SubMenu,
+                Some(menu.key.clone()),
+                menu.label.clone(),
+                None,
+                None,
+                menu.enabled,
+                false,
+                menu.open,
+            ),
+            MenuEntry::Group(group) => (
+                RowKind::Group,
+                None,
+                group.label.clone(),
+                None,
+                None,
+                false,
+                false,
+                false,
+            ),
+            MenuEntry::Divider => (
+                RowKind::Divider,
+                None,
+                String::new(),
+                None,
+                None,
+                false,
+                false,
+                false,
+            ),
+        };
+        let row_bounds = Rect::from_min_max(
+            Vec2::new(bounds.min.x + style.padding.x, *cursor_y),
+            Vec2::new(
+                bounds.max.x - style.padding.x,
+                *cursor_y + style.item_height,
+            ),
+        );
+        rows.push(MenuRow {
+            kind,
+            key,
+            label,
+            icon,
+            extra,
+            bounds: row_bounds,
+            depth,
+            enabled,
+            danger,
+            open,
+        });
+        *cursor_y = row_bounds.max.y + style.item_spacing;
+        match entry {
+            MenuEntry::SubMenu(menu) if menu.open => {
+                append_vertical_rows(&menu.children, depth + 1, bounds, style, cursor_y, rows)
+            }
+            MenuEntry::Group(group) => {
+                append_vertical_rows(&group.children, depth, bounds, style, cursor_y, rows)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn measure_entries(
+    entries: &[MenuEntry],
+    depth: usize,
+    style: &MenuStyle,
+    count: &mut usize,
+    width: &mut f32,
+) {
+    for entry in entries {
+        *count += 1;
+        let label = match entry {
+            MenuEntry::Item(item) => &item.label,
+            MenuEntry::SubMenu(menu) => &menu.label,
+            MenuEntry::Group(group) => &group.label,
+            MenuEntry::Divider => "",
+        };
+        *width = (*width).max(
+            estimate_text_size(label, style.font_size).x
+                + style.item_padding.x * 2.0
+                + depth as f32 * style.inline_indent,
+        );
+        match entry {
+            MenuEntry::SubMenu(menu) if menu.open => {
+                measure_entries(&menu.children, depth + 1, style, count, width)
+            }
+            MenuEntry::Group(group) => measure_entries(&group.children, depth, style, count, width),
+            _ => {}
+        }
+    }
+}
+
+fn collect_keys<'a>(entries: &'a [MenuEntry], keys: &mut Vec<&'a str>) {
+    for entry in entries {
+        if let Some(key) = entry.key() {
+            keys.push(key);
+        }
+        match entry {
+            MenuEntry::SubMenu(menu) => collect_keys(&menu.children, keys),
+            MenuEntry::Group(group) => collect_keys(&group.children, keys),
+            MenuEntry::Item(_) | MenuEntry::Divider => {}
+        }
+    }
+}
+
+fn validate_entry_keys(entry: &MenuEntry, seen: &mut Vec<String>) -> Result<(), MenuError> {
+    if let Some(key) = entry.key() {
+        if key.trim().is_empty() {
+            return Err(MenuError::EmptyKey);
+        }
+        if seen.iter().any(|existing| existing == key) {
+            return Err(MenuError::DuplicateKey(key.to_owned()));
+        }
+        seen.push(key.to_owned());
+    }
+    match entry {
+        MenuEntry::SubMenu(menu) => {
+            for child in &menu.children {
+                validate_entry_keys(child, seen)?;
+            }
+        }
+        MenuEntry::Group(group) => {
+            for child in &group.children {
+                validate_entry_keys(child, seen)?;
+            }
+        }
+        MenuEntry::Item(_) | MenuEntry::Divider => {}
+    }
+    Ok(())
+}
+
+fn find_item<'a>(entries: &'a [MenuEntry], key: &str) -> Option<&'a NavigationMenuItem> {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) if item.key == key => return Some(item),
+            MenuEntry::SubMenu(menu) => {
+                if let Some(item) = find_item(&menu.children, key) {
+                    return Some(item);
+                }
+            }
+            MenuEntry::Group(group) => {
+                if let Some(item) = find_item(&group.children, key) {
+                    return Some(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_submenu_mut<'a>(
+    entries: &'a mut [MenuEntry],
+    key: &str,
+) -> Option<&'a mut NavigationSubMenu> {
+    for entry in entries {
+        match entry {
+            MenuEntry::SubMenu(menu) => {
+                if menu.key == key {
+                    return Some(menu);
+                }
+                if let Some(found) = find_submenu_mut(&mut menu.children, key) {
+                    return Some(found);
+                }
+            }
+            MenuEntry::Group(group) => {
+                if let Some(found) = find_submenu_mut(&mut group.children, key) {
+                    return Some(found);
+                }
+            }
+            MenuEntry::Item(_) | MenuEntry::Divider => {}
+        }
+    }
+    None
+}
+
+fn text_origin_y(bounds: Rect, font_size: f32) -> f32 {
+    bounds.min.y + (bounds.height() - font_size).max(0.0) * 0.5
+}
+
+fn draw_chevron(renderer: &mut Renderer, bounds: Rect, open: bool, style: &MenuStyle) {
+    let center = Vec2::new(
+        bounds.max.x - style.item_padding.x,
+        (bounds.min.y + bounds.max.y) * 0.5,
+    );
+    let half = style.chevron_size * 0.5;
+    let points = if open {
+        [
+            Vec2::new(center.x - half, center.y - half * 0.5),
+            Vec2::new(center.x, center.y + half * 0.5),
+            Vec2::new(center.x + half, center.y - half * 0.5),
+        ]
+    } else {
+        [
+            Vec2::new(center.x - half * 0.5, center.y - half),
+            Vec2::new(center.x + half * 0.5, center.y),
+            Vec2::new(center.x - half * 0.5, center.y + half),
+        ]
+    };
+    renderer.draw_polyline(&points, StrokeStyle::new(style.text_color, 1.5), false);
+}
+
+fn draw_active_bar(renderer: &mut Renderer, bounds: Rect, mode: MenuMode, style: &MenuStyle) {
+    let bar = if mode == MenuMode::Horizontal {
+        Rect::from_min_max(
+            Vec2::new(bounds.min.x, bounds.max.y - style.active_bar_size),
+            bounds.max,
+        )
+    } else {
+        Rect::from_min_max(
+            Vec2::new(bounds.max.x - style.active_bar_size, bounds.min.y),
+            bounds.max,
+        )
+    };
+    renderer.draw_rect(bar, Some(style.active_bar_color), None);
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::PointerState;
+
+    fn sample_menu() -> Menu {
+        let mut menu = Menu::new();
+        menu.push(MenuEntry::item("home", "首页")).unwrap();
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("assets", "素材")
+                .with_children([MenuEntry::item("models", "模型")])
+                .opened(true),
+        ))
+        .unwrap();
+        menu
+    }
+
+    #[test]
+    fn rejects_duplicate_keys_across_nested_entries() {
+        let mut menu = sample_menu();
+        let error = menu.push(MenuEntry::item("models", "重复")).unwrap_err();
+        assert_eq!(error, MenuError::DuplicateKey("models".into()));
+    }
+
+    #[test]
+    fn click_selects_leaf_and_submenu_click_toggles_open() {
+        let mut menu = sample_menu();
+        menu.layout(Vec2::ZERO, Vec2::new(240.0, 400.0));
+        let home = menu.rows[0].bounds;
+        let point = Vec2::new(home.min.x + 10.0, home.min.y + 10.0);
+        menu.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let event = menu.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: false,
+                released: true,
+            }),
+            focus: true,
+            ..Default::default()
+        });
+        assert_eq!(event.clicked.as_deref(), Some("home"));
+        assert_eq!(menu.selected_key(), Some("home"));
+
+        menu.layout(Vec2::ZERO, Vec2::new(240.0, 400.0));
+        let submenu = menu
+            .rows
+            .iter()
+            .find(|row| row.key.as_deref() == Some("assets"))
+            .unwrap()
+            .bounds;
+        let point = Vec2::new(submenu.min.x + 10.0, submenu.min.y + 10.0);
+        menu.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let event = menu.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(event.open_changed, Some(("assets".into(), false)));
+    }
+}

@@ -1,3 +1,7 @@
+//! 树形控件：展示层级节点并支持展开、选择和激活。
+
+use std::cell::Cell;
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -70,6 +74,8 @@ pub struct TreeView {
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    cached_preferred_size: Cell<Option<Vec2>>,
+    layout_dirty: bool,
     dirty: bool,
 }
 
@@ -83,6 +89,12 @@ struct RowInfo {
     has_children: bool,
     enabled: bool,
     label: String,
+}
+
+impl Default for TreeView {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TreeView {
@@ -102,6 +114,8 @@ impl TreeView {
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            cached_preferred_size: Cell::new(None),
+            layout_dirty: true,
             dirty: true,
         }
     }
@@ -109,6 +123,8 @@ impl TreeView {
     pub fn add_root(&mut self, node: TreeNode) -> TreeNodeId {
         let id = node.id;
         self.roots.push(node);
+        self.cached_preferred_size.set(None);
+        self.layout_dirty = true;
         self.dirty = true;
         id
     }
@@ -118,6 +134,8 @@ impl TreeView {
     }
 
     pub fn roots_mut(&mut self) -> &mut [TreeNode] {
+        self.cached_preferred_size.set(None);
+        self.layout_dirty = true;
         self.dirty = true;
         &mut self.roots
     }
@@ -134,11 +152,13 @@ impl TreeView {
     }
 
     pub fn set_node_expanded(&mut self, id: TreeNodeId, expanded: bool) {
-        if let Some(node) = find_node_mut(&mut self.roots, id) {
-            if node.expanded != expanded {
-                node.expanded = expanded;
-                self.dirty = true;
-            }
+        if let Some(node) = find_node_mut(&mut self.roots, id)
+            && node.expanded != expanded
+        {
+            node.expanded = expanded;
+            self.cached_preferred_size.set(None);
+            self.layout_dirty = true;
+            self.dirty = true;
         }
     }
 
@@ -174,33 +194,33 @@ impl TreeView {
 
             if pointer.released {
                 self.pointer_down = false;
-                if let Some(target) = self.press_target {
-                    if let Some(index) = self.rows.iter().position(|row| row.id == target) {
-                        let (toggle_rect, has_children, enabled, bounds) = {
-                            let row = &self.rows[index];
-                            (row.toggle, row.has_children, row.enabled, row.bounds)
-                        };
-                        let toggle_hit = toggle_rect
-                            .map(|rect| rect_contains(rect, pointer.position))
-                            .unwrap_or(false);
-                        if self.press_on_toggle && toggle_hit && has_children {
-                            if let Some(node) = find_node_mut(&mut self.roots, target) {
-                                node.expanded = !node.expanded;
-                                toggled = Some((target, node.expanded));
-                                self.rebuild_rows();
-                                if self.selected != previous_selected {
-                                    selection_changed = true;
-                                }
-                            }
-                        } else if rect_contains(bounds, pointer.position) {
-                            if enabled {
-                                if self.selected != Some(target) {
-                                    self.selected = Some(target);
-                                    self.dirty = true;
-                                    selection_changed = true;
-                                }
+                if let Some(target) = self.press_target
+                    && let Some(index) = self.rows.iter().position(|row| row.id == target)
+                {
+                    let (toggle_rect, has_children, enabled, bounds) = {
+                        let row = &self.rows[index];
+                        (row.toggle, row.has_children, row.enabled, row.bounds)
+                    };
+                    let toggle_hit = toggle_rect
+                        .map(|rect| rect_contains(rect, pointer.position))
+                        .unwrap_or(false);
+                    if self.press_on_toggle && toggle_hit && has_children {
+                        if let Some(node) = find_node_mut(&mut self.roots, target) {
+                            node.expanded = !node.expanded;
+                            toggled = Some((target, node.expanded));
+                            self.cached_preferred_size.set(None);
+                            self.rebuild_rows();
+                            if self.selected != previous_selected {
+                                selection_changed = true;
                             }
                         }
+                    } else if rect_contains(bounds, pointer.position)
+                        && enabled
+                        && self.selected != Some(target)
+                    {
+                        self.selected = Some(target);
+                        self.dirty = true;
+                        selection_changed = true;
                     }
                 }
                 self.press_target = None;
@@ -223,25 +243,25 @@ impl TreeView {
             self.press_on_toggle = false;
         }
 
-        if interaction.activate && interaction.focus {
-            if let Some(target) = self.hovered.or(self.selected) {
-                if let Some(node) = find_node_mut(&mut self.roots, target) {
-                    if node.enabled {
-                        if !node.children.is_empty() {
-                            node.expanded = !node.expanded;
-                            toggled = Some((target, node.expanded));
-                            self.rebuild_rows();
-                            if self.selected != previous_selected {
-                                selection_changed = true;
-                            }
-                        }
-                        if self.selected != Some(target) {
-                            self.selected = Some(target);
-                            self.dirty = true;
-                            selection_changed = true;
-                        }
-                    }
+        if interaction.activate
+            && interaction.focus
+            && let Some(target) = self.hovered.or(self.selected)
+            && let Some(node) = find_node_mut(&mut self.roots, target)
+            && node.enabled
+        {
+            if !node.children.is_empty() {
+                node.expanded = !node.expanded;
+                toggled = Some((target, node.expanded));
+                self.cached_preferred_size.set(None);
+                self.rebuild_rows();
+                if self.selected != previous_selected {
+                    selection_changed = true;
                 }
+            }
+            if self.selected != Some(target) {
+                self.selected = Some(target);
+                self.dirty = true;
+                selection_changed = true;
             }
         }
 
@@ -355,23 +375,24 @@ impl TreeView {
             &mut cursor_y,
             &mut self.rows,
         );
-        if let Some(selected) = self.selected {
-            if !self.rows.iter().any(|row| row.id == selected) {
-                self.selected = None;
-            }
+        if let Some(selected) = self.selected
+            && !self.rows.iter().any(|row| row.id == selected)
+        {
+            self.selected = None;
         }
-        if let Some(hovered) = self.hovered {
-            if !self.rows.iter().any(|row| row.id == hovered) {
-                self.hovered = None;
-            }
+        if let Some(hovered) = self.hovered
+            && !self.rows.iter().any(|row| row.id == hovered)
+        {
+            self.hovered = None;
         }
-        if let Some(pressed) = self.press_target {
-            if !self.rows.iter().any(|row| row.id == pressed) {
-                self.press_target = None;
-                self.pointer_down = false;
-            }
+        if let Some(pressed) = self.press_target
+            && !self.rows.iter().any(|row| row.id == pressed)
+        {
+            self.press_target = None;
+            self.pointer_down = false;
         }
         self.dirty = true;
+        self.layout_dirty = false;
     }
 }
 
@@ -381,20 +402,28 @@ impl Widget for TreeView {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        if let Some(cached) = self.cached_preferred_size.get() {
+            return cached;
+        }
         let (width, height) = self.preferred_metrics();
-        Vec2::new(width, height)
+        let preferred = Vec2::new(width, height);
+        self.cached_preferred_size.set(Some(preferred));
+        preferred
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let (preferred_width, preferred_height) = self.preferred_metrics();
-        let width = max_size.x.max(preferred_width);
-        let height = preferred_height;
+        let preferred = self.preferred_size();
+        let width = max_size.x.max(preferred.x);
+        let height = preferred.y;
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+        let bounds_changed = self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max;
+        if bounds_changed {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.rebuild_rows();
+        if bounds_changed || self.layout_dirty {
+            self.rebuild_rows();
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -418,6 +447,11 @@ impl Widget for TreeView {
         }
 
         for row in &self.rows {
+            // 父 Panel/ScrollView 已经设置裁剪区域。保留完整 rows 供布局和命中测试使用，
+            // 但完全位于视口外的行无需生成背景、图标和字形。
+            if !renderer.is_rect_visible(row.bounds) {
+                continue;
+            }
             if let Some(color) = if self.selected == Some(row.id) {
                 Some(self.style.selected_color)
             } else if self.hovered == Some(row.id) {
@@ -567,4 +601,24 @@ fn find_node_mut(nodes: &mut [TreeNode], id: TreeNodeId) -> Option<&mut TreeNode
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferred_size_cache_survives_selection_and_invalidates_for_structure() {
+        let mut tree = TreeView::new();
+        let root = tree.add_root(TreeNode::new("root"));
+        assert!(tree.cached_preferred_size.get().is_none());
+
+        let preferred = tree.preferred_size();
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+        tree.set_selected(Some(root));
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+
+        let _ = tree.roots_mut();
+        assert!(tree.cached_preferred_size.get().is_none());
+    }
 }

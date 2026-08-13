@@ -1,0 +1,202 @@
+/* The example deliberately keeps all visual styling in this file. */
+.widgets-root { padding: 0; background: #10141b; }
+
+.app-dock {
+  padding: 0;
+  background: #111722;
+  splitter-size: 6;
+  splitter-color: #2b3544;
+  splitter-hover-color: #4c6f9e;
+  splitter-active-color: #76a5e8;
+}
+
+.surface { background: #1b2330; border-color: #303c4e; border-width: 1; padding: 0; }
+.header-frame { background: #18202c; }
+
+.header { padding: 10 16; spacing: 12; background: #18202c; }
+.brand { padding: 0; spacing: 2; background: #00000000; border-color: none; }
+.brand-title { color: #edf3ff; font-size: 17; padding: 0; }
+.brand-caption { color: #7f8da4; font-size: 10; padding: 0; }
+.header-spacer { padding: 0; }
+.header-hint { color: #aebbd0; font-size: 12; padding: 0 4; min-width: 24; }
+.header-slider { width: 150; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }
+.header-switch { width: 42; height: 24; on-color: #5b8fe3; off-color: #3a4759; }
+.header-button {
+  width: 74;
+  height: 32;
+  padding: 6 12;
+  background: #2f4a76;
+  hover-background: #3f5f96;
+  color: #ffffff;
+  corner-radius: 7;
+  font-size: 13;
+  border-color: none;
+}
+
+.status-frame { background: #18202c; }
+.status-label { color: #8d9bb0; font-size: 12; padding: 9 14; min-height: 30; }
+
+.sidebar-frame { background: #161e2a; }
+.sidebar { padding: 14; spacing: 10; background: #161e2a; border-color: none; }
+.section-title { color: #e2e9f5; font-size: 16; padding: 2 0; }
+.section-title.compact-title { padding-top: 10; }
+.sidebar-menu {
+  background: #161e2a;
+  border-color: none;
+  border-width: 0;
+  padding: 0;
+  item-padding: 6 10;
+  item-height: 30;
+  item-spacing: 2;
+  min-width: 210;
+  font-size: 13;
+  color: #b9c5d6;
+  hover-background: #26334a;
+  hover-color: #ffffff;
+  group-color: #6f8099;
+  divider-color: #33415a;
+}
+.project-tree {
+  background: #161e2a;
+  border-color: #2b3544;
+  border-width: 1;
+  corner-radius: 8;
+  padding: 8;
+  row-height: 26;
+  row-spacing: 1;
+  font-size: 13;
+  color: #b9c5d6;
+  hover-background: #26334a;
+  selected-background: #30476d;
+}
+
+.widget-tabs {
+  background: #151c27;
+  border-color: #303c4e;
+  border-width: 1;
+  outer-padding: 0;
+  tab-padding: 7 14;
+  tab-spacing: 2;
+  bar-background: #18202c;
+  bar-content-gap: 0;
+  font-size: 13;
+  tab-min-width: 108;
+  tab-bar-height: 34;
+  active-tab-color: #506b98;
+  inactive-tab-color: #253044;
+  hover-tab-color: #33425a;
+  active-text-color: #ffffff;
+  inactive-text-color: #9eabc0;
+  hover-text-color: #ffffff;
+  content-padding: 12;
+}
+.tab-page { padding: 16; spacing: 12; background: #111722; border-color: none; }
+
+.row { padding: 0; spacing: 12; background: #111722; border-color: none; }
+.field { padding: 0; spacing: 6; background: #111722; border-color: none; }
+.field-label { color: #8190a6; font-size: 12; padding: 0; }
+.field-caption { color: #aebbd0; font-size: 12; padding: 2 0; }
+.readout { color: #e2e9f5; font-size: 14; padding: 2 0; }
+
+.demo-button {
+  width: 96;
+  height: 34;
+  padding: 6 12;
+  background: #2f4a76;
+  hover-background: #3f5f96;
+  color: #ffffff;
+  corner-radius: 7;
+  font-size: 13;
+  border-color: none;
+}
+.demo-button.primary { background: #2f6f5e; hover-background: #3c8a76; }
+
+.text-input {
+  width: 260;
+  height: 34;
+  padding: 6 10;
+  background: #1f2937;
+  color: #e2e9f5;
+  border-color: #3a4b63;
+  focus-border-color: #6f9fe8;
+  placeholder-color: #6f8099;
+  caret-color: #dbe5f4;
+  font-size: 13;
+  border-width: 1;
+  corner-radius: 7;
+}
+.input-number {
+  width: 130;
+  height: 34;
+  padding: 6 10;
+  background: #1f2937;
+  color: #e2e9f5;
+  border-color: #3a4b63;
+  focus-border-color: #6f9fe8;
+  font-size: 13;
+  corner-radius: 7;
+}
+
+.demo-switch { width: 42; height: 24; on-color: #5b8fe3; off-color: #3a4759; }
+.demo-slider { width: 320; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }
+
+.segmented {
+  width: 280;
+  height: 30;
+  background: #1f2937;
+  border-color: #3a4b63;
+  color: #aebbd0;
+  selected-background: #506b98;
+  selected-color: #ffffff;
+}
+
+.dropdown {
+  width: 150;
+  height: 32;
+  padding: 6 10;
+  font-size: 13;
+  color: #dbe5f4;
+  background: #1f2937;
+  hover-background: #26334a;
+  open-background: #2b3a55;
+  border-color: #3a4b63;
+  border-width: 1;
+  corner-radius: 7;
+  popup-background: #1f2937;
+  popup-border-color: #3a4b63;
+  popup-color: #dbe5f4;
+  popup-hover-background: #26334a;
+  popup-hover-color: #ffffff;
+  popup-item-height: 28;
+  popup-corner-radius: 7;
+  popup-font-size: 13;
+}
+
+.horizontal-menu {
+  background: #18202c;
+  border-color: #303c4e;
+  border-width: 1;
+  corner-radius: 8;
+  padding: 4 8;
+  item-padding: 6 12;
+  item-height: 28;
+  item-spacing: 2;
+  font-size: 13;
+  color: #b9c5d6;
+  hover-background: #26334a;
+  hover-color: #ffffff;
+  divider-color: #33415a;
+}
+.center-tree {
+  background: #17202d;
+  border-color: #33415a;
+  border-width: 1;
+  corner-radius: 8;
+  padding: 8;
+  row-height: 26;
+  row-spacing: 1;
+  font-size: 13;
+  color: #b9c5d6;
+  hover-background: #26334a;
+  selected-background: #30476d;
+}

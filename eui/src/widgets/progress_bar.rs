@@ -1,3 +1,5 @@
+//! 进度条控件，用于显示一个范围值的完成比例。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 

@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SizeBox id="layout-root" class="layout-root" width="1280" height="800">
+  <DockPanel id="shell-dock" class="app-dock">
+    <Top size="64">
+      <Frame class="surface header-frame">
+        <HBox class="header">
+          <VBox class="brand">
+            <Label class="brand-title">EUI Layout Example</Label>
+            <Label class="brand-caption">DECLARATIVE XML / CSS LAYOUT SHOWCASE</Label>
+          </VBox>
+          <SizeBox class="header-spacer" width="210" height="1"/>
+          <Label class="header-hint" bind="layout.gap"/>
+          <Slider id="gap-slider" class="header-slider" bind="layout.gap" min="0" max="32" value="12"/>
+          <Switch id="compact-switch" class="header-switch" bind="layout.compact" checked="false"/>
+          <Label class="header-hint" bind="layout.compact"/>
+          <Button id="reset-layout" class="header-button" text="重置" on-click="reset-layout"/>
+        </HBox>
+      </Frame>
+    </Top>
+    <Bottom size="34">
+      <Frame class="surface status-frame">
+        <Label class="status-label" bind="status.text"/>
+      </Frame>
+    </Bottom>
+    <Left size="300" min-size="240" max-size="460" resizable="true">
+      <Frame class="surface sidebar-frame">
+        <VBox id="sidebar-vbox" class="sidebar">
+          <Label class="section-title">布局组件</Label>
+          <Label class="section-caption">左侧栏由 VBox 垂直排列。</Label>
+          <SizeBox class="sidebar-card" min-height="112">
+            <VBox class="card-content">
+              <Label class="card-title">VBox</Label>
+              <Label class="card-text">子项依次纵向布局。</Label>
+            </VBox>
+          </SizeBox>
+          <SizeBox class="sidebar-card" min-height="112">
+            <VBox class="card-content">
+              <Label class="card-title">HBox</Label>
+              <Label class="card-text">子项依次横向布局。</Label>
+            </VBox>
+          </SizeBox>
+          <SizeBox class="sidebar-card" min-height="112">
+            <VBox class="card-content">
+              <Label class="card-title">DockPanel</Label>
+              <Label class="card-text">Top / Bottom / Left / Right / Center。</Label>
+            </VBox>
+          </SizeBox>
+          <Label class="section-title compact-title">说明</Label>
+          <Label class="card-text">拖动分割线可调整左右栏宽度。</Label>
+        </VBox>
+      </Frame>
+    </Left>
+    <Right size="260" min-size="220" max-size="360" resizable="true">
+      <Frame class="surface inspector-frame">
+        <VBox class="inspector">
+          <Label class="section-title">SizeBox</Label>
+          <SizeBox id="size-box-demo" class="constraint-demo" width="190" height="82">
+            <Frame class="constraint-box">
+              <Label class="constraint-label">固定尺寸</Label>
+            </Frame>
+          </SizeBox>
+          <SizeBox class="constraint-demo" width="190" height="62" min-width="120" max-width="220">
+            <Frame class="constraint-box">
+              <Label class="constraint-label">最小 / 最大宽度</Label>
+            </Frame>
+          </SizeBox>
+          <Label class="section-title compact-title">Panel</Label>
+          <Panel id="scroll-panel" class="scroll-demo">
+            <Label class="card-title">纵向 Panel</Label>
+            <Label class="card-text">Panel 是保留式垂直布局。</Label>
+            <Label class="card-text">内容超过高度时会出现滚动条。</Label>
+            <Label class="card-text">此示例用右侧栏展示约束与滚动。</Label>
+          </Panel>
+        </VBox>
+      </Frame>
+    </Right>
+    <Center>
+      <DockPanel class="workspace">
+        <Top size="52">
+          <Frame class="surface workspace-header">
+            <HBox class="workspace-toolbar">
+              <Label class="workspace-title">中心工作区</Label>
+              <Label class="workspace-hint">使用 TabView 切换不同布局。</Label>
+            </HBox>
+          </Frame>
+        </Top>
+        <Center>
+          <TabView id="layout-tabs" class="layout-tabs" selected="0">
+            <Tab title="线性布局">
+              <VBox class="tab-page">
+                <Label class="section-title">HBox + VBox</Label>
+                <HBox id="linear-hbox" class="linear-showcase">
+                  <Frame class="linear-card"><Label class="linear-label">A</Label></Frame>
+                  <Frame class="linear-card"><Label class="linear-label">B</Label></Frame>
+                  <Frame class="linear-card"><Label class="linear-label">C</Label></Frame>
+                </HBox>
+                <VBox id="linear-vbox" class="linear-showcase">
+                  <Frame class="linear-row"><Label class="linear-label">一</Label></Frame>
+                  <Frame class="linear-row"><Label class="linear-label">二</Label></Frame>
+                  <Frame class="linear-row"><Label class="linear-label">三</Label></Frame>
+                </VBox>
+              </VBox>
+            </Tab>
+            <Tab title="网格布局">
+              <VBox class="tab-page">
+                <Label class="section-title">GridPanel</Label>
+                <Frame class="surface showcase-surface">
+                  <GridPanel id="grid-panel" class="grid-showcase">
+                    <Frame class="grid-card" row="0" column="0"><Label class="grid-label">0,0</Label></Frame>
+                    <Frame class="grid-card" row="0" column="1"><Label class="grid-label">0,1</Label></Frame>
+                    <Frame class="grid-card" row="0" column="2"><Label class="grid-label">0,2</Label></Frame>
+                    <Frame class="grid-card" row="1" column="0"><Label class="grid-label">1,0</Label></Frame>
+                    <Frame class="grid-card" row="1" column="1"><Label class="grid-label">1,1</Label></Frame>
+                    <Frame class="grid-card" row="1" column="2"><Label class="grid-label">1,2</Label></Frame>
+                  </GridPanel>
+                </Frame>
+                <Label class="section-title compact-title">UniformGridPanel</Label>
+                <Frame class="surface showcase-surface">
+                  <UniformGridPanel id="uniform-grid" class="uniform-showcase" columns="4">
+                    <Frame class="uniform-card" row="0" column="0"><Label class="grid-label">1</Label></Frame>
+                    <Frame class="uniform-card" row="0" column="1"><Label class="grid-label">2</Label></Frame>
+                    <Frame class="uniform-card" row="0" column="2"><Label class="grid-label">3</Label></Frame>
+                    <Frame class="uniform-card" row="0" column="3"><Label class="grid-label">4</Label></Frame>
+                    <Frame class="uniform-card" row="1" column="0"><Label class="grid-label">5</Label></Frame>
+                    <Frame class="uniform-card" row="1" column="1"><Label class="grid-label">6</Label></Frame>
+                    <Frame class="uniform-card" row="1" column="2"><Label class="grid-label">7</Label></Frame>
+                    <Frame class="uniform-card" row="1" column="3"><Label class="grid-label">8</Label></Frame>
+                  </UniformGridPanel>
+                </Frame>
+              </VBox>
+            </Tab>
+            <Tab title="Canvas / Frame">
+              <VBox class="tab-page">
+                <Label class="section-title">Canvas 与 Frame</Label>
+                <HBox class="frame-showcase">
+                  <Canvas id="canvas-demo" class="demo-canvas" content-size="320 220" zoom="1">
+                    <Frame class="canvas-surface">
+                      <Label class="canvas-label">Canvas 内容</Label>
+                    </Frame>
+                  </Canvas>
+                  <VBox class="frame-list">
+                    <Frame class="surface demo-frame"><Label class="frame-label">Frame 背景 / 边框</Label></Frame>
+                    <Frame class="surface demo-frame"><Label class="frame-label">Frame 圆角与阴影</Label></Frame>
+                  </VBox>
+                </HBox>
+              </VBox>
+            </Tab>
+          </TabView>
+        </Center>
+      </DockPanel>
+    </Center>
+  </DockPanel>
+</SizeBox>

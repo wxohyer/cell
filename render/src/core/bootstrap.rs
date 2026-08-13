@@ -12,6 +12,7 @@ use super::context::RenderContext;
 pub struct RenderBootstrap<'a> {
     pub context: RenderContext<'a>,
     pub config: SurfaceConfiguration,
+    pub adapter_info: wgpu::AdapterInfo,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +70,7 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         "render bootstrap requires the browser WebGPU backend"
     );
 
+    let adapter_info = adapter.get_info();
     let adapter_features = adapter.features();
     let mut required_features = wgpu::Features::empty();
     if adapter_features.contains(wgpu::Features::POLYGON_MODE_LINE) {
@@ -77,10 +79,12 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
 
     let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
 
-    let mut device_descriptor = DeviceDescriptor::default();
-    device_descriptor.label = Some("render.bootstrap.device");
-    device_descriptor.required_features = required_features;
-    device_descriptor.required_limits = required_limits;
+    let device_descriptor = DeviceDescriptor {
+        label: Some("render.bootstrap.device"),
+        required_features,
+        required_limits,
+        ..DeviceDescriptor::default()
+    };
 
     let (device, queue) = adapter
         .request_device(&device_descriptor)
@@ -128,7 +132,11 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
 
     let context = RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
 
-    Ok(RenderBootstrap { context, config })
+    Ok(RenderBootstrap {
+        context,
+        config,
+        adapter_info,
+    })
 }
 
 /// Helper to update the surface configuration for a resized window.

@@ -2,11 +2,12 @@ use std::{sync::Arc, time::Instant};
 
 use bytemuck::{Pod, Zeroable};
 use log::{error, info};
+use render::{FrameScheduler, SurfaceErrorAction, surface_error_action};
 use wgpu::util::DeviceExt;
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, KeyEvent, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{Key, NamedKey},
     window::{Window, WindowId},
 };
@@ -267,10 +268,12 @@ impl SdfState {
 #[derive(Default)]
 struct App {
     state: Option<SdfState>,
+    scheduler: FrameScheduler,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(false);
         if self.state.is_some() {
             return;
         }
@@ -294,6 +297,7 @@ impl ApplicationHandler for App {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        self.scheduler.handle_window_event(&event);
         let state = match self.state.as_mut() {
             Some(state) if state.window().id() == window_id => state,
             _ => return,
@@ -318,23 +322,39 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 state.update();
-                match state.render() {
-                    Ok(_) => {
-                        state.window().request_redraw();
-                    }
-                    Err(wgpu::CurrentSurfaceTexture::Lost) => {
-                        info!("Surface lost; reconfiguring");
-                        state.resize(state.size);
-                    }
-                    Err(err) => {
-                        error!("Failed to render frame: {err:?}");
-                        state.window().request_redraw();
+                if let Err(err) = state.render() {
+                    match surface_error_action(&err) {
+                        SurfaceErrorAction::Reconfigure => {
+                            info!("Surface changed; reconfiguring");
+                            state.resize(state.size);
+                        }
+                        SurfaceErrorAction::SkipFrame => {}
+                        SurfaceErrorAction::PauseUntilVisible => {
+                            self.scheduler.set_occluded(true);
+                        }
+                        SurfaceErrorAction::Report => {
+                            error!("Failed to render frame: {err:?}");
+                        }
                     }
                 }
             }
             _ => {}
         }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(true);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(state) = self.state.as_ref() {
+            self.scheduler.request_redraw_if_due(state.window());
+        }
+        event_loop.set_control_flow(self.scheduler.control_flow());
     }
 }
 
@@ -342,8 +362,6 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     let _ = env_logger::builder().is_test(false).try_init();
 
     let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-
     let mut app = App::default();
     event_loop.run_app(&mut app)
 }

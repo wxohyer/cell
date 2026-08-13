@@ -3,7 +3,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use math::Vec2;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
-use render::{UiGridRenderer, UiMeshRenderer};
+#[cfg(not(target_arch = "wasm32"))]
+use render::{ActivityTransition, FrameScheduler};
+use render::{SurfaceErrorAction, UiGridRenderer, UiMeshRenderer, surface_error_action};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
@@ -30,9 +32,12 @@ struct State<'a> {
     ui: BlueprintUi,
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
+    scale_factor: f32,
     pointer: Option<Vec2>,
     secondary_down: bool,
     middle_down: bool,
+    alt_down: bool,
+    last_tick_seconds: f64,
 }
 
 impl<'a> State<'a> {
@@ -51,7 +56,8 @@ impl<'a> State<'a> {
             logical_size.y.round() as u32,
         );
         let grid_renderer = UiGridRenderer::new(&bootstrap.context);
-        let ui = BlueprintUi::new();
+        let mut ui = BlueprintUi::new();
+        ui.set_scale_factor(scale);
         let mut state = Self {
             window,
             bootstrap,
@@ -60,9 +66,12 @@ impl<'a> State<'a> {
             ui,
             physical_size,
             logical_size,
+            scale_factor: scale,
             pointer: None,
             secondary_down: false,
             middle_down: false,
+            alt_down: false,
+            last_tick_seconds: now_seconds(),
         };
         state.update_gpu_state();
         Ok(state)
@@ -71,8 +80,10 @@ impl<'a> State<'a> {
     fn handle_window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                let scale = self.window.scale_factor() as f32;
-                let next = Vec2::new(position.x as f32 / scale, position.y as f32 / scale);
+                let next = Vec2::new(
+                    position.x as f32 / self.scale_factor,
+                    position.y as f32 / self.scale_factor,
+                );
                 if (self.secondary_down || self.middle_down)
                     && let Some(previous) = self.pointer
                 {
@@ -87,7 +98,9 @@ impl<'a> State<'a> {
             }
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Left => match state {
-                    ElementState::Pressed => self.ui.primary_pressed(self.logical_size),
+                    ElementState::Pressed => {
+                        self.ui.primary_pressed(self.logical_size, self.alt_down)
+                    }
                     ElementState::Released => self.ui.primary_released(self.logical_size),
                 },
                 MouseButton::Right => self.secondary_down = *state == ElementState::Pressed,
@@ -98,9 +111,10 @@ impl<'a> State<'a> {
                 // macOS trackpads report two-finger scrolling as pixel deltas.
                 // Treat it as natural panning; pinch is handled independently.
                 MouseScrollDelta::PixelDelta(delta) => {
-                    let scale = self.window.scale_factor() as f32;
-                    self.ui
-                        .pan_canvas(Vec2::new(delta.x as f32 / scale, delta.y as f32 / scale));
+                    self.ui.pan_canvas(Vec2::new(
+                        delta.x as f32 / self.scale_factor,
+                        delta.y as f32 / self.scale_factor,
+                    ));
                 }
                 MouseScrollDelta::LineDelta(_, y) if y.abs() > f32::EPSILON => {
                     self.ui
@@ -119,11 +133,15 @@ impl<'a> State<'a> {
             WindowEvent::PanGesture { delta, phase, .. }
                 if !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) =>
             {
-                let scale = self.window.scale_factor() as f32;
-                self.ui
-                    .pan_canvas(Vec2::new(delta.x / scale, delta.y / scale));
+                self.ui.pan_canvas(Vec2::new(
+                    delta.x / self.scale_factor,
+                    delta.y / self.scale_factor,
+                ));
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.ui.insert_text(text),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.alt_down = modifiers.state().alt_key();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match &event.logical_key {
                     Key::Named(NamedKey::Enter) => self.ui.commit_title(),
@@ -145,21 +163,26 @@ impl<'a> State<'a> {
             WindowEvent::Focused(false) => {
                 self.secondary_down = false;
                 self.middle_down = false;
+                self.alt_down = false;
             }
             _ => {}
         }
     }
 
     fn update_gpu_state(&mut self) {
+        let now = now_seconds();
+        let elapsed = (now - self.last_tick_seconds).max(0.0);
+        self.last_tick_seconds = now;
+        self.ui.tick(elapsed);
         let mesh = self.ui.build_mesh(self.logical_size);
         let mut grid = self.ui.grid_state(self.logical_size);
         // Grid fragments use physical framebuffer coordinates while EUI lays
         // out in logical pixels. Scale both the viewport and pixels-per-unit so
         // Retina surfaces stay aligned with nodes and editor chrome.
-        let scale = self.window.scale_factor() as f32;
-        grid.viewport.min *= scale;
-        grid.viewport.max *= scale;
-        grid.zoom *= scale;
+        grid.viewport.min *= self.scale_factor;
+        grid.viewport.max *= self.scale_factor;
+        grid.zoom *= self.scale_factor;
+        grid.device_scale_factor = self.scale_factor;
         self.grid_renderer
             .update_state(&self.bootstrap.context, grid);
         self.ui_renderer
@@ -169,12 +192,19 @@ impl<'a> State<'a> {
         self.ui_renderer.upload_mesh(&self.bootstrap.context, &mesh);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_frame_clock(&mut self) {
+        self.last_tick_seconds = now_seconds();
+    }
+
     fn resize(&mut self, size: PhysicalSize<u32>) {
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
+            self.scale_factor = scale;
             self.logical_size =
                 Vec2::new(config.width as f32 / scale, config.height as f32 / scale);
+            self.ui.set_scale_factor(scale);
             self.ui_renderer.update_viewport(
                 &self.bootstrap.context,
                 self.logical_size.x.round() as u32,
@@ -201,26 +231,37 @@ impl<'a> State<'a> {
     }
 }
 
-fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) {
-    match error {
-        CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
-            state.reconfigure_surface()
-        }
-        CurrentSurfaceTexture::Timeout
-        | CurrentSurfaceTexture::Occluded
-        | CurrentSurfaceTexture::Validation => {}
-        CurrentSurfaceTexture::Success(_) | CurrentSurfaceTexture::Suboptimal(_) => unreachable!(),
+#[cfg(not(target_arch = "wasm32"))]
+fn now_seconds() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now_seconds() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now() / 1_000.0)
+        .unwrap_or(0.0)
+}
+
+fn handle_surface_error(state: &mut State<'_>, error: CurrentSurfaceTexture) -> SurfaceErrorAction {
+    let action = surface_error_action(&error);
+    match action {
+        SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+        SurfaceErrorAction::SkipFrame | SurfaceErrorAction::PauseUntilVisible => {}
+        SurfaceErrorAction::Report => log::error!("render error: {error:?}"),
     }
+    action
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::*;
-    use winit::{
-        event::Event,
-        event_loop::{ControlFlow, EventLoop},
-        window::WindowAttributes,
-    };
+    use winit::{event::Event, event_loop::EventLoop, window::WindowAttributes};
 
     pub fn run() -> Result<()> {
         env_logger::init();
@@ -234,31 +275,47 @@ mod desktop {
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         let mut state = pollster::block_on(State::new(Arc::clone(&window)))?;
+        let mut scheduler = FrameScheduler::default();
 
         #[allow(deprecated)]
-        event_loop.run(move |event, target| {
-            target.set_control_flow(ControlFlow::Poll);
-            match event {
-                Event::WindowEvent { event, window_id } if window_id == window.id() => {
-                    state.handle_window_event(&event);
-                    match event {
-                        WindowEvent::CloseRequested => target.exit(),
-                        WindowEvent::Resized(size) => state.resize(size),
-                        WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
-                        WindowEvent::RedrawRequested => {
-                            if let Err(error) = state.render() {
-                                handle_surface_error(&mut state, error);
-                            }
+        event_loop.run(move |event, target| match event {
+            Event::WindowEvent { event, window_id } if window_id == window.id() => {
+                if scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                    state.reset_frame_clock();
+                }
+                state.handle_window_event(&event);
+                match event {
+                    WindowEvent::CloseRequested => target.exit(),
+                    WindowEvent::Resized(size) => state.resize(size),
+                    WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
+                    WindowEvent::RedrawRequested => {
+                        if scheduler.is_active() {
+                            state.update_gpu_state();
                         }
-                        _ => {}
+                        if scheduler.is_active()
+                            && let Err(error) = state.render()
+                            && handle_surface_error(&mut state, error)
+                                == SurfaceErrorAction::PauseUntilVisible
+                        {
+                            scheduler.set_occluded(true);
+                        }
                     }
+                    _ => {}
                 }
-                Event::AboutToWait => {
-                    state.update_gpu_state();
-                    window.request_redraw();
-                }
-                _ => {}
             }
+            Event::Suspended => {
+                scheduler.set_suspended(true);
+            }
+            Event::Resumed => {
+                if scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    state.reset_frame_clock();
+                }
+            }
+            Event::AboutToWait => {
+                scheduler.request_redraw_if_due(&window);
+                target.set_control_flow(scheduler.control_flow());
+            }
+            _ => {}
         })?;
         Ok(())
     }

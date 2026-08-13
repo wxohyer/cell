@@ -1,3 +1,5 @@
+//! 复选框控件，表示可独立切换的布尔值。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -8,20 +10,16 @@ use crate::{
 };
 
 /// 复选框事件：仅在状态改变时产生
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CheckboxEvent {
+    #[default]
     None,
     Changed(bool),
 }
 
-impl Default for CheckboxEvent {
-    fn default() -> Self {
-        CheckboxEvent::None
-    }
-}
-
 /// 简单的复选框控件，带有文本标签
 #[derive(Clone, Debug)]
+/// 可切换的复选框控件。
 pub struct Checkbox {
     id: WidgetId,
     label: String,
@@ -158,22 +156,18 @@ impl Checkbox {
                 self.dirty = true;
             }
 
-            if pointer.pressed && inside {
-                if !self.pressed {
-                    self.pressed = true;
-                    self.dirty = true;
-                }
+            if pointer.pressed && inside && !self.pressed {
+                self.pressed = true;
+                self.dirty = true;
             }
 
-            if pointer.released {
-                if self.pressed {
-                    self.pressed = false;
+            if pointer.released && self.pressed {
+                self.pressed = false;
+                self.dirty = true;
+                if inside {
+                    self.checked = !self.checked;
                     self.dirty = true;
-                    if inside {
-                        self.checked = !self.checked;
-                        self.dirty = true;
-                        event = CheckboxEvent::Changed(self.checked);
-                    }
+                    event = CheckboxEvent::Changed(self.checked);
                 }
             }
         } else {

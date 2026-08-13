@@ -1,3 +1,5 @@
+//! 单选按钮控件，通常与同组按钮共享一个选中值。
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -5,16 +7,11 @@ use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 单选按钮事件：仅当进入选中状态时触发
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RadioButtonEvent {
+    #[default]
     None,
     Selected,
-}
-
-impl Default for RadioButtonEvent {
-    fn default() -> Self {
-        RadioButtonEvent::None
-    }
 }
 
 /// 单选按钮控件，通常需要结合外部逻辑互斥使用
@@ -159,22 +156,18 @@ impl RadioButton {
                 self.dirty = true;
             }
 
-            if pointer.pressed && inside {
-                if !self.pressed {
-                    self.pressed = true;
-                    self.dirty = true;
-                }
+            if pointer.pressed && inside && !self.pressed {
+                self.pressed = true;
+                self.dirty = true;
             }
 
-            if pointer.released {
-                if self.pressed {
-                    self.pressed = false;
+            if pointer.released && self.pressed {
+                self.pressed = false;
+                self.dirty = true;
+                if inside && !self.selected {
+                    self.selected = true;
                     self.dirty = true;
-                    if inside && !self.selected {
-                        self.selected = true;
-                        self.dirty = true;
-                        event = RadioButtonEvent::Selected;
-                    }
+                    event = RadioButtonEvent::Selected;
                 }
             }
         } else {

@@ -1,0 +1,1903 @@
+//! 声明式节点构建器：把 XML/CSS 节点实例化为 EUI Widget 树。
+//!
+//! 构建阶段同时登记字符串 id、模型绑定和命令名称，运行时可据此完成
+//! ViewModel 与控件之间的同步，而不需要把业务逻辑写进 XML。
+
+use std::collections::{BTreeMap, HashMap};
+
+use math::{Color32, CornerRadii, Stroke, Vec2};
+
+use crate::{
+    Frame, Margin,
+    layout::{
+        Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
+        VBox,
+    },
+    widgets::{
+        Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
+        FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle, Label,
+        LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent, Slider, Switch,
+        SwitchEvent, TabView, TextInput, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene,
+        WidgetId, WidgetRef,
+    },
+};
+
+use super::{DeclarativeError, ResolvedStyle, StyleSheet, UiDocument, UiElement};
+
+type Factory = dyn Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
+
+/// 应用按 XML 标签名注册的自定义叶子控件工厂。
+#[derive(Default)]
+pub struct WidgetFactoryRegistry {
+    factories: HashMap<String, Box<Factory>>,
+}
+
+impl WidgetFactoryRegistry {
+    /// 把 XML 自定义标签注册到具体 Widget 的构造函数。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register<F>(&mut self, tag: impl Into<String>, factory: F)
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        self.factories.insert(tag.into(), Box::new(factory));
+    }
+
+    fn build(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Option<WidgetRef>, DeclarativeError> {
+        self.factories
+            .get(&element.tag)
+            .map(|factory| factory(element, style))
+            .transpose()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingProperty {
+    Text,
+    Value,
+    Checked,
+    Selected,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiValue {
+    Text(String),
+    Number(f64),
+    Bool(bool),
+}
+
+impl UiValue {
+    fn display_text(&self) -> String {
+        match self {
+            Self::Text(value) => value.clone(),
+            Self::Number(value) if value.fract().abs() <= f64::EPSILON => format!("{value:.0}"),
+            Self::Number(value) => value.to_string(),
+            Self::Bool(value) => value.to_string(),
+        }
+    }
+
+    fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(value) => Some(*value),
+            Self::Text(value) => value.parse().ok(),
+            Self::Bool(_) => None,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(value) => Some(*value),
+            Self::Text(value) => value.parse().ok(),
+            Self::Number(value) => Some(*value != 0.0),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiBinding {
+    pub widget: WidgetId,
+    pub path: String,
+    pub property: BindingProperty,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CommandMap {
+    commands: HashMap<WidgetId, String>,
+}
+
+impl CommandMap {
+    pub fn command_for(&self, widget: WidgetId) -> Option<&str> {
+        self.commands.get(&widget).map(String::as_str)
+    }
+
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
+/// 一个 XML 文档转换成 EUI Widget 树后的结果，附带 id、绑定和命令索引。
+pub struct BuildOutput {
+    root: Option<WidgetRef>,
+    ids: HashMap<String, WidgetId>,
+    bindings: Vec<UiBinding>,
+    commands: CommandMap,
+}
+
+impl BuildOutput {
+    pub fn take_root(&mut self) -> WidgetRef {
+        self.root.take().expect("declarative root already taken")
+    }
+
+    pub fn id(&self, name: &str) -> Option<WidgetId> {
+        self.ids.get(name).copied()
+    }
+
+    pub fn bindings(&self) -> &[UiBinding] {
+        &self.bindings
+    }
+
+    pub fn commands(&self) -> &CommandMap {
+        &self.commands
+    }
+
+    /// 将 ViewModel 当前值写回支持绑定的控件。
+    ///
+    /// 返回值表示是否有控件内容或外观因此发生变化。
+    pub fn apply_bindings(&self, scene: &mut UiScene, values: &BTreeMap<String, UiValue>) -> bool {
+        let mut changed = false;
+        for binding in &self.bindings {
+            let Some(value) = values.get(&binding.path) else {
+                continue;
+            };
+            let Some(widget) = scene.widget_mut(binding.widget) else {
+                continue;
+            };
+            match binding.property {
+                BindingProperty::Text => {
+                    let text = value.display_text();
+                    if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                        if label.text() != text {
+                            label.set_text(text);
+                            changed = true;
+                        }
+                    } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                        if button.label() != text {
+                            button.set_label(text);
+                            changed = true;
+                        }
+                    } else if let Some(input) = widget.as_any_mut().downcast_mut::<TextInput>()
+                        && input.text() != text
+                    {
+                        input.set_text(text);
+                        changed = true;
+                    }
+                }
+                BindingProperty::Value => {
+                    let Some(number) = value.as_number() else {
+                        continue;
+                    };
+                    if let Some(input) = widget.as_any_mut().downcast_mut::<InputNumber>() {
+                        if (input.value() - number).abs() > f64::EPSILON {
+                            input.set_value(number);
+                            changed = true;
+                        }
+                    } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
+                        let number = number as f32;
+                        if (slider.value() - number).abs() > f32::EPSILON {
+                            slider.set_value(number);
+                            changed = true;
+                        }
+                    }
+                }
+                BindingProperty::Checked => {
+                    let Some(checked) = value.as_bool() else {
+                        continue;
+                    };
+                    if let Some(control) = widget.as_any_mut().downcast_mut::<Switch>()
+                        && control.checked() != checked
+                    {
+                        control.set_checked(checked);
+                        changed = true;
+                    }
+                }
+                BindingProperty::Selected => {
+                    let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
+                        continue;
+                    };
+                    if let Some(control) = widget.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(segment) = control.segments().get(index)
+                    {
+                        let id = segment.id;
+                        if control.selected() != Some(id) {
+                            control.set_selected(id);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// 从本帧交互事件中提取控件值，写回绑定模型。
+    pub fn capture_bindings(
+        &self,
+        scene: &UiScene,
+        frame: &UiFrame,
+        values: &mut BTreeMap<String, UiValue>,
+    ) -> bool {
+        let mut changed = false;
+        for (widget, event) in &frame.input_number_events {
+            let value = match event {
+                InputNumberEvent::Changed(value)
+                | InputNumberEvent::Incremented(value)
+                | InputNumberEvent::Decremented(value) => Some(*value),
+                InputNumberEvent::None => None,
+            };
+            if let Some(value) = value {
+                changed |= self.store_value(*widget, UiValue::Number(value), values);
+            }
+        }
+        for (widget, event) in &frame.slider_events {
+            if event.changed {
+                changed |= self.store_value(*widget, UiValue::Number(event.value as f64), values);
+            }
+        }
+        for (widget, event) in &frame.switch_events {
+            if let SwitchEvent::Toggled(value) = event {
+                changed |= self.store_value(*widget, UiValue::Bool(*value), values);
+            }
+        }
+        for (widget, event) in &frame.segmented_events {
+            if let SegmentedEvent::SelectionChanged { index, .. } = event {
+                changed |= self.store_value(*widget, UiValue::Number(*index as f64), values);
+            }
+        }
+        for (widget, event) in &frame.text_input_events {
+            if !event.changed {
+                continue;
+            }
+            let Some(input) = scene
+                .widget(*widget)
+                .and_then(|widget| widget.as_any().downcast_ref::<TextInput>())
+            else {
+                continue;
+            };
+            changed |= self.store_value(*widget, UiValue::Text(input.text().to_string()), values);
+        }
+        changed
+    }
+
+    fn store_value(
+        &self,
+        widget: WidgetId,
+        value: UiValue,
+        values: &mut BTreeMap<String, UiValue>,
+    ) -> bool {
+        let Some(binding) = self
+            .bindings
+            .iter()
+            .find(|binding| binding.widget == widget)
+        else {
+            return false;
+        };
+        if values.get(&binding.path) == Some(&value) {
+            return false;
+        }
+        values.insert(binding.path.clone(), value);
+        true
+    }
+}
+
+impl UiDocument {
+    /// 按 XML 节点递归构建 Widget 树，并收集 id、绑定和命令元数据。
+    pub fn build(
+        &self,
+        styles: &StyleSheet,
+        factories: &WidgetFactoryRegistry,
+    ) -> Result<BuildOutput, DeclarativeError> {
+        let mut builder = Builder {
+            styles,
+            factories,
+            ids: HashMap::new(),
+            bindings: Vec::new(),
+            commands: CommandMap::default(),
+        };
+        let root = builder.build_element(&self.root)?;
+        Ok(BuildOutput {
+            root: Some(root),
+            ids: builder.ids,
+            bindings: builder.bindings,
+            commands: builder.commands,
+        })
+    }
+}
+
+struct Builder<'a> {
+    styles: &'a StyleSheet,
+    factories: &'a WidgetFactoryRegistry,
+    ids: HashMap<String, WidgetId>,
+    bindings: Vec<UiBinding>,
+    commands: CommandMap,
+}
+
+impl Builder<'_> {
+    fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
+        // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
+        let style = self.styles.resolve(element)?;
+        let widget: WidgetRef = match element.tag.as_str() {
+            "Panel" => Box::new(self.build_panel(element, &style)?),
+            "DockPanel" => Box::new(self.build_dock(element, &style)?),
+            "VBox" => Box::new(self.build_vbox(element, &style)?),
+            "HBox" => Box::new(self.build_hbox(element, &style)?),
+            "GridPanel" => Box::new(self.build_grid(element, &style)?),
+            "UniformGridPanel" => Box::new(self.build_uniform_grid(element, &style)?),
+            "SizeBox" => Box::new(self.build_size_box(element, &style)?),
+            "Frame" | "FrameContainer" => Box::new(self.build_frame(element, &style)?),
+            "Retainer" | "RetainerPanel" => Box::new(self.build_retainer(element)?),
+            "Canvas" => Box::new(self.build_canvas(element, &style)?),
+            "Button" => Box::new(self.build_button(element, &style)?),
+            "Label" => Box::new(self.build_label(element, &style)?),
+            "InputNumber" => Box::new(self.build_input_number(element, &style)?),
+            "TextInput" => Box::new(self.build_text_input(element, &style)?),
+            "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
+            "Menu" => Box::new(self.build_menu(element, &style)?),
+            "TreeView" => Box::new(self.build_tree_view(element, &style)?),
+            "Inspector" | "DetailsPanel" => Box::new(self.build_inspector(element, &style)?),
+            "TabView" => Box::new(self.build_tab_view(element, &style)?),
+            "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
+            "Slider" => Box::new(self.build_slider(element, &style)?),
+            "Switch" => Box::new(self.build_switch(element, &style)?),
+            _ => self
+                .factories
+                .build(element, &style)?
+                .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?,
+        };
+        self.register_metadata(element, widget.id(), default_binding_property(&element.tag))?;
+        Ok(widget)
+    }
+
+    fn register_metadata(
+        &mut self,
+        element: &UiElement,
+        widget: WidgetId,
+        default_property: Option<BindingProperty>,
+    ) -> Result<(), DeclarativeError> {
+        if let Some(id) = element.id()
+            && self.ids.insert(id.to_string(), widget).is_some()
+        {
+            return Err(DeclarativeError::DuplicateId(id.to_string()));
+        }
+        if let Some(path) = element.attribute("bind") {
+            let property = match element.attribute("bind-property") {
+                Some("text") => BindingProperty::Text,
+                Some("value") => BindingProperty::Value,
+                Some("checked") => BindingProperty::Checked,
+                Some("selected") => BindingProperty::Selected,
+                Some(value) => {
+                    return Err(build_error(
+                        element,
+                        format!("unknown bind-property '{value}'"),
+                    ));
+                }
+                None => default_property.ok_or_else(|| {
+                    build_error(element, "bind requires an explicit bind-property")
+                })?,
+            };
+            self.bindings.push(UiBinding {
+                widget,
+                path: path.to_string(),
+                property,
+            });
+        }
+        if let Some(command) = element.attribute("on-click") {
+            self.commands.commands.insert(widget, command.to_string());
+        }
+        Ok(())
+    }
+
+    fn build_panel(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Panel, DeclarativeError> {
+        let mut panel = Panel::new();
+        panel.set_padding(number(element, style, "padding")?.unwrap_or(12.0));
+        panel.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        {
+            let target = panel.style_mut();
+            if let Some(value) = color(element, style, "background")? {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+        }
+        for child in &element.children {
+            panel.add_child(self.build_element(child)?);
+        }
+        Ok(panel)
+    }
+
+    fn build_retainer(&mut self, element: &UiElement) -> Result<RetainerPanel, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut retainer = RetainerPanel::new(content);
+        if let Some(clip) = bool_attribute(element, "clip-content")? {
+            retainer.set_clip_content(clip);
+        }
+        Ok(retainer)
+    }
+
+    fn build_dock(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<DockPanel, DeclarativeError> {
+        let mut dock = DockPanel::new();
+        {
+            let target = dock.style_mut();
+            target.padding = vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0));
+            if let Some(value) = color(element, style, "background")? {
+                target.container.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.container.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.container.border_width = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.container.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "splitter-size")? {
+                target.splitter_size = value;
+            }
+            if let Some(Some(value)) = color(element, style, "splitter-color")? {
+                target.splitter_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "splitter-hover-color")? {
+                target.splitter_hover_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "splitter-active-color")? {
+                target.splitter_active_color = value;
+            }
+        }
+
+        for region in &element.children {
+            let child = only_child(region)?;
+            let widget = self.build_element(child)?;
+            match region.tag.as_str() {
+                "Top" => {
+                    dock.set_top(build_dock_item(region, widget)?);
+                }
+                "Bottom" => {
+                    dock.set_bottom(build_dock_item(region, widget)?);
+                }
+                "Left" => {
+                    dock.set_left(build_dock_item(region, widget)?);
+                }
+                "Right" => {
+                    dock.set_right(build_dock_item(region, widget)?);
+                }
+                "Center" => {
+                    dock.set_center_widget(widget);
+                }
+                tag => {
+                    return Err(build_error(
+                        element,
+                        format!("DockPanel child must be Top/Bottom/Left/Right/Center, got {tag}"),
+                    ));
+                }
+            }
+        }
+        Ok(dock)
+    }
+
+    fn build_vbox(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<VBox, DeclarativeError> {
+        let mut box_layout = VBox::new();
+        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        for child in &element.children {
+            box_layout.add_child(self.build_element(child)?);
+        }
+        Ok(box_layout)
+    }
+
+    fn build_hbox(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<HBox, DeclarativeError> {
+        let mut box_layout = HBox::new();
+        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        for child in &element.children {
+            box_layout.add_child(self.build_element(child)?);
+        }
+        Ok(box_layout)
+    }
+
+    fn build_grid(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<GridPanel, DeclarativeError> {
+        let mut grid = GridPanel::new();
+        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
+        for child in &element.children {
+            let row = usize_attribute(child, "row")?.unwrap_or(0);
+            let column = usize_attribute(child, "column")?.unwrap_or(0);
+            grid.add_child_box(self.build_element(child)?, row, column);
+        }
+        Ok(grid)
+    }
+
+    fn build_uniform_grid(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<UniformGridPanel, DeclarativeError> {
+        let mut grid = UniformGridPanel::new();
+        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
+        let columns = usize_attribute(element, "columns")?.unwrap_or(1).max(1);
+        for (index, child) in element.children.iter().enumerate() {
+            let row = usize_attribute(child, "row")?.unwrap_or(index / columns);
+            let column = usize_attribute(child, "column")?.unwrap_or(index % columns);
+            grid.add_child_box(self.build_element(child)?, row, column);
+        }
+        Ok(grid)
+    }
+
+    fn build_size_box(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<SizeBox, DeclarativeError> {
+        let mut size_box = SizeBox::new();
+        size_box.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(8.0)));
+        size_box.set_width(number(element, style, "width")?);
+        size_box.set_height(number(element, style, "height")?);
+        size_box.set_min_width(number(element, style, "min-width")?);
+        size_box.set_min_height(number(element, style, "min-height")?);
+        size_box.set_max_width(number(element, style, "max-width")?);
+        size_box.set_max_height(number(element, style, "max-height")?);
+        if !element.children.is_empty() {
+            size_box.set_child(self.build_element(only_child(element)?)?);
+        }
+        Ok(size_box)
+    }
+
+    fn build_frame(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<FrameContainer, DeclarativeError> {
+        let child = self.build_element(only_child(element)?)?;
+        let mut frame = Frame::none();
+        if let Some(value) = vector(element, style, "padding")? {
+            frame = frame.with_inner_margin(Margin::symmetric(value.x, value.y));
+        }
+        if let Some(value) = color(element, style, "background")? {
+            frame = frame.with_fill(value);
+        }
+        if let Some(Some(value)) = color(element, style, "border-color")? {
+            frame = frame.with_stroke(Some(Stroke::new(
+                number(element, style, "border-width")?.unwrap_or(1.0),
+                value,
+            )));
+        }
+        if let Some(value) = number(element, style, "corner-radius")? {
+            frame = frame.with_rounding(CornerRadii::same(value));
+        }
+        Ok(FrameContainer::new(frame, child))
+    }
+
+    fn build_canvas(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Canvas, DeclarativeError> {
+        let mut canvas = if element.children.is_empty() {
+            Canvas::new()
+        } else {
+            Canvas::with_content(self.build_element(only_child(element)?)?)
+        };
+        canvas.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        if let Some(size) = optional_vector(element, style, "content-size")? {
+            canvas.set_content_size(size);
+        }
+        if let Some(origin) = optional_vector(element, style, "view-origin")? {
+            canvas.set_view_origin(origin);
+        }
+        if let Some(zoom) = number(element, style, "zoom")? {
+            canvas.set_view_zoom(zoom);
+        }
+        let min_zoom = number(element, style, "min-zoom")?.unwrap_or(0.25);
+        let max_zoom = number(element, style, "max-zoom")?.unwrap_or(4.0);
+        canvas.set_zoom_limits(min_zoom, max_zoom);
+        Ok(canvas)
+    }
+
+    fn build_button(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Button, DeclarativeError> {
+        let mut target = ButtonStyle::default();
+        apply_button_style(element, style, &mut target)?;
+        Ok(Button::new(element_text(element)).with_style(target))
+    }
+
+    fn build_label(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Label, DeclarativeError> {
+        let mut target = LabelStyle::default();
+        if let Some(Some(value)) = color(element, style, "color")? {
+            target.text_color = value;
+        }
+        if let Some(value) = color(element, style, "background")? {
+            target.background = value;
+        }
+        if let Some(value) = color(element, style, "border-color")? {
+            target.border_color = value;
+        }
+        if let Some(value) = number(element, style, "border-width")? {
+            target.border_width = value;
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "font-size")? {
+            target.font_size = value;
+        }
+        let min_width = number(element, style, "min-width")?;
+        let min_height = number(element, style, "min-height")?;
+        if min_width.is_some() || min_height.is_some() {
+            target.min_size = Some(Vec2::new(
+                min_width.unwrap_or(0.0),
+                min_height.unwrap_or(0.0),
+            ));
+        }
+        Ok(Label::with_style(element_text(element), target))
+    }
+
+    fn build_tree_view(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TreeView, DeclarativeError> {
+        let mut target = TreeViewStyle::default();
+        if let Some(value) = color(element, style, "background")? {
+            target.background = value;
+        }
+        if let Some(value) = color(element, style, "border-color")? {
+            target.border_color = value;
+        }
+        if let Some(value) = number(element, style, "border-width")? {
+            target.border_width = value;
+        }
+        if let Some(value) = number(element, style, "corner-radius")? {
+            target.corner_radii = CornerRadii::same(value);
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "row-height")? {
+            target.row_height = value;
+        }
+        if let Some(value) = number(element, style, "row-spacing")? {
+            target.row_spacing = value;
+        }
+        if let Some(value) = number(element, style, "font-size")? {
+            target.font_size = value;
+        }
+        if let Some(Some(value)) = color(element, style, "color")? {
+            target.text_color = value;
+        }
+        if let Some(value) = color(element, style, "hover-background")?.flatten() {
+            target.hover_color = value;
+        }
+        if let Some(value) = color(element, style, "selected-background")?.flatten() {
+            target.selected_color = value;
+        }
+        let mut tree = TreeView::with_style(target);
+        for child in &element.children {
+            tree.add_root(build_tree_node(child)?);
+        }
+        Ok(tree)
+    }
+
+    fn build_inspector(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Inspector, DeclarativeError> {
+        let mut target = InspectorStyle::default();
+        if let Some(value) = vector(element, style, "min-size")? {
+            target.min_size = value;
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "header-height")? {
+            target.header_height = value;
+        }
+        if let Some(value) = number(element, style, "row-height")? {
+            target.row_height = value;
+        }
+        if let Some(value) = number(element, style, "label-width")? {
+            target.label_width = value;
+        }
+        for (name, slot) in [
+            ("background", &mut target.background),
+            ("header-background", &mut target.header_background),
+            ("category-background", &mut target.category_background),
+            ("row-background", &mut target.row_background),
+            ("border-color", &mut target.border_color),
+            ("title-color", &mut target.title_color),
+            ("label-color", &mut target.label_color),
+            ("value-color", &mut target.value_color),
+            ("muted-color", &mut target.muted_color),
+            ("accent-color", &mut target.accent_color),
+        ] {
+            if let Some(Some(value)) = color(element, style, name)? {
+                *slot = value;
+            }
+        }
+        let mut inspector =
+            Inspector::with_style(element.attribute("title").unwrap_or("Inspector"), target);
+        if let Some(subtitle) = element.attribute("subtitle") {
+            inspector.set_subtitle(subtitle);
+        }
+        if let Some(message) = element.attribute("empty-message") {
+            inspector.set_empty_message(message);
+        }
+        Ok(inspector)
+    }
+
+    fn build_input_number(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<InputNumber, DeclarativeError> {
+        let mut input = InputNumber::new();
+        input.set_bounds(
+            number(element, style, "min")?.map(f64::from),
+            number(element, style, "max")?.map(f64::from),
+        );
+        if let Some(value) = number(element, style, "step")? {
+            input.set_step(f64::from(value));
+        }
+        if let Some(value) = number(element, style, "value")? {
+            input.set_value(f64::from(value));
+        }
+        {
+            let target = input.style_mut();
+            if let Some(size) = size(element, style)? {
+                target.size = size;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background_color = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")? {
+                target.focused_border_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+        }
+        Ok(input)
+    }
+
+    fn build_text_input(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TextInput, DeclarativeError> {
+        let mut input = TextInput::new();
+        input.set_text(element.attribute("text").unwrap_or_default());
+        if let Some(placeholder) = element.attribute("placeholder") {
+            input.set_placeholder(placeholder);
+        }
+        {
+            let target = input.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.min_size = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+                target.background_hover = value;
+                target.background_focus = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.border_focus = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+                target.placeholder_color = value;
+            }
+            if let Some(value) = color(element, style, "selection-color")?.flatten() {
+                target.selection_color = value;
+            }
+            if let Some(value) = color(element, style, "caret-color")?.flatten() {
+                target.caret_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+        }
+        Ok(input)
+    }
+
+    fn build_tab_view(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TabView, DeclarativeError> {
+        let mut tabs = TabView::new();
+        {
+            let target = tabs.style_mut();
+            if let Some(value) = vector(element, style, "outer-padding")? {
+                target.outer_padding = value;
+            }
+            if let Some(value) = vector(element, style, "tab-padding")? {
+                target.tab_padding = value;
+            }
+            if let Some(value) = number(element, style, "tab-spacing")? {
+                target.tab_spacing = value;
+            }
+            if let Some(value) = color(element, style, "bar-background")?.flatten() {
+                target.bar_background = value;
+            }
+            if let Some(value) = number(element, style, "bar-content-gap")? {
+                target.bar_content_gap = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value;
+            }
+            if let Some(value) = number(element, style, "tab-min-width")? {
+                target.tab_min_width = value;
+            }
+            if let Some(value) = number(element, style, "tab-bar-height")? {
+                target.tab_bar_height = value;
+            }
+            if let Some(value) = color(element, style, "active-tab-color")?.flatten() {
+                target.active_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "inactive-tab-color")?.flatten() {
+                target.inactive_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-tab-color")?.flatten() {
+                target.hover_tab_color = value;
+            }
+            if let Some(value) = color(element, style, "active-text-color")?.flatten() {
+                target.active_text_color = value;
+            }
+            if let Some(value) = color(element, style, "inactive-text-color")?.flatten() {
+                target.inactive_text_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-text-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = vector(element, style, "content-padding")? {
+                target.content_padding = value;
+            }
+            if let Some(value) = color(element, style, "background")? {
+                target.container.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.container.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.container.border_width = value;
+            }
+        }
+
+        for page in &element.children {
+            if page.tag != "Tab" {
+                return Err(build_error(element, "TabView only accepts Tab children"));
+            }
+            let title = page.attribute("title").or_else(|| page.attribute("text"));
+            let title = title.ok_or_else(|| build_error(page, "Tab requires a title"))?;
+            let content = only_child(page)?;
+            tabs.push(title, self.build_element(content)?);
+        }
+        if let Some(selected) = usize_attribute(element, "selected")?
+            && let Some(page) = tabs.pages().get(selected)
+        {
+            tabs.set_active(page.id());
+        }
+        Ok(tabs)
+    }
+
+    fn build_menu(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Menu, DeclarativeError> {
+        let mut menu = Menu::new();
+        let mode = element.attribute("mode").unwrap_or("vertical");
+        menu.set_mode(match mode {
+            "horizontal" => MenuMode::Horizontal,
+            "vertical" => MenuMode::Vertical,
+            "inline" => MenuMode::Inline,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Menu 'mode' must be horizontal, vertical, or inline",
+                ));
+            }
+        });
+        if let Some(selectable) = bool_attribute(element, "selectable")? {
+            menu.set_selectable(selectable);
+        }
+
+        {
+            let target = menu.style_mut();
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "item-corner-radius")? {
+                target.item_corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = vector(element, style, "item-padding")? {
+                target.item_padding = value;
+            }
+            if let Some(value) = number(element, style, "item-height")? {
+                target.item_height = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "item-spacing")? {
+                target.item_spacing = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "inline-indent")? {
+                target.inline_indent = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "group-color")?.flatten() {
+                target.group_text_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "hover-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.selected_background = value;
+            }
+            if let Some(value) = color(element, style, "selected-color")?.flatten() {
+                target.selected_text_color = value;
+            }
+            if let Some(value) = color(element, style, "danger-color")?.flatten() {
+                target.danger_text_color = value;
+            }
+            if let Some(value) = color(element, style, "danger-hover-color")?.flatten() {
+                target.danger_hover_color = value;
+            }
+            if let Some(value) = color(element, style, "divider-color")?.flatten() {
+                target.divider_color = value;
+            }
+            if let Some(value) = color(element, style, "active-bar-color")?.flatten() {
+                target.active_bar_color = value;
+            }
+            if let Some(value) = number(element, style, "active-bar-size")? {
+                target.active_bar_size = value.max(0.0);
+            }
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            menu.push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if let Some(selected) = element.attribute("selected-key") {
+            menu.set_selected_key(Some(selected));
+            if menu.selected_key() != Some(selected) {
+                return Err(build_error(
+                    element,
+                    format!("selected-key '{selected}' does not name a selectable MenuItem"),
+                ));
+            }
+        }
+        Ok(menu)
+    }
+
+    fn build_dropdown(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Dropdown, DeclarativeError> {
+        let label = element
+            .attribute("label")
+            .ok_or_else(|| build_error(element, "Dropdown requires a label"))?;
+        let mut dropdown = Dropdown::new(label);
+        dropdown.set_trigger(match element.attribute("trigger").unwrap_or("click") {
+            "click" => DropdownTrigger::Click,
+            "hover" => DropdownTrigger::Hover,
+            "manual" => DropdownTrigger::Manual,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Dropdown 'trigger' must be click, hover, or manual",
+                ));
+            }
+        });
+        dropdown.set_placement(parse_dropdown_placement(
+            element.attribute("placement").unwrap_or("bottom-left"),
+            element,
+        )?);
+        dropdown.set_disabled(bool_attribute(element, "disabled")?.unwrap_or(false));
+        dropdown.set_close_on_select(bool_attribute(element, "close-on-select")?.unwrap_or(true));
+        dropdown.set_auto_adjust_overflow(
+            bool_attribute(element, "auto-adjust-overflow")?.unwrap_or(true),
+        );
+        dropdown.set_arrow(bool_attribute(element, "arrow")?.unwrap_or(false));
+
+        {
+            let target = dropdown.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "open-background")?.flatten() {
+                target.open_background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-min-width")? {
+                target.popup_min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "popup-offset")? {
+                target.popup_offset = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "arrow-size")? {
+                target.arrow_size = value.max(0.0);
+            }
+        }
+
+        {
+            let target = dropdown.menu_mut().style_mut();
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-hover-color")?.flatten() {
+                target.hover_text_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-danger-color")?.flatten() {
+                target.danger_text_color = value;
+                target.danger_hover_color = value;
+            }
+            if let Some(value) = vector(element, style, "popup-padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = vector(element, style, "popup-item-padding")? {
+                target.item_padding = value;
+            }
+            if let Some(value) = number(element, style, "popup-item-height")? {
+                target.item_height = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "popup-item-corner-radius")? {
+                target.item_corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = number(element, style, "popup-font-size")? {
+                target.font_size = value.max(1.0);
+            }
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            dropdown
+                .push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if bool_attribute(element, "open")?.unwrap_or(false) {
+            dropdown.set_open(true);
+        }
+        Ok(dropdown)
+    }
+
+    fn build_segmented(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<SegmentedControl, DeclarativeError> {
+        let labels = element
+            .children
+            .iter()
+            .map(|item| {
+                if item.tag != "Item" {
+                    Err(build_error(
+                        element,
+                        "SegmentedControl only accepts Item children",
+                    ))
+                } else {
+                    Ok(element_text(item))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut control = SegmentedControl::new(labels);
+        {
+            let target = control.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.min_size = value;
+            }
+            if let Some(value) = vector(element, style, "segment-size")? {
+                target.min_segment_size = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.visuals.normal.text = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.visuals.selected.fill = value;
+            }
+            if let Some(value) = color(element, style, "selected-color")?.flatten() {
+                target.visuals.selected.text = value;
+            }
+        }
+        if let Some(selected) = usize_attribute(element, "selected")?
+            && let Some(segment) = control.segments().get(selected)
+        {
+            control.set_selected(segment.id);
+        }
+        Ok(control)
+    }
+
+    fn build_slider(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Slider, DeclarativeError> {
+        let min = number(element, style, "min")?.unwrap_or(0.0);
+        let max = number(element, style, "max")?.unwrap_or(1.0);
+        let mut slider = Slider::new(min, max);
+        if let Some(value) = number(element, style, "value")? {
+            slider.set_value(value);
+        }
+        {
+            let target = slider.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.preferred_size = value;
+            }
+            if let Some(value) = color(element, style, "track-color")?.flatten() {
+                target.track_color = value;
+            }
+            if let Some(value) = color(element, style, "fill-color")?.flatten() {
+                target.fill_color = value;
+            }
+            if let Some(value) = color(element, style, "handle-color")?.flatten() {
+                target.handle_color = value;
+            }
+        }
+        Ok(slider)
+    }
+
+    fn build_switch(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Switch, DeclarativeError> {
+        let mut control = Switch::new();
+        control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
+        {
+            let target = control.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.size = value;
+            }
+            if let Some(value) = color(element, style, "on-color")?.flatten() {
+                target.background_on = value;
+                target.background_on_hover = value;
+            }
+            if let Some(value) = color(element, style, "off-color")?.flatten() {
+                target.background_off = value;
+                target.background_off_hover = value;
+            }
+        }
+        Ok(control)
+    }
+}
+
+fn build_dock_item(element: &UiElement, widget: WidgetRef) -> Result<DockItem, DeclarativeError> {
+    let size = match element.attribute("size").unwrap_or("auto") {
+        "auto" => DockSize::Pixels(widget.preferred_size().x.max(widget.preferred_size().y)),
+        value if value.ends_with("fr") => {
+            DockSize::Fraction(parse_number(value.trim_end_matches("fr"), element, "size")?)
+        }
+        value => DockSize::Pixels(parse_number(value, element, "size")?),
+    };
+    let mut item = DockItem::with_widget(widget, size);
+    if let Some(value) = float_attribute(element, "min-size")? {
+        item = item.min_size(value);
+    }
+    if let Some(value) = float_attribute(element, "max-size")? {
+        item = item.max_size(Some(value));
+    }
+    if let Some(value) = bool_attribute(element, "resizable")? {
+        item = item.resizable(value);
+    }
+    Ok(item)
+}
+
+fn apply_button_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut ButtonStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.normal.background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.normal.text_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.normal.border_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover.background = value;
+    }
+    if let Some(value) = color(element, style, "hover-color")?.flatten() {
+        target.hover.text_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-background")?.flatten() {
+        target.focus.background = value;
+    }
+    if let Some(value) = color(element, style, "pressed-background")?.flatten() {
+        target.pressed.background = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = size(element, style)? {
+        target.min_size = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    target.shadow = None;
+    // Keep unspecified states visually related to the normal state.
+    if property(element, style, "hover-background").is_none() {
+        target.hover = ButtonVisual { ..target.normal };
+    }
+    if property(element, style, "focus-background").is_none() {
+        target.focus = target.hover;
+    }
+    if property(element, style, "pressed-background").is_none() {
+        target.pressed = target.hover;
+    }
+    Ok(())
+}
+
+fn default_binding_property(tag: &str) -> Option<BindingProperty> {
+    match tag {
+        "Label" | "Button" | "TextInput" => Some(BindingProperty::Text),
+        "InputNumber" | "Slider" => Some(BindingProperty::Value),
+        "Switch" => Some(BindingProperty::Checked),
+        "SegmentedControl" => Some(BindingProperty::Selected),
+        _ => None,
+    }
+}
+
+fn only_child(element: &UiElement) -> Result<&UiElement, DeclarativeError> {
+    if element.children.len() != 1 {
+        return Err(build_error(
+            element,
+            format!("expected exactly one child, got {}", element.children.len()),
+        ));
+    }
+    Ok(&element.children[0])
+}
+
+fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
+    if element.tag != "TreeNode" {
+        return Err(build_error(
+            element,
+            "TreeView children must use <TreeNode>",
+        ));
+    }
+    let mut node = TreeNode::new(
+        element
+            .attribute("label")
+            .filter(|value| !value.is_empty())
+            .unwrap_or(element.text.as_str()),
+    );
+    node.expanded = bool_attribute(element, "expanded")?.unwrap_or(true);
+    node.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+    for child in &element.children {
+        node.add_child(build_tree_node(child)?);
+    }
+    Ok(node)
+}
+
+fn element_text(element: &UiElement) -> String {
+    element
+        .attribute("text")
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| element.text.clone())
+}
+
+fn property<'a>(element: &'a UiElement, style: &'a ResolvedStyle, name: &str) -> Option<&'a str> {
+    element.attribute(name).or_else(|| style.get(name))
+}
+
+fn number(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<f32>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_number(value, element, name))
+        .transpose()
+}
+
+fn vector(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<Vec2>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_vector(value, element, name))
+        .transpose()
+}
+
+fn optional_vector(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<Vec2>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_ordered_pair(value, element, name))
+        .transpose()
+}
+
+fn size(element: &UiElement, style: &ResolvedStyle) -> Result<Option<Vec2>, DeclarativeError> {
+    let width = number(element, style, "width")?;
+    let height = number(element, style, "height")?;
+    Ok(if width.is_some() || height.is_some() {
+        Some(Vec2::new(width.unwrap_or(0.0), height.unwrap_or(0.0)))
+    } else {
+        None
+    })
+}
+
+fn color(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<Option<Color32>>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_color(value, element, name))
+        .transpose()
+}
+
+fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> {
+    match element.tag.as_str() {
+        "MenuItem" => {
+            let key = element
+                .attribute("key")
+                .ok_or_else(|| build_error(element, "MenuItem requires a key"))?;
+            let label = element
+                .attribute("label")
+                .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()))
+                .ok_or_else(|| build_error(element, "MenuItem requires a label"))?;
+            let mut item = NavigationMenuItem::new(key, label);
+            item.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+            item.danger = bool_attribute(element, "danger")?.unwrap_or(false);
+            item.icon = element.attribute("icon").map(str::to_owned);
+            item.extra = element.attribute("extra").map(str::to_owned);
+            Ok(MenuEntry::Item(item))
+        }
+        "SubMenu" => {
+            let key = element
+                .attribute("key")
+                .ok_or_else(|| build_error(element, "SubMenu requires a key"))?;
+            let label = element
+                .attribute("label")
+                .ok_or_else(|| build_error(element, "SubMenu requires a label"))?;
+            let mut submenu = NavigationSubMenu::new(key, label);
+            submenu.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+            submenu.open = bool_attribute(element, "open")?.unwrap_or(false);
+            for child in &element.children {
+                submenu.children.push(parse_menu_entry(child)?);
+            }
+            Ok(MenuEntry::SubMenu(submenu))
+        }
+        "MenuGroup" => {
+            let label = element
+                .attribute("label")
+                .ok_or_else(|| build_error(element, "MenuGroup requires a label"))?;
+            let mut group = NavigationMenuGroup::new(label);
+            for child in &element.children {
+                group.children.push(parse_menu_entry(child)?);
+            }
+            Ok(MenuEntry::Group(group))
+        }
+        "MenuDivider" => Ok(MenuEntry::Divider),
+        _ => Err(build_error(
+            element,
+            "Menu accepts MenuItem, SubMenu, MenuGroup, and MenuDivider children",
+        )),
+    }
+}
+
+fn parse_dropdown_placement(
+    value: &str,
+    element: &UiElement,
+) -> Result<DropdownPlacement, DeclarativeError> {
+    let placement = match value {
+        "top" => DropdownPlacement::Top,
+        "top-left" | "topLeft" => DropdownPlacement::TopLeft,
+        "top-right" | "topRight" => DropdownPlacement::TopRight,
+        "bottom" => DropdownPlacement::Bottom,
+        "bottom-left" | "bottomLeft" => DropdownPlacement::BottomLeft,
+        "bottom-right" | "bottomRight" => DropdownPlacement::BottomRight,
+        "left" => DropdownPlacement::Left,
+        "left-top" | "leftTop" => DropdownPlacement::LeftTop,
+        "left-bottom" | "leftBottom" => DropdownPlacement::LeftBottom,
+        "right" => DropdownPlacement::Right,
+        "right-top" | "rightTop" => DropdownPlacement::RightTop,
+        "right-bottom" | "rightBottom" => DropdownPlacement::RightBottom,
+        _ => {
+            return Err(build_error(
+                element,
+                format!("unsupported Dropdown placement '{value}'"),
+            ));
+        }
+    };
+    Ok(placement)
+}
+
+fn bool_property(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<bool>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_bool(value, element, name))
+        .transpose()
+}
+
+fn float_attribute(element: &UiElement, name: &str) -> Result<Option<f32>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| parse_number(value, element, name))
+        .transpose()
+}
+
+fn usize_attribute(element: &UiElement, name: &str) -> Result<Option<usize>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|_| build_error(element, format!("'{name}' must be an integer")))
+        })
+        .transpose()
+}
+
+fn bool_attribute(element: &UiElement, name: &str) -> Result<Option<bool>, DeclarativeError> {
+    element
+        .attribute(name)
+        .map(|value| parse_bool(value, element, name))
+        .transpose()
+}
+
+fn parse_number(value: &str, element: &UiElement, name: &str) -> Result<f32, DeclarativeError> {
+    value
+        .trim()
+        .trim_end_matches("px")
+        .trim()
+        .parse::<f32>()
+        .map_err(|_| build_error(element, format!("'{name}' must be a number, got '{value}'")))
+}
+
+fn parse_vector(value: &str, element: &UiElement, name: &str) -> Result<Vec2, DeclarativeError> {
+    let values = value
+        .split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| parse_number(part, element, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    match values.as_slice() {
+        [both] => Ok(Vec2::splat(*both)),
+        [vertical, horizontal] => Ok(Vec2::new(*horizontal, *vertical)),
+        _ => Err(build_error(
+            element,
+            format!("'{name}' expects one value or 'vertical horizontal'"),
+        )),
+    }
+}
+
+fn parse_ordered_pair(
+    value: &str,
+    element: &UiElement,
+    name: &str,
+) -> Result<Vec2, DeclarativeError> {
+    let values = value
+        .split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| parse_number(part, element, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    match values.as_slice() {
+        [both] => Ok(Vec2::splat(*both)),
+        [x, y] => Ok(Vec2::new(*x, *y)),
+        _ => Err(build_error(
+            element,
+            format!("'{name}' expects one value or 'x y'"),
+        )),
+    }
+}
+
+fn parse_color(
+    value: &str,
+    element: &UiElement,
+    name: &str,
+) -> Result<Option<Color32>, DeclarativeError> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("transparent") {
+        return Ok(None);
+    }
+    let Some(hex) = value.strip_prefix('#') else {
+        return Err(build_error(
+            element,
+            format!("'{name}' expects #RRGGBB, #RRGGBBAA, or none"),
+        ));
+    };
+    let parse = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&hex[range], 16)
+            .map_err(|_| build_error(element, format!("invalid color '{value}'")))
+    };
+    match hex.len() {
+        6 => Ok(Some(Color32::from_rgb(
+            parse(0..2)?,
+            parse(2..4)?,
+            parse(4..6)?,
+        ))),
+        8 => Ok(Some(Color32::from_rgba_unmultiplied(
+            parse(0..2)?,
+            parse(2..4)?,
+            parse(4..6)?,
+            parse(6..8)?,
+        ))),
+        _ => Err(build_error(element, format!("invalid color '{value}'"))),
+    }
+}
+
+fn parse_bool(value: &str, element: &UiElement, name: &str) -> Result<bool, DeclarativeError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        _ => Err(build_error(
+            element,
+            format!("'{name}' must be true or false"),
+        )),
+    }
+}
+
+fn build_error(element: &UiElement, message: impl Into<String>) -> DeclarativeError {
+    DeclarativeError::Build {
+        tag: element.tag.clone(),
+        message: message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FontAtlas, UiRuntime};
+
+    fn build(source: &str) -> BuildOutput {
+        UiDocument::parse(source)
+            .unwrap()
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .unwrap()
+    }
+
+    fn scene_from(output: &mut BuildOutput) -> UiScene {
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        let mut size_box = SizeBox::new();
+        size_box.set_child(output.take_root());
+        root.push(size_box);
+        UiScene::with_font(root, FontAtlas::default())
+    }
+
+    #[test]
+    fn builds_mvp_layout_and_indexes_ids() {
+        let mut output = build(
+            r#"
+            <DockPanel id="shell" padding="0">
+              <Top size="40"><HBox><Button id="save" text="Save" on-click="save"/></HBox></Top>
+              <Left size="180"><VBox><Label text="Assets"/></VBox></Left>
+              <Center><GridPanel><InputNumber id="height" row="0" column="1"/></GridPanel></Center>
+            </DockPanel>
+            "#,
+        );
+        assert!(output.id("shell").is_some());
+        let save = output.id("save").unwrap();
+        assert_eq!(output.commands().command_for(save), Some("save"));
+        let scene = scene_from(&mut output);
+        let mut runtime = UiRuntime::new(scene);
+        let mesh = runtime.render(Vec2::new(800.0, 600.0));
+        assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn builds_retainer_with_indexed_content() {
+        let mut output = build(
+            r#"
+            <Retainer id="preview-cache" clip-content="true">
+              <Label id="preview-label" text="Cached preview"/>
+            </Retainer>
+            "#,
+        );
+        assert!(output.id("preview-cache").is_some());
+        assert!(output.id("preview-label").is_some());
+        let scene = scene_from(&mut output);
+        let retainer = scene
+            .widget(output.id("preview-cache").unwrap())
+            .and_then(|widget| widget.as_any().downcast_ref::<RetainerPanel>())
+            .expect("retainer exists");
+        assert!(retainer.clip_content());
+    }
+
+    #[test]
+    fn builds_navigation_menu_from_xml() {
+        let styles = StyleSheet::parse(
+            ".main-menu { background: #001529; color: #ffffff; selected-background: #1677ff; }",
+        )
+        .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <Menu id="navigation" class="main-menu" mode="inline" selected-key="home">
+              <MenuItem key="home" label="首页" icon="⌂"/>
+              <SubMenu key="assets" label="素材" open="true">
+                <MenuItem key="models" label="模型" extra="⌘M"/>
+                <MenuItem key="delete" label="删除" danger="true"/>
+              </SubMenu>
+              <MenuDivider/>
+              <MenuGroup label="系统">
+                <MenuItem key="settings" label="设置" disabled="true"/>
+              </MenuGroup>
+            </Menu>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        assert!(output.id("navigation").is_some());
+        let root = output.take_root();
+        let menu = root
+            .as_any()
+            .downcast_ref::<Menu>()
+            .expect("Menu XML should build a Menu widget");
+        assert_eq!(menu.mode(), MenuMode::Inline);
+        assert_eq!(menu.selected_key(), Some("home"));
+        assert_eq!(menu.entries().len(), 4);
+        assert_eq!(menu.style().background, Color32::from_rgb(0, 21, 41));
+    }
+
+    #[test]
+    fn builds_dropdown_from_xml() {
+        let styles = StyleSheet::parse(
+            ".command-dropdown { popup-background: #001529; popup-color: #ffffff; popup-min-width: 188; }",
+        )
+        .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <Dropdown id="export-menu" class="command-dropdown" label="导出"
+                      trigger="click" placement="bottom-right" arrow="true">
+              <MenuItem key="export.image" label="导出图片" extra="⌘E"/>
+              <MenuItem key="export.pdf" label="导出 PDF"/>
+              <MenuDivider/>
+              <MenuItem key="export.clear" label="清除记录" danger="true"/>
+            </Dropdown>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        assert!(output.id("export-menu").is_some());
+        let root = output.take_root();
+        let dropdown = root
+            .as_any()
+            .downcast_ref::<Dropdown>()
+            .expect("Dropdown XML should build a Dropdown widget");
+        assert_eq!(dropdown.label(), "导出");
+        assert_eq!(dropdown.trigger(), DropdownTrigger::Click);
+        assert_eq!(dropdown.placement(), DropdownPlacement::BottomRight);
+        assert_eq!(dropdown.menu().entries().len(), 4);
+        assert_eq!(
+            dropdown.menu().style().background,
+            Color32::from_rgb(0, 21, 41)
+        );
+        assert_eq!(dropdown.style().popup_min_width, 188.0);
+    }
+
+    #[test]
+    fn builds_tree_view_and_inspector_from_xml() {
+        let mut output = build(
+            r#"
+            <DockPanel>
+              <Left size="220">
+                <TreeView id="hierarchy">
+                  <TreeNode label="Canvas" expanded="true">
+                    <TreeNode label="Button"/>
+                  </TreeNode>
+                </TreeView>
+              </Left>
+              <Center>
+                <Inspector id="details" title="Inspector" subtitle="Selected widget"/>
+              </Center>
+            </DockPanel>
+            "#,
+        );
+        let hierarchy = output.id("hierarchy").unwrap();
+        let details = output.id("details").unwrap();
+        let scene = scene_from(&mut output);
+        let tree = scene
+            .widget(hierarchy)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TreeView>()
+            .unwrap();
+        assert_eq!(tree.roots().len(), 1);
+        assert_eq!(tree.roots()[0].children.len(), 1);
+        assert!(
+            scene
+                .widget(details)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Inspector>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn applies_and_captures_number_binding() {
+        let mut output =
+            build(r#"<Panel><InputNumber id="height" bind="floor.height" value="120"/></Panel>"#);
+        let input_id = output.id("height").unwrap();
+        let mut scene = scene_from(&mut output);
+        let mut values = BTreeMap::from([("floor.height".into(), UiValue::Number(2800.0))]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let input = scene
+            .widget(input_id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<InputNumber>()
+            .unwrap();
+        assert_eq!(input.value(), 2800.0);
+
+        let mut frame = UiFrame::default();
+        frame
+            .input_number_events
+            .push((input_id, InputNumberEvent::Changed(3000.0)));
+        assert!(output.capture_bindings(&scene, &frame, &mut values));
+        assert_eq!(values["floor.height"], UiValue::Number(3000.0));
+    }
+}

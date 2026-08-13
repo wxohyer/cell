@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable, bytes_of};
-use math::{Rect, Vec2};
+use math::{Color32, Rect, Rgba, Vec2};
 use wgpu::util::DeviceExt;
 
 use crate::core::context::RenderContext;
@@ -13,6 +13,10 @@ pub struct UiGridState {
     pub view_origin: Vec2,
     /// Scale factor from canvas space to screen space (pixels per unit).
     pub zoom: f32,
+    /// Physical pixels per logical UI pixel.
+    pub device_scale_factor: f32,
+    /// Visual treatment for the workspace background and grid hierarchy.
+    pub style: UiGridStyle,
 }
 
 impl UiGridState {
@@ -21,6 +25,48 @@ impl UiGridState {
             viewport,
             view_origin,
             zoom,
+            device_scale_factor: 1.0,
+            style: UiGridStyle::default(),
+        }
+    }
+
+    pub fn with_style(mut self, style: UiGridStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn with_device_scale_factor(mut self, scale_factor: f32) -> Self {
+        self.device_scale_factor = scale_factor.max(1.0e-3);
+        self
+    }
+}
+
+/// Colors and hierarchy controls for a 2D workspace grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiGridStyle {
+    pub background: Color32,
+    pub minor_line: Color32,
+    pub major_line: Color32,
+    pub axis_x: Color32,
+    pub axis_y: Color32,
+    pub minor_opacity: f32,
+    pub major_opacity: f32,
+    pub axis_opacity: f32,
+    pub major_interval: f32,
+}
+
+impl Default for UiGridStyle {
+    fn default() -> Self {
+        Self {
+            background: Color32::from_rgb(15, 19, 24),
+            minor_line: Color32::from_rgb(48, 59, 77),
+            major_line: Color32::from_rgb(79, 92, 112),
+            axis_x: Color32::from_rgb(242, 59, 59),
+            axis_y: Color32::from_rgb(36, 209, 82),
+            minor_opacity: 0.55,
+            major_opacity: 0.85,
+            axis_opacity: 1.0,
+            major_interval: 5.0,
         }
     }
 }
@@ -34,6 +80,11 @@ struct GridUniform {
     _padding0: [f32; 2],
     params0: [f32; 4],
     params1: [f32; 4],
+    background_color: [f32; 4],
+    minor_color: [f32; 4],
+    major_color: [f32; 4],
+    axis_x_color: [f32; 4],
+    axis_y_color: [f32; 4],
 }
 
 impl Default for GridUniform {
@@ -45,6 +96,11 @@ impl Default for GridUniform {
             _padding0: [0.0; 2],
             params0: [1.0, 5.0, 1.0, 1.5],
             params1: [0.55, 0.8, 1.0, 1.0],
+            background_color: color_uniform(Color32::from_rgb(15, 19, 24)),
+            minor_color: color_uniform(Color32::from_rgb(48, 59, 77)),
+            major_color: color_uniform(Color32::from_rgb(79, 92, 112)),
+            axis_x_color: color_uniform(Color32::from_rgb(242, 59, 59)),
+            axis_y_color: color_uniform(Color32::from_rgb(36, 209, 82)),
         }
     }
 }
@@ -160,13 +216,25 @@ impl UiGridRenderer {
         }
 
         let zoom = state.zoom.max(0.0001);
-        let (minor_spacing, major_spacing) = compute_spacing(zoom);
+        let style = state.style;
+        let (minor_spacing, major_spacing) =
+            compute_spacing(zoom, state.device_scale_factor, style.major_interval);
 
         self.uniform.viewport_min = [viewport.min.x, viewport.min.y];
         self.uniform.viewport_size = [size.x, size.y];
         self.uniform.view_origin = [state.view_origin.x, state.view_origin.y];
         self.uniform.params0 = [minor_spacing, major_spacing, zoom, 2.0];
-        self.uniform.params1 = [0.55, 0.85, 1.0, 1.0];
+        self.uniform.params1 = [
+            style.minor_opacity.clamp(0.0, 1.0),
+            style.major_opacity.clamp(0.0, 1.0),
+            style.axis_opacity.clamp(0.0, 1.0),
+            1.0,
+        ];
+        self.uniform.background_color = color_uniform(style.background);
+        self.uniform.minor_color = color_uniform(style.minor_line);
+        self.uniform.major_color = color_uniform(style.major_line);
+        self.uniform.axis_x_color = color_uniform(style.axis_x);
+        self.uniform.axis_y_color = color_uniform(style.axis_y);
 
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytes_of(&self.uniform));
@@ -188,11 +256,11 @@ impl UiGridRenderer {
     }
 }
 
-fn compute_spacing(zoom: f32) -> (f32, f32) {
+fn compute_spacing(zoom: f32, device_scale_factor: f32, major_interval: f32) -> (f32, f32) {
     const TARGET_MINOR_PIXELS: f32 = 24.0;
-    const MAJOR_MULTIPLIER: f32 = 5.0;
 
-    let mut raw_minor = TARGET_MINOR_PIXELS / zoom.max(1.0e-3);
+    let target_physical_pixels = TARGET_MINOR_PIXELS * device_scale_factor.max(1.0e-3);
+    let mut raw_minor = target_physical_pixels / zoom.max(1.0e-3);
     if !raw_minor.is_finite() {
         raw_minor = 1.0;
     }
@@ -209,6 +277,34 @@ fn compute_spacing(zoom: f32) -> (f32, f32) {
     };
 
     let minor = (nice * base).max(1.0e-3);
-    let major = (minor * MAJOR_MULTIPLIER).max(minor);
+    let major = (minor * major_interval.max(1.0)).max(minor);
     (minor, major)
+}
+
+fn color_uniform(color: Color32) -> [f32; 4] {
+    Rgba::from(color).to_array()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn major_grid_interval_is_configurable() {
+        let (minor, major) = compute_spacing(1.0, 1.0, 4.0);
+        assert_eq!(major, minor * 4.0);
+    }
+
+    #[test]
+    fn grid_density_is_stable_across_device_scale_factors() {
+        let standard = compute_spacing(1.0, 1.0, 4.0);
+        let retina = compute_spacing(2.0, 2.0, 4.0);
+        assert_eq!(retina, standard);
+    }
+
+    #[test]
+    fn grid_state_keeps_default_style_until_overridden() {
+        let state = UiGridState::new(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO), Vec2::ZERO, 1.0);
+        assert_eq!(state.style, UiGridStyle::default());
+    }
 }

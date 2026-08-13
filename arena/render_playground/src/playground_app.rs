@@ -18,7 +18,10 @@ use render::playground::{
 };
 use render::scene::Scene;
 use render::scene::camera::{CameraKind, CameraUniform as SceneCameraUniform};
-use render::{CameraController, FreeFlyController, OrbitController};
+use render::{
+    ActivityTransition, CameraController, FrameScheduler, FreeFlyController, OrbitController,
+    SurfaceErrorAction, surface_error_action,
+};
 use wgpu::{CreateSurfaceError, RequestDeviceError, SurfaceConfiguration};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -53,6 +56,7 @@ pub(crate) struct PlaygroundApp<'a> {
     ui: PlaygroundUi,
     current_cursor_icon: Option<eui::CursorIcon>,
     last_frame: Instant,
+    scheduler: FrameScheduler,
     renderer: Option<PlaygroundRenderer>,
     skin_players: Vec<SkinAnimationPlayer>,
 }
@@ -196,6 +200,7 @@ impl<'a> PlaygroundApp<'a> {
             ),
             current_cursor_icon: None,
             last_frame: Instant::now(),
+            scheduler: FrameScheduler::default(),
             renderer: None,
             skin_players: Vec::new(),
         }
@@ -320,16 +325,20 @@ impl<'a> PlaygroundApp<'a> {
         }))
         .map_err(|_| InitError::RequestAdapter)?;
 
-        let mut device_descriptor = wgpu::DeviceDescriptor::default();
-        device_descriptor.label = Some("render_playground.device");
-        if adapter
+        let required_features = if adapter
             .features()
             .contains(wgpu::Features::POLYGON_MODE_LINE)
         {
-            device_descriptor.required_features |= wgpu::Features::POLYGON_MODE_LINE;
+            wgpu::Features::POLYGON_MODE_LINE
         } else {
             warn!("当前适配器不支持线框渲染模式，将自动退回白模显示");
-        }
+            wgpu::Features::empty()
+        };
+        let device_descriptor = wgpu::DeviceDescriptor {
+            label: Some("render_playground.device"),
+            required_features,
+            ..wgpu::DeviceDescriptor::default()
+        };
 
         let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor))
             .map_err(InitError::RequestDevice)?;
@@ -397,18 +406,15 @@ impl<'a> PlaygroundApp<'a> {
         );
 
         let mut loaded_bounds =
-            match Self::load_model_with_resources(&mut renderer, &context, self.current_model) {
-                Ok(bounds) => Some(bounds),
-                Err(()) => None,
-            };
+            Self::load_model_with_resources(&mut renderer, &context, self.current_model).ok();
 
-        if loaded_bounds.is_none() && self.current_model != ModelSelection::Cube {
-            if let Ok(bounds) =
+        if loaded_bounds.is_none()
+            && self.current_model != ModelSelection::Cube
+            && let Ok(bounds) =
                 Self::load_model_with_resources(&mut renderer, &context, ModelSelection::Cube)
-            {
-                self.current_model = ModelSelection::Cube;
-                loaded_bounds = Some(bounds);
-            }
+        {
+            self.current_model = ModelSelection::Cube;
+            loaded_bounds = Some(bounds);
         }
 
         if let Some(bounds) = loaded_bounds {
@@ -417,10 +423,10 @@ impl<'a> PlaygroundApp<'a> {
 
         self.context = Some(context);
         self.surface_config = Some(config);
-        if let Some(config) = self.surface_config.as_ref() {
-            if let CameraKind::Perspective(camera) = &mut self.scene.camera {
-                camera.aspect = config.width as f32 / config.height as f32;
-            }
+        if let Some(config) = self.surface_config.as_ref()
+            && let CameraKind::Perspective(camera) = &mut self.scene.camera
+        {
+            camera.aspect = config.width as f32 / config.height as f32;
         }
         self.renderer = Some(renderer);
         self.apply_render_mode();
@@ -593,21 +599,18 @@ impl<'a> PlaygroundApp<'a> {
                 }
             }
 
-            if !load_failed {
-                if let Some(preset) = Self::skybox_environment_preset(preset_target) {
-                    let mut settings = preset.projection;
-                    if preset.auto_pitch {
-                        if let Some(path) = loaded_asset_path.as_ref() {
-                            if let Some(pitch) = estimate_horizon_pitch_degrees(path) {
-                                settings.rotation.x += pitch;
-                            }
-                        }
-                    }
-                    renderer.skybox_mut().set_mesh_mode(preset.mesh_mode);
-                    renderer
-                        .skybox_mut()
-                        .set_projection_settings(context.queue(), settings);
+            if !load_failed && let Some(preset) = Self::skybox_environment_preset(preset_target) {
+                let mut settings = preset.projection;
+                if preset.auto_pitch
+                    && let Some(path) = loaded_asset_path.as_ref()
+                    && let Some(pitch) = estimate_horizon_pitch_degrees(path)
+                {
+                    settings.rotation.x += pitch;
                 }
+                renderer.skybox_mut().set_mesh_mode(preset.mesh_mode);
+                renderer
+                    .skybox_mut()
+                    .set_projection_settings(context.queue(), settings);
             }
 
             let mode = renderer.skybox_mode();
@@ -773,6 +776,9 @@ struct SkinAnimationPlayer {
 
 impl<'a> ApplicationHandler for PlaygroundApp<'a> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+            self.last_frame = Instant::now();
+        }
         if self.window.is_some() {
             return;
         }
@@ -807,10 +813,14 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
         window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
-        if let Some(window) = self.window.as_ref() {
-            if window.id() != window_id {
-                return;
-            }
+        if let Some(window) = self.window.as_ref()
+            && window.id() != window_id
+        {
+            return;
+        }
+
+        if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+            self.last_frame = Instant::now();
         }
 
         let _ = self.input.handle_window_event(&event);
@@ -823,6 +833,9 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 self.handle_resize(size.width, size.height);
             }
             WindowEvent::RedrawRequested => {
+                if !self.scheduler.is_active() {
+                    return;
+                }
                 let now = Instant::now();
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
@@ -849,20 +862,19 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 if ui_actions.cycle_skybox {
                     self.cycle_skybox();
                 }
-                if ui_actions.projection_center.is_some() || ui_actions.projection_size.is_some() {
-                    if let (Some(context), Some(renderer)) =
+                if (ui_actions.projection_center.is_some() || ui_actions.projection_size.is_some())
+                    && let (Some(context), Some(renderer)) =
                         (self.context.as_ref(), self.renderer.as_mut())
-                    {
-                        if let Some(center) = ui_actions.projection_center {
-                            renderer
-                                .skybox_mut()
-                                .set_projection_center(context.queue(), center);
-                        }
-                        if let Some(size) = ui_actions.projection_size {
-                            renderer
-                                .skybox_mut()
-                                .set_projection_size(context.queue(), size);
-                        }
+                {
+                    if let Some(center) = ui_actions.projection_center {
+                        renderer
+                            .skybox_mut()
+                            .set_projection_center(context.queue(), center);
+                    }
+                    if let Some(size) = ui_actions.projection_size {
+                        renderer
+                            .skybox_mut()
+                            .set_projection_size(context.queue(), size);
                     }
                 }
                 let cursor_icon = ui_frame.cursor_icon;
@@ -918,13 +930,18 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                             wgpu::CurrentSurfaceTexture::Success(frame)
                             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                             err => {
-                                if matches!(
-                                    err,
-                                    wgpu::CurrentSurfaceTexture::Outdated
-                                        | wgpu::CurrentSurfaceTexture::Lost
-                                ) {
-                                    if let Some(config) = self.surface_config.clone() {
-                                        ctx.configure_surface(config);
+                                match surface_error_action(&err) {
+                                    SurfaceErrorAction::Reconfigure => {
+                                        if let Some(config) = self.surface_config.clone() {
+                                            ctx.configure_surface(config);
+                                        }
+                                    }
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        self.scheduler.set_occluded(true);
+                                    }
+                                    SurfaceErrorAction::Report => {
+                                        error!("surface acquisition failed: {err:?}");
                                     }
                                 }
                                 return;
@@ -951,11 +968,15 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
         }
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.scheduler.set_suspended(true);
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
+            self.scheduler.request_redraw_if_due(window);
         }
-        event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+        event_loop.set_control_flow(self.scheduler.control_flow());
     }
 }
 
@@ -1131,24 +1152,24 @@ impl PlaygroundUi {
             let scene = self.runtime.scene_mut();
             let panel = scene.root_mut();
 
-            if let Some(widget) = panel.child_mut(self.status_label) {
-                if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                    let text = match self.current_mode {
-                        ControllerMode::Orbit => "当前控制器：轨道相机",
-                        ControllerMode::FreeFly => "当前控制器：自由飞行",
-                    };
-                    label.set_text(text);
-                }
+            if let Some(widget) = panel.child_mut(self.status_label)
+                && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+            {
+                let text = match self.current_mode {
+                    ControllerMode::Orbit => "当前控制器：轨道相机",
+                    ControllerMode::FreeFly => "当前控制器：自由飞行",
+                };
+                label.set_text(text);
             }
 
-            if let Some(widget) = panel.child_mut(self.controller_button) {
-                if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                    let label = match self.current_mode {
-                        ControllerMode::Orbit => "切换到自由飞行模式",
-                        ControllerMode::FreeFly => "切换到轨道模式",
-                    };
-                    button.set_label(label);
-                }
+            if let Some(widget) = panel.child_mut(self.controller_button)
+                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+            {
+                let label = match self.current_mode {
+                    ControllerMode::Orbit => "切换到自由飞行模式",
+                    ControllerMode::FreeFly => "切换到轨道模式",
+                };
+                button.set_label(label);
             }
         }
 
@@ -1202,38 +1223,35 @@ impl PlaygroundUi {
     fn refresh_all_projection_widgets(&mut self) {
         let scene = self.runtime.scene_mut();
         let panel = scene.root_mut();
-        for axis in 0..3 {
+        for (axis, axis_label) in AXIS_LABELS.iter().enumerate() {
             Self::set_label_text(
                 panel,
                 self.center_labels[axis],
-                format!(
-                    "中心 {}：{:.2}",
-                    AXIS_LABELS[axis], self.current_center[axis]
-                ),
+                format!("中心 {}：{:.2}", axis_label, self.current_center[axis]),
             );
             Self::set_slider_value(panel, self.center_sliders[axis], self.current_center[axis]);
             Self::set_label_text(
                 panel,
                 self.size_labels[axis],
-                format!("尺寸 {}：{:.2}", AXIS_LABELS[axis], self.current_size[axis]),
+                format!("尺寸 {}：{:.2}", axis_label, self.current_size[axis]),
             );
             Self::set_slider_value(panel, self.size_sliders[axis], self.current_size[axis]);
         }
     }
 
     fn set_label_text(panel: &mut Panel, id: WidgetId, text: String) {
-        if let Some(widget) = panel.child_mut(id) {
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                label.set_text(&text);
-            }
+        if let Some(widget) = panel.child_mut(id)
+            && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
+        {
+            label.set_text(&text);
         }
     }
 
     fn set_slider_value(panel: &mut Panel, id: WidgetId, value: f32) {
-        if let Some(widget) = panel.child_mut(id) {
-            if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
-                slider.set_value(value);
-            }
+        if let Some(widget) = panel.child_mut(id)
+            && let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>()
+        {
+            slider.set_value(value);
         }
     }
 
@@ -1248,10 +1266,9 @@ impl PlaygroundUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.render_mode_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
         {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_label(text);
-            }
+            button.set_label(text);
         }
     }
 
@@ -1262,10 +1279,9 @@ impl PlaygroundUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.model_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
         {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_label(&text);
-            }
+            button.set_label(&text);
         }
     }
 
@@ -1277,10 +1293,9 @@ impl PlaygroundUi {
             .scene_mut()
             .root_mut()
             .child_mut(self.skybox_button)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
         {
-            if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                button.set_label(&text);
-            }
+            button.set_label(&text);
         }
     }
 }

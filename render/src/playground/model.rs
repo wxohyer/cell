@@ -401,43 +401,43 @@ impl ModelRenderer {
             }
         }
 
-        if !self.skinned_primitives.is_empty() {
-            if let (Some(pipeline_lit), Some(pipeline_double), Some(pipeline_wire)) = (
+        if !self.skinned_primitives.is_empty()
+            && let (Some(pipeline_lit), Some(pipeline_double), Some(pipeline_wire)) = (
                 self.pipeline_skinned_lit.as_ref(),
                 self.pipeline_skinned_lit_double_sided.as_ref(),
                 self.pipeline_skinned_wireframe.as_ref(),
-            ) {
-                let mut current_state: Option<(RenderMode, bool)> = None;
-                for primitive in &self.skinned_primitives {
-                    let use_double_sided = primitive.double_sided;
-                    let state_flag = if matches!(mode, RenderMode::Wireframe) {
-                        false
-                    } else {
-                        use_double_sided
-                    };
-                    if current_state != Some((mode, state_flag)) {
-                        let pipeline = match mode {
-                            RenderMode::Lit | RenderMode::White => {
-                                if use_double_sided {
-                                    pipeline_double
-                                } else {
-                                    pipeline_lit
-                                }
+            )
+        {
+            let mut current_state: Option<(RenderMode, bool)> = None;
+            for primitive in &self.skinned_primitives {
+                let use_double_sided = primitive.double_sided;
+                let state_flag = if matches!(mode, RenderMode::Wireframe) {
+                    false
+                } else {
+                    use_double_sided
+                };
+                if current_state != Some((mode, state_flag)) {
+                    let pipeline = match mode {
+                        RenderMode::Lit | RenderMode::White => {
+                            if use_double_sided {
+                                pipeline_double
+                            } else {
+                                pipeline_lit
                             }
-                            RenderMode::Wireframe => pipeline_wire,
-                        };
-                        pass.set_pipeline(pipeline);
-                        current_state = Some((mode, state_flag));
-                    }
-                    pass.set_bind_group(2, &primitive.material_bind_group, &[]);
-                    pass.set_bind_group(3, &primitive.skin_bind_group, &[]);
-                    pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
-                    if let Some(index_buffer) = &primitive.index_buffer {
-                        pass.set_index_buffer(index_buffer.slice(..), primitive.index_format);
-                        pass.draw_indexed(0..primitive.index_count, 0, 0..1);
-                    } else {
-                        pass.draw(0..primitive.vertex_count, 0..1);
-                    }
+                        }
+                        RenderMode::Wireframe => pipeline_wire,
+                    };
+                    pass.set_pipeline(pipeline);
+                    current_state = Some((mode, state_flag));
+                }
+                pass.set_bind_group(2, &primitive.material_bind_group, &[]);
+                pass.set_bind_group(3, &primitive.skin_bind_group, &[]);
+                pass.set_vertex_buffer(0, primitive.vertex_buffer.slice(..));
+                if let Some(index_buffer) = &primitive.index_buffer {
+                    pass.set_index_buffer(index_buffer.slice(..), primitive.index_format);
+                    pass.draw_indexed(0..primitive.index_count, 0, 0..1);
+                } else {
+                    pass.draw(0..primitive.vertex_count, 0..1);
                 }
             }
         }
@@ -643,6 +643,9 @@ fn load_material_texture(
     }
 }
 
+// glTF traversal threads shared import state through recursion; keeping these
+// borrows explicit avoids a large state object with harder lifetime coupling.
+#[allow(clippy::too_many_arguments)]
 fn load_node(
     node: gltf::Node,
     parent_transform: &Mat4,
@@ -747,6 +750,7 @@ fn load_node(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_primitive(
     primitive: &gltf::Primitive,
     transform: &Mat4,
@@ -813,9 +817,9 @@ fn load_primitive(
             let p2 = transformed_positions[i2];
 
             let normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
-            transformed_normals[i0] = transformed_normals[i0] + normal;
-            transformed_normals[i1] = transformed_normals[i1] + normal;
-            transformed_normals[i2] = transformed_normals[i2] + normal;
+            transformed_normals[i0] += normal;
+            transformed_normals[i1] += normal;
+            transformed_normals[i2] += normal;
         }
 
         for normal in &mut transformed_normals {
@@ -852,13 +856,13 @@ fn load_primitive(
         let tangent = (delta_pos1 * delta_uv2.y - delta_pos2 * delta_uv1.y) * r;
         let bitangent = (delta_pos2 * delta_uv1.x - delta_pos1 * delta_uv2.x) * r;
 
-        tan1[i0] = tan1[i0] + tangent;
-        tan1[i1] = tan1[i1] + tangent;
-        tan1[i2] = tan1[i2] + tangent;
+        tan1[i0] += tangent;
+        tan1[i1] += tangent;
+        tan1[i2] += tangent;
 
-        tan2[i0] = tan2[i0] + bitangent;
-        tan2[i1] = tan2[i1] + bitangent;
-        tan2[i2] = tan2[i2] + bitangent;
+        tan2[i0] += bitangent;
+        tan2[i1] += bitangent;
+        tan2[i2] += bitangent;
     }
 
     let vertices: Vec<ModelVertex> = transformed_positions
@@ -940,6 +944,7 @@ fn load_primitive(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_material_resources(
     primitive: &gltf::Primitive,
     device: &wgpu::Device,
@@ -1101,6 +1106,7 @@ fn build_material_resources(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_skinned_primitive(
     primitive: &gltf::Primitive,
     transform: &Mat4,
@@ -1162,9 +1168,9 @@ fn load_skinned_primitive(
             let p2 = positions[i2];
 
             let normal = (p1 - p0).cross(p2 - p0).normalize_or_zero();
-            computed[i0] = computed[i0] + normal;
-            computed[i1] = computed[i1] + normal;
-            computed[i2] = computed[i2] + normal;
+            computed[i0] += normal;
+            computed[i1] += normal;
+            computed[i2] += normal;
         }
         for normal in &mut computed {
             *normal = normal.normalize_or_zero();
@@ -1205,13 +1211,13 @@ fn load_skinned_primitive(
         let tangent = (delta_pos1 * delta_uv2.y - delta_pos2 * delta_uv1.y) * r;
         let bitangent = (delta_pos2 * delta_uv1.x - delta_pos1 * delta_uv2.x) * r;
 
-        tan1[i0] = tan1[i0] + tangent;
-        tan1[i1] = tan1[i1] + tangent;
-        tan1[i2] = tan1[i2] + tangent;
+        tan1[i0] += tangent;
+        tan1[i1] += tangent;
+        tan1[i2] += tangent;
 
-        tan2[i0] = tan2[i0] + bitangent;
-        tan2[i1] = tan2[i1] + bitangent;
-        tan2[i2] = tan2[i2] + bitangent;
+        tan2[i0] += bitangent;
+        tan2[i1] += bitangent;
+        tan2[i2] += bitangent;
     }
 
     let mut joints: Vec<[u16; 4]> = reader
@@ -1346,6 +1352,7 @@ fn load_skinned_primitive(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_pipeline(
     device: &wgpu::Device,
     surface_format: wgpu::TextureFormat,

@@ -5,6 +5,8 @@ use anyhow::{Context, anyhow, ensure};
 use std::path::Path;
 use std::sync::mpsc;
 
+use super::GPU_READBACK_TIMEOUT;
+
 const MAX_PAGE_DIM: u32 = 8192;
 const COPY_ALIGNMENT: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 
@@ -266,6 +268,7 @@ impl TextureAtlas {
     }
 
     /// Insert arbitrary pixel data with specified bytes per pixel.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_raw(
         &mut self,
         device: &wgpu::Device,
@@ -297,10 +300,8 @@ impl TextureAtlas {
         write_texture_with_alignment(
             queue,
             &page.texture,
-            rect.x,
-            rect.y,
-            width,
-            height,
+            (rect.x, rect.y),
+            (width, height),
             data,
             bytes_per_pixel,
         );
@@ -403,13 +404,13 @@ impl TextureAtlas {
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
-                timeout: None,
+                timeout: Some(GPU_READBACK_TIMEOUT),
             })
-            .ok();
+            .context("waiting for atlas GPU readback failed")?;
 
         receiver
-            .recv()
-            .context("failed to receive atlas map_async result")?
+            .recv_timeout(GPU_READBACK_TIMEOUT)
+            .context("timed out waiting for atlas map_async result")?
             .context("mapping atlas readback buffer failed")?;
 
         let data = buffer_slice.get_mapped_range();
@@ -505,13 +506,13 @@ impl TextureAtlas {
 fn write_texture_with_alignment(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
-    dst_x: u32,
-    dst_y: u32,
-    width: u32,
-    height: u32,
+    destination: (u32, u32),
+    size: (u32, u32),
     data: &[u8],
     bytes_per_pixel: u32,
 ) {
+    let (dst_x, dst_y) = destination;
+    let (width, height) = size;
     let row_bytes = width * bytes_per_pixel;
     let aligned_row = align_to(row_bytes, COPY_ALIGNMENT);
 
@@ -596,13 +597,10 @@ mod tests {
                 Err(_) => return None,
             };
 
-            match adapter
+            (adapter
                 .request_device(&wgpu::DeviceDescriptor::default())
-                .await
-            {
-                Ok(device_and_queue) => Some(device_and_queue),
-                Err(_) => None,
-            }
+                .await)
+                .ok()
         })
     }
 

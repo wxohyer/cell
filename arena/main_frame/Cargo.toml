@@ -1,0 +1,15 @@
+[package]
+name = "main_frame"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eui = { path = "../../eui" }
+input = { path = "../../input", default-features = false, features = ["eui"] }
+math = { path = "../../math" }
+render = { path = "../../render" }
+env_logger = { workspace = true }
+pollster = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+wgpu = { workspace = true }
+winit = { workspace = true }

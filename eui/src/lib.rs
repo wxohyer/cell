@@ -12,6 +12,8 @@
 //!
 //! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
 
+/// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
+pub mod declarative;
 /// 字体资源与字形缓存。
 pub mod font;
 /// 框架元素（边距、阴影）与视觉容器。
@@ -31,6 +33,11 @@ pub mod style;
 /// 各种交互控件与复合组件。
 pub mod widgets;
 
+/// 声明式 UI 的常用入口。
+pub use declarative::{
+    BindingProperty, BuildOutput, CommandMap, DeclarativeError, ResolvedStyle, StyleSheet,
+    UiBinding, UiDocument, UiElement, UiValue, WidgetFactoryRegistry,
+};
 /// 字体资源相关的核心类型。
 pub use font::{FontAtlas, FontId, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。
@@ -45,15 +52,19 @@ pub use runtime::UiRuntime;
 pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widgets::{
-    Button, ButtonEvent, ButtonStyle, Canvas, CanvasTransform, Checkbox, CheckboxEvent,
-    CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
-    ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, Divider,
-    DividerOrientation, DividerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion, DockSize,
-    FrameContainer, GridPanel, HBox, Icon, IconStyle, Image, ImageAlignment, ImageDrawType,
-    ImageFill, ImageFillDirection, ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling,
-    InputNumber, InputNumberEvent, InputNumberStyle, Label, LabelStyle, ListItem, ListItemId,
-    ListView, ListViewEvent, ListViewStyle, MenuItem, MenuItemId, Message, MessageEvent,
-    MessageKind, MessageStyle, Modal, ModalEvent, ModalStyle, Panel, PointerState, Popconfirm,
+    Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas, CanvasTransform, Checkbox,
+    CheckboxEvent, CheckboxStyle, CheckboxVisual, ColorPicker, ColorPickerEvent, ColorPickerPart,
+    ColorPickerStyle, ContextMenu, ContextMenuEvent, ContextMenuStyle, CursorIcon, DetailsPanel,
+    Divider, DividerOrientation, DividerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
+    DockSize, Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle,
+    DropdownTrigger, FrameContainer, GridPanel, HBox, Icon, IconStyle, Image, ImageAlignment,
+    ImageDrawType, ImageFill, ImageFillDirection, ImageFit, ImageNineSlice, ImageSource,
+    ImageStyle, ImageTiling, InputNumber, InputNumberEvent, InputNumberStyle, Inspector,
+    InspectorCategory, InspectorEvent, InspectorProperty, InspectorResponse, InspectorStyle,
+    InspectorValue, Label, LabelStyle, ListItem, ListItemId, ListView, ListViewEvent,
+    ListViewStyle, Menu, MenuEntry, MenuError, MenuEvent, MenuItem, MenuItemId, MenuMode,
+    MenuStyle, Message, MessageEvent, MessageKind, MessageStyle, Modal, ModalEvent, ModalStyle,
+    NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Panel, PointerState, Popconfirm,
     PopconfirmEvent, PopconfirmStyle, Popover, PopoverEvent, PopoverStyle, ProgressBar,
     ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel,
     RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
@@ -67,7 +78,7 @@ pub use widgets::{
 
 #[cfg(test)]
 mod tests {
-    use math::Vec2;
+    use math::{Color32, Vec2};
 
     use super::*;
 
@@ -80,5 +91,19 @@ mod tests {
         let mut scene = UiScene::new(root);
         let mesh = scene.render(Vec2::new(320.0, 240.0));
         assert!(!mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn public_api_exposes_button_visual_for_theme_construction() {
+        let visual = ButtonVisual::new(
+            Color32::from_rgb(240, 240, 240),
+            Color32::from_rgb(30, 30, 30),
+            Some(Color32::from_rgb(180, 180, 180)),
+        );
+        let style = ButtonStyle {
+            normal: visual,
+            ..ButtonStyle::default()
+        };
+        assert_eq!(style.normal.background, visual.background);
     }
 }

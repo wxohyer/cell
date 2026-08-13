@@ -32,11 +32,11 @@ impl SceneGraph {
         let id = NodeId(self.nodes.len());
         let mut node = SceneNode::new(transform);
         node.parent = parent;
-        if let Some(parent_id) = parent {
-            if let Some(parent_node) = self.nodes.get_mut(parent_id.0) {
-                parent_node.children.push(id);
-                node.world_transform = parent_node.world_transform.mul_mat4(&node.local_transform);
-            }
+        if let Some(parent_id) = parent
+            && let Some(parent_node) = self.nodes.get_mut(parent_id.0)
+        {
+            parent_node.children.push(id);
+            node.world_transform = parent_node.world_transform.mul_mat4(&node.local_transform);
         }
         self.nodes.push(node);
         id

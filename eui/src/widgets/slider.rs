@@ -1,3 +1,5 @@
+//! 滑杆控件，把指针位置映射为指定范围内的数值。
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -9,6 +11,7 @@ use crate::{
 
 /// 水平滑杆控件，可通过拖拽调整数值
 #[derive(Clone, Debug)]
+/// 在数值范围内拖动选择的滑杆控件。
 pub struct Slider {
     id: WidgetId,
     value: f32,

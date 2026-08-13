@@ -1,3 +1,7 @@
+// Demo themes intentionally build related style variants incrementally so the
+// visual differences stay readable next to each other.
+#![allow(clippy::field_reassign_with_default)]
+
 use crate::runtime::DemoUi;
 use eui::{
     Button, ButtonEvent, ColorPicker, ColorPickerEvent, Divider, DividerOrientation, FontId, HBox,
@@ -36,6 +40,12 @@ pub struct AntdWidgetsUi {
     select_options: Vec<String>,
     pointer_position: Option<Vec2>,
     last_tick: Instant,
+}
+
+impl Default for AntdWidgetsUi {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AntdWidgetsUi {
@@ -540,10 +550,10 @@ impl DemoUi for AntdWidgetsUi {
         }
 
         for (id, event) in &frame.switch_events {
-            if *id == self.switch_id {
-                if let SwitchEvent::Toggled(state) = event {
-                    ui_changed |= self.handle_switch_event(*state);
-                }
+            if *id == self.switch_id
+                && let SwitchEvent::Toggled(state) = event
+            {
+                ui_changed |= self.handle_switch_event(*state);
             }
         }
 

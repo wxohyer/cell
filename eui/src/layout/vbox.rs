@@ -1,3 +1,5 @@
+//! 垂直线性布局的公开包装类型。
+
 use math::{Rect, Vec2};
 
 use crate::{
@@ -6,6 +8,7 @@ use crate::{
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
 
+/// 沿垂直方向依次排列子节点的容器。
 pub struct VBox {
     inner: LinearPanel,
 }

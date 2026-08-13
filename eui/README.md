@@ -1,84 +1,36 @@
-设计目标概述
-结合项目强调的跨平台愿景与既有模块划分，MVP UI 需要复用 wgpu/winit 渲染与输入抽象，并与 render、doc、blueprint 等子系统协同工作以服务图形化编程场景。
+# eui
 
-当前桌面端入口基于 eframe/egui 的立即模式 UI，仅承担示例用途，正好为我们提供替换为自研保留模式系统的落脚点。
+`eui` 是 Cell 的保留式 UI crate，负责 Widget、布局、事件传播、样式、文本和 UI
+绘制描述。它不拥有窗口事件循环、GPU surface 或具体应用的业务状态。
 
-2026 UI 质量基线
-----------------
+## 当前能力
 
-本轮借鉴 egui 的紧凑间距、清晰状态层级和“按下后持续捕获指针”的交互原则，统一了 EUI 的基础体验：
+- measure/arrange 两阶段布局与逻辑像素坐标；
+- 捕获、目标、冒泡三阶段指针事件；
+- 指针捕获、焦点、滚动和文本输入；
+- Button、Text、Panel、Menu、Dropdown、Inspector、Modal、Tree 等控件；
+- 声明式 EUI XML/CSS 构建；
+- 由 `math` 提供几何、颜色和 UI 网格数据。
 
-* 文本以字体逻辑行高参与 measure，glyph 直接采用字体引擎定位，避免 bearing 重复叠加；字体图集扩容会保持旧 glyph UV 对应的 texel，并在 shader 中对灰度 coverage 做轻量 gamma 修正，提高中英文细笔画可读性。
-* Button、Checkbox、Radio、Slider、TextInput、Switch、Segmented、Panel 与 Scrollbar 使用更紧凑的默认尺寸、更克制的阴影以及一致的 hover/focus/pressed 色阶。
-* UiScene 在 pointer down 后捕获命中路径，直到 pointer up；滑杆、窗口与滚动条拖出原边界后仍能连续响应并可靠释放。
-* `UiRuntime::scroll(Vec2)` 以逻辑像素接收滚动量，优先滚动指针下方最内层可滚动 Panel；滚轮与高 DPI 坐标统一使用逻辑像素。
-* 文本输入按实际字体测量结果定位光标，不再用固定的 `font_size * 0.6` 猜测字符宽度，因此中文和比例字体点击定位更准确。
+## 设计边界
 
-MVP 分层与职责拆解
-Model（数据/资源层）
-以 doc 模块规划的 Document/Canvas/Node 数据模型为蓝本，新增 UI 资源类型（Widget Blueprint、样式表、动画数据等），支持读写、版本管理与后续协作需要。
+- 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。
+- `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
+- 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
+- GPU 提交由 `render` 或应用 runtime 完成。
 
-Widget Blueprint 描述可复用的 UI 子树；运行时通过实例化产生 Widget Instance，维护局部状态（Visibility、绑定值、动画进度等）。
+## 验证
 
-结合 blueprint 运行时的 Live Values/Debugger，定义数据绑定协议：Presenter 在节点执行后更新 Widget Instance 的绑定，或将交互事件回推至蓝图图节点，实现 UI ⇆ 逻辑的解耦。
+```bash
+cargo test -p eui
+cargo run -p eui_test
+```
 
-View（渲染与布局层）
-构建保留式 Widget Tree：每个 Widget 持有子节点、布局约束（布局模式、优先级、尺寸策略）和渲染描述（几何/材质/文本样式）。
+编译通过只能确认接口一致；视觉、字体、拖动和滚动行为仍需运行 `eui_test` 检查。
 
-布局分两阶段执行：measure（自顶向下传递约束、自底向上回收理想尺寸）与 arrange（确定最终位置与裁剪），先支持 Flex + 绝对定位，再逐步扩展栅格、Anchor 等模式，满足 UMG 式组合诉求。
+## 详细文档
 
-渲染树生成：将 Widget Tree 转换为批次化的绘制命令（纹理、网格、实例化参数），提交给 render 模块的 wgpu 管线，实现文本、矢量与九宫格等基础控件。
-
-Presenter（交互与状态同步层）
-统一使用 winit 事件流：事件首先映射成高层语义（指针按下、拖拽、键入、焦点变化），再沿 Widget Tree 执行命中测试与冒泡，触发回调或状态机更新。
-
-Presenter 负责：
-
-驱动数据绑定（从 Model 推送到 View，或从 UI 事件回写到蓝图输入/触发器）；
-
-调度动画/过渡；
-
-汇集 Diagnostics（脏节点、性能统计、调试可视化）供编辑器或调试器使用。
-
-将 blueprint 调试接口暴露为 UI 操作（断点列表、单步按钮、Live Value 面板等），通过 Presenter 订阅 Debugger 回调并刷新对应 Widget。
-
-事件传播机制
-----------------
-
-* 指针事件在 `dispatch_pointer_event` 中先命中测试出从根节点到目标控件的路径，再依次穿过捕获（Capture）、目标（Target）、冒泡（Bubble）三
-  个阶段，与 Web/HTML 的事件模型类似。【F:eui/src/widgets/scene.rs†L631-L659】【F:eui/src/widgets/scene.rs†L665-L716】
-* 捕获阶段会自顶向下遍历路径上的所有祖先控件；目标阶段只对命中控件本身调用；冒泡阶段则自底向上返回父节点，允许在更高层统一处理。
-  每个阶段都会把 `UiEventPhase` 写入 `EventContext`，便于控件根据当前阶段调整逻辑。【F:eui/src/widgets/scene.rs†L665-L716】【F:eui/src/widgets/scene.rs†L718-L770】【F:eui/src/widgets/widget.rs†L50-L88】
-* 控件可在任何阶段调用 `EventContext::stop_propagation` 终止后续传播，既可拦截捕获链路，也可阻止事件在目标或冒泡阶段继续上行，实现与 HTML
-  `event.stopPropagation()` 等价的行为。【F:eui/src/widgets/widget.rs†L72-L84】【F:eui/src/widgets/scene.rs†L677-L703】【F:eui/src/widgets/scene.rs†L735-L770】
-
-帧循环与增量更新策略
-输入阶段：winit 事件进入 Presenter，执行命中测试，修改 Widget Instance 状态或派发命令至 blueprint 执行上下文。
-
-逻辑阶段：处理 Model → View 绑定（例如蓝图变量变化更新文本），合并 doc 模块的外部变更（热重载、协作编辑）。
-
-布局阶段：仅对被标记为脏的子树重新布局，减少全局计算；支持局部坐标系与剪裁栈。
-
-渲染阶段：生成绘制批次，交由 render 模块提交 wgpu 指令缓冲；可在 Debug 模式下叠加布局边框、命中区域等辅助层。
-
-后处理阶段：清理脏标记、收集帧统计，准备下一帧事件。
-
-迭代路线建议
-最小可用：实现 Button、Text、Panel 三类 Widget；完成 Flex 布局与鼠标点击事件；打通蓝图变量绑定显示。
-
-编辑器集成：新增 Widget Inspector（显示实例属性）、Hierarchy 面板（展示 Widget Tree），并利用 doc 模块将布局保存回工程资源。
-
-扩展能力：补充动画时间线、数据表驱动（Repeater/ListView）、样式主题系统，以及布局调试可视化工具。
-
-重构说明：布局容器与视觉外观解耦
----------------------------------
-
-* 2025 年 10 月迭代起，`Panel`、`VBox`、`HBox`、`GridPanel`、`WrapBox` 等所有布局容器均专注于测量与放置子节点，不再携带背景、描边、阴影等视觉属性。
-* 视觉装饰统一交由 [`Frame`] 与 [`FrameContainer`] 组合完成：在布局树上保持纯粹的尺寸/位置计算，在渲染阶段通过外部 Frame 包裹生成填充、描边与阴影。
-* Modal、弹窗等需要叠加显示的组件通过 `Panel::add_overlay` 注册覆盖层，避免面板内部根据具体 Widget 类型进行特判，容器 API 更加通用。
-* 应用代码需显式创建 Frame 并包裹布局控件（例如：`FrameContainer::new(Frame::group(&style), Box::new(VBox::new()))`），以体现组合式样式系统。
-
-> 以上改动确保布局与渲染职责的单一性，后续在不同渲染后端或 AR/VR 场景中复用 Frame 视觉描述时，不需要改动现有的布局实现。
-
-Testing
-⚠️ 未运行测试（本次仅进行架构设计讨论，无需执行命令）
+- [架构与帧生命周期](docs/architecture.md)
+- [事件系统](docs/event-system.md)
+- [复合控件参考](docs/components.md)
+- [EUI 测试程序](../app/eui_test/README.md)

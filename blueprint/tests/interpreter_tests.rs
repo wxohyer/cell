@@ -78,8 +78,10 @@ fn breakpoint_trigger_count() {
     };
 
     let graph = build_sample_graph();
-    let mut ctx = ExecutionContext::default();
-    ctx.debug_mode = true;
+    let mut ctx = ExecutionContext {
+        debug_mode: true,
+        ..ExecutionContext::default()
+    };
     ctx.inputs.insert("a".into(), Value::Int(2));
     ctx.inputs.insert("b".into(), Value::Int(3));
     ctx.breakpoints.insert("n3".into());

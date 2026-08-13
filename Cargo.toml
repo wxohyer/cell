@@ -7,6 +7,8 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "animation",
+    "core",
     "app/cell_app",
     "app/cell_blueprint",
     "app/cell_ui_editor",
@@ -21,8 +23,7 @@ members = [
     "arena/render_playground",
     "arena/main_frame",
     "examples/eui/layout",
-    "animation",
-    "core",
+    "examples/eui/widgets",
 ]
 resolver = "3"
 

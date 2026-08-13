@@ -16,11 +16,14 @@ Rust 代码只负责：
 ## 运行
 
 ```bash
-cargo run --manifest-path examples/eui/layout/Cargo.toml
+cargo run -p layout
 ```
 
-由于本项目是独立 workspace，不能从根工作区用
-`cargo run -p eui_layout_example` 启动。
+也可以按 manifest 路径运行：
+
+```bash
+cargo run --manifest-path examples/eui/layout/Cargo.toml
+```
 
 ## 覆盖范围
 

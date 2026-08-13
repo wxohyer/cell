@@ -11,7 +11,7 @@ use eui::{
     StrokeStyle, TextEditState, UiTextureAtlas, Widget, WidgetInteraction,
 };
 use math::{Color32, Rect, UiMesh, Vec2};
-use render::UiGridState;
+use render::{UiGridState, UiGridStyle};
 
 use crate::{
     layout::{EditorLayout, contains, rect},
@@ -89,6 +89,12 @@ impl BlueprintUi {
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
         Rc::clone(&self.font_atlas)
+    }
+
+    /// Rasterize glyphs at the window's device-pixel density while keeping all
+    /// Blueprint layout and interaction coordinates in logical pixels.
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.font_atlas.borrow_mut().set_scale_factor(scale_factor)
     }
 
     pub fn image_atlas(&self) -> SharedImageAtlas {
@@ -504,6 +510,17 @@ impl BlueprintUi {
             self.editor.view.origin,
             self.editor.view.zoom,
         )
+        .with_style(UiGridStyle {
+            background: Color32::from_rgb(40, 49, 59),
+            minor_line: Color32::from_rgb(70, 81, 94),
+            major_line: Color32::from_rgb(113, 128, 146),
+            axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            minor_opacity: 0.24,
+            major_opacity: 0.34,
+            axis_opacity: 0.0,
+            major_interval: 4.0,
+        })
     }
 
     pub fn build_mesh(&mut self, size: Vec2) -> UiMesh {
@@ -1763,6 +1780,14 @@ mod tests {
             ui.details_panel.bounds(),
             EditorLayout::new(Vec2::new(1280.0, 760.0)).right_panel
         );
+    }
+
+    #[test]
+    fn device_scale_factor_updates_font_raster_density() {
+        let mut ui = BlueprintUi::new();
+        assert!(ui.set_scale_factor(2.0));
+        assert_eq!(ui.font_atlas().borrow().scale_factor(), 2.0);
+        assert!(!ui.set_scale_factor(2.0));
     }
 
     #[test]

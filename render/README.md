@@ -21,6 +21,8 @@
 2. 使用 `scene::Scene` 组织相机与渲染对象，可选地结合 `scene::camera_controller` 中的控制器更新相机。
 3. 如需快速验证模型渲染效果，可直接实例化 `playground::PlaygroundRenderer`，调用 `load_gltf` 加载模型后在每帧调用 `render`。
 4. 输入系统通过 `input` crate 提供，直接 `use input::{InputManager, InputFrame}` 即可获取输入状态。
+5. 2D 编辑器网格通过 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、
+   主次网格颜色与透明度、主网格间隔和坐标轴强度；不覆盖样式时保持默认主题。
 
 ## 示例
 

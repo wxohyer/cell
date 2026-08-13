@@ -210,6 +210,11 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
         let started = Instant::now();
         let frame = self.ui.update(self.logical_size);
         record_stage(&mut timer, "ui.update", started);
+        if let Some(timer) = timer.as_deref_mut() {
+            timer.stage_duration("ui.layout", frame.timings.layout);
+            timer.stage_duration("ui.interaction", frame.timings.interaction);
+            timer.stage_duration("ui.mesh", frame.timings.mesh);
+        }
         let icon = frame.cursor_icon;
         let ime = frame.ime_position;
 

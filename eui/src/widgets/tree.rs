@@ -1,5 +1,7 @@
 //! 树形控件：展示层级节点并支持展开、选择和激活。
 
+use std::cell::Cell;
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -72,6 +74,7 @@ pub struct TreeView {
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    cached_preferred_size: Cell<Option<Vec2>>,
     layout_dirty: bool,
     dirty: bool,
 }
@@ -111,6 +114,7 @@ impl TreeView {
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            cached_preferred_size: Cell::new(None),
             layout_dirty: true,
             dirty: true,
         }
@@ -119,6 +123,7 @@ impl TreeView {
     pub fn add_root(&mut self, node: TreeNode) -> TreeNodeId {
         let id = node.id;
         self.roots.push(node);
+        self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
         id
@@ -129,6 +134,7 @@ impl TreeView {
     }
 
     pub fn roots_mut(&mut self) -> &mut [TreeNode] {
+        self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.roots
@@ -150,6 +156,7 @@ impl TreeView {
             && node.expanded != expanded
         {
             node.expanded = expanded;
+            self.cached_preferred_size.set(None);
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -201,6 +208,7 @@ impl TreeView {
                         if let Some(node) = find_node_mut(&mut self.roots, target) {
                             node.expanded = !node.expanded;
                             toggled = Some((target, node.expanded));
+                            self.cached_preferred_size.set(None);
                             self.rebuild_rows();
                             if self.selected != previous_selected {
                                 selection_changed = true;
@@ -244,6 +252,7 @@ impl TreeView {
             if !node.children.is_empty() {
                 node.expanded = !node.expanded;
                 toggled = Some((target, node.expanded));
+                self.cached_preferred_size.set(None);
                 self.rebuild_rows();
                 if self.selected != previous_selected {
                     selection_changed = true;
@@ -393,14 +402,19 @@ impl Widget for TreeView {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        if let Some(cached) = self.cached_preferred_size.get() {
+            return cached;
+        }
         let (width, height) = self.preferred_metrics();
-        Vec2::new(width, height)
+        let preferred = Vec2::new(width, height);
+        self.cached_preferred_size.set(Some(preferred));
+        preferred
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let (preferred_width, preferred_height) = self.preferred_metrics();
-        let width = max_size.x.max(preferred_width);
-        let height = preferred_height;
+        let preferred = self.preferred_size();
+        let width = max_size.x.max(preferred.x);
+        let height = preferred.y;
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
         let bounds_changed = self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max;
         if bounds_changed {
@@ -587,4 +601,24 @@ fn find_node_mut(nodes: &mut [TreeNode], id: TreeNodeId) -> Option<&mut TreeNode
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferred_size_cache_survives_selection_and_invalidates_for_structure() {
+        let mut tree = TreeView::new();
+        let root = tree.add_root(TreeNode::new("root"));
+        assert!(tree.cached_preferred_size.get().is_none());
+
+        let preferred = tree.preferred_size();
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+        tree.set_selected(Some(root));
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+
+        let _ = tree.roots_mut();
+        assert!(tree.cached_preferred_size.get().is_none());
+    }
 }

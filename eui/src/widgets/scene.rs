@@ -3,8 +3,11 @@
 //! 场景保存根节点、字体/图片资源和焦点状态；每帧先更新交互，再按需布局、
 //! 生成网格，并把各类控件事件汇总到 `UiFrame`。
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use math::{GlyphQuad, Rect, UiMesh, UiMeshBuilder, Vec2};
 
@@ -73,6 +76,8 @@ pub struct UiFrame {
     pub mesh: UiMesh,
     /// Whether `mesh` was rebuilt instead of cloned from the scene cache.
     pub mesh_changed: bool,
+    /// CPU timings for the main retained-UI phases in this update.
+    pub timings: UiFrameTimings,
     pub button_events: Vec<(WidgetId, ButtonEvent)>,
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
     pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
@@ -100,6 +105,13 @@ pub struct UiFrame {
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UiFrameTimings {
+    pub layout: Duration,
+    pub interaction: Duration,
+    pub mesh: Duration,
 }
 
 /// 记录一次事件在某个控件上的分发情况。
@@ -214,6 +226,7 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        let layout_started = Instant::now();
         // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
         let size_changed = self
             .last_size
@@ -229,6 +242,8 @@ impl UiScene {
             prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
+        let layout_elapsed = layout_started.elapsed();
+        let interaction_started = Instant::now();
 
         if let Some(focused) = self.focused
             && !widget_exists(self.root(), focused)
@@ -336,7 +351,11 @@ impl UiScene {
 
         frame.cursor_icon = cursor_icon;
         frame.mesh_changed = self.dirty || self.root.is_dirty();
+        frame.timings.layout = layout_elapsed;
+        frame.timings.interaction = interaction_started.elapsed();
+        let mesh_started = Instant::now();
         frame.mesh = self.render_after_layout();
+        frame.timings.mesh = mesh_started.elapsed();
         frame.ime_position = self.focused_text_input_caret_position();
         frame
     }

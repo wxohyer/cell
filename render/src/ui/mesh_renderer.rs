@@ -5,7 +5,7 @@ use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
     IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor, util::DeviceExt,
+    TextureViewDescriptor,
 };
 
 use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
@@ -166,6 +166,8 @@ pub struct UiMeshRenderer {
     wireframe_overlay_bind_group: BindGroup,
     vertex_buffer: Option<Buffer>,
     index_buffer: Option<Buffer>,
+    vertex_buffer_capacity: u64,
+    index_buffer_capacity: u64,
     primitive_ranges: Vec<UiPrimitiveRange>,
     num_indices: u32,
     viewport: (u32, u32),
@@ -590,6 +592,8 @@ impl UiMeshRenderer {
             wireframe_overlay_bind_group,
             vertex_buffer: None,
             index_buffer: None,
+            vertex_buffer_capacity: 0,
+            index_buffer_capacity: 0,
             primitive_ranges: Vec::new(),
             num_indices: 0,
             viewport,
@@ -778,8 +782,6 @@ impl UiMeshRenderer {
     pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
         if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
             self.num_indices = 0;
-            self.vertex_buffer = None;
-            self.index_buffer = None;
             self.primitive_ranges.clear();
             return;
         }
@@ -834,21 +836,22 @@ impl UiMeshRenderer {
             base_index += 4;
         }
 
-        self.vertex_buffer = Some(ctx.device().create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("render.ui.vertex.buffer"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            },
-        ));
-
-        self.index_buffer = Some(ctx.device().create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("render.ui.index.buffer"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: wgpu::BufferUsages::INDEX,
-            },
-        ));
+        write_buffer_with_capacity(
+            ctx,
+            &mut self.vertex_buffer,
+            &mut self.vertex_buffer_capacity,
+            "render.ui.vertex.buffer",
+            bytemuck::cast_slice(&vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        write_buffer_with_capacity(
+            ctx,
+            &mut self.index_buffer,
+            &mut self.index_buffer_capacity,
+            "render.ui.index.buffer",
+            bytemuck::cast_slice(&indices),
+            wgpu::BufferUsages::INDEX,
+        );
 
         self.primitive_ranges = primitive_ranges;
         self.num_indices = indices.len() as u32;
@@ -1006,5 +1009,46 @@ impl UiMeshRenderer {
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..self.num_indices, 0, 0..1);
         }
+    }
+}
+
+fn write_buffer_with_capacity(
+    ctx: &RenderContext,
+    buffer: &mut Option<Buffer>,
+    capacity: &mut u64,
+    label: &'static str,
+    bytes: &[u8],
+    usage: wgpu::BufferUsages,
+) {
+    if bytes.is_empty() {
+        return;
+    }
+    let required = bytes.len() as u64;
+    if buffer.is_none() || required > *capacity {
+        *capacity = buffer_capacity(required);
+        *buffer = Some(ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: *capacity,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+    }
+    ctx.queue()
+        .write_buffer(buffer.as_ref().expect("buffer was allocated"), 0, bytes);
+}
+
+fn buffer_capacity(required: u64) -> u64 {
+    required.max(256).next_power_of_two()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::buffer_capacity;
+
+    #[test]
+    fn dynamic_buffer_capacity_grows_geometrically() {
+        assert_eq!(buffer_capacity(1), 256);
+        assert_eq!(buffer_capacity(256), 256);
+        assert_eq!(buffer_capacity(257), 512);
     }
 }

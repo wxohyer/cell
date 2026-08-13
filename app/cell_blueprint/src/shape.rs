@@ -125,9 +125,10 @@ impl BlueprintShapeLayer {
         } else {
             Color32::from_rgb(58, 64, 74)
         };
+        let scale = editor.view.zoom;
         renderer.draw_rounded_rect_with_shadow(
             rect,
-            7.0 * editor.view.zoom,
+            7.0 * scale,
             Some(if node.enabled {
                 Color32::from_rgb(25, 28, 34)
             } else {
@@ -135,12 +136,12 @@ impl BlueprintShapeLayer {
             }),
             Some(StrokeStyle::new(
                 stroke_color,
-                if selected { 2.2 } else { 1.2 },
+                if selected { 2.2 * scale } else { 1.2 * scale },
             )),
             Some(Shadow {
-                offset: Vec2::new(0.0, 5.0),
-                spread: 1.0,
-                blur: if selected { 15.0 } else { 9.0 },
+                offset: Vec2::new(0.0, 5.0 * scale),
+                spread: 1.0 * scale,
+                blur: if selected { 15.0 * scale } else { 9.0 * scale },
                 color: if selected {
                     Color32::from_rgba_unmultiplied(35, 142, 235, 88)
                 } else {
@@ -151,30 +152,27 @@ impl BlueprintShapeLayer {
 
         let header = Rect::from_min_max(
             rect.min,
-            Vec2::new(rect.max.x, rect.min.y + HEADER_HEIGHT * editor.view.zoom),
+            Vec2::new(rect.max.x, rect.min.y + HEADER_HEIGHT * scale),
         );
         renderer.draw_rounded_rect(
             header,
-            7.0 * editor.view.zoom,
+            7.0 * scale,
             Some(template_color(node.template, node.enabled)),
             None,
         );
         // Flatten the header's bottom corners while preserving the top radius.
         renderer.draw_rect(
             Rect::from_min_max(
-                Vec2::new(header.min.x, header.max.y - 8.0 * editor.view.zoom),
+                Vec2::new(header.min.x, header.max.y - 8.0 * scale),
                 header.max,
             ),
             Some(template_color(node.template, node.enabled)),
             None,
         );
 
-        let title_size = (14.5 * editor.view.zoom).clamp(10.0, 19.0);
+        let title_size = 14.5 * scale;
         renderer.draw_text(
-            Vec2::new(
-                rect.min.x + 13.0 * editor.view.zoom,
-                rect.min.y + 9.0 * editor.view.zoom,
-            ),
+            Vec2::new(rect.min.x + 13.0 * scale, rect.min.y + 9.0 * scale),
             &node.title,
             if node.enabled {
                 Color32::from_rgb(242, 246, 252)
@@ -182,7 +180,7 @@ impl BlueprintShapeLayer {
                 Color32::from_rgb(156, 160, 168)
             },
             title_size,
-            Some(rect.width() - 26.0 * editor.view.zoom),
+            Some(rect.width() - 26.0 * scale),
         );
 
         if !matches!(
@@ -190,27 +188,21 @@ impl BlueprintShapeLayer {
             editor::NodeProperty::None | editor::NodeProperty::PrintString(_)
         ) {
             let pill = Rect::from_min_max(
-                Vec2::new(
-                    rect.min.x + 16.0 * editor.view.zoom,
-                    rect.max.y - 34.0 * editor.view.zoom,
-                ),
-                Vec2::new(
-                    rect.max.x - 16.0 * editor.view.zoom,
-                    rect.max.y - 10.0 * editor.view.zoom,
-                ),
+                Vec2::new(rect.min.x + 16.0 * scale, rect.max.y - 34.0 * scale),
+                Vec2::new(rect.max.x - 16.0 * scale, rect.max.y - 10.0 * scale),
             );
             renderer.draw_rounded_rect(
                 pill,
-                4.0,
+                4.0 * scale,
                 Some(Color32::from_rgb(17, 19, 24)),
-                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), 1.0)),
+                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
             );
             renderer.draw_text(
-                Vec2::new(pill.min.x + 8.0, pill.min.y + 4.0),
+                Vec2::new(pill.min.x + 8.0 * scale, pill.min.y + 4.0 * scale),
                 &node.property.display_value(),
                 Color32::from_rgb(190, 198, 210),
-                (12.0 * editor.view.zoom).clamp(9.0, 15.0),
-                Some(pill.width() - 16.0),
+                12.0 * scale,
+                Some(pill.width() - 16.0 * scale),
             );
         }
 
@@ -221,7 +213,7 @@ impl BlueprintShapeLayer {
             let Some(center) = Self::pin_screen_position(editor, viewport, node, pin_index) else {
                 continue;
             };
-            let radius = (5.5 * editor.view.zoom).clamp(3.5, 7.0);
+            let radius = 5.5 * scale;
             let color = pin_color(pin.data_type);
             let connected = editor
                 .connections
@@ -235,16 +227,7 @@ impl BlueprintShapeLayer {
                     }
                 });
             if pin.data_type == PinType::Flow {
-                let points = [
-                    Vec2::new(center.x - radius, center.y - radius),
-                    Vec2::new(center.x + radius, center.y),
-                    Vec2::new(center.x - radius, center.y + radius),
-                ];
-                if connected {
-                    renderer.draw_polygon(&points, Some(color), Some(StrokeStyle::new(color, 1.5)));
-                } else {
-                    renderer.draw_polyline(&points, StrokeStyle::new(color, 1.8), false);
-                }
+                draw_flow_pin(renderer, center, scale, color, connected);
             } else {
                 renderer.draw_circle(
                     center,
@@ -254,16 +237,16 @@ impl BlueprintShapeLayer {
                     } else {
                         Color32::from_rgb(18, 21, 26)
                     }),
-                    Some(StrokeStyle::new(color, 2.3)),
+                    Some(StrokeStyle::new(color, 2.3 * scale)),
                 );
             }
 
-            let font_size = (12.0 * editor.view.zoom).clamp(8.0, 15.0);
+            let font_size = 12.0 * scale;
             let label_y = center.y - font_size * 0.52;
             match pin.direction {
                 PinDirection::Input => {
                     renderer.draw_text(
-                        Vec2::new(center.x + 10.0 * editor.view.zoom, label_y),
+                        Vec2::new(center.x + 10.0 * scale, label_y),
                         pin.label,
                         Color32::from_rgb(184, 191, 202),
                         font_size,
@@ -273,10 +256,7 @@ impl BlueprintShapeLayer {
                 PinDirection::Output => {
                     let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
                     renderer.draw_text(
-                        Vec2::new(
-                            center.x - 10.0 * editor.view.zoom - approximate_width,
-                            label_y,
-                        ),
+                        Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
                         pin.label,
                         Color32::from_rgb(184, 191, 202),
                         font_size,
@@ -288,11 +268,11 @@ impl BlueprintShapeLayer {
 
         if !node.enabled {
             renderer.draw_text(
-                Vec2::new(rect.max.x - 58.0, rect.min.y + 10.0),
+                Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
                 "禁用",
                 Color32::from_rgb(172, 176, 184),
-                11.0,
-                Some(48.0),
+                11.0 * scale,
+                Some(48.0 * scale),
             );
         }
     }
@@ -314,6 +294,55 @@ impl BlueprintShapeLayer {
                 })
         })
     }
+}
+
+/// Draws an execution port as a compact capsule with a directional chevron.
+///
+/// The outline/solid connection states preserve the familiar Blueprint
+/// convention, while the rounded capsule gives execution flow a distinct Cell
+/// silhouette without relying on a large triangular play-button.
+fn draw_flow_pin(
+    renderer: &mut Renderer<'_>,
+    center: Vec2,
+    zoom: f32,
+    color: Color32,
+    connected: bool,
+) {
+    let interior = Color32::from_rgb(18, 21, 26);
+    let rect = flow_pin_rect(center, zoom);
+    renderer.draw_rounded_rect(
+        rect,
+        rect.height() * 0.44,
+        Some(if connected { color } else { interior }),
+        Some(StrokeStyle::new(color, 1.8 * zoom)),
+    );
+
+    let chevron = flow_chevron(center, zoom);
+    renderer.draw_polyline(
+        &chevron,
+        StrokeStyle::new(if connected { interior } else { color }, 1.65 * zoom),
+        false,
+    );
+}
+
+fn flow_pin_rect(center: Vec2, zoom: f32) -> Rect {
+    let half_width = 10.0 * zoom;
+    let half_height = 7.0 * zoom;
+    Rect::from_min_max(
+        center - Vec2::new(half_width, half_height),
+        center + Vec2::new(half_width, half_height),
+    )
+}
+
+fn flow_chevron(center: Vec2, zoom: f32) -> [Vec2; 3] {
+    let half_height = 3.0 * zoom;
+    let left = center.x - 2.5 * zoom;
+    let tip = center.x + 1.9 * zoom;
+    [
+        Vec2::new(left, center.y - half_height),
+        Vec2::new(tip, center.y),
+        Vec2::new(left, center.y + half_height),
+    ]
 }
 
 pub fn pin_color(data_type: PinType) -> Color32 {
@@ -392,5 +421,22 @@ mod tests {
         assert_eq!(pin_color(PinType::Name), Color32::from_rgb(198, 113, 255));
         assert_eq!(pin_color(PinType::Vector), Color32::from_rgb(225, 170, 41));
         assert_eq!(pin_color(PinType::Object), Color32::from_rgb(71, 126, 219));
+    }
+
+    #[test]
+    fn flow_pin_chevron_points_in_execution_direction() {
+        let center = Vec2::new(20.0, 30.0);
+        let rect = flow_pin_rect(center, 1.0);
+        let half_scale_rect = flow_pin_rect(center, 0.5);
+        let points = flow_chevron(center, 1.0);
+
+        assert!(rect.width() > rect.height());
+        assert_eq!((rect.min + rect.max) * 0.5, center);
+        assert_eq!(half_scale_rect.width(), rect.width() * 0.5);
+        assert_eq!(half_scale_rect.height(), rect.height() * 0.5);
+        assert!(points[1].x > points[0].x);
+        assert_eq!(points[0].x, points[2].x);
+        assert_eq!(points[1].y, center.y);
+        assert!((points[0].y + points[2].y - center.y * 2.0).abs() < f32::EPSILON);
     }
 }

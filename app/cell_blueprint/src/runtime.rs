@@ -32,6 +32,7 @@ struct State<'a> {
     ui: BlueprintUi,
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
+    scale_factor: f32,
     pointer: Option<Vec2>,
     secondary_down: bool,
     middle_down: bool,
@@ -55,7 +56,8 @@ impl<'a> State<'a> {
             logical_size.y.round() as u32,
         );
         let grid_renderer = UiGridRenderer::new(&bootstrap.context);
-        let ui = BlueprintUi::new();
+        let mut ui = BlueprintUi::new();
+        ui.set_scale_factor(scale);
         let mut state = Self {
             window,
             bootstrap,
@@ -64,6 +66,7 @@ impl<'a> State<'a> {
             ui,
             physical_size,
             logical_size,
+            scale_factor: scale,
             pointer: None,
             secondary_down: false,
             middle_down: false,
@@ -77,8 +80,10 @@ impl<'a> State<'a> {
     fn handle_window_event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                let scale = self.window.scale_factor() as f32;
-                let next = Vec2::new(position.x as f32 / scale, position.y as f32 / scale);
+                let next = Vec2::new(
+                    position.x as f32 / self.scale_factor,
+                    position.y as f32 / self.scale_factor,
+                );
                 if (self.secondary_down || self.middle_down)
                     && let Some(previous) = self.pointer
                 {
@@ -106,9 +111,10 @@ impl<'a> State<'a> {
                 // macOS trackpads report two-finger scrolling as pixel deltas.
                 // Treat it as natural panning; pinch is handled independently.
                 MouseScrollDelta::PixelDelta(delta) => {
-                    let scale = self.window.scale_factor() as f32;
-                    self.ui
-                        .pan_canvas(Vec2::new(delta.x as f32 / scale, delta.y as f32 / scale));
+                    self.ui.pan_canvas(Vec2::new(
+                        delta.x as f32 / self.scale_factor,
+                        delta.y as f32 / self.scale_factor,
+                    ));
                 }
                 MouseScrollDelta::LineDelta(_, y) if y.abs() > f32::EPSILON => {
                     self.ui
@@ -127,9 +133,10 @@ impl<'a> State<'a> {
             WindowEvent::PanGesture { delta, phase, .. }
                 if !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) =>
             {
-                let scale = self.window.scale_factor() as f32;
-                self.ui
-                    .pan_canvas(Vec2::new(delta.x / scale, delta.y / scale));
+                self.ui.pan_canvas(Vec2::new(
+                    delta.x / self.scale_factor,
+                    delta.y / self.scale_factor,
+                ));
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.ui.insert_text(text),
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -172,10 +179,10 @@ impl<'a> State<'a> {
         // Grid fragments use physical framebuffer coordinates while EUI lays
         // out in logical pixels. Scale both the viewport and pixels-per-unit so
         // Retina surfaces stay aligned with nodes and editor chrome.
-        let scale = self.window.scale_factor() as f32;
-        grid.viewport.min *= scale;
-        grid.viewport.max *= scale;
-        grid.zoom *= scale;
+        grid.viewport.min *= self.scale_factor;
+        grid.viewport.max *= self.scale_factor;
+        grid.zoom *= self.scale_factor;
+        grid.device_scale_factor = self.scale_factor;
         self.grid_renderer
             .update_state(&self.bootstrap.context, grid);
         self.ui_renderer
@@ -194,8 +201,10 @@ impl<'a> State<'a> {
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
+            self.scale_factor = scale;
             self.logical_size =
                 Vec2::new(config.width as f32 / scale, config.height as f32 / scale);
+            self.ui.set_scale_factor(scale);
             self.ui_renderer.update_viewport(
                 &self.bootstrap.context,
                 self.logical_size.x.round() as u32,

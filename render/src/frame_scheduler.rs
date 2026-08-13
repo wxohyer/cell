@@ -107,7 +107,8 @@ impl FrameScheduler {
         if now < self.next_frame_seconds {
             return false;
         }
-        self.next_frame_seconds = now + self.current_frame_interval();
+        self.next_frame_seconds =
+            advance_deadline(self.next_frame_seconds, now, self.current_frame_interval());
         window.request_redraw();
         true
     }
@@ -147,6 +148,12 @@ impl FrameScheduler {
     }
 }
 
+fn advance_deadline(previous: f64, now: f64, interval: f64) -> f64 {
+    let late_by = (now - previous).max(0.0);
+    let elapsed_intervals = (late_by / interval).floor() + 1.0;
+    previous + elapsed_intervals * interval
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +182,20 @@ mod tests {
         let before = frame_time_seconds();
         let after = frame_time_seconds();
         assert!(after >= before);
+    }
+
+    #[test]
+    fn deadline_keeps_fixed_cadence_after_small_wakeup_delay() {
+        let next = advance_deadline(10.0, 10.002, 1.0 / 60.0);
+        assert!((next - (10.0 + 1.0 / 60.0)).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn deadline_skips_missed_intervals_without_spinning() {
+        let interval = 1.0 / 60.0;
+        let next = advance_deadline(10.0, 10.04, interval);
+        assert!((next - (10.0 + 3.0 * interval)).abs() < f64::EPSILON);
+        assert!(next > 10.04);
     }
 
     #[test]

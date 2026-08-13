@@ -32,4 +32,4 @@ render 负责 GPU 资源与提交。
 - `render`：消费 EUI 产生的网格与绘制状态。
 - `app/*`：拥有事件循环、帧调度和业务状态同步。
 
-EUI 不直接依赖 `blueprint`、`editor` 或具体应用。
+EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供服务。

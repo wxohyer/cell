@@ -219,7 +219,6 @@ impl<'a> Executor<'a> {
                 .graph
                 .nodes
                 .get(&node_id)
-                .cloned()
                 .ok_or_else(|| format!("control-flow node not found: {node_id}"))?;
             ctx.flow_trace.push(node_id.clone());
 

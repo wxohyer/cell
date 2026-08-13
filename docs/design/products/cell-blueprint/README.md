@@ -10,6 +10,11 @@
 - [`screens/`](screens/README.md)：编辑器完整窗口和响应式布局稿。
 - [`states/`](states/README.md)：选择、连接错误、运行、空图和失败等状态。
 
+## 当前视觉稿
+
+- [蓝图节点视觉系统 v1](states/blueprint-node-visual-system-v1.svg)（`review`）
+- [蓝图节点视觉规格 v1](states/blueprint-node-visual-system-v1.md)
+
 ## 实现映射
 
 | 视觉范围 | 实现位置 |

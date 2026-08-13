@@ -22,3 +22,6 @@
 
 当前视觉样张见 [`../../design/foundations/`](../../design/foundations/README.md) 和
 [`../../design/components/`](../../design/components/README.md)。
+
+完整 EUI 控件清单和待评审视觉方案见
+[`../../design/components/eui-widget-system/`](../../design/components/eui-widget-system/README.md)。

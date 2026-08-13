@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="980" viewBox="0 0 1400 980" role="img" aria-labelledby="title desc">
+  <title id="title">EUI 输入与选择控件视觉稿 v1</title>
+  <desc id="desc">Button、Checkbox、RadioButton、Switch、Slider、TextInput、InputNumber、Select、SegmentedControl 与 ColorPicker 的深色视觉方案。</desc>
+  <defs>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".38"/></filter>
+    <linearGradient id="sv" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".45" stop-color="#3FB2FF"/><stop offset="1" stop-color="#05080B"/></linearGradient>
+    <linearGradient id="hue"><stop stop-color="#F45B69"/><stop offset=".17" stop-color="#F2D34F"/><stop offset=".34" stop-color="#58D88B"/><stop offset=".51" stop-color="#3FDCE7"/><stop offset=".68" stop-color="#3F78FF"/><stop offset=".85" stop-color="#C671FF"/><stop offset="1" stop-color="#F45B69"/></linearGradient>
+    <pattern id="checker" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#D8DDE3"/><rect width="5" height="5" fill="#8E98A8"/><rect x="5" y="5" width="5" height="5" fill="#8E98A8"/></pattern>
+    <style>
+      text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.name{fill:#E7EDF5;font-size:16px;font-weight:700}.meta{fill:#8390A2;font-size:11px}.label{fill:#C8D1DD;font-size:12px}.muted{fill:#8491A3;font-size:11px}.card{fill:#171C23;stroke:#2F3945}.field{fill:#11161D;stroke:#3A4553}.focus{fill:#11161D;stroke:#3FB2FF;stroke-width:2}.button{fill:#252D38;stroke:#445162}.accent{fill:#2088C7;stroke:#55C1FF}.disabled{opacity:.42}.check{fill:none;stroke:#EAF6FF;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="1400" height="980" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1344" height="924" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">EUI · Forms &amp; Inputs</text><text class="sub" x="64" y="104">10 CONTROLS · v1 · REVIEW · 标准高度 32 px · 焦点环 2 px</text>
+
+  <!-- Button -->
+  <g transform="translate(64 142)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">Button</text><text class="meta" x="548" y="29">01</text>
+    <rect class="button" x="22" y="52" width="112" height="34" rx="6"/><text class="label" x="54" y="74">默认</text>
+    <rect x="148" y="52" width="112" height="34" rx="6" fill="#303A47" stroke="#566579"/><text class="label" x="180" y="74">悬停</text>
+    <rect class="accent" x="274" y="52" width="112" height="34" rx="6"/><text x="306" y="74" fill="#F5FBFF" font-size="12">主要</text>
+    <rect class="button disabled" x="400" y="52" width="112" height="34" rx="6"/><text class="label disabled" x="432" y="74">禁用</text>
+    <circle cx="40" cy="111" r="7" fill="none" stroke="#3FB2FF" stroke-width="2" stroke-dasharray="8 4"/><text class="muted" x="56" y="115">loading 保留文字宽度，避免按钮跳动</text>
+  </g>
+  <!-- Checkbox -->
+  <g transform="translate(716 142)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">Checkbox</text><text class="meta" x="548" y="29">02</text>
+    <rect class="field" x="22" y="54" width="16" height="16" rx="4"/><text class="label" x="48" y="67">未选</text>
+    <rect x="118" y="54" width="16" height="16" rx="4" fill="#3FB2FF"/><path class="check" d="M122 62l3 3 6-7"/><text class="label" x="144" y="67">选中</text>
+    <rect x="224" y="54" width="16" height="16" rx="4" fill="#3FB2FF"/><path d="M228 62h8" stroke="#F5FBFF" stroke-width="2" stroke-linecap="round"/><text class="label" x="250" y="67">混合</text>
+    <rect x="324" y="52" width="20" height="20" rx="6" fill="none" stroke="#3FB2FF" stroke-width="2"/><rect class="field" x="326" y="54" width="16" height="16" rx="4"/><text class="label" x="354" y="67">聚焦</text>
+    <text class="muted" x="22" y="112">方框 16 px · 圆角 4 px · 标签间距 10 px</text>
+  </g>
+  <!-- Radio -->
+  <g transform="translate(64 300)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">RadioButton</text><text class="meta" x="548" y="29">03</text>
+    <circle cx="30" cy="62" r="8" fill="#11161D" stroke="#536174" stroke-width="1.5"/><text class="label" x="48" y="67">选项 A</text>
+    <circle cx="128" cy="62" r="8" fill="#11161D" stroke="#3FB2FF" stroke-width="2"/><circle cx="128" cy="62" r="4" fill="#3FB2FF"/><text class="label" x="146" y="67">选项 B</text>
+    <circle cx="232" cy="62" r="11" fill="none" stroke="#3FB2FF" stroke-width="2"/><circle cx="232" cy="62" r="7" fill="#11161D" stroke="#3FB2FF"/><text class="label" x="250" y="67">键盘聚焦</text>
+    <text class="muted" x="22" y="112">圆环 16 px · 圆点 8 px · 单选组使用方向键导航</text>
+  </g>
+  <!-- Switch -->
+  <g transform="translate(716 300)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">Switch</text><text class="meta" x="548" y="29">04</text>
+    <rect x="22" y="52" width="38" height="22" rx="11" fill="#303946" stroke="#4B586A"/><circle cx="33" cy="63" r="8" fill="#C8D1DD"/><text class="label" x="72" y="67">关闭</text>
+    <rect x="142" y="52" width="38" height="22" rx="11" fill="#2088C7" stroke="#55C1FF"/><circle cx="169" cy="63" r="8" fill="#F6FBFF"/><text class="label" x="192" y="67">开启</text>
+    <rect x="262" y="49" width="44" height="28" rx="14" fill="none" stroke="#3FB2FF" stroke-width="2"/><rect x="265" y="52" width="38" height="22" rx="11" fill="#2088C7"/><circle cx="292" cy="63" r="8" fill="#fff"/><text class="label" x="318" y="67">聚焦</text>
+    <text class="muted" x="22" y="112">轨道 38 × 22 px · 滑块 16 px · 状态文字不放入轨道</text>
+  </g>
+  <!-- Slider -->
+  <g transform="translate(64 458)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">Slider</text><text class="meta" x="548" y="29">05</text>
+    <text class="label" x="22" y="60">缩放</text><text class="label" x="520" y="60">68%</text><rect x="22" y="78" width="536" height="4" rx="2" fill="#303946"/><rect x="22" y="78" width="364" height="4" rx="2" fill="#3FB2FF"/><circle cx="386" cy="80" r="8" fill="#EAF6FF" stroke="#3FB2FF" stroke-width="2"/>
+    <text class="muted" x="22" y="118">拖动时浮出数值；方向键精调；滑块命中区域 ≥ 24 px</text>
+  </g>
+  <!-- TextInput -->
+  <g transform="translate(716 458)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">TextInput</text><text class="meta" x="548" y="29">06</text>
+    <text class="muted" x="22" y="52">节点名称</text><rect class="focus" x="22" y="62" width="270" height="34" rx="6"/><text class="label" x="34" y="83">Print String</text><path d="M111 70v18" stroke="#3FB2FF"/>
+    <rect x="312" y="62" width="270" height="34" rx="6" fill="#25171B" stroke="#EB5D64" stroke-width="1.5"/><text class="label" x="324" y="83">重复的名称</text><text x="312" y="116" fill="#FF9399" font-size="11">名称必须唯一</text>
+  </g>
+  <!-- InputNumber -->
+  <g transform="translate(64 616)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">InputNumber</text><text class="meta" x="548" y="29">07</text>
+    <text class="muted" x="22" y="52">Duration (s)</text><rect class="field" x="22" y="62" width="246" height="34" rx="6"/><text class="label" x="34" y="83">2.50</text><path d="M234 62v34" stroke="#3A4553"/><path d="M245 70l5 5h-10zM245 89l-5-5h10z" fill="#A8B3C2"/>
+    <rect x="292" y="62" width="246" height="34" rx="6" fill="#172431" stroke="#3FB2FF"/><text class="label" x="304" y="83">2.65</text><text class="muted" x="548" y="83">+0.15</text>
+    <text class="muted" x="22" y="118">步进按钮、文本输入与水平拖拽共享同一数值状态</text>
+  </g>
+  <!-- Select -->
+  <g transform="translate(716 616)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">Select</text><text class="meta" x="548" y="29">08</text>
+    <rect class="field" x="22" y="52" width="220" height="34" rx="6"/><text class="label" x="34" y="73">Dark</text><path d="M220 66l6 6 6-6" fill="none" stroke="#AAB5C4" stroke-width="1.5"/>
+    <g filter="url(#shadow)"><rect x="262" y="42" width="220" height="88" rx="8" fill="#222A34" stroke="#455365"/><rect x="270" y="50" width="204" height="28" rx="5" fill="#263A4A"/><text class="label" x="282" y="69">Dark</text><path class="check" d="M448 62l3 3 6-7"/><text class="label" x="282" y="99">Light</text><text class="label" x="282" y="123">System</text></g>
+  </g>
+  <!-- Segmented -->
+  <g transform="translate(64 774)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">SegmentedControl</text><text class="meta" x="548" y="29">09</text>
+    <rect x="22" y="54" width="330" height="36" rx="8" fill="#11161D" stroke="#3A4553"/><rect x="134" y="58" width="106" height="28" rx="6" fill="#2B3541" stroke="#4C5A6C"/><text class="muted" x="54" y="77">设计</text><text class="label" x="170" y="77">代码</text><text class="muted" x="272" y="77">预览</text>
+    <text class="muted" x="22" y="118">选项共享一个轨道；选择面保持 4 px 内缩，不切断外轮廓</text>
+  </g>
+  <!-- ColorPicker -->
+  <g transform="translate(716 774)"><rect class="card" width="620" height="142" rx="10"/><text class="name" x="22" y="30">ColorPicker</text><text class="meta" x="548" y="29">10</text>
+    <rect x="22" y="52" width="126" height="34" rx="6" fill="url(#checker)" stroke="#3A4553"/><rect x="27" y="57" width="52" height="24" rx="4" fill="#3FB2FF"/><text class="label" x="88" y="73">#3FB2FF</text>
+    <g filter="url(#shadow)"><rect x="174" y="38" width="370" height="96" rx="10" fill="#222A34" stroke="#455365"/><rect x="190" y="52" width="190" height="58" rx="6" fill="url(#sv)"/><circle cx="322" cy="76" r="6" fill="none" stroke="#fff" stroke-width="2"/><rect x="394" y="52" width="134" height="10" rx="5" fill="url(#hue)"/><rect x="394" y="74" width="134" height="10" rx="5" fill="url(#checker)"/><rect x="394" y="74" width="92" height="10" rx="5" fill="#3FB2FF" fill-opacity=".75"/><text class="muted" x="394" y="107">RGBA · 63,178,255,100%</text></g>
+  </g>
+</svg>

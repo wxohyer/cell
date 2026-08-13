@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
+use cell_perf::{FrameTimer, PerfSession};
 use eui::CursorIcon;
 use input::{InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
@@ -53,11 +54,8 @@ pub fn run() -> anyhow::Result<()> {
                 WindowEvent::Resized(size) => state.resize(size),
                 WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
                 WindowEvent::RedrawRequested => {
-                    if scheduler.is_active() {
-                        state.advance_input();
-                    }
                     if scheduler.is_active()
-                        && let Err(error) = state.render()
+                        && let Err(error) = state.render_frame(scheduler.is_focused())
                     {
                         match surface_error_action(&error) {
                             SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
@@ -99,6 +97,8 @@ struct State<'a, U: CellUiEditorApplication> {
     cursor_icon: Option<CursorIcon>,
     input: InputManager,
     last_input: InputFrame,
+    perf: Option<PerfSession>,
+    last_frame_started: Option<Instant>,
 }
 
 impl<'a, U: CellUiEditorApplication> State<'a, U> {
@@ -122,6 +122,26 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
         renderer.update_image_atlas(&bootstrap.context, &ui.image_atlas());
         let mut input = InputManager::new();
         input.set_pointer_scale_factor(scale);
+        let mut perf = PerfSession::from_env("cell_ui_editor/idle");
+        if let Some(perf) = perf.as_mut() {
+            let info = &bootstrap.adapter_info;
+            perf.metadata("gpu_name", info.name.clone());
+            perf.metadata("gpu_backend", format!("{:?}", info.backend));
+            perf.metadata("gpu_device_type", format!("{:?}", info.device_type));
+            perf.metadata(
+                "window_physical",
+                format!("{}x{}", physical_size.width, physical_size.height),
+            );
+            perf.metadata(
+                "window_logical",
+                format!("{:.0}x{:.0}", logical_size.x, logical_size.y),
+            );
+            perf.metadata("scale_factor", scale.to_string());
+            perf.metadata(
+                "present_mode",
+                format!("{:?}", bootstrap.config.present_mode),
+            );
+        }
         let mut state = Self {
             window,
             bootstrap,
@@ -132,8 +152,10 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             cursor_icon: None,
             input,
             last_input: InputFrame::default(),
+            perf,
+            last_frame_started: None,
         };
-        state.update_ui();
+        state.update_ui(None);
         Ok(state)
     }
     fn input(&mut self, event: &WindowEvent) {
@@ -149,21 +171,40 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             }
         }
     }
-    fn advance_input(&mut self) {
-        self.last_input = self.input.next_frame();
-        self.update_ui();
-    }
-    fn update_ui(&mut self) {
+    fn update_ui(&mut self, mut timer: Option<&mut FrameTimer>) {
+        let started = Instant::now();
         self.ui.apply_input(self.last_input.ui());
+        record_stage(&mut timer, "input.apply", started);
+
+        let started = Instant::now();
         let frame = self.ui.update(self.logical_size);
+        record_stage(&mut timer, "ui.update", started);
         let icon = frame.cursor_icon;
         let ime = frame.ime_position;
+
+        let started = Instant::now();
         let mesh = self.ui.process_frame(frame, self.logical_size);
+        record_stage(&mut timer, "ui.process_frame", started);
+        if let Some(timer) = timer.as_deref_mut() {
+            timer.counter("mesh.vertices", mesh.vertices.len());
+            timer.counter("mesh.indices", mesh.indices.len());
+            timer.counter("mesh.glyphs", mesh.glyphs.len());
+            timer.counter("mesh.primitive_ranges", mesh.primitives.len());
+        }
+
+        let started = Instant::now();
         self.renderer
             .update_font_atlas(&self.bootstrap.context, &self.ui.font_atlas());
+        record_stage(&mut timer, "gpu.font_atlas_sync", started);
+
+        let started = Instant::now();
         self.renderer
             .update_image_atlas(&self.bootstrap.context, &self.ui.image_atlas());
+        record_stage(&mut timer, "gpu.image_atlas_sync", started);
+
+        let started = Instant::now();
         self.renderer.upload_mesh(&self.bootstrap.context, &mesh);
+        record_stage(&mut timer, "gpu.mesh_upload", started);
         self.apply_cursor(icon);
         if let Some(p) = ime {
             self.window.set_ime_allowed(true);
@@ -201,8 +242,23 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
     fn reconfigure_surface(&mut self) {
         self.resize(self.physical_size);
     }
-    fn render(&mut self) -> Result<(), CurrentSurfaceTexture> {
-        self.renderer.render_to_surface(
+    fn render_frame(&mut self, collect_performance: bool) -> Result<(), CurrentSurfaceTexture> {
+        let frame_started = Instant::now();
+        let mut timer = collect_performance
+            .then(|| self.perf.as_ref().map(PerfSession::next_frame))
+            .flatten();
+        if let (Some(previous), Some(timer)) = (self.last_frame_started, timer.as_mut()) {
+            timer.frame_interval(frame_started.duration_since(previous));
+        }
+        self.last_frame_started = collect_performance.then_some(frame_started);
+
+        let started = Instant::now();
+        self.last_input = self.input.next_frame();
+        record_stage(&mut timer.as_mut(), "input.advance", started);
+        self.update_ui(timer.as_mut());
+
+        let started = Instant::now();
+        let result = self.renderer.render_to_surface(
             &self.bootstrap.context,
             Color {
                 r: 0.035,
@@ -210,7 +266,30 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
                 b: 0.075,
                 a: 1.0,
             },
-        )
+        );
+        record_stage(&mut timer.as_mut(), "gpu.surface_render_cpu", started);
+
+        let completed = if let (Some(perf), Some(timer)) = (self.perf.as_mut(), timer) {
+            match perf.record(timer.finish()) {
+                Ok(completed) => completed,
+                Err(error) => {
+                    log::error!("failed to write performance report: {error}");
+                    true
+                }
+            }
+        } else {
+            false
+        };
+        if completed {
+            self.perf = None;
+        }
+        result
+    }
+}
+
+fn record_stage(timer: &mut Option<&mut FrameTimer>, name: &str, started: Instant) {
+    if let Some(timer) = timer.as_deref_mut() {
+        timer.stage(name, started);
     }
 }
 

@@ -9,7 +9,7 @@
 
 | crate | 直接内部依赖 |
 | --- | --- |
-| `math`、`core`、`blueprint`、`doc` | 无 |
+| `math`、`core`、`blueprint`、`doc`、`cell_perf` | 无 |
 | `eui` | `math` |
 | `editor` | `blueprint`、`math` |
 | `input` | `math`；可选 `eui`、`core` |

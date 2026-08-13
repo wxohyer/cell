@@ -71,6 +71,11 @@ impl FrameScheduler {
         !self.occluded && !self.suspended
     }
 
+    /// Returns whether foreground frame pacing is currently selected.
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> ActivityTransition {
         match event {
             WindowEvent::Focused(focused) => self.set_focused(*focused),
@@ -151,6 +156,7 @@ mod tests {
         let mut scheduler = FrameScheduler::with_background_fps(60, 10);
         let foreground_interval = scheduler.current_frame_interval();
         assert_eq!(scheduler.set_focused(false), ActivityTransition::None);
+        assert!(!scheduler.is_focused());
         assert!(scheduler.is_active());
         assert!(scheduler.current_frame_interval() > foreground_interval);
         assert_ne!(scheduler.control_flow(), ControlFlow::Wait);

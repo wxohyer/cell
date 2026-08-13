@@ -38,6 +38,7 @@ Web EUI 的准备与启动方式见
 | `render/` | wgpu 渲染上下文、场景和绘制能力 |
 | `editor/` | 平台无关的蓝图编辑状态与图编译 |
 | `animation/` | 动画曲线、序列和运行时调度 |
+| `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |
 | `arena/` | 实验、原型和回归验证程序 |
 
@@ -51,6 +52,7 @@ Web EUI 的准备与启动方式见
 - [模块边界](docs/architecture/module-boundaries.md)
 - [依赖规则](docs/architecture/dependencies.md)
 - [构建与测试](docs/development/build-and-test.md)
+- [性能基准测试](docs/development/performance-benchmarking.md)
 - [架构决策记录](docs/adr/README.md)
 - [Arena 演练场](arena/README.md)
 

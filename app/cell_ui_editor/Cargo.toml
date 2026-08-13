@@ -5,13 +5,15 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
-blueprint = { path = "../../blueprint" }
-eui = { path = "../../eui" }
-input = { path = "../../input", default-features = false, features = ["eui"] }
-env_logger = { workspace = true }
-log = { workspace = true }
-math = { path = "../../math" }
-pollster = { workspace = true }
-render = { path = "../../render" }
 wgpu = { workspace = true }
 winit = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+pollster = { workspace = true }
+blueprint = { path = "../../blueprint" }
+cell_perf = { path = "../../perf" }
+eui = { path = "../../eui" }
+input = { path = "../../input", default-features = false, features = ["eui"] }
+math = { path = "../../math" }
+render = { path = "../../render" }
+

@@ -9,3 +9,10 @@ uuid = { workspace = true, features = ["v4", "js"] }
 fontdue = "0.8.0"
 quick-xml = "0.41.0"
 thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "declarative_ui"
+harness = false

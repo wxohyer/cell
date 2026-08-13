@@ -21,6 +21,7 @@
 - [构建与测试](development/build-and-test.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
+- [性能基准测试](development/performance-benchmarking.md)
 - [文档维护规则](development/documentation-guide.md)
 
 ## 决策
@@ -37,6 +38,7 @@
 - [Math](../math/README.md)
 - [Render](../render/README.md)
 - [Animation](../animation/README.md)
+- [Performance](../perf/README.md)
 - [Cell Blueprint 应用](../app/cell_blueprint/README.md)
 
 阅读顺序建议：先看系统概览，再进入目标模块 README；只有需要理解历史决策时才

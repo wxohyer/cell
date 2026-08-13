@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="800" viewBox="0 0 1400 800" role="img" aria-labelledby="title desc">
+  <title id="title">EUI 反馈与浮层控件视觉稿 v1</title><desc id="desc">Message、Modal、Popover、Popconfirm、Window、ProgressBar 和 Divider 的视觉方案。</desc>
+  <defs><filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".48"/></filter><style>
+    text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.name{fill:#E7EDF5;font-size:16px;font-weight:700}.meta{fill:#8390A2;font-size:11px}.label{fill:#C8D1DD;font-size:12px}.muted{fill:#8491A3;font-size:11px}.card{fill:#171C23;stroke:#2F3945}.field{fill:#11161D;stroke:#3A4553}.button{fill:#252D38;stroke:#475567}.primary{fill:#2088C7;stroke:#55C1FF}.line{stroke:#3A4553}
+  </style></defs>
+  <rect width="1400" height="800" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1344" height="744" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">EUI · Feedback &amp; Overlays</text><text class="sub" x="64" y="104">7 CONTROLS · v1 · REVIEW · Elevated 浮层 · 语义色不覆盖正文表面</text>
+  <!-- Message -->
+  <g transform="translate(64 142)"><rect class="card" width="620" height="168" rx="10"/><text class="name" x="22" y="30">Message</text><text class="meta" x="548" y="29">01</text>
+    <g transform="translate(22 48)"><rect width="274" height="44" rx="7" fill="#18252F" stroke="#2E5F7B"/><rect width="4" height="44" rx="2" fill="#3FB2FF"/><circle cx="24" cy="22" r="8" fill="#3FB2FF"/><text x="21.6" y="26" fill="#10202A" font-size="12" font-weight="800">i</text><text class="label" x="42" y="20">构建完成</text><text class="muted" x="42" y="35">没有发现错误</text></g>
+    <g transform="translate(314 48)"><rect width="274" height="44" rx="7" fill="#2A1B1E" stroke="#74353B"/><rect width="4" height="44" rx="2" fill="#EB5D64"/><path d="M24 12l9 17H15z" fill="#EB5D64"/><text x="21.6" y="27" fill="#280B0D" font-size="12" font-weight="800">!</text><text class="label" x="42" y="20">连接失败</text><text class="muted" x="42" y="35">Pin 类型不兼容</text></g>
+    <text class="muted" x="22" y="136">Info / Success / Warning / Error 共用中性表面与语义色条</text>
+  </g>
+  <!-- Modal -->
+  <g transform="translate(716 142)"><rect class="card" width="620" height="168" rx="10"/><text class="name" x="22" y="30">Modal</text><text class="meta" x="548" y="29">02</text>
+    <rect x="22" y="42" width="576" height="112" rx="8" fill="#070A0E" fill-opacity=".72"/><g filter="url(#shadow)"><rect x="128" y="52" width="364" height="92" rx="10" fill="#222A34" stroke="#4A586B"/><text class="label" x="148" y="77" font-weight="700">删除节点？</text><text class="muted" x="148" y="98">此操作可以通过撤销恢复。</text><rect class="button" x="324" y="108" width="72" height="26" rx="5"/><text class="label" x="348" y="126">取消</text><rect x="406" y="108" width="68" height="26" rx="5" fill="#B84049" stroke="#EB5D64"/><text x="429" y="126" fill="#fff" font-size="11">删除</text></g>
+  </g>
+  <!-- Popover -->
+  <g transform="translate(64 326)"><rect class="card" width="620" height="168" rx="10"/><text class="name" x="22" y="30">Popover</text><text class="meta" x="548" y="29">03</text>
+    <rect class="button" x="22" y="94" width="120" height="32" rx="6"/><text class="label" x="47" y="115">查看详情</text><g filter="url(#shadow)"><rect x="164" y="48" width="278" height="84" rx="9" fill="#222A34" stroke="#475668"/><path d="M164 92l-10 10 10 10" fill="#222A34" stroke="#475668"/><text class="label" x="184" y="76">节点执行时间</text><text x="184" y="105" fill="#F1F5FA" font-size="22" font-weight="700">1.82 ms</text><text class="muted" x="290" y="105">最近一帧</text></g>
+    <text class="muted" x="466" y="84">箭头与锚点</text><text class="muted" x="466" y="104">中心严格对齐</text>
+  </g>
+  <!-- Popconfirm -->
+  <g transform="translate(716 326)"><rect class="card" width="620" height="168" rx="10"/><text class="name" x="22" y="30">Popconfirm</text><text class="meta" x="548" y="29">04</text>
+    <g filter="url(#shadow)"><rect x="22" y="46" width="382" height="104" rx="9" fill="#222A34" stroke="#4A586B"/><circle cx="50" cy="72" r="11" fill="#F2B84B"/><text x="47.5" y="76" fill="#31210A" font-size="13" font-weight="800">!</text><text class="label" x="72" y="69">确定终止正在运行的蓝图？</text><text class="muted" x="72" y="88">等待中的 Delay 状态将被丢弃。</text><rect class="button" x="232" y="110" width="72" height="26" rx="5"/><text class="label" x="256" y="128">取消</text><rect x="314" y="110" width="72" height="26" rx="5" fill="#8C353C" stroke="#EB5D64"/><text x="338" y="128" fill="#fff" font-size="11">终止</text></g>
+    <text class="muted" x="430" y="76">问题保持一行</text><text class="muted" x="430" y="96">危险操作在右侧</text>
+  </g>
+  <!-- Window -->
+  <g transform="translate(64 510)"><rect class="card" width="620" height="168" rx="10"/><text class="name" x="22" y="30">Window</text><text class="meta" x="548" y="29">05</text>
+    <g filter="url(#shadow)"><rect x="22" y="46" width="576" height="104" rx="9" fill="#1A1F27" stroke="#526174"/><path d="M22 76h576" class="line"/><circle cx="42" cy="61" r="5" fill="#EB5D64"/><circle cx="58" cy="61" r="5" fill="#F2B84B"/><circle cx="74" cy="61" r="5" fill="#58D88B"/><text class="label" x="262" y="65">EUI 控件测试</text><rect x="42" y="94" width="164" height="36" rx="6" fill="#252D38"/><rect x="222" y="94" width="356" height="36" rx="6" fill="#11161D"/></g>
+  </g>
+  <!-- Progress -->
+  <g transform="translate(716 510)"><rect class="card" width="620" height="82" rx="10"/><text class="name" x="22" y="30">ProgressBar</text><text class="meta" x="548" y="29">06</text>
+    <text class="muted" x="22" y="56">编译 68%</text><rect x="100" y="51" width="438" height="6" rx="3" fill="#303946"/><rect x="100" y="51" width="298" height="6" rx="3" fill="#3FB2FF"/><circle cx="548" cy="54" r="5" fill="#58D88B"/>
+  </g>
+  <!-- Divider -->
+  <g transform="translate(716 608)"><rect class="card" width="620" height="70" rx="10"/><text class="name" x="22" y="30">Divider</text><text class="meta" x="548" y="29">07</text>
+    <path d="M22 51h190M286 51h312" class="line"/><text class="muted" x="226" y="55">高级设置</text><path d="M520 20v38" class="line"/>
+  </g>
+</svg>

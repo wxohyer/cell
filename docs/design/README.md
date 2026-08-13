@@ -20,6 +20,21 @@
 4. `implemented`：已经实现，但尚未完成运行时视觉检查。
 5. `verified`：已经在目标平台完成视觉和交互检查。
 
+### 使用下拉框修改状态
+
+在 VS Code 或 Cursor 中打开需要修改的设计 Markdown，运行任务
+`设计文档：修改状态`，然后从下拉框选择新状态。任务会更新当前文件中唯一的
+`- 状态：` 字段；选择结果会直接写回文件，可以正常进入 Git 评审。
+
+也可以在终端使用同一工具：
+
+```bash
+python3 scripts/set_design_status.py docs/design/path/to/document.md approved
+```
+
+工具只允许修改 `docs/design/` 下的 Markdown，并拒绝缺少状态或包含多个状态字段的文件，
+避免误改正文中的业务状态说明。
+
 ## 文件规则
 
 - 目录和文件名使用 kebab-case。

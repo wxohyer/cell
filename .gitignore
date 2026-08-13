@@ -1,7 +1,10 @@
 /target
 **/dist/
 /node_modules
-/.vscode
+/.vscode/*
+!/.vscode/launch.json
+!/.vscode/settings.json
+!/.vscode/tasks.json
 /.idea
 .DS_Store
 *.log

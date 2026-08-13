@@ -16,3 +16,8 @@ components/
 组件说明应链接到 [`../../product/ui/design-system.md`](../../product/ui/design-system.md)
 以及对应的 `eui/src/widgets/` 实现。只属于某个应用的业务组件应放在该应用的产品视觉
 稿目录，不应在这里伪装成通用组件。
+
+## 当前视觉系统
+
+- [EUI 控件视觉系统 v1](eui-widget-system/README.md)（`review`）
+- [Cell 小图标系统 v1](cell-icon-system/README.md)（`review`）

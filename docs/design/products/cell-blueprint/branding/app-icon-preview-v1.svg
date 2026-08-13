@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="800" viewBox="0 0 1400 800" role="img" aria-labelledby="title desc">
+  <title id="title">Cell Blueprint 程序图标尺寸预览</title><desc id="desc">程序图标在大尺寸、Dock、窗口标题栏以及 16 到 256 像素下的预览。</desc>
+  <defs>
+    <!-- CELL_APP_ICON_SYMBOL_BEGIN -->
+    <symbol id="cell-blueprint-appicon" viewBox="0 0 1024 1024"><defs>
+    <linearGradient id="cell-app-icon-bg" x1="170" y1="110" x2="850" y2="920" gradientUnits="userSpaceOnUse"><stop stop-color="#172C3B"/><stop offset=".52" stop-color="#10202C"/><stop offset="1" stop-color="#0B121A"/></linearGradient>
+    <radialGradient id="cell-app-icon-aura" cx="0" cy="0" r="1" gradientTransform="translate(720 330) rotate(135) scale(520)"><stop stop-color="#3FB2FF" stop-opacity=".22"/><stop offset="1" stop-color="#3FB2FF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="cell-app-icon-wire" x1="270" y1="250" x2="760" y2="820" gradientUnits="userSpaceOnUse"><stop stop-color="#71D7FF"/><stop offset=".5" stop-color="#34B9F0"/><stop offset="1" stop-color="#1689D0"/></linearGradient>
+    <linearGradient id="cell-app-icon-node" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#E8FAFF"/><stop offset=".28" stop-color="#77DAFF"/><stop offset="1" stop-color="#239CDC"/></linearGradient>
+    <linearGradient id="cell-app-icon-agent" x1="640" y1="330" x2="820" y2="510" gradientUnits="userSpaceOnUse"><stop stop-color="#E4D3FF"/><stop offset=".4" stop-color="#B789FF"/><stop offset="1" stop-color="#7650C4"/></linearGradient>
+    <pattern id="cell-app-icon-grid" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M64 0H0V64" fill="none" stroke="#9ADFFF" stroke-opacity=".055" stroke-width="2"/><circle cx="0" cy="0" r="2.5" fill="#9ADFFF" fill-opacity=".08"/></pattern>
+    <clipPath id="cell-app-icon-mask"><rect x="64" y="64" width="896" height="896" rx="214"/></clipPath>
+    <filter id="cell-app-icon-base-shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="28" stdDeviation="34" flood-color="#000" flood-opacity=".48"/></filter>
+    <filter id="cell-app-icon-wire-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="cell-app-icon-agent-glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="22" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#cell-app-icon-base-shadow)"><rect x="64" y="64" width="896" height="896" rx="214" fill="url(#cell-app-icon-bg)"/><rect x="64" y="64" width="896" height="896" rx="214" fill="url(#cell-app-icon-aura)"/><rect x="64" y="64" width="896" height="896" rx="214" fill="none" stroke="#83DCFF" stroke-opacity=".17" stroke-width="4"/></g>
+  <g clip-path="url(#cell-app-icon-mask)"><rect x="64" y="64" width="896" height="896" fill="url(#cell-app-icon-grid)"/><path d="M106 774 618 64h342v896H106z" fill="#5FD2FF" fill-opacity=".025"/></g>
+  <!-- Blueprint C wire -->
+  <path d="M732 284C668 218 578 186 488 196 329 213 216 351 216 512s113 299 272 316c91 10 180-22 244-88" fill="none" stroke="#0B1720" stroke-opacity=".8" stroke-width="112" stroke-linecap="round"/>
+  <path d="M732 284C668 218 578 186 488 196 329 213 216 351 216 512s113 299 272 316c91 10 180-22 244-88" fill="none" stroke="url(#cell-app-icon-wire)" stroke-width="72" stroke-linecap="round" filter="url(#cell-app-icon-wire-glow)"/>
+  <path d="M718 293C660 237 580 210 500 218 355 233 252 359 252 512s103 279 248 294c80 8 160-19 218-75" fill="none" stroke="#C4F2FF" stroke-opacity=".28" stroke-width="9" stroke-linecap="round"/>
+  <!-- connector nodes, always above wire -->
+  <g><circle cx="727" cy="284" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="727" cy="284" r="38" fill="url(#cell-app-icon-node)"/><circle cx="216" cy="512" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="216" cy="512" r="38" fill="url(#cell-app-icon-node)"/><circle cx="727" cy="740" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="727" cy="740" r="38" fill="url(#cell-app-icon-node)"/></g>
+  <!-- internal direction chevrons -->
+  <path d="m410 272 54 42-54 42M330 512h120M410 668l54 42-54 42" fill="none" stroke="#D9F7FF" stroke-opacity=".9" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Agent spark at the C opening -->
+  <g filter="url(#cell-app-icon-agent-glow)"><path d="M804 430c14 48 34 68 82 82-48 14-68 34-82 82-14-48-34-68-82-82 48-14 68-34 82-82Z" fill="url(#cell-app-icon-agent)"/><path d="M875 394c6 20 14 28 34 34-20 6-28 14-34 34-6-20-14-28-34-34 20-6 28-14 34-34Z" fill="#DCC7FF"/></g></symbol>
+    <!-- CELL_APP_ICON_SYMBOL_END -->
+    <filter id="dock-shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".38"/></filter>
+    <style>text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.label{fill:#C8D1DD;font-size:12px}.small{fill:#8794A6;font-size:10px}.card{fill:#171C23;stroke:#303A46}</style>
+  </defs>
+  <rect width="1400" height="800" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1344" height="744" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">Cell Blueprint · App Icon</text><text class="sub" x="64" y="104">v1 · REVIEW · 1024 px master · macOS / Windows / Web</text>
+  <!-- hero -->
+  <g transform="translate(64 142)"><rect class="card" width="520" height="520" rx="14"/><rect x="28" y="28" width="464" height="464" rx="40" fill="#E9EDF2"/><use href="#cell-blueprint-appicon" x="72" y="72" width="376" height="376" filter="url(#dock-shadow)"/><text class="small" x="38" y="500">LIGHT DESKTOP</text></g>
+  <!-- dark dock -->
+  <g transform="translate(616 142)"><rect class="card" width="720" height="246" rx="14"/><text class="label" x="22" y="30">macOS Dock · dark environment</text><rect x="22" y="48" width="676" height="168" rx="38" fill="#1A1D22" stroke="#343B46"/><g filter="url(#dock-shadow)"><use href="#cell-blueprint-appicon" x="58" y="67" width="130" height="130"/><rect x="218" y="77" width="110" height="110" rx="25" fill="#2A3340"/><circle cx="273" cy="132" r="28" fill="#8AA0B8"/><rect x="358" y="77" width="110" height="110" rx="25" fill="#222933"/><path d="M388 108h50v50h-50z" fill="none" stroke="#9BB0C7" stroke-width="8"/><rect x="498" y="77" width="110" height="110" rx="25" fill="#302840"/><path d="m553 103 15 32-15 32-15-32z" fill="#AE82F2"/></g><circle cx="123" cy="204" r="3" fill="#E8EDF3"/></g>
+  <!-- titlebar and sizes -->
+  <g transform="translate(616 418)"><rect class="card" width="720" height="244" rx="14"/><text class="label" x="22" y="30">Window title bar &amp; export sizes</text><rect x="22" y="48" width="676" height="52" rx="8" fill="#1A2028"/><use href="#cell-blueprint-appicon" x="34" y="54" width="40" height="40"/><text x="84" y="80" fill="#E7EDF5" font-size="13" font-weight="700">Cell Blueprint</text><text class="small" x="188" y="80">Prototype.cell</text>
+    <g transform="translate(28 126)"><use href="#cell-blueprint-appicon" width="96" height="96"/><text class="small" x="31" y="112">96 px</text></g><g transform="translate(164 142)"><use href="#cell-blueprint-appicon" width="64" height="64"/><text class="small" x="16" y="80">64 px</text></g><g transform="translate(282 158)"><use href="#cell-blueprint-appicon" width="48" height="48"/><text class="small" x="7" y="64">48 px</text></g><g transform="translate(388 166)"><use href="#cell-blueprint-appicon" width="32" height="32"/><text class="small" x="0" y="48">32 px</text></g><g transform="translate(482 174)"><use href="#cell-blueprint-appicon" width="24" height="24"/><text class="small" x="-2" y="40">24 px</text></g><g transform="translate(566 178)"><use href="#cell-blueprint-appicon" width="16" height="16"/><text class="small" x="-4" y="32">16 px</text></g>
+  </g>
+  <text class="small" x="64" y="714">识别核心：C 形 Blueprint 连线 · 三连接点 · Agent 星芒</text><text class="small" x="1100" y="714">无文字 · 无版本标记 · 高对比轮廓</text>
+</svg>

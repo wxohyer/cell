@@ -1,0 +1,273 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Cell Blueprint 蓝图节点视觉系统 v1</title>
+  <desc id="desc">深色蓝图画布上的事件、流程、数学和输出节点，以及默认、选中、运行和错误状态规范。</desc>
+  <defs>
+    <pattern id="grid-small" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" fill="none" stroke="#46515E" stroke-opacity=".22" stroke-width="1"/>
+    </pattern>
+    <pattern id="grid-large" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-small)"/>
+      <path d="M100 0H0V100" fill="none" stroke="#718092" stroke-opacity=".28" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#000" flood-opacity=".46"/>
+    </filter>
+    <filter id="selected-glow" x="-35%" y="-35%" width="170%" height="190%">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#3FB2FF" flood-opacity=".42"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#000" flood-opacity=".46"/>
+    </filter>
+    <filter id="run-glow" x="-35%" y="-35%" width="170%" height="190%">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#58D88B" flood-opacity=".36"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#000" flood-opacity=".46"/>
+    </filter>
+    <filter id="error-glow" x="-35%" y="-35%" width="170%" height="190%">
+      <feDropShadow dx="0" dy="0" stdDeviation="7" flood-color="#EB5D64" flood-opacity=".32"/>
+      <feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#000" flood-opacity=".46"/>
+    </filter>
+    <linearGradient id="top-fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#171C23"/>
+      <stop offset="1" stop-color="#11151B"/>
+    </linearGradient>
+    <marker id="error-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#EB5D64"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "SF Pro Text", "PingFang SC", sans-serif; }
+      .board-title { fill:#F0F4FA; font-size:28px; font-weight:700; letter-spacing:.2px; }
+      .board-sub { fill:#8F9BAD; font-size:13px; }
+      .section { fill:#B9C3D1; font-size:12px; font-weight:700; letter-spacing:1.8px; }
+      .node-title { fill:#F2F6FC; font-size:14.5px; font-weight:650; }
+      .node-label { fill:#C7CED9; font-size:12px; }
+      .node-muted { fill:#8E98A8; font-size:10px; font-weight:500; }
+      .node-state { fill:#EAF1F8; font-size:10px; font-weight:700; letter-spacing:.4px; }
+      .spec-label { fill:#D5DCE6; font-size:12px; font-weight:650; }
+      .spec-copy { fill:#8995A6; font-size:11px; }
+      .chip { fill:#111318; stroke:#353A43; stroke-width:1; }
+      .body { fill:#191C22; stroke:#3A404A; stroke-width:1.2; }
+      .pin-flow { fill:#12151A; stroke:#F5F5F5; stroke-width:1.8; }
+      .pin-number { fill:#12151A; stroke:#4AAE2A; stroke-width:2.2; }
+      .pin-number-on { fill:#4AAE2A; stroke:#4AAE2A; stroke-width:2.2; }
+      .pin-bool { fill:#12151A; stroke:#B00010; stroke-width:2.2; }
+      .pin-string { fill:#12151A; stroke:#E800AE; stroke-width:2.2; }
+      .pin-color { fill:#12151A; stroke:#006FD8; stroke-width:2.2; }
+      .pin-name { fill:#12151A; stroke:#C671FF; stroke-width:2.2; }
+      .wire-flow { fill:none; stroke:#F5F5F5; stroke-width:2.25; stroke-linecap:round; }
+      .wire-number { fill:none; stroke:#4AAE2A; stroke-width:2.25; stroke-linecap:round; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" rx="18" fill="#0C1015"/>
+  <rect x="28" y="28" width="1544" height="944" rx="14" fill="url(#top-fade)" stroke="#29313C"/>
+  <text class="board-title" x="64" y="82">Blueprint Node Visual System</text>
+  <text class="board-sub" x="64" y="108">CELL / v1 · REVIEW · macOS + Web · 2026-08-13</text>
+  <g transform="translate(1260 60)">
+    <rect width="270" height="46" rx="8" fill="#181D24" stroke="#303946"/>
+    <circle cx="22" cy="23" r="5" fill="#58D88B"/>
+    <text class="spec-label" x="37" y="20">高密度节点语言</text>
+    <text class="spec-copy" x="37" y="35">类型靠 Pin · 类别靠标题 · 状态靠轮廓</text>
+  </g>
+
+  <text class="section" x="64" y="154">01 · GRAPH CONTEXT</text>
+  <rect x="64" y="174" width="1080" height="486" rx="12" fill="#28323D"/>
+  <rect x="64" y="174" width="1080" height="486" rx="12" fill="url(#grid-large)"/>
+  <rect x="80" y="190" width="170" height="28" rx="6" fill="#12171D" fill-opacity=".9" stroke="#3A4653"/>
+  <circle cx="96" cy="204" r="4" fill="#58D88B"/>
+  <text class="node-muted" x="108" y="208">运行预览 · 100%</text>
+
+  <!-- flow wires -->
+  <path d="M326 278 C390 278 382 278 444 278" class="wire-flow" opacity=".92"/>
+  <path d="M664 278 C730 278 716 278 790 278" class="wire-flow" opacity=".92"/>
+  <path d="M1010 278 C1060 278 1063 394 1018 394" class="wire-flow" opacity=".92"/>
+  <path d="M1008 306 C1080 306 1065 520 1018 520" class="wire-flow" opacity=".42"/>
+  <path d="M764 491 C820 491 780 350 790 334" class="wire-number"/>
+  <path d="M643 521 C722 521 726 362 790 362" fill="none" stroke="#E800AE" stroke-width="2.25" stroke-linecap="round"/>
+  <path d="M664 278 C730 278 716 278 790 278" fill="none" stroke="#58D88B" stroke-opacity=".2" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="708" cy="278" r="3.5" fill="#58D88B"/>
+  <circle cx="738" cy="278" r="2.5" fill="#58D88B" opacity=".7"/>
+
+  <!-- BeginPlay -->
+  <g transform="translate(116 240)" filter="url(#shadow)">
+    <rect width="210" height="112" rx="8" fill="#191C22"/>
+    <path d="M8 0H202Q210 0 210 8V36H0V8Q0 0 8 0Z" fill="#8E2831"/>
+    <rect width="210" height="112" rx="8" fill="none" stroke="#3A404A" stroke-width="1.2"/>
+    <text class="node-title" x="14" y="23">Event BeginPlay</text>
+    <text class="node-muted" x="14" y="91">EVENT</text>
+    <rect class="pin-flow" x="200" y="51" width="20" height="14" rx="6"/>
+    <path d="M207 55L211 58L207 61" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Branch selected -->
+  <g transform="translate(444 240)" filter="url(#selected-glow)">
+    <rect width="220" height="166" rx="8" fill="#191C22"/>
+    <path d="M8 0H212Q220 0 220 8V36H0V8Q0 0 8 0Z" fill="#34475E"/>
+    <rect width="220" height="166" rx="8" fill="none" stroke="#3FB2FF" stroke-width="2.2"/>
+    <text class="node-title" x="14" y="23">分支</text>
+    <path d="M192 9h16v16h-16z" fill="#3FB2FF" rx="3"/>
+    <path d="M197 17l3 3 5-7" fill="none" stroke="#0E2431" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect class="pin-flow" x="-10" y="51" width="20" height="14" rx="6"/>
+    <path d="M-3 55L1 58L-3 61" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle class="pin-bool" cx="0" cy="86" r="5.5"/>
+    <text class="node-label" x="12" y="90">条件</text>
+    <text class="node-label" x="171" y="62">True</text>
+    <text class="node-label" x="166" y="90">False</text>
+    <rect class="pin-flow" x="210" y="51" width="20" height="14" rx="6"/>
+    <path d="M217 55L221 58L217 61" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect class="pin-flow" x="210" y="79" width="20" height="14" rx="6"/>
+    <path d="M217 83L221 86L217 89" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect class="chip" x="16" y="122" width="188" height="26" rx="4"/>
+    <text class="node-muted" x="26" y="139">布尔表达式</text>
+  </g>
+
+  <!-- Print String running -->
+  <g transform="translate(790 240)" filter="url(#run-glow)">
+    <rect width="228" height="262" rx="8" fill="#191C22"/>
+    <path d="M8 0H220Q228 0 228 8V36H0V8Q0 0 8 0Z" fill="#623D7C"/>
+    <rect width="228" height="262" rx="8" fill="none" stroke="#58D88B" stroke-width="2.2"/>
+    <text class="node-title" x="14" y="23">Print String</text>
+    <circle cx="159" cy="18" r="4" fill="#58D88B"/>
+    <text class="node-state" x="169" y="22">运行中</text>
+    <rect class="pin-flow" x="-10" y="51" width="20" height="14" rx="6"/>
+    <path d="M-3 55L1 58L-3 61" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect class="pin-flow" x="218" y="51" width="20" height="14" rx="6"/>
+    <path d="M225 55L229 58L225 61" fill="none" stroke="#F5F5F5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle class="pin-string" cx="0" cy="86" r="5.5"/>
+    <circle class="pin-bool" cx="0" cy="114" r="5.5"/>
+    <circle class="pin-bool" cx="0" cy="142" r="5.5"/>
+    <circle class="pin-color" cx="0" cy="170" r="5.5"/>
+    <circle class="pin-number" cx="0" cy="198" r="5.5"/>
+    <circle class="pin-name" cx="0" cy="226" r="5.5"/>
+    <text class="node-label" x="12" y="90">In String</text>
+    <text class="node-label" x="12" y="118">Print to Screen</text>
+    <text class="node-label" x="12" y="146">Print to Log</text>
+    <text class="node-label" x="12" y="174">Text Color</text>
+    <text class="node-label" x="12" y="202">Duration</text>
+    <text class="node-label" x="12" y="230">Key</text>
+  </g>
+
+  <!-- Float value -->
+  <g transform="translate(558 450)" filter="url(#shadow)">
+    <rect width="206" height="118" rx="8" fill="#191C22"/>
+    <path d="M8 0H198Q206 0 206 8V36H0V8Q0 0 8 0Z" fill="#256F65"/>
+    <rect width="206" height="118" rx="8" fill="none" stroke="#3A404A" stroke-width="1.2"/>
+    <text class="node-title" x="14" y="23">浮点常量</text>
+    <text class="node-label" x="163" y="63">值</text>
+    <circle class="pin-number-on" cx="206" cy="58" r="5.5"/>
+    <rect class="chip" x="16" y="76" width="174" height="26" rx="4"/>
+    <text class="node-label" x="26" y="94">2.500</text>
+  </g>
+
+  <!-- String value -->
+  <g transform="translate(424 480)" filter="url(#shadow)">
+    <rect width="218" height="118" rx="8" fill="#191C22"/>
+    <path d="M8 0H210Q218 0 218 8V36H0V8Q0 0 8 0Z" fill="#58376B"/>
+    <rect width="218" height="118" rx="8" fill="none" stroke="#3A404A" stroke-width="1.2"/>
+    <text class="node-title" x="14" y="23">字符串常量</text>
+    <text class="node-label" x="175" y="63">值</text>
+    <circle cx="218" cy="58" r="5.5" fill="#E800AE" stroke="#E800AE" stroke-width="2.2"/>
+    <rect class="chip" x="16" y="76" width="186" height="26" rx="4"/>
+    <text class="node-label" x="26" y="94">Blueprint is running</text>
+  </g>
+
+  <!-- state legend panel -->
+  <text class="section" x="1180" y="154">02 · STATES</text>
+  <g transform="translate(1180 174)">
+    <rect width="350" height="486" rx="12" fill="#13181F" stroke="#2D3743"/>
+    <g transform="translate(22 26)">
+      <rect width="306" height="76" rx="8" fill="#191C22"/>
+      <rect width="306" height="30" rx="8" fill="#34475E"/>
+      <path d="M0 22h306v8H0z" fill="#34475E"/>
+      <rect width="306" height="76" rx="8" fill="none" stroke="#3A404A"/>
+      <text class="node-title" x="13" y="20">默认</text>
+      <text class="spec-copy" x="13" y="52">1 px 中性边框 · 轻投影</text>
+    </g>
+    <g transform="translate(22 122)" filter="url(#selected-glow)">
+      <rect width="306" height="76" rx="8" fill="#191C22"/>
+      <rect width="306" height="30" rx="8" fill="#34475E"/>
+      <path d="M0 22h306v8H0z" fill="#34475E"/>
+      <rect width="306" height="76" rx="8" fill="none" stroke="#3FB2FF" stroke-width="2.2"/>
+      <text class="node-title" x="13" y="20">选中</text>
+      <rect x="278" y="7" width="16" height="16" rx="3" fill="#3FB2FF"/>
+      <path d="M283 15l3 3 5-7" fill="none" stroke="#0E2431" stroke-width="1.8"/>
+      <text class="spec-copy" x="13" y="52">2 px 蓝色外框 · 选择标记</text>
+    </g>
+    <g transform="translate(22 218)" filter="url(#run-glow)">
+      <rect width="306" height="76" rx="8" fill="#191C22"/>
+      <rect width="306" height="30" rx="8" fill="#623D7C"/>
+      <path d="M0 22h306v8H0z" fill="#623D7C"/>
+      <rect width="306" height="76" rx="8" fill="none" stroke="#58D88B" stroke-width="2.2"/>
+      <text class="node-title" x="13" y="20">运行</text>
+      <circle cx="239" cy="15" r="4" fill="#58D88B"/>
+      <text class="node-state" x="249" y="19">运行中</text>
+      <text class="spec-copy" x="13" y="52">绿色外框 · 状态文字 · 流向点</text>
+    </g>
+    <g transform="translate(22 314)" filter="url(#error-glow)">
+      <rect width="306" height="106" rx="8" fill="#191C22"/>
+      <rect width="306" height="30" rx="8" fill="#765225"/>
+      <path d="M0 22h306v8H0z" fill="#765225"/>
+      <rect width="306" height="106" rx="8" fill="none" stroke="#EB5D64" stroke-width="2.2"/>
+      <text class="node-title" x="13" y="20">错误</text>
+      <path d="M279 7l9 16h-18z" fill="#EB5D64"/>
+      <text x="276.8" y="20.2" fill="#250B0D" font-size="12" font-weight="800">!</text>
+      <rect x="10" y="68" width="286" height="28" rx="4" fill="#371B20" stroke="#7C3037"/>
+      <text x="20" y="86" fill="#FFB5B9" font-size="11">缺少必需的执行输出</text>
+      <text class="spec-copy" x="13" y="52">红色外框 · 警告图标 · 错误条</text>
+    </g>
+    <text class="node-muted" x="22" y="454">状态组合优先级</text>
+    <text class="spec-label" x="134" y="454">错误 › 运行 › 选中 › 悬停</text>
+  </g>
+
+  <text class="section" x="64" y="710">03 · ANATOMY &amp; TOKENS</text>
+  <g transform="translate(64 734)">
+    <rect width="1466" height="190" rx="12" fill="#13181F" stroke="#2D3743"/>
+    <g transform="translate(28 24)">
+      <text class="spec-label" x="0" y="0">节点骨架</text>
+      <rect x="0" y="18" width="226" height="124" rx="8" fill="#191C22" stroke="#3A404A"/>
+      <path d="M8 18H218Q226 18 226 26V54H0V26Q0 18 8 18Z" fill="#34475E"/>
+      <path d="M0 54H226" stroke="#607086" stroke-opacity=".7"/>
+      <path d="M0 76H226M0 104H226" stroke="#576270" stroke-opacity=".22" stroke-dasharray="3 4"/>
+      <path d="M-14 76H240" stroke="#3FB2FF" stroke-opacity=".55" stroke-dasharray="2 4"/>
+      <text class="node-title" x="13" y="42">36 标题栏</text>
+      <text class="node-muted" x="13" y="71">58 PIN 首行</text>
+      <text class="node-muted" x="13" y="99">28 行距</text>
+      <rect x="16" y="108" width="194" height="26" rx="4" class="chip"/>
+      <text class="node-muted" x="25" y="125">26 属性槽</text>
+    </g>
+    <g transform="translate(320 24)">
+      <text class="spec-label" x="0" y="0">Pin 类型</text>
+      <g transform="translate(0 26)">
+        <rect class="pin-flow" x="0" y="0" width="20" height="14" rx="6"/><path d="M7 4l4 3-4 3" fill="none" stroke="#F5F5F5" stroke-width="1.5"/>
+        <text class="spec-copy" x="30" y="11">执行</text>
+        <circle class="pin-number" cx="105" cy="7" r="5.5"/><text class="spec-copy" x="118" y="11">数值</text>
+        <circle class="pin-bool" cx="186" cy="7" r="5.5"/><text class="spec-copy" x="199" y="11">布尔</text>
+      </g>
+      <g transform="translate(0 60)">
+        <circle class="pin-string" cx="6" cy="7" r="5.5"/><text class="spec-copy" x="19" y="11">字符串</text>
+        <circle class="pin-color" cx="105" cy="7" r="5.5"/><text class="spec-copy" x="118" y="11">颜色</text>
+        <circle class="pin-name" cx="186" cy="7" r="5.5"/><text class="spec-copy" x="199" y="11">名称</text>
+      </g>
+      <text class="spec-copy" x="0" y="108">空心 = 未连接</text>
+      <circle class="pin-number" cx="108" cy="104" r="5.5"/>
+      <text class="spec-copy" x="128" y="108">实心 = 已连接</text>
+      <circle class="pin-number-on" cx="235" cy="104" r="5.5"/>
+      <text class="spec-copy" x="0" y="136">视觉 11 px · 命中区域至少 24 × 24 px</text>
+    </g>
+    <g transform="translate(666 24)">
+      <text class="spec-label" x="0" y="0">层级规则</text>
+      <rect x="0" y="22" width="354" height="36" rx="6" fill="#191C22" stroke="#3A404A"/>
+      <text class="node-label" x="15" y="45">类别</text><text class="spec-copy" x="64" y="45">只使用标题栏背景色</text>
+      <rect x="0" y="68" width="354" height="36" rx="6" fill="#191C22" stroke="#3A404A"/>
+      <circle class="pin-number" cx="16" cy="86" r="5.5"/>
+      <text class="node-label" x="32" y="90">类型</text><text class="spec-copy" x="81" y="90">Pin 色，不染节点主体</text>
+      <rect x="0" y="114" width="354" height="36" rx="6" fill="#191C22" stroke="#58D88B" stroke-width="2"/>
+      <text class="node-label" x="15" y="137">状态</text><text class="spec-copy" x="64" y="137">外框 + 图标/文字，不只靠颜色</text>
+    </g>
+    <g transform="translate(1080 24)">
+      <text class="spec-label" x="0" y="0">基础令牌</text>
+      <g transform="translate(0 22)"><rect width="34" height="34" rx="6" fill="#191C22" stroke="#3A404A"/><text class="spec-copy" x="45" y="14">NODE</text><text class="node-muted" x="45" y="29">#191C22</text></g>
+      <g transform="translate(0 66)"><rect width="34" height="34" rx="6" fill="#111318" stroke="#353A43"/><text class="spec-copy" x="45" y="14">FIELD</text><text class="node-muted" x="45" y="29">#111318</text></g>
+      <g transform="translate(154 22)"><rect width="34" height="34" rx="6" fill="#3FB2FF"/><text class="spec-copy" x="45" y="14">SELECT</text><text class="node-muted" x="45" y="29">#3FB2FF</text></g>
+      <g transform="translate(154 66)"><rect width="34" height="34" rx="6" fill="#58D88B"/><text class="spec-copy" x="45" y="14">RUN</text><text class="node-muted" x="45" y="29">#58D88B</text></g>
+      <g transform="translate(0 110)"><rect width="34" height="34" rx="6" fill="#EB5D64"/><text class="spec-copy" x="45" y="14">ERROR</text><text class="node-muted" x="45" y="29">#EB5D64</text></g>
+    </g>
+  </g>
+</svg>

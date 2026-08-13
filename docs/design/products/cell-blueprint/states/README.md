@@ -5,3 +5,8 @@
 
 状态稿应同时说明视觉差异和触发条件；触发条件确认后写入
 [`../../../../product/ui/blueprint-editor.md`](../../../../product/ui/blueprint-editor.md)。
+
+## 稿件
+
+- [蓝图节点视觉系统 v1](blueprint-node-visual-system-v1.svg)（`review`）
+- [蓝图节点视觉规格 v1](blueprint-node-visual-system-v1.md)

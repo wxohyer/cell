@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="920" viewBox="0 0 1400 920" role="img" aria-labelledby="title desc">
+  <title id="title">EUI 内容、容器与布局视觉稿 v1</title><desc id="desc">Text、Label、Icon、Image、FrameContainer、RetainerPanel 和九种布局容器的视觉方案。</desc>
+  <defs><filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".38"/></filter><linearGradient id="image" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#314A5E"/><stop offset=".55" stop-color="#223442"/><stop offset="1" stop-color="#18232C"/></linearGradient><style>
+    text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.name{fill:#E7EDF5;font-size:16px;font-weight:700}.meta{fill:#8390A2;font-size:11px}.label{fill:#C8D1DD;font-size:12px}.muted{fill:#8491A3;font-size:11px}.card{fill:#171C23;stroke:#2F3945}.field{fill:#11161D;stroke:#3A4553}.debug{fill:#172431;stroke:#3FB2FF;stroke-dasharray:5 4}.line{stroke:#3A4553}
+  </style></defs>
+  <rect width="1400" height="920" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1344" height="864" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">EUI · Content, Containers &amp; Layout</text><text class="sub" x="64" y="104">6 VISUAL CONTROLS + 9 LAYOUTS · v1 · REVIEW · 容器默认不制造额外装饰</text>
+  <!-- Text -->
+  <g transform="translate(64 142)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">Text</text><text class="meta" x="350" y="29">01</text>
+    <text x="20" y="65" fill="#F1F5FA" font-size="22" font-weight="700">编辑器标题</text><text class="label" x="20" y="94">正文用于解释当前设置和行为。</text><text class="muted" x="20" y="119">说明文字 · 12 px · Muted</text><rect x="20" y="136" width="228" height="26" rx="5" fill="#11161D"/><text x="30" y="154" fill="#A7D7F5" font-size="12" font-family="SFMono-Regular,monospace">compile_runtime_graph()</text>
+  </g>
+  <!-- Label -->
+  <g transform="translate(498 142)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">Label</text><text class="meta" x="350" y="29">02</text>
+    <text class="label" x="20" y="65">节点名称</text><text x="86" y="65" fill="#EB5D64" font-size="12">*</text><rect class="field" x="20" y="78" width="330" height="32" rx="6"/><text class="muted" x="20" y="134">帮助信息</text><circle cx="86" cy="130" r="8" fill="#283645"/><text x="83.6" y="134" fill="#8FCDF3" font-size="11">?</text><text x="20" y="158" fill="#FF9298" font-size="11">错误标签与字段使用同一语义色</text>
+  </g>
+  <!-- Icon -->
+  <g transform="translate(932 142)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">Icon</text><text class="meta" x="350" y="29">03</text>
+    <g transform="translate(24 55)" fill="none" stroke="#C8D1DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M7 12h10"/><path d="M64 4h20v16H64zM68 8h12M68 12h8"/><path d="M128 4l9 16h-18zM128 9v5M128 17v1" stroke="#F2B84B"/></g>
+    <text class="muted" x="20" y="105">16 px</text><text class="muted" x="82" y="105">20 px</text><text class="muted" x="141" y="105">语义图标</text><text class="label" x="20" y="136">统一 1.5 px 轮廓</text><text class="muted" x="20" y="157">继承控件前景色，不内置业务色</text>
+  </g>
+  <!-- Image -->
+  <g transform="translate(64 342)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">Image</text><text class="meta" x="350" y="29">04</text>
+    <rect x="20" y="48" width="150" height="104" rx="8" fill="url(#image)" stroke="#465466"/><path d="M20 132l44-36 26 22 24-18 56 52H20z" fill="#55778E"/><circle cx="132" cy="76" r="12" fill="#F2B84B" opacity=".85"/>
+    <rect x="190" y="48" width="74" height="104" rx="8" fill="#202731"/><path d="M202 66h50M202 82h38M202 98h46" stroke="#3A4553" stroke-width="8" stroke-linecap="round"/><text class="muted" x="199" y="137">loading</text>
+    <rect x="284" y="48" width="74" height="104" rx="8" fill="#27191C" stroke="#74353B"/><path d="M306 76l28 28M334 76l-28 28" stroke="#EB5D64" stroke-width="3"/><text class="muted" x="300" y="137">error</text>
+  </g>
+  <!-- Frame -->
+  <g transform="translate(498 342)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">FrameContainer</text><text class="meta" x="350" y="29">05</text>
+    <rect x="20" y="48" width="104" height="104" rx="8" fill="none" stroke="#3A4553" stroke-dasharray="4 4"/><text class="muted" x="53" y="105">none</text>
+    <rect x="144" y="48" width="104" height="104" rx="8" fill="#25282E" stroke="#444A54"/><text class="label" x="178" y="105">group</text>
+    <g filter="url(#shadow)"><rect x="268" y="48" width="104" height="104" rx="8" fill="#1C1E24" stroke="#535B67"/><text class="label" x="300" y="105">window</text></g>
+  </g>
+  <!-- Retainer -->
+  <g transform="translate(932 342)"><rect class="card" width="404" height="180" rx="10"/><text class="name" x="20" y="30">RetainerPanel</text><text class="meta" x="350" y="29">06</text>
+    <rect x="20" y="48" width="364" height="104" rx="8" fill="#1A1F27" stroke="#3A4553"/><rect x="36" y="66" width="204" height="16" rx="5" fill="#2A333F"/><rect x="36" y="94" width="156" height="34" rx="6" fill="#252D38"/><rect x="302" y="58" width="66" height="22" rx="11" fill="#183526" stroke="#58D88B"/><circle cx="316" cy="69" r="4" fill="#58D88B"/><text x="326" y="73" fill="#A9EBC6" font-size="10">CLEAN</text><text class="muted" x="246" y="116">调试标记</text><text class="muted" x="246" y="134">正式界面隐藏</text>
+  </g>
+
+  <text x="64" y="574" fill="#B8C3D1" font-size="12" font-weight="700" letter-spacing="1.6">LAYOUT CONTAINERS · DEBUG VIEW ONLY</text>
+  <g transform="translate(64 598)"><rect class="card" width="1272" height="246" rx="10"/>
+    <!-- Canvas --> <g transform="translate(22 24)"><rect class="debug" width="128" height="84" rx="7"/><path d="M64 8v68M8 42h112" stroke="#3FB2FF" stroke-opacity=".45"/><circle cx="64" cy="42" r="3" fill="#3FB2FF"/><text class="label" x="0" y="106">Canvas</text></g>
+    <!-- Dock --> <g transform="translate(170 24)"><rect class="debug" width="128" height="84" rx="7"/><rect x="4" y="4" width="26" height="76" rx="4" fill="#26313D"/><rect x="34" y="4" width="90" height="20" rx="4" fill="#26313D"/><rect x="34" y="28" width="90" height="52" rx="4" fill="#1C242D"/><text class="label" x="0" y="106">DockPanel</text></g>
+    <!-- Grid --> <g transform="translate(318 24)"><rect class="debug" width="128" height="84" rx="7"/><path d="M42 0v84M84 0v84M0 42h128" stroke="#3FB2FF" stroke-opacity=".45"/><text class="label" x="0" y="106">GridPanel</text></g>
+    <!-- HBox --> <g transform="translate(466 24)"><rect class="debug" width="128" height="84" rx="7"/><rect x="8" y="25" width="30" height="34" rx="4" fill="#2B3642"/><rect x="48" y="25" width="30" height="34" rx="4" fill="#2B3642"/><rect x="88" y="25" width="30" height="34" rx="4" fill="#2B3642"/><text class="label" x="0" y="106">HBox</text></g>
+    <!-- VBox --> <g transform="translate(614 24)"><rect class="debug" width="128" height="84" rx="7"/><rect x="26" y="8" width="76" height="18" rx="4" fill="#2B3642"/><rect x="26" y="33" width="76" height="18" rx="4" fill="#2B3642"/><rect x="26" y="58" width="76" height="18" rx="4" fill="#2B3642"/><text class="label" x="0" y="106">VBox</text></g>
+    <!-- Panel --> <g transform="translate(762 24)"><rect class="debug" width="128" height="84" rx="7"/><rect x="8" y="8" width="112" height="68" rx="4" fill="#1A1F27" stroke="#3A4553"/><path d="M112 16v52" stroke="#657488" stroke-width="4"/><text class="label" x="0" y="106">Panel</text></g>
+    <!-- SizeBox --> <g transform="translate(910 24)"><rect class="debug" width="128" height="84" rx="7"/><path d="M16 16h96v52H16zM16 8v12M112 8v12M8 16h12M8 68h12" fill="none" stroke="#3FB2FF" stroke-opacity=".65"/><text class="muted" x="42" y="47">96 × 52</text><text class="label" x="0" y="106">SizeBox</text></g>
+    <!-- Uniform --> <g transform="translate(1058 24)"><rect class="debug" width="128" height="84" rx="7"/><path d="M42 0v84M84 0v84M0 28h128M0 56h128" stroke="#3FB2FF" stroke-opacity=".45"/><text class="label" x="0" y="106">UniformGrid</text></g>
+    <!-- Wrap --> <g transform="translate(22 150)"><rect class="debug" width="424" height="58" rx="7"/><rect x="8" y="8" width="72" height="18" rx="4" fill="#2B3642"/><rect x="88" y="8" width="98" height="18" rx="4" fill="#2B3642"/><rect x="194" y="8" width="60" height="18" rx="4" fill="#2B3642"/><path d="M262 8v42" stroke="#F2B84B" stroke-dasharray="3 3"/><rect x="8" y="34" width="108" height="18" rx="4" fill="#2B3642"/><rect x="124" y="34" width="84" height="18" rx="4" fill="#2B3642"/><text class="label" x="444" y="35">WrapBox · 黄色虚线仅在调试模式标识换行点</text></g>
+  </g>
+</svg>

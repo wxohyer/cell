@@ -9,6 +9,14 @@
 - [`flows/`](flows/README.md)：创建节点、连接、编辑属性、运行与停止等任务流程。
 - [`screens/`](screens/README.md)：编辑器完整窗口和响应式布局稿。
 - [`states/`](states/README.md)：选择、连接错误、运行、空图和失败等状态。
+- [`branding/`](branding/README.md)：程序图标与产品识别资产。
+
+## 当前视觉稿
+
+- [蓝图节点视觉系统 v1](states/blueprint-node-visual-system-v1.svg)（`review`）
+- [蓝图节点视觉规格 v1](states/blueprint-node-visual-system-v1.md)
+- [Cell Blueprint 工作台 v1](screens/workspace-interface-v1.md)（编辑、调试与 Agent）
+- [Cell Blueprint 程序图标 v1](branding/README.md)（`review`）
 
 ## 实现映射
 

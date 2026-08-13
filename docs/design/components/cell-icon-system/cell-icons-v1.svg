@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="880" viewBox="0 0 1320 880" color="#C8D1DD" role="img" aria-labelledby="title desc">
+  <title id="title">Cell 小图标系统 v1</title><desc id="desc">39 个用于 Cell 编辑器、Blueprint、运行调试与状态反馈的 24 像素 SVG 图标。</desc>
+  <style>text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.label{fill:#C8D1DD;font-size:12px}.cat{fill:#8FCDF3;font-size:10px;font-weight:700;letter-spacing:1.2px}.card{fill:#171C23;stroke:#303A46}</style>
+  <defs>
+    <g id="file-new" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.75h7l5 5V21.25H6z"/><path d="M13 2.75v5h5M12 11v6M9 14h6"/></g>
+    <g id="folder-open" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19.5V5.5h6l2 2h10v3"/><path d="M4 19.5h15l2-9H6z"/></g>
+    <g id="save" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h13l3 3v15H4z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></g>
+    <g id="undo" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H4v-5"/><path d="M4.5 7.5A8.5 8.5 0 1 1 6 18"/></g>
+    <g id="redo" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h5v-5"/><path d="M19.5 7.5A8.5 8.5 0 1 0 18 18"/></g>
+    <g id="copy" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></g>
+    <g id="paste" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H6a2 2 0 0 0-2 2v13h12v-3"/><rect x="8" y="2.5" width="8" height="5" rx="2"/><rect x="11" y="10" width="9" height="11" rx="2"/></g>
+    <g id="trash" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></g>
+    <g id="search" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></g>
+    <g id="settings" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.5-2.4 1A7 7 0 0 0 15 6l-.3-2.5h-5.4L9 6a7 7 0 0 0-1.5 1L5 6 3 9.5 5.1 11a7 7 0 0 0 0 2L3 14.5 5 18l2.5-1A7 7 0 0 0 9 18l.3 2.5h5.4L15 18a7 7 0 0 0 1.5-1l2.5 1 2-3.5-2.1-1.5a7 7 0 0 0 .1-1Z"/></g>
+    <g id="sidebar-left" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 9h0M6 13h0"/></g>
+    <g id="sidebar-right" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M18 9h0M18 13h0"/></g>
+    <g id="panel-bottom" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18M9 17h6"/></g>
+    <g id="layout-grid" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></g>
+    <g id="fullscreen" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></g>
+    <g id="fit-view" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/><rect x="7" y="8" width="10" height="8" rx="2"/></g>
+    <g id="zoom-in" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M10.5 7v7M7 10.5h7m1.5 5 5 5"/></g>
+    <g id="zoom-out" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M7 10.5h7m1.5 5 5 5"/></g>
+    <g id="node" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M5 8h14"/><circle cx="5" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></g>
+    <g id="node-add" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M3 9h13M19 13v8M15 17h8"/><circle cx="3" cy="13" r="1.5"/></g>
+    <g id="pin-connect" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="2.5"/><circle cx="19" cy="17" r="2.5"/><path d="M7.5 7C14 7 10 17 16.5 17"/></g>
+    <g id="pin-disconnect" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="2.5"/><circle cx="19" cy="17" r="2.5"/><path d="M7.5 7c2 0 3 .9 3.6 2M12.9 15c.6 1.1 1.6 2 3.6 2M9 16 15 8"/></g>
+    <g id="auto-layout" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="6" height="5" rx="1"/><rect x="15" y="4" width="6" height="5" rx="1"/><rect x="9" y="15" width="6" height="5" rx="1"/><path d="M6 9v3h12V9M12 12v3"/></g>
+    <g id="details" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6M14 6h6M4 12h10M18 12h2M4 18h3M11 18h9"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></g>
+    <g id="play" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m8 5 11 7-11 7z"/></g>
+    <g id="stop" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></g>
+    <g id="pause" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14"/></g>
+    <g id="step-over" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15c0-6 3-9 8-9h6"/><path d="m15 3 3 3-3 3M18 12v7"/><circle cx="6" cy="18" r="2"/></g>
+    <g id="compile" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5-6 7 6 7M15 5l6 7-6 7M14 3l-4 18"/></g>
+    <g id="bug" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="12" rx="5"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 10h4M17 10h4M3 15h4M17 15h4M9 12h6"/></g>
+    <g id="breakpoint" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4-5 8 5 8h10l5-8-5-8z"/><circle cx="12" cy="12" r="3.5"/></g>
+    <g id="info" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h0"/></g>
+    <g id="success" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m7.5 12 3 3 6-7"/></g>
+    <g id="warning" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 17h0"/></g>
+    <g id="error" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></g>
+    <g id="visibility" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="3"/></g>
+    <g id="hidden" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l16 16M10.5 6.2c.5-.1 1-.2 1.5-.2 6 0 9.5 6 9.5 6a18 18 0 0 1-2.6 3.3M6.1 7.1A18 18 0 0 0 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.8-.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></g>
+    <g id="lock" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></g>
+    <g id="unlock" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2M12 14v3"/></g>
+  </defs>
+  <rect width="1320" height="880" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1264" height="824" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">Cell Icon System</text><text class="sub" x="64" y="104">39 ICONS · 24 × 24 · 1.75 px · currentColor · v1 REVIEW</text>
+  <!-- row 1: file/edit -->
+  <g transform="translate(64 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">FILE</text><use href="#file-new" x="16" y="34"/><text class="label" x="54" y="53">file-new</text></g>
+  <g transform="translate(236 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">FILE</text><use href="#folder-open" x="16" y="34"/><text class="label" x="54" y="53">folder-open</text></g>
+  <g transform="translate(408 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">FILE</text><use href="#save" x="16" y="34"/><text class="label" x="54" y="53">save</text></g>
+  <g transform="translate(580 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#undo" x="16" y="34"/><text class="label" x="54" y="53">undo</text></g>
+  <g transform="translate(752 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#redo" x="16" y="34"/><text class="label" x="54" y="53">redo</text></g>
+  <g transform="translate(924 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#copy" x="16" y="34"/><text class="label" x="54" y="53">copy</text></g>
+  <g transform="translate(1096 138)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#paste" x="16" y="34"/><text class="label" x="54" y="53">paste</text></g>
+  <!-- row 2 -->
+  <g transform="translate(64 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#trash" x="16" y="34"/><text class="label" x="54" y="53">trash</text></g>
+  <g transform="translate(236 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">EDIT</text><use href="#search" x="16" y="34"/><text class="label" x="54" y="53">search</text></g>
+  <g transform="translate(408 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">SYSTEM</text><use href="#settings" x="16" y="34"/><text class="label" x="54" y="53">settings</text></g>
+  <g transform="translate(580 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#sidebar-left" x="16" y="34"/><text class="label" x="54" y="53">sidebar-left</text></g>
+  <g transform="translate(752 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#sidebar-right" x="16" y="34"/><text class="label" x="54" y="53">sidebar-right</text></g>
+  <g transform="translate(924 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#panel-bottom" x="16" y="34"/><text class="label" x="54" y="53">panel-bottom</text></g>
+  <g transform="translate(1096 250)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#layout-grid" x="16" y="34"/><text class="label" x="54" y="53">layout-grid</text></g>
+  <!-- row 3 -->
+  <g transform="translate(64 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#fullscreen" x="16" y="34"/><text class="label" x="54" y="53">fullscreen</text></g>
+  <g transform="translate(236 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#fit-view" x="16" y="34"/><text class="label" x="54" y="53">fit-view</text></g>
+  <g transform="translate(408 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#zoom-in" x="16" y="34"/><text class="label" x="54" y="53">zoom-in</text></g>
+  <g transform="translate(580 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">VIEW</text><use href="#zoom-out" x="16" y="34"/><text class="label" x="54" y="53">zoom-out</text></g>
+  <g transform="translate(752 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#node" x="16" y="34"/><text class="label" x="54" y="53">node</text></g>
+  <g transform="translate(924 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#node-add" x="16" y="34"/><text class="label" x="54" y="53">node-add</text></g>
+  <g transform="translate(1096 362)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#pin-connect" x="16" y="34"/><text class="label" x="54" y="53">pin-connect</text></g>
+  <!-- row 4 -->
+  <g transform="translate(64 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#pin-disconnect" x="16" y="34"/><text class="label" x="54" y="53">pin-disconnect</text></g>
+  <g transform="translate(236 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#auto-layout" x="16" y="34"/><text class="label" x="54" y="53">auto-layout</text></g>
+  <g transform="translate(408 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">BLUEPRINT</text><use href="#details" x="16" y="34"/><text class="label" x="54" y="53">details</text></g>
+  <g transform="translate(580 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">RUN</text><use href="#play" x="16" y="34"/><text class="label" x="54" y="53">play</text></g>
+  <g transform="translate(752 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">RUN</text><use href="#stop" x="16" y="34"/><text class="label" x="54" y="53">stop</text></g>
+  <g transform="translate(924 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">RUN</text><use href="#pause" x="16" y="34"/><text class="label" x="54" y="53">pause</text></g>
+  <g transform="translate(1096 474)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">DEBUG</text><use href="#step-over" x="16" y="34"/><text class="label" x="54" y="53">step-over</text></g>
+  <!-- row 5 -->
+  <g transform="translate(64 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">RUN</text><use href="#compile" x="16" y="34"/><text class="label" x="54" y="53">compile</text></g>
+  <g transform="translate(236 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">DEBUG</text><use href="#bug" x="16" y="34"/><text class="label" x="54" y="53">bug</text></g>
+  <g transform="translate(408 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">DEBUG</text><use href="#breakpoint" x="16" y="34"/><text class="label" x="54" y="53">breakpoint</text></g>
+  <g transform="translate(580 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">STATUS</text><use href="#info" x="16" y="34"/><text class="label" x="54" y="53">info</text></g>
+  <g transform="translate(752 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">STATUS</text><use href="#success" x="16" y="34"/><text class="label" x="54" y="53">success</text></g>
+  <g transform="translate(924 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">STATUS</text><use href="#warning" x="16" y="34"/><text class="label" x="54" y="53">warning</text></g>
+  <g transform="translate(1096 586)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">STATUS</text><use href="#error" x="16" y="34"/><text class="label" x="54" y="53">error</text></g>
+  <!-- row 6 -->
+  <g transform="translate(64 698)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">ACCESS</text><use href="#visibility" x="16" y="34"/><text class="label" x="54" y="53">visibility</text></g>
+  <g transform="translate(236 698)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">ACCESS</text><use href="#hidden" x="16" y="34"/><text class="label" x="54" y="53">hidden</text></g>
+  <g transform="translate(408 698)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">ACCESS</text><use href="#lock" x="16" y="34"/><text class="label" x="54" y="53">lock</text></g>
+  <g transform="translate(580 698)"><rect class="card" width="154" height="96" rx="9"/><text class="cat" x="16" y="20">ACCESS</text><use href="#unlock" x="16" y="34"/><text class="label" x="54" y="53">unlock</text></g>
+  <g transform="translate(752 698)"><rect width="498" height="96" rx="9" fill="#13181F" stroke="#2F3945"/><text class="cat" x="18" y="22">USAGE</text><text class="label" x="18" y="50">默认 Text · Hover 提亮 · Active 使用 Accent · Danger 仅用于破坏性操作</text><text class="sub" x="18" y="72">SVG 使用 currentColor；同一资源适配按钮、菜单、树、工具栏和状态消息。</text></g>
+</svg>

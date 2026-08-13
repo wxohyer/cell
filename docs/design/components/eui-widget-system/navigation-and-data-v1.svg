@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="850" viewBox="0 0 1400 850" role="img" aria-labelledby="title desc">
+  <title id="title">EUI 导航与数据控件视觉稿 v1</title><desc id="desc">Menu、ContextMenu、Dropdown、TabView、ListView、TreeView、Inspector 和 ScrollView 的视觉方案。</desc>
+  <defs><filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity=".42"/></filter><style>
+    text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.name{fill:#E7EDF5;font-size:16px;font-weight:700}.meta{fill:#8390A2;font-size:11px}.label{fill:#C8D1DD;font-size:12px}.muted{fill:#8491A3;font-size:11px}.card{fill:#171C23;stroke:#2F3945}.field{fill:#11161D;stroke:#3A4553}.row{fill:#202731}.active{fill:#233847}.line{stroke:#36414E}.accent-line{stroke:#3FB2FF;stroke-width:2.5}.check{fill:none;stroke:#5DC6FF;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  </style></defs>
+  <rect width="1400" height="850" rx="18" fill="#0C1015"/><rect x="28" y="28" width="1344" height="794" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">EUI · Navigation &amp; Data</text><text class="sub" x="64" y="104">8 CONTROLS · v1 · REVIEW · 32 px 行高 · 20 px 层级缩进</text>
+  <!-- Menu -->
+  <g transform="translate(64 142)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">Menu</text><text class="meta" x="548" y="29">01</text>
+    <rect class="field" x="22" y="50" width="576" height="40" rx="7"/><text class="muted" x="42" y="75">文件</text><text class="label" x="108" y="75">编辑</text><path d="M102 89h42" class="accent-line"/><text class="muted" x="174" y="75">视图</text><text class="muted" x="240" y="75">运行</text>
+    <text class="muted" x="22" y="124">横向：底部选中线　·　纵向：整行选中面　·　Inline：缩进展开</text>
+  </g>
+  <!-- ContextMenu -->
+  <g transform="translate(716 142)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">ContextMenu</text><text class="meta" x="548" y="29">02</text>
+    <g filter="url(#shadow)"><rect x="22" y="44" width="280" height="94" rx="9" fill="#222A34" stroke="#465466"/><rect x="28" y="50" width="268" height="28" rx="5" fill="#2B3B49"/><text class="label" x="42" y="69">复制</text><text class="muted" x="245" y="69">⌘C</text><text class="label" x="42" y="99">粘贴</text><text class="muted" x="245" y="99">⌘V</text><path d="M34 110h256" class="line"/><text class="muted" x="42" y="130">删除</text></g>
+    <text class="muted" x="332" y="70">快捷键右对齐</text><text class="muted" x="332" y="92">子菜单使用 ›</text><text class="muted" x="332" y="114">禁用项保留位置</text>
+  </g>
+  <!-- Dropdown -->
+  <g transform="translate(64 308)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">Dropdown</text><text class="meta" x="548" y="29">03</text>
+    <rect x="22" y="54" width="144" height="34" rx="6" fill="#252D38" stroke="#475567"/><text class="label" x="40" y="76">更多操作</text><path d="M144 67l6 6 6-6" fill="none" stroke="#AAB5C4"/>
+    <g filter="url(#shadow)"><path d="M184 55l8-9 8 9" fill="#222A34" stroke="#465466"/><rect x="180" y="54" width="252" height="82" rx="9" fill="#222A34" stroke="#465466"/><text class="label" x="196" y="80">重命名</text><rect x="188" y="92" width="236" height="30" rx="5" fill="#2B3B49"/><text class="label" x="196" y="112">创建副本</text></g>
+    <text class="muted" x="454" y="75">箭头准确指向</text><text class="muted" x="454" y="96">触发器锚点</text>
+  </g>
+  <!-- Tabs -->
+  <g transform="translate(716 308)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">TabView</text><text class="meta" x="548" y="29">04</text>
+    <rect class="field" x="22" y="48" width="576" height="82" rx="7"/><path d="M22 83h576" class="line"/><text class="muted" x="42" y="73">Graph</text><text class="label" x="126" y="73">Details</text><path d="M112 82h74" class="accent-line"/><text class="muted" x="212" y="73">Compiler</text><text class="muted" x="42" y="111">当前标签内容区域</text>
+  </g>
+  <!-- List -->
+  <g transform="translate(64 474)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">ListView</text><text class="meta" x="548" y="29">05</text>
+    <rect class="field" x="22" y="46" width="576" height="92" rx="7"/><text class="label" x="40" y="68">Event BeginPlay</text><text class="muted" x="470" y="68">事件</text><rect x="28" y="76" width="564" height="28" rx="5" fill="#233847"/><rect x="28" y="76" width="3" height="28" rx="1.5" fill="#3FB2FF"/><text class="label" x="40" y="95">Print String</text><text class="muted" x="470" y="95">工具</text><text class="label" x="40" y="125">Delay</text><text class="muted" x="470" y="125">工具</text>
+  </g>
+  <!-- Tree -->
+  <g transform="translate(716 474)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">TreeView</text><text class="meta" x="548" y="29">06</text>
+    <rect class="field" x="22" y="46" width="576" height="92" rx="7"/><path d="M42 60l5 5-5 5" fill="none" stroke="#9DA9B8"/><text class="label" x="58" y="69">UI Root</text><path d="M62 86l5 5 5-5" fill="none" stroke="#9DA9B8"/><text class="label" x="80" y="94">Toolbar</text><rect x="96" y="104" width="480" height="26" rx="5" fill="#233847"/><text class="label" x="108" y="122">Run Button</text><path d="M68 96v21h24" fill="none" stroke="#3A4553"/>
+  </g>
+  <!-- Inspector -->
+  <g transform="translate(64 640)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">Inspector / DetailsPanel</text><text class="meta" x="548" y="29">07</text>
+    <rect class="field" x="22" y="44" width="576" height="96" rx="7"/><rect x="22" y="44" width="576" height="28" rx="7" fill="#28313C"/><path d="M38 54l5 5 5-5" fill="none" stroke="#AAB5C4"/><text class="label" x="58" y="63">节点</text><path d="M254 72v68" class="line"/><text class="muted" x="38" y="94">Title</text><rect class="field" x="272" y="78" width="308" height="24" rx="4"/><text class="label" x="282" y="95">Print String</text><text class="muted" x="38" y="126">Enabled</text><rect x="272" y="110" width="34" height="18" rx="9" fill="#2088C7"/><circle cx="297" cy="119" r="7" fill="#fff"/>
+  </g>
+  <!-- Scroll -->
+  <g transform="translate(716 640)"><rect class="card" width="620" height="150" rx="10"/><text class="name" x="22" y="30">ScrollView</text><text class="meta" x="548" y="29">08</text>
+    <rect class="field" x="22" y="44" width="576" height="96" rx="7"/><path d="M42 66h460M42 88h430M42 110h480M42 132h410" stroke="#303A46" stroke-width="8" stroke-linecap="round"/><rect x="578" y="50" width="6" height="84" rx="3" fill="#27303B"/><rect x="578" y="66" width="6" height="34" rx="3" fill="#637185"/><rect x="546" y="106" width="32" height="8" rx="4" fill="#3FB2FF"/><text class="muted" x="392" y="126">hover 4 → 8 px</text>
+  </g>
+</svg>

@@ -200,7 +200,7 @@ impl Widget for Switch {
 
     fn render(&self, renderer: &mut Renderer) {
         let track_color = self.track_color();
-        renderer.draw_rounded_rect(
+        renderer.draw_rounded_rect_aa(
             self.bounds,
             self.style.corner_radii,
             Some(track_color),
@@ -214,7 +214,7 @@ impl Widget for Switch {
         } else {
             self.style.knob_color
         };
-        renderer.draw_rounded_rect(
+        renderer.draw_rounded_rect_aa(
             self.knob_bounds,
             CornerRadii::same(self.knob_bounds.height() * 0.5),
             Some(knob_color),

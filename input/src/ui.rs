@@ -11,6 +11,7 @@ pub struct UiInputFrame {
     pointer_pressed: bool,
     pointer_released: bool,
     pointer_down: bool,
+    scroll_delta: Vec2,
     activate: bool,
     submit_text: bool,
     inserted_text: String,
@@ -37,6 +38,9 @@ impl UiInputFrame {
         }
         if self.pointer_released {
             runtime.pointer_released();
+        }
+        if self.scroll_delta.length_squared() > f32::EPSILON {
+            runtime.scroll(self.scroll_delta);
         }
         if self.activate {
             runtime.activate();
@@ -84,6 +88,10 @@ impl UiInputFrame {
 
     pub fn pointer_down(&self) -> bool {
         self.pointer_down
+    }
+
+    pub fn scroll_delta(&self) -> Vec2 {
+        self.scroll_delta
     }
 
     pub fn pointer_left(&self) -> bool {
@@ -139,6 +147,7 @@ pub struct UiInputCollector {
     pointer_pressed: bool,
     pointer_released: bool,
     pointer_down: bool,
+    scroll_delta: Vec2,
     activate: bool,
     submit_text: bool,
     inserted_text: String,
@@ -171,6 +180,12 @@ impl UiInputCollector {
     pub fn primary_released(&mut self) {
         self.pointer_released = true;
         self.pointer_down = false;
+    }
+
+    pub fn scroll(&mut self, delta: Vec2) {
+        if delta.x.is_finite() && delta.y.is_finite() {
+            self.scroll_delta += delta;
+        }
     }
 
     pub fn keyboard_input(&mut self, event: &KeyEvent) {
@@ -243,6 +258,7 @@ impl UiInputCollector {
             pointer_pressed: self.pointer_pressed,
             pointer_released: self.pointer_released,
             pointer_down: self.pointer_down,
+            scroll_delta: self.scroll_delta,
             activate: self.activate,
             submit_text: self.submit_text,
             inserted_text: std::mem::take(&mut self.inserted_text),
@@ -257,6 +273,7 @@ impl UiInputCollector {
         self.pointer_left = false;
         self.pointer_pressed = false;
         self.pointer_released = false;
+        self.scroll_delta = Vec2::ZERO;
         self.activate = false;
         self.submit_text = false;
         self.backspace = 0;
@@ -286,16 +303,19 @@ mod tests {
         let mut collector = UiInputCollector::default();
         collector.pointer_moved(Vec2::new(10.0, 20.0));
         collector.primary_pressed();
+        collector.scroll(Vec2::new(0.0, 38.0));
         collector.commit_text("你\n好");
 
         let frame = collector.next_frame(None);
         assert!(frame.pointer_pressed());
         assert!(frame.pointer_down());
+        assert_eq!(frame.scroll_delta(), Vec2::new(0.0, 38.0));
         assert_eq!(frame.inserted_text(), "你好");
 
         let next = collector.next_frame(None);
         assert!(!next.pointer_pressed());
         assert!(next.pointer_down());
+        assert_eq!(next.scroll_delta(), Vec2::ZERO);
         assert!(next.inserted_text().is_empty());
     }
 

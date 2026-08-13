@@ -12,6 +12,9 @@ use crate::frame::Shadow;
 use crate::font::{FontAtlas, FontId, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
+const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 8;
+const FILL_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
+
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
@@ -105,8 +108,43 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
-        self.builder
-            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+        self.builder.add_rounded_rect_with_clip(
+            rounded,
+            ROUNDED_RECT_SEGMENTS_PER_CORNER,
+            fill,
+            stroke,
+            clip,
+        );
+    }
+
+    /// 绘制带覆盖抗锯齿的圆角矩形。
+    ///
+    /// 羽化带始终保持一个设备像素宽，避免 Retina 等高 DPI 屏幕上把边缘过度软化。
+    pub fn draw_rounded_rect_aa(
+        &mut self,
+        rect: Rect,
+        rounding: impl Into<CornerRadii>,
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        let rounded = RoundedRect::new(rect, rounding.into());
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        let feather = FILL_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let clip = self.current_clip();
+        self.builder.add_rounded_rect_aa_with_clip(
+            rounded,
+            ROUNDED_RECT_SEGMENTS_PER_CORNER,
+            feather,
+            fill,
+            stroke,
+            clip,
+        );
     }
 
     /// 绘制凸多边形，支持填充与描边。
@@ -188,7 +226,7 @@ impl<'a> Renderer<'a> {
         }) {
             self.builder.add_rounded_rect_shadow(
                 rounded,
-                8,
+                ROUNDED_RECT_SEGMENTS_PER_CORNER,
                 shadow.offset,
                 shadow.spread,
                 shadow.blur,
@@ -203,8 +241,13 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
-        self.builder
-            .add_rounded_rect_with_clip(rounded, 8, fill, stroke, clip);
+        self.builder.add_rounded_rect_with_clip(
+            rounded,
+            ROUNDED_RECT_SEGMENTS_PER_CORNER,
+            fill,
+            stroke,
+            clip,
+        );
     }
 
     /// 绘制圆形，指定中心、半径与可选的填充/描边
@@ -478,6 +521,28 @@ mod tests {
         );
         let mesh = r.into_mesh();
         assert!(!mesh.vertices.is_empty() || !mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn rounded_rect_aa_keeps_a_one_physical_pixel_fringe() {
+        let mut font = FontAtlas::default();
+        assert!(font.set_scale_factor(2.0));
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.draw_rounded_rect_aa(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(44.0, 24.0)),
+            12.0,
+            Some(Color32::white()),
+            None,
+        );
+
+        let mesh = renderer.into_mesh();
+        let min_x = mesh
+            .vertices
+            .iter()
+            .map(|vertex| vertex.pos.x)
+            .fold(f32::INFINITY, f32::min);
+        assert!((min_x + 0.25).abs() < 0.01);
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
     }
 
     #[test]

@@ -11,6 +11,7 @@
 | --- | --- |
 | `math`、`core`、`blueprint`、`doc`、`cell_perf` | 无 |
 | `eui` | `math` |
+| `eui_winit` | `eui`、`input`、`math`、`render` |
 | `editor` | `blueprint`、`math` |
 | `input` | `math`；可选 `eui`、`core` |
 | `render` | `math`、`eui`、`input` |

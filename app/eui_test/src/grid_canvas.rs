@@ -121,6 +121,10 @@ impl DemoUi for GridCanvasUi {
         self.runtime.image_atlas()
     }
 
+    fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.runtime.set_scale_factor(scale_factor)
+    }
+
     fn apply_input(&mut self, input: &UiInputFrame) {
         input.apply(&mut self.runtime);
     }

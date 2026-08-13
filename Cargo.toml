@@ -8,6 +8,7 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "eui_winit",
     "animation",
     "core",
     "app/cell_app",
@@ -35,6 +36,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 criterion = { version = "0.7.0", features = ["html_reports"] }
 env_logger = "0.11.11"
 gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
+getrandom = "0.3.4"
 image = { version = "0.25.10", default-features = false }
 log = "0.4.33"
 pollster = "0.4.0"
@@ -46,6 +48,7 @@ wgpu = { version = "29.0.4", features = ["wgsl"] }
 winit = "0.30.13"
 windows = "=0.62.2"
 web-sys = { version = "0.3", features = ["Performance", "Window"] }
+eui_winit = { path = "eui_winit" }
 
 [profile.perf]
 inherits = "release"

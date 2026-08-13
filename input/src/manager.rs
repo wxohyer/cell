@@ -10,7 +10,7 @@ use winit::keyboard::PhysicalKey;
 use crate::action::{ActionId, ActionPhase, ActionValue, InputActionSnapshot, TriggerState};
 use crate::config::{InputConfig, InputConfigError, TriggerConfig};
 use crate::context::{ActionSample, InputContext};
-use crate::event::InputEvent;
+use crate::event::{InputEvent, ScrollUnit};
 use crate::trigger::{ActionTriggerRuntime, TriggerInput, evaluate_triggers};
 use crate::ui::{UiInputCollector, UiInputFrame};
 
@@ -298,12 +298,10 @@ impl InputManager {
                 });
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let amount = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => *y,
-                    MouseScrollDelta::PixelDelta(position) => position.y as f32,
-                };
-                if amount.abs() > f32::EPSILON {
-                    return self.handle_input_event(InputEvent::MouseWheel(amount));
+                let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);
+                if delta.length_squared() > 1.0e-6 {
+                    self.ui.scroll(normalize_ui_scroll_delta(delta, unit));
+                    return self.handle_input_event(InputEvent::PointerScroll { delta, unit });
                 }
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {
@@ -318,7 +316,7 @@ impl InputManager {
                 }
             }
             WindowEvent::PanGesture { delta, phase, .. } => {
-                let delta = Vec2::new(delta.x, delta.y);
+                let delta = Vec2::new(delta.x, delta.y) / self.pointer_scale_factor;
                 if !matches!(*phase, TouchPhase::Ended | TouchPhase::Cancelled)
                     && delta.length_squared() > 1.0e-6
                 {
@@ -758,6 +756,24 @@ struct PendingEdges {
 
 fn should_process_touchpad_axis(amount: f32, phase: TouchPhase) -> bool {
     !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) && amount.abs() > f32::EPSILON
+}
+
+fn normalize_scroll_delta(delta: &MouseScrollDelta, scale_factor: f32) -> (Vec2, ScrollUnit) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => (Vec2::new(*x, *y), ScrollUnit::Line),
+        MouseScrollDelta::PixelDelta(position) => (
+            Vec2::new(position.x as f32, position.y as f32) / scale_factor,
+            ScrollUnit::Pixel,
+        ),
+    }
+}
+
+fn normalize_ui_scroll_delta(delta: Vec2, unit: ScrollUnit) -> Vec2 {
+    let sensitivity = match unit {
+        ScrollUnit::Line => -38.0,
+        ScrollUnit::Pixel => -1.0,
+    };
+    delta * sensitivity
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1241,6 +1257,90 @@ mod tests {
         let next = manager.next_frame();
         assert_eq!(next.axis1d("pinch"), 0.0);
         assert_eq!(next.axis2d("swipe"), Vec2::ZERO);
+    }
+
+    #[test]
+    fn pointer_scroll_preserves_axes_and_filters_units() {
+        let context = ContextConfig::new("scroll")
+            .with_action(
+                ActionConfig::new("line.zoom", ActionKind::Axis1D).with_binding(
+                    BindingConfig::PointerScroll {
+                        unit: ScrollUnit::Line,
+                        sensitivity: 2.0,
+                    },
+                ),
+            )
+            .with_action(
+                ActionConfig::new("pixel.pan", ActionKind::Axis2D).with_binding(
+                    BindingConfig::PointerScroll {
+                        unit: ScrollUnit::Pixel,
+                        sensitivity: 0.5,
+                    },
+                ),
+            );
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(InputConfig {
+                contexts: vec![context],
+            })
+            .unwrap();
+
+        manager.handle_input_event(InputEvent::pointer_scroll(
+            Vec2::new(3.0, 2.0),
+            ScrollUnit::Line,
+        ));
+        let line = manager.next_frame();
+        assert_eq!(line.axis1d("line.zoom"), 4.0);
+        assert_eq!(line.axis2d("pixel.pan"), Vec2::ZERO);
+
+        manager.handle_input_event(InputEvent::pointer_scroll(
+            Vec2::new(8.0, -4.0),
+            ScrollUnit::Pixel,
+        ));
+        let pixel = manager.next_frame();
+        assert_eq!(pixel.axis1d("line.zoom"), 0.0);
+        assert_eq!(pixel.axis2d("pixel.pan"), Vec2::new(4.0, -2.0));
+        assert_eq!(manager.next_frame().axis2d("pixel.pan"), Vec2::ZERO);
+    }
+
+    #[test]
+    fn pixel_scroll_is_normalized_to_logical_pixels() {
+        let (delta, unit) = normalize_scroll_delta(
+            &MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(20.0, -10.0)),
+            2.0,
+        );
+        assert_eq!(unit, ScrollUnit::Pixel);
+        assert_eq!(delta, Vec2::new(10.0, -5.0));
+        assert_eq!(
+            normalize_ui_scroll_delta(delta, unit),
+            Vec2::new(-10.0, 5.0)
+        );
+
+        let (delta, unit) = normalize_scroll_delta(&MouseScrollDelta::LineDelta(1.0, -2.0), 2.0);
+        assert_eq!(unit, ScrollUnit::Line);
+        assert_eq!(delta, Vec2::new(1.0, -2.0));
+        assert_eq!(
+            normalize_ui_scroll_delta(delta, unit),
+            Vec2::new(-38.0, 76.0)
+        );
+    }
+
+    #[test]
+    fn window_scroll_is_exposed_through_the_ui_frame_once() {
+        let mut manager = InputManager::new();
+        manager.set_pointer_scale_factor(2.0);
+        let event = WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(12.0, -8.0)),
+            phase: winit::event::TouchPhase::Moved,
+        };
+
+        manager.handle_window_event(&event);
+        assert_eq!(
+            manager.next_frame().ui().scroll_delta(),
+            Vec2::new(-6.0, 4.0)
+        );
+        assert_eq!(manager.next_frame().ui().scroll_delta(), Vec2::ZERO);
     }
 
     #[test]

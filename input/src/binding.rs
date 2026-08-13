@@ -5,7 +5,7 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 use crate::action::{ActionKind, ActionValue};
-use crate::event::InputEvent;
+use crate::event::{InputEvent, ScrollUnit};
 
 #[derive(Clone, Debug)]
 pub(crate) enum BindingDefinition {
@@ -18,6 +18,10 @@ pub(crate) enum BindingDefinition {
     },
     MouseWheel {
         scale: f32,
+    },
+    PointerScroll {
+        unit: ScrollUnit,
+        sensitivity: f32,
     },
     PointerDelta {
         sensitivity: f32,
@@ -43,6 +47,10 @@ impl BindingDefinition {
                 ActionKind::Digital | ActionKind::Axis1D
             ) | (Self::MouseButton { .. }, ActionKind::Digital)
                 | (Self::MouseWheel { .. }, ActionKind::Axis1D)
+                | (
+                    Self::PointerScroll { .. },
+                    ActionKind::Axis1D | ActionKind::Axis2D
+                )
                 | (Self::PointerDelta { .. }, ActionKind::Axis2D)
                 | (Self::TouchpadPinch { .. }, ActionKind::Axis1D)
                 | (Self::TouchpadRotate { .. }, ActionKind::Axis1D)
@@ -55,6 +63,7 @@ impl BindingDefinition {
             Self::Keyboard { .. } => "keyboard",
             Self::MouseButton { .. } => "mouse_button",
             Self::MouseWheel { .. } => "mouse_wheel",
+            Self::PointerScroll { .. } => "pointer_scroll",
             Self::PointerDelta { .. } => "pointer_delta",
             Self::TouchpadPinch { .. } => "touchpad_pinch",
             Self::TouchpadRotate { .. } => "touchpad_rotate",
@@ -183,6 +192,31 @@ impl BindingRuntime {
                 ActionKind::Axis1D,
             ) => BindingEventResult::matched(self.add_axis1d(delta * *scale)),
             (
+                BindingDefinition::MouseWheel { scale },
+                InputEvent::PointerScroll { delta, .. },
+                ActionKind::Axis1D,
+            ) => BindingEventResult::matched(self.add_axis1d(delta.y * *scale)),
+            (
+                BindingDefinition::PointerScroll {
+                    unit: binding_unit,
+                    sensitivity,
+                },
+                InputEvent::PointerScroll { delta, unit },
+                ActionKind::Axis1D,
+            ) if *binding_unit == unit => {
+                BindingEventResult::matched(self.add_axis1d(delta.y * *sensitivity))
+            }
+            (
+                BindingDefinition::PointerScroll {
+                    unit: binding_unit,
+                    sensitivity,
+                },
+                InputEvent::PointerScroll { delta, unit },
+                ActionKind::Axis2D,
+            ) if *binding_unit == unit => {
+                BindingEventResult::matched(self.add_axis2d(delta * *sensitivity))
+            }
+            (
                 BindingDefinition::TouchpadPinch { sensitivity },
                 InputEvent::TouchpadPinch(delta),
                 ActionKind::Axis1D,
@@ -208,11 +242,14 @@ impl BindingRuntime {
     pub(crate) fn post_frame(&mut self) {
         match (&self.definition, &mut self.state) {
             (
-                BindingDefinition::PointerDelta { .. } | BindingDefinition::TouchpadSwipe { .. },
+                BindingDefinition::PointerDelta { .. }
+                | BindingDefinition::PointerScroll { .. }
+                | BindingDefinition::TouchpadSwipe { .. },
                 BindingState::Axis2D(value),
             ) => *value = Vec2::ZERO,
             (
                 BindingDefinition::MouseWheel { .. }
+                | BindingDefinition::PointerScroll { .. }
                 | BindingDefinition::TouchpadPinch { .. }
                 | BindingDefinition::TouchpadRotate { .. },
                 BindingState::Axis1D(value),

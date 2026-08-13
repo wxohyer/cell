@@ -524,6 +524,10 @@ impl DemoUi for AntdWidgetsUi {
         self.runtime.image_atlas()
     }
 
+    fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.runtime.set_scale_factor(scale_factor)
+    }
+
     fn apply_input(&mut self, input: &UiInputFrame) {
         self.pointer_position = input.pointer_position;
         input.apply(&mut self.runtime);

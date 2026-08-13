@@ -30,6 +30,7 @@ render 负责 GPU 资源与提交。
 - `math`：提供几何、颜色、描边、Path 和 UI mesh 类型。
 - `input`：可选适配器把输入帧应用到 `UiRuntime`。
 - `render`：消费 EUI 产生的网格与绘制状态。
-- `app/*`：拥有事件循环、帧调度和业务状态同步。
+- `eui_winit`：为桌面 EUI 应用复用事件循环、InputFrame、帧调度、IME 和 GPU 提交。
+- `app/*`：拥有业务状态同步；特殊平台生命周期可继续由应用组合根负责。
 
 EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供服务。

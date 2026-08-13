@@ -21,7 +21,7 @@ pub use config::{
     ActionConfig, BindingConfig, ContextConfig, InputConfig, InputConfigError, TriggerConfig,
 };
 pub use context::InputContext;
-pub use event::InputEvent;
+pub use event::{InputEvent, ScrollUnit};
 pub use manager::{InputFrame, InputManager};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;

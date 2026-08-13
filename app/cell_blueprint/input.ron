@@ -1,0 +1,76 @@
+(
+    contexts: [
+        (
+            name: "blueprint.editor",
+            priority: 100,
+            enabled: true,
+            actions: [
+                (
+                    name: "blueprint.canvas.pan_pointer",
+                    kind: axis2_d,
+                    bindings: [
+                        (type: "pointer_delta", button: "Right", sensitivity: 1.0),
+                        (type: "pointer_delta", button: "Middle", sensitivity: 1.0),
+                    ],
+                ),
+                (
+                    name: "blueprint.canvas.pan_pixel_scroll",
+                    kind: axis2_d,
+                    bindings: [
+                        (type: "pointer_scroll", unit: "pixel", sensitivity: 1.0),
+                    ],
+                ),
+                (
+                    name: "blueprint.canvas.pan_trackpad",
+                    kind: axis2_d,
+                    bindings: [
+                        (type: "touchpad_swipe", sensitivity: 1.0),
+                    ],
+                ),
+                (
+                    name: "blueprint.canvas.zoom_wheel",
+                    kind: axis1_d,
+                    bindings: [
+                        (type: "pointer_scroll", unit: "line", sensitivity: 1.0),
+                    ],
+                ),
+                (
+                    name: "blueprint.canvas.zoom_pinch",
+                    kind: axis1_d,
+                    bindings: [
+                        (type: "touchpad_pinch", sensitivity: 1.0),
+                    ],
+                ),
+                (
+                    name: "blueprint.canvas.disconnect_modifier",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "AltLeft"),
+                        (type: "keyboard", key: "AltRight"),
+                    ],
+                ),
+                (
+                    name: "blueprint.run",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "Space"),
+                    ],
+                ),
+                (
+                    name: "blueprint.reset_view",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "Digit0"),
+                    ],
+                ),
+                (
+                    name: "blueprint.cancel",
+                    kind: digital,
+                    bindings: [
+                        (type: "keyboard", key: "Escape"),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)

@@ -5,10 +5,12 @@
 
 mod builder;
 mod document;
+mod runtime;
 mod style_sheet;
 
 pub use builder::{
     BindingProperty, BuildOutput, CommandMap, UiBinding, UiValue, WidgetFactoryRegistry,
 };
 pub use document::{DeclarativeError, UiDocument, UiElement};
+pub use runtime::{DeclarativeBuildStage, DeclarativeUi};
 pub use style_sheet::{ResolvedStyle, StyleSheet};

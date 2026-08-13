@@ -51,7 +51,7 @@ input.apply_config(config).expect("应用输入配置");
 ```
 
 `apply_config` 是原子的：校验或编译失败时，Manager 继续使用上一份 Context。完整 RON
-字段、7 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
+字段、8 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
 
 一个可直接加载的 Tap + Hold/Chord 配置如下：
 
@@ -150,7 +150,8 @@ fn on_window_event(input: &mut InputManager, event: &WindowEvent) -> bool {
 ```
 
 Manager 处理的语义事件包括物理键盘键、鼠标键、鼠标滚轮、指针位移、触控板捏合、
-旋转与滑动。它还会为 EUI 收集 IME 文本、逻辑键、主鼠标键和指针状态。只有
+旋转与滑动。它还会为 EUI 收集 IME 文本、逻辑键、主鼠标键、指针状态和二维滚动。
+只有
 `PhysicalKey::Code` 会进入可配置 Action；逻辑键和文本用于 UI。
 
 ### DPI 与坐标
@@ -161,8 +162,8 @@ Manager 处理的语义事件包括物理键盘键、鼠标键、鼠标滚轮、
 delta。`ScaleFactorChanged` 不会由 Manager 自动修改倍率，宿主必须像上例一样调用
 setter。
 
-传给 `set_pointer_scale_factor` 的值必须有限且大于零，否则会按 `1.0` 处理。滚轮和
-触控板的数值不经过这个 DPI 换算。
+传给 `set_pointer_scale_factor` 的值必须有限且大于零，否则会按 `1.0` 处理。
+`PixelDelta` 滚动会除以该倍率成为逻辑像素，`LineDelta` 和触控板手势保持原单位。
 
 收到 `WindowEvent::Focused(false)` 时，Manager 会清除光标基线、鼠标按键和各
 Context 的持续状态。此前激活的 Action 会在下一份快照得到一帧 `Completed`，按住的
@@ -193,7 +194,7 @@ fn begin_update(input: &mut InputManager, delta_seconds: f32) -> InputFrame {
 | 类型 | Binding | 帧行为 |
 | --- | --- | --- |
 | 持续型 | `keyboard`、`mouse_button` | 按下状态一直保留到 release、Context 重置或失焦 |
-| 瞬时型 | `mouse_wheel`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、`touchpad_swipe` | 帧内累加，当前快照取样后清零 |
+| 瞬时型 | `mouse_wheel`、`pointer_scroll`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、`touchpad_swipe` | 帧内累加，当前快照取样后清零 |
 
 ## 5. 查询 Action
 
@@ -338,7 +339,7 @@ Context，以清理它们此前可能保存的按下状态；处理函数仍返�
 测试、输入回放和非 Winit 后端可直接构造底层事件：
 
 ```rust
-use input::{InputEvent, InputManager};
+use input::{InputEvent, InputManager, ScrollUnit};
 use math::Vec2;
 use winit::event::ElementState;
 use winit::keyboard::KeyCode;
@@ -350,12 +351,17 @@ let consumed = input.handle_input_event(InputEvent::keyboard(
     ElementState::Pressed,
 ));
 let _ = input.handle_input_event(InputEvent::PointerDelta(Vec2::new(3.0, -2.0)));
+let _ = input.handle_input_event(InputEvent::pointer_scroll(
+    Vec2::new(12.0, -8.0),
+    ScrollUnit::Pixel,
+));
 let frame = input.next_frame();
 ```
 
-`InputEvent` 共有与 7 类 Binding 对应的变体：`Keyboard`、`MouseButton`、
-`PointerDelta`、`MouseWheel`、`TouchpadPinch`、`TouchpadRotate`、`TouchpadSwipe`。
-`keyboard` 和 `mouse_button` 有便捷构造函数。
+`InputEvent` 提供 `Keyboard`、`MouseButton`、`PointerDelta`、`PointerScroll`、
+兼容用 `MouseWheel`、`TouchpadPinch`、`TouchpadRotate`、`TouchpadSwipe`。
+`pointer_scroll` 保留二维增量及 Line/Pixel 单位；`keyboard`、`mouse_button` 和
+`pointer_scroll` 有便捷构造函数。
 
 直注入鼠标键时 Manager 仍会维护“当前按下的鼠标键”，因此带 `button` 门控的
 `pointer_delta` 可以正常工作。直注入不会更新 Winit 光标位置，也不会收集 EUI 文本或
@@ -375,12 +381,13 @@ let ui_frame = ui_runtime.update(viewport_size);
 UI 收集器支持：
 
 - 指针移动/离开、左键按下/释放及跨帧 `pointer_down`；
+- 横向/纵向滚动；行滚动按 UI 行高换算，像素滚动保持逻辑像素；
 - Space/Enter 激活，Enter 提交文本；
 - Backspace、Delete、左右方向键、Home、End；
 - Winit 键盘文本和 IME Commit，并过滤控制字符。
 
 不启用 `eui` 时仍可用 `frame.ui()` 及 `pointer_pressed`、`pointer_released`、
-`pointer_down`、`pointer_left`、`activate_requested`、`text_submitted`、
+`pointer_down`、`pointer_left`、`scroll_delta`、`activate_requested`、`text_submitted`、
 `inserted_text`，以及 `backspace_count` / `delete_count` / 光标移动请求等 getter，自行
 接入其它 UI。
 

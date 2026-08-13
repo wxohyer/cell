@@ -504,6 +504,30 @@ impl UiMeshBuilder {
         self.add_polygon_with_clip(&points, fill, stroke, clip)
     }
 
+    /// Adds a rounded rectangle whose fill fades across a narrow coverage fringe.
+    ///
+    /// `feather` is expressed in the same coordinate space as the rectangle. Half
+    /// of the fringe lies inside the requested boundary and half lies outside, so
+    /// the 50% coverage contour remains aligned with the original shape.
+    pub fn add_rounded_rect_aa_with_clip(
+        &mut self,
+        rounded: RoundedRect,
+        segments_per_corner: usize,
+        feather: f32,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let points = rounded.to_path(segments_per_corner);
+        if let Some(color) = fill {
+            self.tessellate_convex_polygon_aa(&points, color, feather, clip);
+        }
+        if let Some(stroke) = stroke.filter(|stroke| stroke.is_visible()) {
+            self.stroke_polyline(&points, stroke, true, stroke.kind, clip);
+        }
+        self
+    }
+
     pub fn add_circle(
         &mut self,
         circle: Circle,
@@ -788,6 +812,67 @@ impl UiMeshBuilder {
             self.mesh
                 .indices
                 .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+    }
+
+    fn tessellate_convex_polygon_aa(
+        &mut self,
+        points: &[Vec2],
+        color: Color32,
+        feather: f32,
+        clip: Option<Rect>,
+    ) {
+        let boundary = normalize_polygon(points);
+        if boundary.len() < 3 {
+            return;
+        }
+
+        let feather = feather.max(0.0);
+        if feather <= f32::EPSILON {
+            self.tessellate_convex_polygon(&boundary, color, clip);
+            return;
+        }
+
+        let half_feather = feather * 0.5;
+        let inner = offset_polygon(&boundary, -half_feather);
+        let outer = offset_polygon(&boundary, half_feather);
+        if inner.len() != boundary.len() || outer.len() != boundary.len() {
+            self.tessellate_convex_polygon(&boundary, color, clip);
+            return;
+        }
+
+        self.tessellate_convex_polygon(&inner, color, clip);
+
+        let base = self.mesh.vertices.len() as u32;
+        for &pos in &inner {
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, color).with_clip(clip));
+        }
+        let transparent = color.with_alpha(0);
+        for &pos in &outer {
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, transparent).with_clip(clip));
+        }
+
+        let outer_base = base + inner.len() as u32;
+        let start = self.mesh.indices.len();
+        for index in 0..inner.len() {
+            let next = (index + 1) % inner.len();
+            let inner_index = base + index as u32;
+            let inner_next = base + next as u32;
+            let outer_index = outer_base + index as u32;
+            let outer_next = outer_base + next as u32;
+            self.mesh.indices.extend_from_slice(&[
+                inner_index,
+                inner_next,
+                outer_index,
+                inner_next,
+                outer_next,
+                outer_index,
+            ]);
         }
         self.mesh.record_range(UiPrimitiveKind::Fill, start);
     }
@@ -1267,6 +1352,27 @@ mod tests {
             .write_obj(StdPath::new("assets/tests/rounded_rect_stroke.obj"))
             .expect("rounded rect stroke obj");
         assert!(!stroke_mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn rounded_rect_aa_adds_centered_coverage_fringe() {
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(44.0, 24.0));
+        let rounded = RoundedRect::new(rect, 12.0);
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rounded_rect_aa_with_clip(rounded, 8, 1.0, Some(Color32::white()), None, None);
+
+        let mesh = builder.finish();
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.pos.x < 0.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.pos.x > 44.0));
+        assert_eq!(
+            mesh.primitive_ranges()
+                .iter()
+                .filter(|range| range.kind == UiPrimitiveKind::Fill)
+                .count(),
+            2,
+            "the solid interior and coverage fringe should be separate fill ranges"
+        );
     }
 
     #[test]

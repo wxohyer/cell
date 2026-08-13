@@ -1,6 +1,18 @@
 use math::Vec2;
+use serde::Deserialize;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
+
+/// Unit reported by a pointing-device scroll source.
+///
+/// Line deltas normally come from a mouse wheel. Pixel deltas normally come
+/// from a trackpad and are normalized to logical pixels by [`crate::InputManager`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollUnit {
+    Line,
+    Pixel,
+}
 
 /// 与 `WindowEvent` 结构解耦、可被输入映射消费的底层事件。
 ///
@@ -18,6 +30,13 @@ pub enum InputEvent {
         state: ElementState,
     },
     PointerDelta(Vec2),
+    /// Two-dimensional scroll delta with its original unit classification.
+    PointerScroll {
+        delta: Vec2,
+        unit: ScrollUnit,
+    },
+    /// Legacy vertical scroll injection. Winit scroll events are emitted as
+    /// [`InputEvent::PointerScroll`] so applications can preserve both axes.
     MouseWheel(f32),
     TouchpadPinch(f32),
     TouchpadRotate(f32),
@@ -31,6 +50,10 @@ impl InputEvent {
 
     pub const fn mouse_button(button: MouseButton, state: ElementState) -> Self {
         Self::MouseButton { button, state }
+    }
+
+    pub const fn pointer_scroll(delta: Vec2, unit: ScrollUnit) -> Self {
+        Self::PointerScroll { delta, unit }
     }
 
     pub(crate) const fn is_release(self) -> bool {
@@ -48,9 +71,9 @@ impl InputEvent {
 
     pub(crate) fn is_finite(self) -> bool {
         match self {
-            Self::PointerDelta(value) | Self::TouchpadSwipe(value) => {
-                value.x.is_finite() && value.y.is_finite()
-            }
+            Self::PointerDelta(value)
+            | Self::PointerScroll { delta: value, .. }
+            | Self::TouchpadSwipe(value) => value.x.is_finite() && value.y.is_finite(),
             Self::MouseWheel(value) | Self::TouchpadPinch(value) | Self::TouchpadRotate(value) => {
                 value.is_finite()
             }

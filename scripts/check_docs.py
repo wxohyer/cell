@@ -61,12 +61,24 @@ def check_locations(files: list[Path], errors: list[str]) -> None:
             errors.append(f"standalone Markdown under src/: {relative}")
 
 
+def check_generated_design_assets(errors: list[str]) -> None:
+    result = subprocess.run(
+        [sys.executable, "scripts/sync_design_assets.py", "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        errors.extend(line for line in result.stdout.splitlines() if line)
+
+
 def main() -> int:
     errors: list[str] = []
     files = markdown_files()
     check_package_readmes(errors)
     check_links(files, errors)
     check_locations(files, errors)
+    check_generated_design_assets(errors)
     if errors:
         print("Documentation checks failed:")
         for error in errors:

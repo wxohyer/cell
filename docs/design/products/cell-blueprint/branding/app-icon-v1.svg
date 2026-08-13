@@ -1,0 +1,28 @@
+<svg id="cell-blueprint-app-icon" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Cell Blueprint 程序图标</title>
+  <desc id="desc">深色圆角底座上的青色 Blueprint C 形连接与紫色 Agent 星芒。</desc>
+  <defs>
+    <linearGradient id="bg" x1="170" y1="110" x2="850" y2="920" gradientUnits="userSpaceOnUse"><stop stop-color="#172C3B"/><stop offset=".52" stop-color="#10202C"/><stop offset="1" stop-color="#0B121A"/></linearGradient>
+    <radialGradient id="aura" cx="0" cy="0" r="1" gradientTransform="translate(720 330) rotate(135) scale(520)"><stop stop-color="#3FB2FF" stop-opacity=".22"/><stop offset="1" stop-color="#3FB2FF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="wire" x1="270" y1="250" x2="760" y2="820" gradientUnits="userSpaceOnUse"><stop stop-color="#71D7FF"/><stop offset=".5" stop-color="#34B9F0"/><stop offset="1" stop-color="#1689D0"/></linearGradient>
+    <linearGradient id="node" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#E8FAFF"/><stop offset=".28" stop-color="#77DAFF"/><stop offset="1" stop-color="#239CDC"/></linearGradient>
+    <linearGradient id="agent" x1="640" y1="330" x2="820" y2="510" gradientUnits="userSpaceOnUse"><stop stop-color="#E4D3FF"/><stop offset=".4" stop-color="#B789FF"/><stop offset="1" stop-color="#7650C4"/></linearGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M64 0H0V64" fill="none" stroke="#9ADFFF" stroke-opacity=".055" stroke-width="2"/><circle cx="0" cy="0" r="2.5" fill="#9ADFFF" fill-opacity=".08"/></pattern>
+    <clipPath id="mask"><rect x="64" y="64" width="896" height="896" rx="214"/></clipPath>
+    <filter id="base-shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="28" stdDeviation="34" flood-color="#000" flood-opacity=".48"/></filter>
+    <filter id="wire-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="agent-glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="22" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#base-shadow)"><rect x="64" y="64" width="896" height="896" rx="214" fill="url(#bg)"/><rect x="64" y="64" width="896" height="896" rx="214" fill="url(#aura)"/><rect x="64" y="64" width="896" height="896" rx="214" fill="none" stroke="#83DCFF" stroke-opacity=".17" stroke-width="4"/></g>
+  <g clip-path="url(#mask)"><rect x="64" y="64" width="896" height="896" fill="url(#grid)"/><path d="M106 774 618 64h342v896H106z" fill="#5FD2FF" fill-opacity=".025"/></g>
+  <!-- Blueprint C wire -->
+  <path d="M732 284C668 218 578 186 488 196 329 213 216 351 216 512s113 299 272 316c91 10 180-22 244-88" fill="none" stroke="#0B1720" stroke-opacity=".8" stroke-width="112" stroke-linecap="round"/>
+  <path d="M732 284C668 218 578 186 488 196 329 213 216 351 216 512s113 299 272 316c91 10 180-22 244-88" fill="none" stroke="url(#wire)" stroke-width="72" stroke-linecap="round" filter="url(#wire-glow)"/>
+  <path d="M718 293C660 237 580 210 500 218 355 233 252 359 252 512s103 279 248 294c80 8 160-19 218-75" fill="none" stroke="#C4F2FF" stroke-opacity=".28" stroke-width="9" stroke-linecap="round"/>
+  <!-- connector nodes, always above wire -->
+  <g><circle cx="727" cy="284" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="727" cy="284" r="38" fill="url(#node)"/><circle cx="216" cy="512" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="216" cy="512" r="38" fill="url(#node)"/><circle cx="727" cy="740" r="61" fill="#0C1821" stroke="#8DE2FF" stroke-opacity=".42" stroke-width="5"/><circle cx="727" cy="740" r="38" fill="url(#node)"/></g>
+  <!-- internal direction chevrons -->
+  <path d="m410 272 54 42-54 42M330 512h120M410 668l54 42-54 42" fill="none" stroke="#D9F7FF" stroke-opacity=".9" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Agent spark at the C opening -->
+  <g filter="url(#agent-glow)"><path d="M804 430c14 48 34 68 82 82-48 14-68 34-82 82-14-48-34-68-82-82 48-14 68-34 82-82Z" fill="url(#agent)"/><path d="M875 394c6 20 14 28 34 34-20 6-28 14-34 34-6-20-14-28-34-34 20-6 28-14 34-34Z" fill="#DCC7FF"/></g>
+</svg>

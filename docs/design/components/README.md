@@ -20,3 +20,4 @@ components/
 ## 当前视觉系统
 
 - [EUI 控件视觉系统 v1](eui-widget-system/README.md)（`review`）
+- [Cell 小图标系统 v1](cell-icon-system/README.md)（`review`）

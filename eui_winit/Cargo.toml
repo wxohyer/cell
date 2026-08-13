@@ -1,0 +1,16 @@
+[package]
+name = "eui_winit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+env_logger = { workspace = true }
+eui = { path = "../eui" }
+input = { path = "../input", default-features = false, features = ["eui"] }
+log = { workspace = true }
+math = { path = "../math" }
+pollster = { workspace = true }
+render = { path = "../render" }
+wgpu = { workspace = true }
+winit = { workspace = true }

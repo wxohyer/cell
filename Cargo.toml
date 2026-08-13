@@ -8,6 +8,7 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "eui_winit",
     "animation",
     "core",
     "app/cell_app",
@@ -46,6 +47,7 @@ wgpu = { version = "29.0.4", features = ["wgsl"] }
 winit = "0.30.13"
 windows = "=0.62.2"
 web-sys = { version = "0.3", features = ["Performance", "Window"] }
+eui_winit = { path = "eui_winit" }
 
 [profile.perf]
 inherits = "release"

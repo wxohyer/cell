@@ -11,7 +11,7 @@ Rust 代码只负责：
 - 解析 XML/CSS；
 - 建立 `UiRuntime`；
 - 同步 `bind` 与 `on-click`；
-- 提供 winit + wgpu 窗口装配。
+- 通过 `eui_winit` 复用 winit + wgpu 窗口装配。
 
 ## 运行
 

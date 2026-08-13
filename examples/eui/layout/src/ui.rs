@@ -4,10 +4,8 @@ use eui::{
     BuildOutput, ButtonEvent, DeclarativeError, FontAtlas, Panel, SizeBox, StyleSheet, UiDocument,
     UiFrame, UiRuntime, UiScene, UiValue, WidgetFactoryRegistry, WidgetId,
 };
-use input::UiInputFrame;
-use math::{Color32, UiMesh, Vec2};
-
-use crate::runtime::LayoutApplication;
+use eui_winit::{EuiApplication, FrameOutput};
+use math::{Color32, Vec2};
 
 const LAYOUT_XML: &str = include_str!("../ui/layout_demo.eui.xml");
 const LAYOUT_CSS: &str = include_str!("../ui/layout_demo.eui.css");
@@ -98,21 +96,17 @@ impl LayoutDemo {
     }
 }
 
-impl LayoutApplication for LayoutDemo {
+impl EuiApplication for LayoutDemo {
     fn init() -> Self {
         Self::new()
     }
 
-    fn font_atlas(&self) -> eui::SharedFontAtlas {
-        self.runtime.font_atlas()
+    fn runtime(&self) -> &UiRuntime {
+        &self.runtime
     }
 
-    fn image_atlas(&self) -> eui::SharedImageAtlas {
-        self.runtime.image_atlas()
-    }
-
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(&mut self.runtime);
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        &mut self.runtime
     }
 
     fn update(&mut self, size: Vec2) -> UiFrame {
@@ -120,7 +114,7 @@ impl LayoutApplication for LayoutDemo {
         self.runtime.update(size)
     }
 
-    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed =
             self.output
                 .capture_bindings(self.runtime.scene(), &frame, &mut self.view_model);
@@ -133,21 +127,15 @@ impl LayoutApplication for LayoutDemo {
             }
         }
 
-        if changed {
+        let mesh_changed = changed || frame.mesh_changed;
+        let mesh = if changed {
             self.output
                 .apply_bindings(&mut self.runtime.scene_mut(), &self.view_model);
             self.runtime.render(size)
         } else {
             frame.mesh
-        }
-    }
-
-    fn set_scale_factor(&mut self, value: f32) {
-        self.runtime.set_scale_factor(value);
-    }
-
-    fn handle_wheel_input(&mut self, delta: f32, _cursor: Option<Vec2>) {
-        self.runtime.scroll(Vec2::new(0.0, -delta * 38.0));
+        };
+        FrameOutput::new(mesh, mesh_changed)
     }
 }
 

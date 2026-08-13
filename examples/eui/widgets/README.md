@@ -12,7 +12,7 @@ Rust 代码只负责：
 - 建立 `UiRuntime`；
 - 同步 `bind` 与 `on-click`；
 - 消费 `UiFrame` 中的控件事件；
-- 提供 winit + wgpu 窗口装配。
+- 通过 `eui_winit` 复用 winit + wgpu 窗口装配。
 
 ## 运行
 
@@ -152,7 +152,7 @@ examples/eui/widgets/
 颜色支持 `#RRGGBB`、`#RRGGBBAA` 与 `none`（透明）。数字属性可省略单位，`padding`
 、`content-size` 等二维值写成 `x y` 或单个值。每个控件支持的属性以其构建函数为
 准，完整定义见
-[`eui/src/declarative/builder.rs`](../../eui/src/declarative/builder.rs)。
+[`eui/src/declarative/builder.rs`](../../../eui/src/declarative/builder.rs)。
 
 ## 绑定与命令
 
@@ -209,7 +209,7 @@ for (widget, event) in &frame.button_events {
 ## 暂未暴露声明式标签的控件
 
 以下控件目前只能通过 Rust API 使用，可先查阅 `eui::prelude` 与
-[`eui_test`](../../app/eui_test/README.md) 的可视验证：
+[`eui_test`](../../../app/eui_test/README.md) 的可视验证：
 
 | 控件 | 事件/状态 | 常用构造 |
 | --- | --- | --- |

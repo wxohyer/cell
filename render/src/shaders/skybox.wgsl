@@ -89,10 +89,15 @@ fn direction_to_equirect_uv(direction: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped_u, flipped_v);
 }
 
+fn tonemap_reinhard(color: vec3<f32>) -> vec3<f32> {
+    let peak = max(max(color.r, color.g), color.b);
+    return color / (1.0 + peak);
+}
+
 @fragment
 fn fs_equirectangular(input: VertexOutput) -> @location(0) vec4<f32> {
     let direction = apply_projection(normalize(input.view_direction));
     let uv = direction_to_equirect_uv(direction);
     let color = textureSample(skybox_equirect, skybox_equirect_sampler, uv);
-    return vec4<f32>(color.rgb, 1.0);
+    return vec4<f32>(tonemap_reinhard(color.rgb), 1.0);
 }

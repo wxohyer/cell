@@ -13,14 +13,24 @@ pub fn procedural_cubemap(size: u32) -> [Vec<u8>; 6] {
                 let dir = cube_direction(face, x, y, size).normalize_or_zero();
                 let color = sky_color(dir);
                 let idx = ((y * size + x) * 4) as usize;
-                data[idx] = (color.x.clamp(0.0, 1.0) * 255.0) as u8;
-                data[idx + 1] = (color.y.clamp(0.0, 1.0) * 255.0) as u8;
-                data[idx + 2] = (color.z.clamp(0.0, 1.0) * 255.0) as u8;
+                data[idx] = linear_to_srgb_u8(color.x);
+                data[idx + 1] = linear_to_srgb_u8(color.y);
+                data[idx + 2] = linear_to_srgb_u8(color.z);
                 data[idx + 3] = 255;
             }
         }
         data
     })
+}
+
+fn linear_to_srgb_u8(value: f32) -> u8 {
+    let value = value.clamp(0.0, 1.0);
+    let encoded = if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Generate a procedural HDR panorama encoded as RGBA32F data.
@@ -123,12 +133,12 @@ fn cube_direction(face: usize, x: u32, y: u32, size: u32) -> Vec3 {
     let u = 2.0 * s - 1.0;
     let v = 2.0 * t - 1.0;
     match face {
-        0 => Vec3::new(1.0, v, -u),  // +X
-        1 => Vec3::new(-1.0, v, u),  // -X
-        2 => Vec3::new(u, 1.0, -v),  // +Y
-        3 => Vec3::new(u, -1.0, v),  // -Y
-        4 => Vec3::new(u, v, 1.0),   // +Z
-        5 => Vec3::new(-u, v, -1.0), // -Z
+        0 => Vec3::new(1.0, -v, -u),  // +X
+        1 => Vec3::new(-1.0, -v, u),  // -X
+        2 => Vec3::new(u, 1.0, v),    // +Y
+        3 => Vec3::new(u, -1.0, -v),  // -Y
+        4 => Vec3::new(u, -v, 1.0),   // +Z
+        5 => Vec3::new(-u, -v, -1.0), // -Z
         _ => Vec3::ZERO,
     }
 }

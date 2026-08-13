@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use bytemuck::bytes_of;
 use eui::{SharedFontAtlas, SharedImageAtlas};
 use math::UiMesh;
@@ -54,6 +56,7 @@ impl PlaygroundRenderer {
         height: u32,
         font_atlas: SharedFontAtlas,
         image_atlas: SharedImageAtlas,
+        enviro_dome_path: Option<&Path>,
     ) -> Self {
         let camera_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -395,6 +398,7 @@ impl PlaygroundRenderer {
             surface_format,
             wgpu::TextureFormat::Depth32Float,
             &camera_bind_group_layout,
+            enviro_dome_path,
         );
 
         let ui = UiRenderer::new(device, surface_format, font_atlas, image_atlas);

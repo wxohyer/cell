@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SizeBox id="widgets-root" class="widgets-root" width="1280" height="820">
+  <DockPanel id="shell-dock" class="app-dock">
+    <Top size="64">
+      <Frame class="surface header-frame">
+        <HBox class="header">
+          <VBox class="brand">
+            <Label class="brand-title">EUI Widgets Showcase</Label>
+            <Label class="brand-caption">CONTROLS · BINDINGS · EVENTS</Label>
+          </VBox>
+          <SizeBox class="header-spacer" width="110" height="1"/>
+          <Label class="header-hint">音量</Label>
+          <Slider id="volume-slider" class="header-slider" bind="widgets.volume" min="0" max="100" value="50"/>
+          <Label id="volume-label" class="header-hint" bind="widgets.volume"/>
+          <Label class="header-hint">暗色</Label>
+          <Switch id="dark-switch" class="header-switch" bind="widgets.dark" checked="true"/>
+          <Button id="reset-widgets" class="header-button" text="重置" on-click="reset-widgets"/>
+        </HBox>
+      </Frame>
+    </Top>
+    <Bottom size="34">
+      <Frame class="surface status-frame">
+        <Label class="status-label" bind="status.text"/>
+      </Frame>
+    </Bottom>
+    <Left size="250" min-size="200" max-size="360" resizable="true">
+      <Frame class="surface sidebar-frame">
+        <VBox class="sidebar">
+          <Label class="section-title">导航 Menu</Label>
+          <Menu id="sidebar-menu" class="sidebar-menu" mode="vertical" selectable="false">
+            <MenuGroup label="控件分类">
+              <MenuItem key="inputs" label="输入控件"/>
+              <MenuItem key="selection" label="选择控件"/>
+              <MenuItem key="feedback" label="反馈控件"/>
+            </MenuGroup>
+            <MenuDivider/>
+            <SubMenu key="more" label="更多示例">
+              <MenuItem key="menu-demo" label="菜单示例"/>
+              <MenuItem key="tree-demo" label="树形示例"/>
+            </SubMenu>
+          </Menu>
+          <Label class="section-title compact-title">项目树 TreeView</Label>
+          <TreeView id="project-tree" class="project-tree">
+            <TreeNode label="项目" expanded="true">
+              <TreeNode label="src"/>
+              <TreeNode label="ui">
+                <TreeNode label="widgets_demo.eui.xml"/>
+                <TreeNode label="widgets_demo.eui.css"/>
+              </TreeNode>
+              <TreeNode label="README.md"/>
+            </TreeNode>
+          </TreeView>
+        </VBox>
+      </Frame>
+    </Left>
+    <Center>
+      <TabView id="widget-tabs" class="widget-tabs" selected="0">
+        <Tab title="输入控件">
+          <VBox class="tab-page">
+            <Label class="section-title">按钮 / 文本 / 数字</Label>
+            <HBox class="row">
+              <Button id="primary-button" class="demo-button primary" text="主要按钮" on-click="button-primary"/>
+              <Button id="secondary-button" class="demo-button" text="次要按钮" on-click="button-secondary"/>
+            </HBox>
+            <HBox class="row">
+              <VBox class="field">
+                <Label class="field-label">TextInput</Label>
+                <TextInput id="name-input" class="text-input" bind="widgets.name" text="EUI" placeholder="输入名称"/>
+              </VBox>
+              <VBox class="field">
+                <Label class="field-label">InputNumber</Label>
+                <InputNumber id="count-input" class="input-number" bind="widgets.count" min="1" max="999" step="1" value="42"/>
+              </VBox>
+            </HBox>
+            <Label class="field-caption" bind="widgets.name"/>
+          </VBox>
+        </Tab>
+        <Tab title="选择控件">
+          <VBox class="tab-page">
+            <Label class="section-title">Switch / Slider / Segmented</Label>
+            <HBox class="row">
+              <VBox class="field">
+                <Label class="field-label">Switch</Label>
+                <Switch id="demo-switch" class="demo-switch" bind="widgets.dark" checked="true"/>
+                <Label class="field-caption" bind="widgets.dark"/>
+              </VBox>
+              <VBox class="field wide">
+                <Label class="field-label">Slider</Label>
+                <Slider id="demo-slider" class="demo-slider" bind="widgets.volume" min="0" max="100" value="50"/>
+                <Label class="field-caption" bind="widgets.volume"/>
+              </VBox>
+            </HBox>
+            <Label class="section-title compact-title">SegmentedControl</Label>
+            <SegmentedControl id="mode-segmented" class="segmented" bind="widgets.mode" selected="0">
+              <Item text="编辑"/>
+              <Item text="预览"/>
+              <Item text="拆分"/>
+            </SegmentedControl>
+            <Label class="field-caption" bind="widgets.mode"/>
+            <Label class="section-title compact-title">Dropdown</Label>
+            <HBox class="row">
+              <Dropdown id="theme-dropdown" class="dropdown" label="选择主题" trigger="click" placement="bottom-left">
+                <MenuItem key="light" label="浅色"/>
+                <MenuItem key="dark" label="深色"/>
+                <MenuDivider/>
+                <MenuItem key="system" label="跟随系统"/>
+              </Dropdown>
+              <Label id="dropdown-result" class="field-caption" bind="widgets.dropdown"/>
+            </HBox>
+          </VBox>
+        </Tab>
+        <Tab title="菜单与树">
+          <VBox class="tab-page">
+            <Label class="section-title">横向 Menu</Label>
+            <Menu id="horizontal-menu" class="horizontal-menu" mode="horizontal" selectable="false">
+              <MenuItem key="file" label="文件"/>
+              <MenuItem key="edit" label="编辑"/>
+              <SubMenu key="view" label="视图">
+                <MenuItem key="zoom-in" label="放大"/>
+                <MenuItem key="zoom-out" label="缩小"/>
+              </SubMenu>
+              <MenuDivider/>
+              <MenuItem key="help" label="帮助"/>
+            </Menu>
+            <Label class="section-title compact-title">TreeView</Label>
+            <TreeView id="center-tree" class="center-tree">
+              <TreeNode label="布局" expanded="true">
+                <TreeNode label="DockPanel"/>
+                <TreeNode label="GridPanel"/>
+                <TreeNode label="TabView"/>
+              </TreeNode>
+              <TreeNode label="控件">
+                <TreeNode label="Button"/>
+                <TreeNode label="Slider"/>
+                <TreeNode label="TreeView"/>
+              </TreeNode>
+            </TreeView>
+          </VBox>
+        </Tab>
+        <Tab title="只读展示">
+          <VBox class="tab-page">
+            <Label class="section-title">当前状态</Label>
+            <Label class="field-label">名称</Label>
+            <Label class="readout" bind="widgets.name"/>
+            <Label class="field-label">数量</Label>
+            <Label class="readout" bind="widgets.count"/>
+            <Label class="field-label">音量</Label>
+            <Label class="readout" bind="widgets.volume"/>
+            <Label class="field-label">暗色</Label>
+            <Label class="readout" bind="widgets.dark"/>
+            <Label class="field-label">模式</Label>
+            <Label class="readout" bind="widgets.mode"/>
+            <Label class="field-label">下拉选择</Label>
+            <Label class="readout" bind="widgets.dropdown"/>
+            <Label class="section-title compact-title">说明</Label>
+            <Label class="field-caption">状态由 bind 双向同步，修改上方控件即可看到变化。</Label>
+          </VBox>
+        </Tab>
+      </TabView>
+    </Center>
+  </DockPanel>
+</SizeBox>

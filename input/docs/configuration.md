@@ -62,7 +62,7 @@
                     name: "camera.pan",
                     kind: axis2d,
                     bindings: [
-                        (type: "pointer_scroll", unit: pixel, sensitivity: 1.0),
+                        (type: "pointer_scroll", unit: "pixel", sensitivity: 1.0),
                     ],
                 ),
                 (
@@ -217,10 +217,10 @@ triggers: [(type: "chord", action: "player.aim")]
 ### `pointer_scroll`
 
 ```ron
-(type: "pointer_scroll", unit: pixel, sensitivity: 1.0)
+(type: "pointer_scroll", unit: "pixel", sensitivity: 1.0)
 ```
 
-`unit` 必须是 `line` 或 `pixel`。该 Binding 支持 `axis1d` 和 `axis2d`：一维 Action
+`unit` 必须是字符串 `"line"` 或 `"pixel"`。该 Binding 支持 `axis1d` 和 `axis2d`：一维 Action
 读取纵向分量，二维 Action 保留横纵两个分量。PixelDelta 在 Winit 适配层转换成逻辑
 像素，LineDelta 保留设备报告的行数。两者都在帧内累加并在取样后清零。
 

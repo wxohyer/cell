@@ -7,6 +7,7 @@
 
 ```text
 app/cell_blueprint/
+├── input.ron        # Input Context、Action 与设备绑定
 ├── src/
 │   ├── lib.rs       # 公共启动入口
 │   ├── main.rs      # 桌面入口
@@ -54,6 +55,9 @@ winit / browser event
 
 - macOS 优先支持双指平移和以指针为锚点的捏合缩放。Blueprint 业务代码只查询
   `InputFrame` 中的语义 Action，不直接匹配平台事件。
+- Action 名称由 `controls.rs` 集中导出，设备绑定在 `input.ron` 中声明。配置通过
+  `include_str!` 嵌入二进制并由 `InputConfig::from_ron_str` 校验，桌面和 Web 使用同一份
+  配置且不依赖运行时文件系统。
 - 布局和输入统一使用逻辑像素；字体图集按窗口设备倍率栅格化，GPU 网格在物理像素中
   保持与逻辑布局一致的间距。画布缩放必须以同一倍率缩放节点文字、Pin、圆角和描边。
 - 鼠标中/右键拖动和滚轮作为通用回退。

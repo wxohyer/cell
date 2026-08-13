@@ -1817,6 +1817,7 @@ mod tests {
     use super::*;
     use input::{InputEvent, InputManager, ScrollUnit};
     use winit::event::{ElementState, MouseButton};
+    use winit::keyboard::KeyCode;
 
     #[test]
     fn library_exposes_every_template() {
@@ -1914,7 +1915,7 @@ mod tests {
     fn semantic_input_actions_pan_and_zoom_the_canvas() {
         let size = Vec2::new(1280.0, 760.0);
         let mut manager = InputManager::new();
-        manager.apply_config(controls::input_config()).unwrap();
+        controls::configure(&mut manager).unwrap();
         let mut ui = BlueprintUi::new();
 
         let initial_origin = ui.editor.view.origin;
@@ -1942,5 +1943,18 @@ mod tests {
         ));
         ui.apply_input(&manager.next_frame(), size);
         assert!(ui.editor.view.zoom > initial_zoom);
+    }
+
+    #[test]
+    fn ron_keyboard_binding_runs_the_blueprint() {
+        let mut manager = InputManager::new();
+        controls::configure(&mut manager).unwrap();
+        let mut ui = BlueprintUi::new();
+
+        manager.handle_input_event(InputEvent::keyboard(KeyCode::Space, ElementState::Pressed));
+        ui.apply_input(&manager.next_frame(), Vec2::new(1280.0, 760.0));
+
+        assert!(matches!(ui.editor.run_state, RunState::Completed(_)));
+        assert_eq!(ui.screen_messages[0].text, "3");
     }
 }

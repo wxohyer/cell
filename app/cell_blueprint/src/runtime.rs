@@ -56,9 +56,7 @@ impl<'a> State<'a> {
         let mut ui = BlueprintUi::new();
         ui.set_scale_factor(scale);
         let mut input = InputManager::new();
-        input
-            .apply_config(controls::input_config())
-            .expect("Blueprint input configuration must be valid");
+        controls::configure(&mut input).expect("embedded Blueprint input.ron must be valid");
         input.set_pointer_scale_factor(scale);
         let mut state = Self {
             window,

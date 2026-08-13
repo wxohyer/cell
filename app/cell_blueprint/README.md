@@ -18,6 +18,7 @@
 | 文件/模块 | 职责 |
 | --- | --- |
 | `src/runtime.rs` | winit 生命周期、surface、帧调度和平台适配 |
+| `input.ron` | Input Context、语义 Action 与桌面/触控板绑定 |
 | `src/ui.rs` | 界面组合、命中和应用级交互 |
 | `src/shape.rs` | 节点、Pin 和贝塞尔连线的表现 |
 | `src/layout.rs` | 工具栏、面板、画布和状态栏布局 |

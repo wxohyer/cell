@@ -10,10 +10,12 @@ use eui::{
     InspectorResponse, InspectorValue, PointerState, Renderer, SharedFontAtlas, SharedImageAtlas,
     StrokeStyle, TextEditState, UiTextureAtlas, Widget, WidgetInteraction,
 };
+use input::InputFrame;
 use math::{Color32, Rect, UiMesh, Vec2};
 use render::{UiGridState, UiGridStyle};
 
 use crate::{
+    controls,
     layout::{EditorLayout, contains, rect},
     shape::{BlueprintShapeLayer, template_color},
 };
@@ -99,6 +101,58 @@ impl BlueprintUi {
 
     pub fn image_atlas(&self) -> SharedImageAtlas {
         Rc::clone(&self.image_atlas)
+    }
+
+    /// Consume the single semantic input snapshot produced for this frame.
+    /// Platform events and DPI conversion remain owned by the `input` crate.
+    pub fn apply_input(&mut self, input: &InputFrame, size: Vec2) {
+        let ui = input.ui();
+        if ui.pointer_left() {
+            self.pointer_left();
+        } else if let Some(pointer) = ui.pointer_position() {
+            self.pointer_moved(pointer, size);
+        }
+
+        if ui.pointer_pressed() {
+            self.primary_pressed(size, input.bool(controls::DISCONNECT_MODIFIER));
+        }
+        if ui.pointer_released() {
+            self.primary_released(size);
+        }
+
+        let pan = input.axis2d(controls::PAN_POINTER)
+            + input.axis2d(controls::PAN_PIXEL_SCROLL)
+            + input.axis2d(controls::PAN_TRACKPAD);
+        if pan.length_squared() > f32::EPSILON {
+            self.pan_canvas(pan);
+        }
+
+        let wheel = input.axis1d(controls::ZOOM_WHEEL);
+        if wheel.abs() > f32::EPSILON {
+            self.zoom_canvas(2.0_f32.powf(wheel * 0.12), size);
+        }
+        let pinch = input.axis1d(controls::ZOOM_PINCH);
+        if pinch.abs() > f32::EPSILON {
+            self.zoom_canvas((1.0 + pinch).clamp(0.5, 1.5), size);
+        }
+
+        if input.just_triggered(controls::CANCEL) {
+            self.cancel_interaction();
+        }
+        if input.just_triggered(controls::RUN) && !self.is_title_editing() {
+            self.run_blueprint();
+        }
+        if input.just_triggered(controls::RESET_VIEW) && !self.is_title_editing() {
+            self.reset_view();
+        }
+
+        self.insert_text(ui.inserted_text());
+        for _ in 0..ui.backspace_count() {
+            self.backspace();
+        }
+        if ui.text_submitted() {
+            self.commit_title();
+        }
     }
 
     pub fn pointer_moved(&mut self, pointer: Vec2, size: Vec2) {
@@ -1761,6 +1815,8 @@ const RIGHT_WIDTH: f32 = crate::layout::RIGHT_WIDTH;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use input::{InputEvent, InputManager, ScrollUnit};
+    use winit::event::{ElementState, MouseButton};
 
     #[test]
     fn library_exposes_every_template() {
@@ -1852,5 +1908,39 @@ mod tests {
         assert_eq!(ui.screen_messages[0].text, "3");
         ui.tick(2.1);
         assert!(ui.screen_messages.is_empty());
+    }
+
+    #[test]
+    fn semantic_input_actions_pan_and_zoom_the_canvas() {
+        let size = Vec2::new(1280.0, 760.0);
+        let mut manager = InputManager::new();
+        manager.apply_config(controls::input_config()).unwrap();
+        let mut ui = BlueprintUi::new();
+
+        let initial_origin = ui.editor.view.origin;
+        manager.handle_input_event(InputEvent::mouse_button(
+            MouseButton::Right,
+            ElementState::Pressed,
+        ));
+        manager.handle_input_event(InputEvent::PointerDelta(Vec2::new(12.0, -7.0)));
+        ui.apply_input(&manager.next_frame(), size);
+        let after_pointer = initial_origin - Vec2::new(12.0, -7.0) / ui.editor.view.zoom;
+        assert_eq!(ui.editor.view.origin, after_pointer);
+
+        manager.handle_input_event(InputEvent::pointer_scroll(
+            Vec2::new(5.0, 9.0),
+            ScrollUnit::Pixel,
+        ));
+        ui.apply_input(&manager.next_frame(), size);
+        let after_scroll = after_pointer - Vec2::new(5.0, 9.0) / ui.editor.view.zoom;
+        assert_eq!(ui.editor.view.origin, after_scroll);
+
+        let initial_zoom = ui.editor.view.zoom;
+        manager.handle_input_event(InputEvent::pointer_scroll(
+            Vec2::new(0.0, 1.0),
+            ScrollUnit::Line,
+        ));
+        ui.apply_input(&manager.next_frame(), size);
+        assert!(ui.editor.view.zoom > initial_zoom);
     }
 }

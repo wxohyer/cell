@@ -8,7 +8,7 @@
 当前能力包括：
 
 - `digital`、`axis1d`、`axis2d` 三种 Action；
-- 键盘、鼠标键、滚轮、指针位移、触控板捏合/旋转/滑动共 7 类 Binding；
+- 键盘、鼠标键、纵向滚轮、二维滚动、指针位移、触控板捏合/旋转/滑动共 8 类 Binding；
 - 可启停且有优先级的 Context，以及阻止事件下传的 `consume`；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
@@ -156,5 +156,5 @@ cargo test -p input
 ## 进一步阅读
 
 - [使用手册](docs/user-guide.md)：事件循环、查询、DPI、EUI/ECS 和直注入；
-- [配置参考](docs/configuration.md)：完整 RON 结构、7 类 Binding 与类型矩阵；
+- [配置参考](docs/configuration.md)：完整 RON 结构、8 类 Binding 与类型矩阵；
 - [设计说明](docs/design.md)：数据流、优先级、消费规则和帧生命周期。

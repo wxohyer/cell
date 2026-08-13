@@ -1,6 +1,6 @@
 # 输入配置参考
 
-`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 7 类 Binding 和 3 类 Trigger：
+`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 8 类 Binding 和 3 类 Trigger：
 
 ```ron
 (
@@ -56,6 +56,13 @@
                             button: "Right",
                             sensitivity: 0.5,
                         ),
+                    ],
+                ),
+                (
+                    name: "camera.pan",
+                    kind: axis2d,
+                    bindings: [
+                        (type: "pointer_scroll", unit: pixel, sensitivity: 1.0),
                     ],
                 ),
                 (
@@ -173,7 +180,7 @@ triggers: [(type: "chord", action: "player.aim")]
 )
 ```
 
-## 7 类 Binding
+## 8 类 Binding
 
 ### `keyboard`
 
@@ -203,9 +210,19 @@ triggers: [(type: "chord", action: "player.aim")]
 (type: "mouse_wheel", scale: -0.25)
 ```
 
-`scale` 默认为 `1.0`。只支持 `axis1d`；同帧滚轮增量乘以 `scale` 后累加，并在
-`next_frame` 取样后清零。Winit 适配只读取滚轮的纵向 `y` 分量；LineDelta 与
-PixelDelta 保留后端原始单位，不做相互归一化。
+`scale` 默认为 `1.0`。只支持 `axis1d`；同帧滚轮的纵向增量乘以 `scale` 后累加，
+并在 `next_frame` 取样后清零。该兼容 Binding 同时接受 Line 与 Pixel 两种单位；
+需要区分来源或保留横向分量时应使用 `pointer_scroll`。
+
+### `pointer_scroll`
+
+```ron
+(type: "pointer_scroll", unit: pixel, sensitivity: 1.0)
+```
+
+`unit` 必须是 `line` 或 `pixel`。该 Binding 支持 `axis1d` 和 `axis2d`：一维 Action
+读取纵向分量，二维 Action 保留横纵两个分量。PixelDelta 在 Winit 适配层转换成逻辑
+像素，LineDelta 保留设备报告的行数。两者都在帧内累加并在取样后清零。
 
 ### `pointer_delta`
 
@@ -260,6 +277,7 @@ PixelDelta 保留后端原始单位，不做相互归一化。
 | `keyboard` | ✓ | ✓ | — | 持续 |
 | `mouse_button` | ✓ | — | — | 持续 |
 | `mouse_wheel` | — | ✓ | — | 瞬时 |
+| `pointer_scroll` | — | ✓ | ✓ | 瞬时 |
 | `pointer_delta` | — | — | ✓ | 瞬时 |
 | `touchpad_pinch` | — | ✓ | — | 瞬时 |
 | `touchpad_rotate` | — | ✓ | — | 瞬时 |

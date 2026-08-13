@@ -24,7 +24,8 @@ app/cell_blueprint/
 
 ```text
 winit / browser event
-    -> runtime 输入适配
+    -> InputManager 平台适配
+    -> 唯一 InputFrame
     -> UI 命中与命令
     -> BlueprintEditor 状态
     -> compile_runtime_graph
@@ -51,7 +52,8 @@ winit / browser event
 
 ## 平台规则
 
-- macOS 优先支持双指平移和以指针为锚点的捏合缩放。
+- macOS 优先支持双指平移和以指针为锚点的捏合缩放。Blueprint 业务代码只查询
+  `InputFrame` 中的语义 Action，不直接匹配平台事件。
 - 布局和输入统一使用逻辑像素；字体图集按窗口设备倍率栅格化，GPU 网格在物理像素中
   保持与逻辑布局一致的间距。画布缩放必须以同一倍率缩放节点文字、Pin、圆角和描边。
 - 鼠标中/右键拖动和滚轮作为通用回退。

@@ -1,5 +1,6 @@
 //! Cross-platform Cell Blueprint editor application.
 
+mod controls;
 mod layout;
 mod runtime;
 mod shape;

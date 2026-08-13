@@ -25,7 +25,7 @@ Chord，并以 AND 组合同一 Action 的多个条件。通用 Modifier 管线�
 ```text
 input/src
 ├── action.rs   # ActionId/Kind/Value、ActionPhase 和 Action 快照
-├── binding.rs  # 7 类 Binding 的内部定义、状态与值聚合
+├── binding.rs  # 8 类 Binding 的内部定义、状态与值聚合
 ├── config.rs   # RON 数据结构、解析、校验和错误类型
 ├── context.rs  # InputContext 与 Context 内的 Action 运行时
 ├── event.rs    # 可直接构造的底层 InputEvent
@@ -70,9 +70,10 @@ Action 会在下一份快照完成，而不是静默消失。
 
 ### Binding
 
-当前支持 7 类 Binding：`keyboard`、`mouse_button`、`mouse_wheel`、
-`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、`touchpad_swipe`。每类只接受
-固定的 Action 类型，完整矩阵见[配置参考](configuration.md#binding-与-action-类型矩阵)。
+当前支持 8 类 Binding：`keyboard`、`mouse_button`、`mouse_wheel`、
+`pointer_scroll`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、
+`touchpad_swipe`。完整类型矩阵见
+[配置参考](configuration.md#binding-与-action-类型矩阵)。
 
 ## 事件和快照数据流
 
@@ -146,7 +147,7 @@ Binding 分为两种生命周期：
 
 - 持续型：`keyboard`、`mouse_button`。按下状态跨 `next_frame` 保留，直到 release、
   Context 重置或窗口失焦；`keyboard + axis1d` 在按住期间持续输出其 `scale`。
-- 瞬时型：`mouse_wheel`、`pointer_delta`、`touchpad_pinch`、
+- 瞬时型：`mouse_wheel`、`pointer_scroll`、`pointer_delta`、`touchpad_pinch`、
   `touchpad_rotate`、`touchpad_swipe`。同一应用帧内的多个事件先累加，快照取样后清零。
 
 Manager 在每个底层事件之后先完成 Context 优先级与同名 Action 解析，再统一记录
@@ -189,7 +190,8 @@ Winit 的 `CursorMoved` 坐标是物理像素。Manager 用
 
 宿主必须在初始化以及 DPI 变化时调用 `set_pointer_scale_factor`。无效、非正或非有限
 倍率会回退到 `1.0`；有效倍率变化会清除旧光标基线，防止跨坐标系产生虚假 delta。
-该缩放只用于光标坐标和由它计算的指针 delta；滚轮及触控板值保持后端提供的单位。
+该缩放用于光标坐标、PointerDelta、PixelDelta 二维滚动和触控板空间位移；LineDelta、
+捏合与旋转是无量纲增量，保持后端提供的数值。
 
 窗口失焦会清空光标基线、按下的鼠标键并取消全部 Context 的当前状态；此前激活的
 Action 会在下一份快照得到一帧 `Completed`。UI 若有按住的主指针，也会在下一帧得到

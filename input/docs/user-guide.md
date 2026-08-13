@@ -51,7 +51,7 @@ input.apply_config(config).expect("应用输入配置");
 ```
 
 `apply_config` 是原子的：校验或编译失败时，Manager 继续使用上一份 Context。完整 RON
-字段、7 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
+字段、8 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
 
 一个可直接加载的 Tap + Hold/Chord 配置如下：
 
@@ -193,7 +193,7 @@ fn begin_update(input: &mut InputManager, delta_seconds: f32) -> InputFrame {
 | 类型 | Binding | 帧行为 |
 | --- | --- | --- |
 | 持续型 | `keyboard`、`mouse_button` | 按下状态一直保留到 release、Context 重置或失焦 |
-| 瞬时型 | `mouse_wheel`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、`touchpad_swipe` | 帧内累加，当前快照取样后清零 |
+| 瞬时型 | `mouse_wheel`、`pointer_scroll`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、`touchpad_swipe` | 帧内累加，当前快照取样后清零 |
 
 ## 5. 查询 Action
 
@@ -338,7 +338,7 @@ Context，以清理它们此前可能保存的按下状态；处理函数仍返�
 测试、输入回放和非 Winit 后端可直接构造底层事件：
 
 ```rust
-use input::{InputEvent, InputManager};
+use input::{InputEvent, InputManager, ScrollUnit};
 use math::Vec2;
 use winit::event::ElementState;
 use winit::keyboard::KeyCode;
@@ -350,12 +350,17 @@ let consumed = input.handle_input_event(InputEvent::keyboard(
     ElementState::Pressed,
 ));
 let _ = input.handle_input_event(InputEvent::PointerDelta(Vec2::new(3.0, -2.0)));
+let _ = input.handle_input_event(InputEvent::pointer_scroll(
+    Vec2::new(12.0, -8.0),
+    ScrollUnit::Pixel,
+));
 let frame = input.next_frame();
 ```
 
-`InputEvent` 共有与 7 类 Binding 对应的变体：`Keyboard`、`MouseButton`、
-`PointerDelta`、`MouseWheel`、`TouchpadPinch`、`TouchpadRotate`、`TouchpadSwipe`。
-`keyboard` 和 `mouse_button` 有便捷构造函数。
+`InputEvent` 提供 `Keyboard`、`MouseButton`、`PointerDelta`、`PointerScroll`、
+兼容用 `MouseWheel`、`TouchpadPinch`、`TouchpadRotate`、`TouchpadSwipe`。
+`pointer_scroll` 保留二维增量及 Line/Pixel 单位；`keyboard`、`mouse_button` 和
+`pointer_scroll` 有便捷构造函数。
 
 直注入鼠标键时 Manager 仍会维护“当前按下的鼠标键”，因此带 `button` 门控的
 `pointer_delta` 可以正常工作。直注入不会更新 Winit 光标位置，也不会收集 EUI 文本或

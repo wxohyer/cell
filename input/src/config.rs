@@ -10,6 +10,7 @@ use winit::keyboard::KeyCode;
 
 use crate::action::{ActionId, ActionKind};
 use crate::binding::BindingDefinition;
+use crate::event::ScrollUnit;
 
 #[derive(Debug, Error)]
 pub enum InputConfigError {
@@ -117,6 +118,13 @@ pub enum BindingConfig {
     MouseWheel {
         #[serde(default = "default_scale")]
         scale: f32,
+    },
+    /// Unit-filtered two-dimensional scroll input. Axis1D actions receive the
+    /// vertical component; Axis2D actions receive both components.
+    PointerScroll {
+        unit: ScrollUnit,
+        #[serde(default = "default_sensitivity")]
+        sensitivity: f32,
     },
     PointerDelta {
         #[serde(default)]
@@ -317,6 +325,13 @@ impl BindingConfig {
             Self::MouseWheel { scale } => {
                 ensure_finite(action, "mouse_wheel", "scale", *scale)?;
                 Ok(BindingDefinition::MouseWheel { scale: *scale })
+            }
+            Self::PointerScroll { unit, sensitivity } => {
+                ensure_finite(action, "pointer_scroll", "sensitivity", *sensitivity)?;
+                Ok(BindingDefinition::PointerScroll {
+                    unit: *unit,
+                    sensitivity: *sensitivity,
+                })
             }
             Self::PointerDelta {
                 button,

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
+use input::InputManager;
 use math::Vec2;
 use render::core::bootstrap::{BootstrapError, RenderBootstrap, initialize, resize_surface};
 #[cfg(not(target_arch = "wasm32"))]
@@ -9,12 +10,11 @@ use render::{SurfaceErrorAction, UiGridRenderer, UiMeshRenderer, surface_error_a
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
-    event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
-    keyboard::{Key, NamedKey},
+    event::WindowEvent,
     window::Window,
 };
 
-use crate::ui::BlueprintUi;
+use crate::{controls, ui::BlueprintUi};
 
 pub fn run() -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -33,10 +33,7 @@ struct State<'a> {
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
     scale_factor: f32,
-    pointer: Option<Vec2>,
-    secondary_down: bool,
-    middle_down: bool,
-    alt_down: bool,
+    input: InputManager,
     last_tick_seconds: f64,
 }
 
@@ -58,6 +55,11 @@ impl<'a> State<'a> {
         let grid_renderer = UiGridRenderer::new(&bootstrap.context);
         let mut ui = BlueprintUi::new();
         ui.set_scale_factor(scale);
+        let mut input = InputManager::new();
+        input
+            .apply_config(controls::input_config())
+            .expect("Blueprint input configuration must be valid");
+        input.set_pointer_scale_factor(scale);
         let mut state = Self {
             window,
             bootstrap,
@@ -67,10 +69,7 @@ impl<'a> State<'a> {
             physical_size,
             logical_size,
             scale_factor: scale,
-            pointer: None,
-            secondary_down: false,
-            middle_down: false,
-            alt_down: false,
+            input,
             last_tick_seconds: now_seconds(),
         };
         state.update_gpu_state();
@@ -78,101 +77,15 @@ impl<'a> State<'a> {
     }
 
     fn handle_window_event(&mut self, event: &WindowEvent) {
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let next = Vec2::new(
-                    position.x as f32 / self.scale_factor,
-                    position.y as f32 / self.scale_factor,
-                );
-                if (self.secondary_down || self.middle_down)
-                    && let Some(previous) = self.pointer
-                {
-                    self.ui.pan_canvas(next - previous);
-                }
-                self.pointer = Some(next);
-                self.ui.pointer_moved(next, self.logical_size);
-            }
-            WindowEvent::CursorLeft { .. } => {
-                self.pointer = None;
-                self.ui.pointer_left();
-            }
-            WindowEvent::MouseInput { state, button, .. } => match button {
-                MouseButton::Left => match state {
-                    ElementState::Pressed => {
-                        self.ui.primary_pressed(self.logical_size, self.alt_down)
-                    }
-                    ElementState::Released => self.ui.primary_released(self.logical_size),
-                },
-                MouseButton::Right => self.secondary_down = *state == ElementState::Pressed,
-                MouseButton::Middle => self.middle_down = *state == ElementState::Pressed,
-                _ => {}
-            },
-            WindowEvent::MouseWheel { delta, .. } => match delta {
-                // macOS trackpads report two-finger scrolling as pixel deltas.
-                // Treat it as natural panning; pinch is handled independently.
-                MouseScrollDelta::PixelDelta(delta) => {
-                    self.ui.pan_canvas(Vec2::new(
-                        delta.x as f32 / self.scale_factor,
-                        delta.y as f32 / self.scale_factor,
-                    ));
-                }
-                MouseScrollDelta::LineDelta(_, y) if y.abs() > f32::EPSILON => {
-                    self.ui
-                        .zoom_canvas(2.0_f32.powf(*y * 0.12), self.logical_size);
-                }
-                MouseScrollDelta::LineDelta(_, _) => {}
-            },
-            WindowEvent::PinchGesture { delta, phase, .. }
-                if !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled)
-                    && delta.is_finite()
-                    && delta.abs() > f64::EPSILON =>
-            {
-                self.ui
-                    .zoom_canvas((1.0 + *delta as f32).clamp(0.5, 1.5), self.logical_size);
-            }
-            WindowEvent::PanGesture { delta, phase, .. }
-                if !matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) =>
-            {
-                self.ui.pan_canvas(Vec2::new(
-                    delta.x / self.scale_factor,
-                    delta.y / self.scale_factor,
-                ));
-            }
-            WindowEvent::Ime(winit::event::Ime::Commit(text)) => self.ui.insert_text(text),
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.alt_down = modifiers.state().alt_key();
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                match &event.logical_key {
-                    Key::Named(NamedKey::Enter) => self.ui.commit_title(),
-                    Key::Named(NamedKey::Backspace) => self.ui.backspace(),
-                    Key::Named(NamedKey::Escape) => self.ui.cancel_interaction(),
-                    Key::Named(NamedKey::Space) if !self.ui.is_title_editing() => {
-                        self.ui.run_blueprint()
-                    }
-                    Key::Character(value) if value == "0" && !self.ui.is_title_editing() => {
-                        self.ui.reset_view()
-                    }
-                    _ => {
-                        if let Some(text) = &event.text {
-                            self.ui.insert_text(text);
-                        }
-                    }
-                }
-            }
-            WindowEvent::Focused(false) => {
-                self.secondary_down = false;
-                self.middle_down = false;
-                self.alt_down = false;
-            }
-            _ => {}
-        }
+        self.input.handle_window_event(event);
     }
 
     fn update_gpu_state(&mut self) {
         let now = now_seconds();
         let elapsed = (now - self.last_tick_seconds).max(0.0);
         self.last_tick_seconds = now;
+        let input = self.input.next_frame_with_delta(elapsed as f32);
+        self.ui.apply_input(&input, self.logical_size);
         self.ui.tick(elapsed);
         let mesh = self.ui.build_mesh(self.logical_size);
         let mut grid = self.ui.grid_state(self.logical_size);
@@ -202,6 +115,7 @@ impl<'a> State<'a> {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
             self.scale_factor = scale;
+            self.input.set_pointer_scale_factor(scale);
             self.logical_size =
                 Vec2::new(config.width as f32 / scale, config.height as f32 / scale);
             self.ui.set_scale_factor(scale);

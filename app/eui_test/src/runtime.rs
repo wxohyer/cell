@@ -28,6 +28,9 @@ pub trait DemoUi {
     /// 访问 UI 使用的图片图集。
     fn image_atlas(&self) -> eui::SharedImageAtlas;
 
+    /// 更新 UI 的设备像素倍率，并使需要重建的缓存失效。
+    fn set_scale_factor(&mut self, scale_factor: f32) -> bool;
+
     /// 将输入帧应用到 UI。
     fn apply_input(&mut self, input: &UiInputFrame);
 
@@ -159,7 +162,8 @@ impl<'a, U: DemoUi> State<'a, U> {
         );
         let grid_renderer = UiGridRenderer::new(&bootstrap.context);
 
-        let ui = U::init();
+        let mut ui = U::init();
+        ui.set_scale_factor(scale_factor);
         let atlas = ui.font_atlas();
         ui_renderer.update_font_atlas(&bootstrap.context, &atlas);
         let images = ui.image_atlas();
@@ -287,6 +291,7 @@ impl<'a, U: DemoUi> State<'a, U> {
         if let Some(config) = resize_surface(&mut self.bootstrap, new_size) {
             self.size = new_size;
             let scale_factor = self.window.scale_factor() as f32;
+            self.ui.set_scale_factor(scale_factor);
             self.ui_size = Vec2::new(
                 config.width as f32 / scale_factor,
                 config.height as f32 / scale_factor,
@@ -303,6 +308,7 @@ impl<'a, U: DemoUi> State<'a, U> {
     pub(crate) fn reconfigure_surface(&mut self) {
         if let Some(config) = resize_surface(&mut self.bootstrap, self.size) {
             let scale_factor = self.window.scale_factor() as f32;
+            self.ui.set_scale_factor(scale_factor);
             self.ui_size = Vec2::new(
                 config.width as f32 / scale_factor,
                 config.height as f32 / scale_factor,

@@ -660,6 +660,10 @@ impl DemoUi for DockTabUi {
         DockTabUi::image_atlas(self)
     }
 
+    fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
+        self.runtime.set_scale_factor(scale_factor)
+    }
+
     fn apply_input(&mut self, input: &UiInputFrame) {
         DockTabUi::apply_input(self, input);
     }

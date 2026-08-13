@@ -20,6 +20,7 @@ members = [
     "arena/render_demo",
     "arena/render_playground",
     "arena/main_frame",
+    "examples/eui/layout",
     "animation",
     "core",
 ]

@@ -99,7 +99,9 @@
             </Bottom>
             <Center>
               <Frame class="surface canvas-frame">
-                {{DOCUMENT}}
+                <Retainer id="preview-cache" clip-content="true">
+                  {{DOCUMENT}}
+                </Retainer>
               </Frame>
             </Center>
           </DockPanel>

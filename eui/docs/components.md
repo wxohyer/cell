@@ -17,6 +17,12 @@
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，
 业务层消费 `InspectorEvent` 后写回自己的领域模型。控件不直接持有编辑器对象。
 
+## Retainer
+
+`Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点
+必须包含且仅包含一个子控件；默认仅在自身或内容变脏时刷新，`clip-content` 控制是否
+把内容裁剪到 Retainer 边界。它适合不随外围状态一起变化的预览或静态面板。
+
 ## Modal、Popover 与 Popconfirm
 
 这些控件通过 overlay 显示，不要求布局容器识别具体控件类型。应用应根据控件事件

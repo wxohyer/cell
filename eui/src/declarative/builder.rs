@@ -17,8 +17,9 @@ use crate::{
         Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
         FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle, Label,
         LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView,
-        TextInput, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
+        NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent, Slider, Switch,
+        SwitchEvent, TabView, TextInput, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene,
+        WidgetId, WidgetRef,
     },
 };
 
@@ -344,6 +345,7 @@ impl Builder<'_> {
             "UniformGridPanel" => Box::new(self.build_uniform_grid(element, &style)?),
             "SizeBox" => Box::new(self.build_size_box(element, &style)?),
             "Frame" | "FrameContainer" => Box::new(self.build_frame(element, &style)?),
+            "Retainer" | "RetainerPanel" => Box::new(self.build_retainer(element)?),
             "Canvas" => Box::new(self.build_canvas(element, &style)?),
             "Button" => Box::new(self.build_button(element, &style)?),
             "Label" => Box::new(self.build_label(element, &style)?),
@@ -432,6 +434,15 @@ impl Builder<'_> {
             panel.add_child(self.build_element(child)?);
         }
         Ok(panel)
+    }
+
+    fn build_retainer(&mut self, element: &UiElement) -> Result<RetainerPanel, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut retainer = RetainerPanel::new(content);
+        if let Some(clip) = bool_attribute(element, "clip-content")? {
+            retainer.set_clip_content(clip);
+        }
+        Ok(retainer)
     }
 
     fn build_dock(
@@ -1731,6 +1742,25 @@ mod tests {
         let mut runtime = UiRuntime::new(scene);
         let mesh = runtime.render(Vec2::new(800.0, 600.0));
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn builds_retainer_with_indexed_content() {
+        let mut output = build(
+            r#"
+            <Retainer id="preview-cache" clip-content="true">
+              <Label id="preview-label" text="Cached preview"/>
+            </Retainer>
+            "#,
+        );
+        assert!(output.id("preview-cache").is_some());
+        assert!(output.id("preview-label").is_some());
+        let scene = scene_from(&mut output);
+        let retainer = scene
+            .widget(output.id("preview-cache").unwrap())
+            .and_then(|widget| widget.as_any().downcast_ref::<RetainerPanel>())
+            .expect("retainer exists");
+        assert!(retainer.clip_content());
     }
 
     #[test]

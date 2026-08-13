@@ -115,3 +115,30 @@ cargo bench -p render --bench ui_offscreen
 - `render_3d/objects/1000`。
 
 未来的回放场景必须固定输入序列、随机种子、窗口尺寸、缩放比例和资产版本。
+
+## 当前编辑器优化记录
+
+1000 节点 `selection` 场景的细分基线表明，完整重建中的字体 atlas 创建占据约
+77ms，而 XML 解析、Widget 构建和 TreeView 构造合计约 3ms。当前实现据此做了三项
+有边界的优化：
+
+- 重建 Widget 树时复用现有字体与图片 atlas，首次启动仍创建资源；
+- EUI 只在窗口尺寸或 Widget 脏状态变化时重新布局；
+- `UiFrame::mesh_changed` 标记网格是否真正重建，应用仅在变化时上传 GPU buffer。
+
+在同一 Apple M4/Metal、1000 节点选择 smoke 场景中，动作帧 p95 从约 99.6ms 降到
+约 29.6ms，普通非动作帧中位数从约 15.8ms 降到约 0.2ms。不同采样批次的
+surface/present 等待存在明显波动，这些数字用于确认优化方向，不作为跨机器基线。
+该阶段动作帧仍超过 60Hz 预算，数据将下一瓶颈定位为新 TreeView 的完整布局与 mesh
+生成，因此后续优先验证 TreeView 可视行裁剪和增量选择更新。
+
+后续 1000 节点选择优化将选择操作改为原位更新 TreeView、状态绑定和 Inspector，
+不再重建 XML 与整个 Widget 树；TreeView 只生成当前裁剪视口内行的绘制数据。预览
+子树使用声明式 `Retainer` 缓存 mesh 和 preferred size，边界及内容不变时跳过递归
+布局；TreeView 同时区分结构布局脏和选择高亮绘制脏。
+
+在同一机器的 160 帧真实窗口复测中，动作帧 p95 从上一阶段约 29.62ms 降至
+16.14ms，`scenario.step` p95 从 6.52ms 降至 0.16ms，`ui.update` p95 从
+21.05ms 降至 13.96ms。该批次动作帧 p95 低于 60Hz 的 16.67ms CPU 预算，但余量
+较小；应继续使用更长采样和固定机器基线观察稳定性，不能把一次 smoke 结果当作性能
+保证。

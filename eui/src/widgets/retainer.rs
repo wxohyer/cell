@@ -35,6 +35,7 @@ pub struct RetainerPanel {
     clip_content: bool,
     update_mode: RetainerUpdateMode,
     cache: RefCell<RetainerCache>,
+    cached_preferred_size: Cell<Vec2>,
     manual_invalidation: Cell<bool>,
 }
 
@@ -48,6 +49,7 @@ impl RetainerPanel {
             clip_content: true,
             update_mode: RetainerUpdateMode::WhenDirty,
             cache: RefCell::new(RetainerCache::default()),
+            cached_preferred_size: Cell::new(Vec2::ZERO),
             manual_invalidation: Cell::new(false),
         }
     }
@@ -62,6 +64,7 @@ impl RetainerPanel {
 
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         self.dirty = true;
+        self.cached_preferred_size.set(Vec2::ZERO);
         &mut self.content
     }
 
@@ -69,6 +72,7 @@ impl RetainerPanel {
         self.content = content;
         self.dirty = true;
         self.cache.replace(RetainerCache::default());
+        self.cached_preferred_size.set(Vec2::ZERO);
     }
 
     pub fn clip_content(&self) -> bool {
@@ -142,7 +146,13 @@ impl Widget for RetainerPanel {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.content.preferred_size()
+        let cached = self.cached_preferred_size.get();
+        if cached != Vec2::ZERO && !self.content.is_dirty() {
+            return cached;
+        }
+        let preferred = self.content.preferred_size();
+        self.cached_preferred_size.set(preferred);
+        preferred
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -150,11 +160,14 @@ impl Widget for RetainerPanel {
             origin,
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
         );
-        if new_bounds.min != self.bounds.min || new_bounds.max != self.bounds.max {
+        let bounds_changed = new_bounds.min != self.bounds.min || new_bounds.max != self.bounds.max;
+        if bounds_changed {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.content.layout(origin, max_size);
+        if bounds_changed || self.content.is_dirty() {
+            self.content.layout(origin, max_size);
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -214,16 +227,23 @@ mod tests {
         id: WidgetId,
         preferred: Vec2,
         bounds: Cell<Rect>,
+        layout_calls: Rc<Cell<u32>>,
         render_calls: Rc<Cell<u32>>,
         dirty: Rc<Cell<bool>>,
     }
 
     impl DummyWidget {
-        fn new(preferred: Vec2, render_calls: Rc<Cell<u32>>, dirty: Rc<Cell<bool>>) -> Self {
+        fn new(
+            preferred: Vec2,
+            layout_calls: Rc<Cell<u32>>,
+            render_calls: Rc<Cell<u32>>,
+            dirty: Rc<Cell<bool>>,
+        ) -> Self {
             Self {
                 id: Uuid::new_v4(),
                 preferred,
                 bounds: Cell::new(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)),
+                layout_calls,
                 render_calls,
                 dirty,
             }
@@ -240,6 +260,8 @@ mod tests {
         }
 
         fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.layout_calls
+                .set(self.layout_calls.get().saturating_add(1));
             self.bounds.set(Rect::from_min_max(
                 origin,
                 Vec2::new(origin.x + size.x, origin.y + size.y),
@@ -277,9 +299,11 @@ mod tests {
     #[test]
     fn retainer_caches_render_until_invalidated() {
         let render_calls = Rc::new(Cell::new(0));
+        let layout_calls = Rc::new(Cell::new(0));
         let dirty_flag = Rc::new(Cell::new(true));
         let child = DummyWidget::new(
             Vec2::new(50.0, 50.0),
+            layout_calls.clone(),
             render_calls.clone(),
             dirty_flag.clone(),
         );
@@ -296,6 +320,8 @@ mod tests {
         assert_eq!(render_calls.get(), 1);
         retainer.mark_clean();
         dirty_flag.set(false);
+        retainer.layout(Vec2::ZERO, Vec2::new(100.0, 100.0));
+        assert_eq!(layout_calls.get(), 1);
 
         {
             let mut renderer = Renderer::new(&mut font, None);
@@ -318,9 +344,11 @@ mod tests {
     #[test]
     fn interval_update_triggers_periodically() {
         let render_calls = Rc::new(Cell::new(0));
+        let layout_calls = Rc::new(Cell::new(0));
         let dirty_flag = Rc::new(Cell::new(true));
         let child = DummyWidget::new(
             Vec2::new(20.0, 20.0),
+            layout_calls,
             render_calls.clone(),
             dirty_flag.clone(),
         );

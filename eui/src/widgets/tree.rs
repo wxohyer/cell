@@ -72,6 +72,7 @@ pub struct TreeView {
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    layout_dirty: bool,
     dirty: bool,
 }
 
@@ -110,6 +111,7 @@ impl TreeView {
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            layout_dirty: true,
             dirty: true,
         }
     }
@@ -117,6 +119,7 @@ impl TreeView {
     pub fn add_root(&mut self, node: TreeNode) -> TreeNodeId {
         let id = node.id;
         self.roots.push(node);
+        self.layout_dirty = true;
         self.dirty = true;
         id
     }
@@ -126,6 +129,7 @@ impl TreeView {
     }
 
     pub fn roots_mut(&mut self) -> &mut [TreeNode] {
+        self.layout_dirty = true;
         self.dirty = true;
         &mut self.roots
     }
@@ -146,6 +150,7 @@ impl TreeView {
             && node.expanded != expanded
         {
             node.expanded = expanded;
+            self.layout_dirty = true;
             self.dirty = true;
         }
     }
@@ -378,6 +383,7 @@ impl TreeView {
             self.pointer_down = false;
         }
         self.dirty = true;
+        self.layout_dirty = false;
     }
 }
 
@@ -396,11 +402,14 @@ impl Widget for TreeView {
         let width = max_size.x.max(preferred_width);
         let height = preferred_height;
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+        let bounds_changed = self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max;
+        if bounds_changed {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.rebuild_rows();
+        if bounds_changed || self.layout_dirty {
+            self.rebuild_rows();
+        }
     }
 
     fn bounds(&self) -> Rect {
@@ -424,6 +433,11 @@ impl Widget for TreeView {
         }
 
         for row in &self.rows {
+            // 父 Panel/ScrollView 已经设置裁剪区域。保留完整 rows 供布局和命中测试使用，
+            // 但完全位于视口外的行无需生成背景、图标和字形。
+            if !renderer.is_rect_visible(row.bounds) {
+                continue;
+            }
             if let Some(color) = if self.selected == Some(row.id) {
                 Some(self.style.selected_color)
             } else if self.hovered == Some(row.id) {

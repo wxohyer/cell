@@ -222,6 +222,10 @@ impl FrameTimer {
         self.sample.set_stage(name, started.elapsed());
     }
 
+    pub fn stage_duration(&mut self, name: impl Into<String>, elapsed: Duration) {
+        self.sample.set_stage(name, elapsed);
+    }
+
     pub fn frame_interval(&mut self, interval: Duration) {
         self.sample.frame_interval_ms = Some(duration_ms(interval));
     }

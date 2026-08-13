@@ -340,6 +340,18 @@ impl<'a> Renderer<'a> {
         self.clip_stack.pop();
     }
 
+    /// 返回矩形是否与当前裁剪区域相交。
+    ///
+    /// 复杂控件可用它跳过完全位于滚动视口之外的绘制工作；没有活动裁剪时始终可见。
+    pub fn is_rect_visible(&self, rect: Rect) -> bool {
+        self.current_clip().is_none_or(|clip| {
+            rect.max.x >= clip.min.x
+                && rect.min.x <= clip.max.x
+                && rect.max.y >= clip.min.y
+                && rect.min.y <= clip.max.y
+        })
+    }
+
     fn current_clip(&self) -> Option<Rect> {
         self.clip_stack.last().copied()
     }
@@ -466,6 +478,19 @@ mod tests {
         );
         let mesh = r.into_mesh();
         assert!(!mesh.vertices.is_empty() || !mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn rect_visibility_uses_active_clip() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let inside = Rect::from_min_max(Vec2::new(5.0, 5.0), Vec2::new(15.0, 15.0));
+        let outside = Rect::from_min_max(Vec2::new(25.0, 25.0), Vec2::new(35.0, 35.0));
+
+        assert!(renderer.is_rect_visible(outside));
+        renderer.push_clip(Rect::from_min_max(Vec2::ZERO, Vec2::new(20.0, 20.0)));
+        assert!(renderer.is_rect_visible(inside));
+        assert!(!renderer.is_rect_visible(outside));
     }
 
     #[test]

@@ -247,6 +247,9 @@ mod tests {
         let first = runtime.render(Vec2::new(64.0, 64.0));
         assert!(!first.vertices.is_empty() || !first.glyphs.is_empty());
 
+        let cached = runtime.update(Vec2::new(64.0, 64.0));
+        assert!(!cached.mesh_changed);
+
         runtime.pointer_moved(Vec2::new(1.0, 1.0));
         runtime.pointer_pressed();
         let _ = runtime.update(Vec2::new(64.0, 64.0));

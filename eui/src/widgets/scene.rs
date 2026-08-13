@@ -71,6 +71,8 @@ pub struct UiInput {
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
     pub mesh: UiMesh,
+    /// Whether `mesh` was rebuilt instead of cloned from the scene cache.
+    pub mesh_changed: bool,
     pub button_events: Vec<(WidgetId, ButtonEvent)>,
     pub slider_events: Vec<(WidgetId, SliderResponse)>,
     pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
@@ -193,17 +195,18 @@ impl UiScene {
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> UiMesh {
         // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
-        if self
+        let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
-            .unwrap_or(true)
-        {
+            .unwrap_or(true);
+        let needs_layout = size_changed || self.root.is_dirty();
+        if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
         }
-        self.root.layout(Vec2::new(0.0, 0.0), size);
-        prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
-        if self.root.is_dirty() {
+        if needs_layout {
+            self.root.layout(Vec2::new(0.0, 0.0), size);
+            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         self.render_after_layout()
@@ -212,17 +215,18 @@ impl UiScene {
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
         // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
-        if self
+        let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
-            .unwrap_or(true)
-        {
+            .unwrap_or(true);
+        let needs_layout = size_changed || self.root.is_dirty();
+        if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
         }
-        self.root.layout(Vec2::new(0.0, 0.0), size);
-        prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
-        if self.root.is_dirty() {
+        if needs_layout {
+            self.root.layout(Vec2::new(0.0, 0.0), size);
+            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
 
@@ -331,6 +335,7 @@ impl UiScene {
         }
 
         frame.cursor_icon = cursor_icon;
+        frame.mesh_changed = self.dirty || self.root.is_dirty();
         frame.mesh = self.render_after_layout();
         frame.ime_position = self.focused_text_input_caret_position();
         frame
@@ -347,7 +352,14 @@ impl UiScene {
 
         let images = self.images.borrow();
         let mut renderer = Renderer::new(&mut font, Some(&*images));
+        let viewport_clipped = self.last_size.is_some();
+        if let Some(size) = self.last_size {
+            renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
+        }
         self.root.render(&mut renderer);
+        if viewport_clipped {
+            renderer.pop_clip();
+        }
         let overlay_capture = renderer.begin_capture();
         let mut overlay_bounds = Vec::new();
         render_dropdown_overlays(&self.root, &mut renderer, &mut overlay_bounds);

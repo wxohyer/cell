@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::{Duration, Instant},
+};
 
 use eui::{
     BuildOutput, ButtonEvent, DeclarativeError, Inspector, InspectorCategory, InspectorEvent,
@@ -6,9 +9,9 @@ use eui::{
     UiDocument, UiFrame, UiRuntime, UiScene, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use input::UiInputFrame;
-use math::{Color32, UiMesh, Vec2};
+use math::{Color32, Vec2};
 
-use crate::runtime::{BenchmarkStep, CellUiEditorApplication};
+use crate::runtime::{BenchmarkStep, CellUiEditorApplication, ProcessedUiFrame};
 use crate::{ComponentTemplate, EditorModel, NodeId, WidgetKind};
 
 const SHELL_XML: &str = include_str!("../ui/cell_ui_editor.eui.xml");
@@ -33,6 +36,7 @@ pub struct UiEditor {
     status: String,
     device: &'static str,
     preview: bool,
+    performance_stages: Vec<(String, Duration)>,
 }
 
 impl UiEditor {
@@ -57,6 +61,7 @@ impl UiEditor {
             status,
             device: "桌面",
             preview: false,
+            performance_stages: Vec::new(),
         }
     }
 
@@ -66,13 +71,21 @@ impl UiEditor {
             "手机" => "手机 · 390 × 844",
             _ => "桌面 · 960 × 600",
         };
-        match build_runtime(&self.editor, self.size, &self.status, device_label) {
-            Ok((runtime, output, model, ids, nodes)) => {
+        let resources = (self.runtime.font_atlas(), self.runtime.image_atlas());
+        match build_runtime_profiled(
+            &self.editor,
+            self.size,
+            &self.status,
+            device_label,
+            Some(resources),
+        ) {
+            Ok(((runtime, output, model, ids, nodes), stages)) => {
                 self.runtime = runtime;
                 self.output = output;
                 self.view_model = model;
                 self.ids = ids;
                 self.tree_nodes = nodes;
+                self.performance_stages = stages;
             }
             Err(error) => self.status = format!("构建失败：{error}"),
         }
@@ -82,6 +95,47 @@ impl UiEditor {
         self.status = value.into();
         self.view_model
             .insert("ui.status".into(), UiValue::Text(self.status.clone()));
+    }
+
+    fn select_node_incremental(&mut self, node: NodeId, tree_id: Option<TreeNodeId>) -> bool {
+        let Some(selected) = self.editor.document.node(node) else {
+            return false;
+        };
+        let selected_name = selected.name.clone();
+        self.editor.selected = node;
+        self.set_status(format!("已选择 {selected_name}"));
+
+        let categories = inspector_categories(&self.editor);
+        let subtitle = self
+            .editor
+            .document
+            .node(node)
+            .map(|selected| format!("{} · {}", selected.kind.tag(), selected.name));
+        let scene = self.runtime.scene_mut();
+        if let Some(tree_id) = tree_id
+            && let Some(tree) = scene
+                .widget_mut(self.ids.tree)
+                .and_then(|widget| widget.as_any_mut().downcast_mut::<TreeView>())
+        {
+            tree.set_selected(Some(tree_id));
+        }
+        self.output.apply_bindings(scene, &self.view_model);
+        if let Some(inspector) = scene
+            .widget_mut(self.ids.inspector)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Inspector>())
+        {
+            inspector.set_categories(categories);
+            if let Some(subtitle) = subtitle {
+                inspector.set_subtitle(subtitle);
+            }
+        }
+        true
+    }
+
+    fn tree_id_for_node(&self, node: NodeId) -> Option<TreeNodeId> {
+        self.tree_nodes
+            .iter()
+            .find_map(|(tree, mapped)| (*mapped == node).then_some(*tree))
     }
 
     fn target_container(&self) -> NodeId {
@@ -304,8 +358,9 @@ impl CellUiEditorApplication for UiEditor {
         }
         self.runtime.update(size)
     }
-    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> ProcessedUiFrame {
         let mut rebuild = false;
+        let mut rerender = false;
         for (id, event) in &frame.button_events {
             if matches!(event, ButtonEvent::Clicked)
                 && let Some(command) = self.output.commands().command_for(*id).map(str::to_owned)
@@ -323,15 +378,7 @@ impl CellUiEditorApplication for UiEditor {
                 && let Some(tree_id) = event.selected
                 && let Some(node) = self.tree_nodes.get(&tree_id).copied()
             {
-                self.editor.selected = node;
-                self.set_status(format!(
-                    "已选择 {}",
-                    self.editor
-                        .document
-                        .node(node)
-                        .map_or("控件", |n| n.name.as_str())
-                ));
-                rebuild = true;
+                rerender |= self.select_node_incremental(node, None);
             }
         }
         for (_, response) in &frame.inspector_events {
@@ -339,12 +386,16 @@ impl CellUiEditorApplication for UiEditor {
                 rebuild |= self.apply_inspector_event(event);
             }
         }
-        if rebuild {
+        let mesh_changed = rebuild || rerender || frame.mesh_changed;
+        let mesh = if rebuild {
             self.rebuild();
+            self.runtime.render(size)
+        } else if rerender {
             self.runtime.render(size)
         } else {
             frame.mesh
-        }
+        };
+        ProcessedUiFrame { mesh, mesh_changed }
     }
     fn prepare_benchmark(&mut self, scenario: &str) {
         let Some(target_count) = benchmark_node_count(scenario) else {
@@ -396,10 +447,8 @@ impl CellUiEditorApplication for UiEditor {
                     .copied()
                     .collect::<Vec<_>>();
                 if let Some(selected) = ids.get((sequence as usize / 5) % ids.len()).copied() {
-                    self.editor.selected = selected;
-                    self.set_status(format!("性能场景选择节点 {selected}"));
-                    self.rebuild();
-                    true
+                    let tree_id = self.tree_id_for_node(selected);
+                    self.select_node_incremental(selected, tree_id)
                 } else {
                     false
                 }
@@ -432,6 +481,9 @@ impl CellUiEditorApplication for UiEditor {
             acted,
             document_nodes: self.editor.document.nodes.len(),
         }
+    }
+    fn take_performance_stages(&mut self) -> Vec<(String, Duration)> {
+        std::mem::take(&mut self.performance_stages)
     }
     fn set_scale_factor(&mut self, value: f32) {
         self.runtime.set_scale_factor(value);
@@ -474,20 +526,51 @@ fn build_runtime(
     status: &str,
     device: &str,
 ) -> Result<RuntimeBuild, DeclarativeError> {
+    build_runtime_profiled(editor, size, status, device, None).map(|(runtime, _)| runtime)
+}
+
+fn build_runtime_profiled(
+    editor: &EditorModel,
+    size: Vec2,
+    status: &str,
+    device: &str,
+    resources: Option<(eui::SharedFontAtlas, eui::SharedImageAtlas)>,
+) -> Result<(RuntimeBuild, Vec<(String, Duration)>), DeclarativeError> {
+    let mut stages = Vec::new();
+    let mut measure = |name: &str, started: Instant| {
+        stages.push((format!("rebuild.{name}"), started.elapsed()));
+    };
+
+    let started = Instant::now();
     let authored = editor.document.to_xml();
+    measure("document_xml", started);
+
+    let started = Instant::now();
     let fragment = authored.lines().skip(1).collect::<Vec<_>>().join("\n");
     let xml = SHELL_XML.replace("{{DOCUMENT}}", &fragment);
+    measure("shell_assembly", started);
+
+    let started = Instant::now();
     let document = UiDocument::parse(&xml)?;
+    measure("xml_parse", started);
+
+    let started = Instant::now();
     let combined_css = format!("{SHELL_CSS}\n{}", editor.document.stylesheet);
     let styles = StyleSheet::parse(&combined_css)?;
+    measure("css_parse", started);
+
+    let started = Instant::now();
     let mut output = document.build(&styles, &WidgetFactoryRegistry::new())?;
+    measure("widget_build", started);
     let ids = LayoutIds::from_output(&output)?;
+
+    let started = Instant::now();
     let model = BTreeMap::from([
         ("ui.status".into(), UiValue::Text(status.into())),
         ("ui.device".into(), UiValue::Text(device.into())),
         (
             "source.xml".into(),
-            UiValue::Text(compact_source(&editor.document.to_xml())),
+            UiValue::Text(compact_source(&authored)),
         ),
         (
             "source.css".into(),
@@ -498,14 +581,29 @@ fn build_runtime(
             UiValue::Text("欢迎使用 Cell UI Editor".into()),
         ),
     ]);
+    measure("view_model", started);
+
+    let started = Instant::now();
     let mut root = Panel::new();
     root.set_padding(0.0);
     root.set_spacing(0.0);
     root.style_mut().background = Some(Color32::from_rgb(17, 23, 34));
     root.add_child(output.take_root());
-    let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
-    let mut scene = UiScene::with_font(root, font);
+    measure("root_setup", started);
+
+    let started = Instant::now();
+    let mut scene = if let Some((font, images)) = resources {
+        UiScene::with_shared_resources(root, font, images)
+    } else {
+        let font =
+            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        UiScene::with_font(root, font)
+    };
+    measure("resource_setup", started);
+
+    let started = Instant::now();
     output.apply_bindings(&mut scene, &model);
+    measure("scene_bindings", started);
     if let Some(widget) = scene
         .widget_mut(ids.root)
         .and_then(|w| w.as_any_mut().downcast_mut::<SizeBox>())
@@ -513,6 +611,7 @@ fn build_runtime(
         widget.set_width(Some(size.x));
         widget.set_height(Some(size.y));
     }
+    let started = Instant::now();
     let mut node_map = HashMap::new();
     let (tree_root, selected_tree) = make_tree(
         &editor.document,
@@ -527,6 +626,9 @@ fn build_runtime(
         tree.add_root(tree_root);
         tree.set_selected(selected_tree);
     }
+    measure("tree_build", started);
+
+    let started = Instant::now();
     if let Some(inspector) = scene
         .widget_mut(ids.inspector)
         .and_then(|w| w.as_any_mut().downcast_mut::<Inspector>())
@@ -536,7 +638,11 @@ fn build_runtime(
             inspector.set_subtitle(format!("{} · {}", node.kind.tag(), node.name));
         }
     }
-    Ok((UiRuntime::new(scene), output, model, ids, node_map))
+    measure("inspector_build", started);
+    Ok((
+        (UiRuntime::new(scene), output, model, ids, node_map),
+        stages,
+    ))
 }
 
 impl LayoutIds {
@@ -683,6 +789,79 @@ mod tests {
         assert!(
             !mesh.vertices.is_empty() || !mesh.glyphs.is_empty(),
             "declarative editor must render a visible first frame"
+        );
+    }
+
+    #[test]
+    fn selection_updates_existing_tree_and_inspector() {
+        let mut editor = UiEditor::new_with_size(Vec2::new(1280.0, 800.0));
+        editor.prepare_benchmark("cell_ui_editor/selection/1000_nodes");
+        let tree_widget_id = editor.ids.tree;
+        let selected = editor
+            .editor
+            .document
+            .nodes
+            .keys()
+            .copied()
+            .find(|node| *node != editor.editor.selected)
+            .expect("benchmark document has another node");
+        let tree_id = editor.tree_id_for_node(selected).expect("tree id exists");
+
+        assert!(editor.select_node_incremental(selected, Some(tree_id)));
+        assert_eq!(editor.ids.tree, tree_widget_id);
+        let tree = editor
+            .runtime
+            .scene()
+            .widget(editor.ids.tree)
+            .and_then(|widget| widget.as_any().downcast_ref::<TreeView>())
+            .expect("tree exists");
+        assert_eq!(tree.selected(), Some(tree_id));
+        let inspector = editor
+            .runtime
+            .scene()
+            .widget(editor.ids.inspector)
+            .and_then(|widget| widget.as_any().downcast_ref::<Inspector>())
+            .expect("inspector exists");
+        assert!(!inspector.categories_len().eq(&0));
+    }
+
+    #[test]
+    fn pointer_tree_selection_updates_editor_model() {
+        let size = Vec2::new(1280.0, 800.0);
+        let mut editor = UiEditor::new_with_size(size);
+        let _ = editor.runtime.render(size);
+        let tree_bounds = editor
+            .runtime
+            .scene()
+            .widget(editor.ids.tree)
+            .expect("tree exists")
+            .bounds();
+        let pointer = Vec2::new(
+            tree_bounds.min.x + 70.0,
+            tree_bounds.min.y + 7.0 + 2.0 * 30.0 + 14.0,
+        );
+
+        editor.runtime.pointer_moved(pointer);
+        editor.runtime.pointer_pressed();
+        let pressed = editor.update(size);
+        let _ = editor.process_frame(pressed, size);
+        editor.runtime.pointer_released();
+        let released = editor.update(size);
+        assert!(
+            released
+                .tree_events
+                .iter()
+                .any(|(_, event)| event.selection_changed)
+        );
+        let _ = editor.process_frame(released, size);
+
+        assert_eq!(
+            editor
+                .editor
+                .document
+                .node(editor.editor.selected)
+                .map(|node| node.name.as_str()),
+            Some("heading")
         );
     }
 

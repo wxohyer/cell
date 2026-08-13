@@ -1,4 +1,8 @@
-use std::{env, sync::Arc, time::Instant};
+use std::{
+    env,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use cell_perf::{FrameTimer, PerfSession};
 use eui::CursorIcon;
@@ -27,10 +31,13 @@ pub trait CellUiEditorApplication {
     fn image_atlas(&self) -> eui::SharedImageAtlas;
     fn apply_input(&mut self, input: &UiInputFrame);
     fn update(&mut self, size: Vec2) -> eui::UiFrame;
-    fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
+    fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> ProcessedUiFrame;
     fn prepare_benchmark(&mut self, _scenario: &str) {}
     fn benchmark_step(&mut self, _scenario: &str, _sequence: u64) -> BenchmarkStep {
         BenchmarkStep::default()
+    }
+    fn take_performance_stages(&mut self) -> Vec<(String, Duration)> {
+        Vec::new()
     }
     fn set_scale_factor(&mut self, _scale_factor: f32) {}
     fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
@@ -40,6 +47,11 @@ pub trait CellUiEditorApplication {
 pub struct BenchmarkStep {
     pub acted: bool,
     pub document_nodes: usize,
+}
+
+pub struct ProcessedUiFrame {
+    pub mesh: UiMesh,
+    pub mesh_changed: bool,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -202,13 +214,14 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
         let ime = frame.ime_position;
 
         let started = Instant::now();
-        let mesh = self.ui.process_frame(frame, self.logical_size);
+        let processed = self.ui.process_frame(frame, self.logical_size);
         record_stage(&mut timer, "ui.process_frame", started);
         if let Some(timer) = timer.as_deref_mut() {
-            timer.counter("mesh.vertices", mesh.vertices.len());
-            timer.counter("mesh.indices", mesh.indices.len());
-            timer.counter("mesh.glyphs", mesh.glyphs.len());
-            timer.counter("mesh.primitive_ranges", mesh.primitives.len());
+            timer.counter("mesh.changed", usize::from(processed.mesh_changed));
+            timer.counter("mesh.vertices", processed.mesh.vertices.len());
+            timer.counter("mesh.indices", processed.mesh.indices.len());
+            timer.counter("mesh.glyphs", processed.mesh.glyphs.len());
+            timer.counter("mesh.primitive_ranges", processed.mesh.primitives.len());
         }
 
         let started = Instant::now();
@@ -221,9 +234,12 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             .update_image_atlas(&self.bootstrap.context, &self.ui.image_atlas());
         record_stage(&mut timer, "gpu.image_atlas_sync", started);
 
-        let started = Instant::now();
-        self.renderer.upload_mesh(&self.bootstrap.context, &mesh);
-        record_stage(&mut timer, "gpu.mesh_upload", started);
+        if processed.mesh_changed {
+            let started = Instant::now();
+            self.renderer
+                .upload_mesh(&self.bootstrap.context, &processed.mesh);
+            record_stage(&mut timer, "gpu.mesh_upload", started);
+        }
         self.apply_cursor(icon);
         if let Some(p) = ime {
             self.window.set_ime_allowed(true);
@@ -281,6 +297,9 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             if let Some(timer) = timer.as_mut() {
                 timer.counter("scenario.action", usize::from(step.acted));
                 timer.counter("document.nodes", step.document_nodes);
+                for (name, elapsed) in self.ui.take_performance_stages() {
+                    timer.stage_duration(name, elapsed);
+                }
             }
         }
 

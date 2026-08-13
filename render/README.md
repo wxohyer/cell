@@ -61,4 +61,8 @@ playground.render(&mut encoder, surface_view);
 
 ```bash
 cargo test -p render
+cargo bench -p render --bench ui_offscreen
 ```
+
+离屏 benchmark 分别测量复用 UI mesh 和每帧重新上传 UI mesh 的端到端 GPU 完成耗时；
+详细口径见[性能基准测试](../docs/development/performance-benchmarking.md)。

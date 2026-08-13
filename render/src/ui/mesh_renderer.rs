@@ -175,11 +175,18 @@ pub struct UiMeshRenderer {
 
 impl UiMeshRenderer {
     pub fn new(ctx: &RenderContext) -> Self {
-        let device = ctx.device();
         let format = ctx
             .surface_config()
             .map(|config| config.format)
             .expect("UiMeshRenderer requires a configured surface");
+        Self::new_with_format(ctx, format)
+    }
+
+    /// Creates a renderer for an explicit render-target format.
+    ///
+    /// This is the entry point for offscreen rendering where no surface exists.
+    pub fn new_with_format(ctx: &RenderContext, format: TextureFormat) -> Self {
+        let device = ctx.device();
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("render.ui.shader"),

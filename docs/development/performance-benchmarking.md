@@ -25,6 +25,26 @@ cargo run --profile perf -p cell_ui_editor
 - `CELL_PERF_WARMUP`：不进入统计的预热帧数，默认 120；
 - `CELL_PERF_FRAMES`：进入报告的帧数，默认 600。
 
+可重复场景：
+
+```bash
+CELL_PERF_OUTPUT=target/perf/tree-scroll.json \
+CELL_PERF_SCENARIO=cell_ui_editor/tree_scroll/1000_nodes \
+CELL_PERF_WARMUP=120 CELL_PERF_FRAMES=600 \
+cargo run --profile perf -p cell_ui_editor
+```
+
+当前动作包括：
+
+- `idle`：不注入动作；
+- `tree_scroll`：每帧在层级树区域注入固定滚动量，每 30 帧换向；
+- `selection`：每 5 帧切换选中节点并重建编辑器 UI；
+- `property_edit`：每 10 帧通过 Inspector 编辑文本并走历史与完整重建路径。
+
+末段的 `<n>_nodes` 会在采样前构造固定节点规模，范围限制在 1 到 10,000。动作帧通过
+`scenario.action=1` 标记；报告额外生成 `action_frame_ms` 与 `action_stages_ms`，避免
+低频动作被普通帧的分布稀释。
+
 报告中的 `frame_ms` 是一帧 CPU 工作耗时，`frame_interval_ms` 是相邻两次重绘开始
 之间的间隔。`over_*` 表示 CPU 工作超过帧预算的比例，`interval_over_*` 表示重绘
 间隔长于标称周期的比例；后者受调度与显示系统影响，不能直接解释为漏掉一次 vsync。
@@ -43,7 +63,8 @@ cargo run -p cell_perf --bin perf_compare -- \
 ```
 
 CI 可以追加 `--fail-above 10`；当 CPU 帧或重绘间隔 p95 回退超过 10% 时命令返回 2。
-阶段数据仍会显示，但首版不会因单个细分阶段的噪声阻断构建。
+如果报告包含动作帧，动作帧 CPU p95 也参与阈值判断。阶段数据仍会显示，但不会因
+单个细分阶段的噪声阻断构建。
 
 ## EUI 微基准
 
@@ -63,6 +84,25 @@ cargo bench -p eui --bench declarative_ui -- --baseline before
 
 不要从单次均值判断提升。至少检查 Criterion 的置信区间，并重点关注真实窗口报告的
 p95、p99 和超预算帧比例。
+
+## wgpu 离屏 UI 基准
+
+离屏基准使用固定 1920×1080、`Rgba8UnormSrgb` 纹理，不创建窗口。当前测试
+1K、10K、100K 矩形 primitive 的两条路径：
+
+- `ui_offscreen_reuse`：mesh 只上传一次，循环编码、提交并等待 GPU 完成；
+- `ui_offscreen_upload_render`：每次重新创建并上传 mesh，再提交并等待完成。
+
+两组当前都使用一个 UI batch/draw call；它们用于衡量几何量、overdraw 和上传路径，
+不代表大量独立 draw call 的 2D/3D 场景。
+
+```bash
+cargo bench -p render --bench ui_offscreen
+```
+
+该结果包含 CPU 编码、驱动提交和 GPU 完成等待，不是 timestamp query 的纯 GPU pass
+时间。macOS 上执行进程必须能够访问 Metal 图形服务；普通无 GPU CI 只编译该目标，
+固定硬件 Runner 才运行并保存基线。
 
 ## 场景命名
 

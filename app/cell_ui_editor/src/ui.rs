@@ -8,7 +8,7 @@ use eui::{
 use input::UiInputFrame;
 use math::{Color32, UiMesh, Vec2};
 
-use crate::runtime::CellUiEditorApplication;
+use crate::runtime::{BenchmarkStep, CellUiEditorApplication};
 use crate::{ComponentTemplate, EditorModel, NodeId, WidgetKind};
 
 const SHELL_XML: &str = include_str!("../ui/cell_ui_editor.eui.xml");
@@ -346,12 +346,118 @@ impl CellUiEditorApplication for UiEditor {
             frame.mesh
         }
     }
+    fn prepare_benchmark(&mut self, scenario: &str) {
+        let Some(target_count) = benchmark_node_count(scenario) else {
+            return;
+        };
+        let parent = self
+            .editor
+            .document
+            .nodes
+            .values()
+            .find(|node| node.name == "content")
+            .map(|node| node.id)
+            .unwrap_or(self.editor.document.root);
+        while self.editor.document.nodes.len() < target_count {
+            let id = self
+                .editor
+                .document
+                .add_node(parent, WidgetKind::Label)
+                .expect("benchmark parent accepts children");
+            if let Some(node) = self.editor.document.node_mut(id) {
+                node.text = format!("Benchmark row {}", id.0);
+                node.size = Vec2::new(280.0, 24.0);
+            }
+        }
+        if let Some(selected) = benchmark_editable_node(&self.editor.document) {
+            self.editor.selected = selected;
+        }
+        self.rebuild();
+    }
+    fn benchmark_step(&mut self, scenario: &str, sequence: u64) -> BenchmarkStep {
+        let action = benchmark_action(scenario);
+        let acted = match action {
+            "tree_scroll" => {
+                self.runtime.pointer_moved(Vec2::new(180.0, 420.0));
+                let direction = if (sequence / 30).is_multiple_of(2) {
+                    -1.0
+                } else {
+                    1.0
+                };
+                self.runtime.scroll(Vec2::new(0.0, direction * 38.0));
+                true
+            }
+            "selection" if sequence.is_multiple_of(5) => {
+                let ids = self
+                    .editor
+                    .document
+                    .nodes
+                    .keys()
+                    .copied()
+                    .collect::<Vec<_>>();
+                if let Some(selected) = ids.get((sequence as usize / 5) % ids.len()).copied() {
+                    self.editor.selected = selected;
+                    self.set_status(format!("性能场景选择节点 {selected}"));
+                    self.rebuild();
+                    true
+                } else {
+                    false
+                }
+            }
+            "property_edit" if sequence.is_multiple_of(10) => {
+                if let Some(selected) = benchmark_editable_node(&self.editor.document) {
+                    self.editor.selected = selected;
+                }
+                let changed = self.apply_inspector_event(&InspectorEvent::ValueChanged {
+                    key: "text".into(),
+                    value: InspectorValue::Text(format!(
+                        "Benchmark property value {}",
+                        (sequence / 10) % 2
+                    )),
+                });
+                if changed {
+                    self.rebuild();
+                }
+                changed
+            }
+            "idle" | "selection" | "property_edit" => false,
+            unknown => {
+                if sequence == 0 {
+                    log::warn!("unknown cell_ui_editor performance scenario action: {unknown}");
+                }
+                false
+            }
+        };
+        BenchmarkStep {
+            acted,
+            document_nodes: self.editor.document.nodes.len(),
+        }
+    }
     fn set_scale_factor(&mut self, value: f32) {
         self.runtime.set_scale_factor(value);
     }
     fn handle_wheel_input(&mut self, delta: f32, _cursor: Option<Vec2>) {
         self.runtime.scroll(Vec2::new(0.0, -delta * 38.0));
     }
+}
+
+fn benchmark_action(scenario: &str) -> &str {
+    scenario.split('/').nth(1).unwrap_or("idle")
+}
+
+fn benchmark_node_count(scenario: &str) -> Option<usize> {
+    scenario
+        .split('/')
+        .find_map(|part| part.strip_suffix("_nodes")?.parse::<usize>().ok())
+        .map(|count| count.clamp(1, 10_000))
+}
+
+fn benchmark_editable_node(document: &crate::EditorDocument) -> Option<NodeId> {
+    document
+        .nodes
+        .values()
+        .find(|node| node.kind == WidgetKind::Label)
+        .map(|node| node.id)
 }
 
 type RuntimeBuild = (
@@ -607,6 +713,28 @@ mod tests {
                 .unwrap()
                 .text,
             "声明式标签"
+        );
+    }
+
+    #[test]
+    fn performance_scenarios_prepare_fixed_scale_and_mark_action_frames() {
+        let mut editor = UiEditor::new_with_size(Vec2::new(1280.0, 800.0));
+        editor.prepare_benchmark("cell_ui_editor/property_edit/100_nodes");
+        assert_eq!(editor.editor.document.nodes.len(), 100);
+
+        let action = editor.benchmark_step("cell_ui_editor/property_edit/100_nodes", 0);
+        let idle = editor.benchmark_step("cell_ui_editor/property_edit/100_nodes", 1);
+        assert!(action.acted);
+        assert!(!idle.acted);
+        assert_eq!(action.document_nodes, 100);
+
+        assert_eq!(
+            benchmark_node_count("cell_ui_editor/selection/99999_nodes"),
+            Some(10_000)
+        );
+        assert_eq!(
+            benchmark_action("cell_ui_editor/tree_scroll/1000_nodes"),
+            "tree_scroll"
         );
     }
 }

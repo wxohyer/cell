@@ -29,11 +29,15 @@ cargo run -p cell_ui_editor
 
 ```bash
 CELL_PERF_OUTPUT=target/perf/cell-ui-editor-idle.json \
+CELL_PERF_SCENARIO=cell_ui_editor/idle/default \
 CELL_PERF_WARMUP=120 CELL_PERF_FRAMES=600 \
 cargo run --profile perf -p cell_ui_editor
 ```
 
-报告包含帧 p50/p95/p99、各 CPU 阶段和 mesh 规模。详细的指标边界与基线比较方法见
+可将场景替换为 `cell_ui_editor/tree_scroll/1000_nodes`、
+`cell_ui_editor/selection/1000_nodes` 或 `cell_ui_editor/property_edit/1000_nodes`。
+报告包含帧 p50/p95/p99、动作帧、各 CPU 阶段和 mesh
+规模。详细的指标边界与基线比较方法见
 [`docs/development/performance-benchmarking.md`](../../docs/development/performance-benchmarking.md)。
 
 The repository also includes `macos/Info.plist` so the binary can be wrapped

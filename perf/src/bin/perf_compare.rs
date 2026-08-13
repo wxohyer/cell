@@ -58,10 +58,27 @@ fn run() -> Result<bool, String> {
         primary_regression |=
             print_distribution("frame_interval_ms", baseline, candidate, fail_above);
     }
+    if let (Some(baseline), Some(candidate)) = (
+        baseline.summary.action_frame_ms.as_ref(),
+        candidate.summary.action_frame_ms.as_ref(),
+    ) {
+        primary_regression |=
+            print_distribution("action_cpu_frame_ms", baseline, candidate, fail_above);
+    }
     for (name, baseline_stage) in &baseline.summary.stages_ms {
         if let Some(candidate_stage) = candidate.summary.stages_ms.get(name) {
             print_distribution(
                 &format!("stage.{name}"),
+                baseline_stage,
+                candidate_stage,
+                None,
+            );
+        }
+    }
+    for (name, baseline_stage) in &baseline.summary.action_stages_ms {
+        if let Some(candidate_stage) = candidate.summary.action_stages_ms.get(name) {
+            print_distribution(
+                &format!("action_stage.{name}"),
                 baseline_stage,
                 candidate_stage,
                 None,

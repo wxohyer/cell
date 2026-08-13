@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Instant};
+use std::{env, sync::Arc, time::Instant};
 
 use cell_perf::{FrameTimer, PerfSession};
 use eui::CursorIcon;
@@ -28,8 +28,18 @@ pub trait CellUiEditorApplication {
     fn apply_input(&mut self, input: &UiInputFrame);
     fn update(&mut self, size: Vec2) -> eui::UiFrame;
     fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
+    fn prepare_benchmark(&mut self, _scenario: &str) {}
+    fn benchmark_step(&mut self, _scenario: &str, _sequence: u64) -> BenchmarkStep {
+        BenchmarkStep::default()
+    }
     fn set_scale_factor(&mut self, _scale_factor: f32) {}
     fn handle_wheel_input(&mut self, _delta: f32, _cursor: Option<Vec2>) {}
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BenchmarkStep {
+    pub acted: bool,
+    pub document_nodes: usize,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -99,6 +109,8 @@ struct State<'a, U: CellUiEditorApplication> {
     last_input: InputFrame,
     perf: Option<PerfSession>,
     last_frame_started: Option<Instant>,
+    benchmark_scenario: String,
+    benchmark_sequence: u64,
 }
 
 impl<'a, U: CellUiEditorApplication> State<'a, U> {
@@ -116,13 +128,18 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             logical_size.x.round() as u32,
             logical_size.y.round() as u32,
         );
+        let benchmark_scenario =
+            env::var("CELL_PERF_SCENARIO").unwrap_or_else(|_| "cell_ui_editor/idle/default".into());
         let mut ui = U::init();
+        if env::var_os("CELL_PERF_OUTPUT").is_some() {
+            ui.prepare_benchmark(&benchmark_scenario);
+        }
         ui.set_scale_factor(scale);
         renderer.update_font_atlas(&bootstrap.context, &ui.font_atlas());
         renderer.update_image_atlas(&bootstrap.context, &ui.image_atlas());
         let mut input = InputManager::new();
         input.set_pointer_scale_factor(scale);
-        let mut perf = PerfSession::from_env("cell_ui_editor/idle");
+        let mut perf = PerfSession::from_env("cell_ui_editor/idle/default");
         if let Some(perf) = perf.as_mut() {
             let info = &bootstrap.adapter_info;
             perf.metadata("gpu_name", info.name.clone());
@@ -154,6 +171,8 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             last_input: InputFrame::default(),
             perf,
             last_frame_started: None,
+            benchmark_scenario,
+            benchmark_sequence: 0,
         };
         state.update_ui(None);
         Ok(state)
@@ -251,6 +270,19 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
             timer.frame_interval(frame_started.duration_since(previous));
         }
         self.last_frame_started = collect_performance.then_some(frame_started);
+
+        if timer.is_some() {
+            let started = Instant::now();
+            let step = self
+                .ui
+                .benchmark_step(&self.benchmark_scenario, self.benchmark_sequence);
+            self.benchmark_sequence += 1;
+            record_stage(&mut timer.as_mut(), "scenario.step", started);
+            if let Some(timer) = timer.as_mut() {
+                timer.counter("scenario.action", usize::from(step.acted));
+                timer.counter("document.nodes", step.document_nodes);
+            }
+        }
 
         let started = Instant::now();
         self.last_input = self.input.next_frame();

@@ -81,6 +81,12 @@ pub struct ReportSummary {
     pub frame_ms: Distribution,
     pub frame_interval_ms: Option<Distribution>,
     pub stages_ms: BTreeMap<String, Distribution>,
+    #[serde(default)]
+    pub action_samples: usize,
+    #[serde(default)]
+    pub action_frame_ms: Option<Distribution>,
+    #[serde(default)]
+    pub action_stages_ms: BTreeMap<String, Distribution>,
     /// CPU frame work that exceeded the nominal frame budget.
     pub over_60hz_percent: f64,
     pub over_120hz_percent: f64,
@@ -121,6 +127,28 @@ impl PerformanceReport {
                 Distribution::from_values(values).map(|value| (name, value))
             })
             .collect();
+        let action_samples = samples
+            .iter()
+            .filter(|sample| sample.counters.get("scenario.action").copied().unwrap_or(0) > 0)
+            .collect::<Vec<_>>();
+        let action_frame_ms =
+            Distribution::from_values(action_samples.iter().map(|sample| sample.frame_ms));
+        let mut action_stage_values = BTreeMap::<String, Vec<f64>>::new();
+        for sample in &action_samples {
+            for (name, value) in &sample.stages_ms {
+                action_stage_values
+                    .entry(name.clone())
+                    .or_default()
+                    .push(*value);
+            }
+        }
+        let action_stages_ms = action_stage_values
+            .into_iter()
+            .filter_map(|(name, values)| {
+                Distribution::from_values(values).map(|value| (name, value))
+            })
+            .collect();
+        let action_sample_count = action_samples.len();
         let interval_values = samples
             .iter()
             .filter_map(|sample| sample.frame_interval_ms)
@@ -146,6 +174,9 @@ impl PerformanceReport {
                 frame_ms,
                 frame_interval_ms: Distribution::from_values(interval_values),
                 stages_ms,
+                action_samples: action_sample_count,
+                action_frame_ms,
+                action_stages_ms,
                 over_60hz_percent,
                 over_120hz_percent,
                 interval_over_60hz_percent,
@@ -334,7 +365,9 @@ mod tests {
                 frame_interval_ms: None,
                 frame_ms,
                 stages_ms: BTreeMap::from([("ui.update".into(), frame_ms / 2.0)]),
-                counters: BTreeMap::new(),
+                counters: (sequence == 2)
+                    .then(|| BTreeMap::from([("scenario.action".into(), 1)]))
+                    .unwrap_or_default(),
             })
             .collect();
         let report =
@@ -342,5 +375,7 @@ mod tests {
         assert_eq!(report.summary.frame_ms.samples, 3);
         assert!((report.summary.over_60hz_percent - 100.0 / 3.0).abs() < 1.0e-10);
         assert_eq!(report.summary.stages_ms["ui.update"].max, 10.0);
+        assert_eq!(report.summary.action_samples, 1);
+        assert_eq!(report.summary.action_frame_ms.unwrap().p95, 20.0);
     }
 }

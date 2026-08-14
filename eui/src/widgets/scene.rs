@@ -56,6 +56,8 @@ pub struct UiScene {
     font: SharedFontAtlas,
     images: SharedImageAtlas,
     focused: Option<WidgetId>,
+    focus_visible: bool,
+    pending_focus_traversal: i8,
     cached_mesh: UiMesh,
     dirty: bool,
     last_size: Option<Vec2>,
@@ -170,6 +172,8 @@ impl UiScene {
             font,
             images,
             focused: None,
+            focus_visible: false,
+            pending_focus_traversal: 0,
             cached_mesh: UiMesh::default(),
             dirty: true,
             last_size: None,
@@ -187,6 +191,24 @@ impl UiScene {
 
     pub fn root_mut(&mut self) -> &mut Panel {
         &mut self.root
+    }
+
+    /// Queues one forward keyboard-focus step for the next scene update.
+    pub fn request_focus_next(&mut self) {
+        self.pending_focus_traversal = self.pending_focus_traversal.saturating_add(1);
+    }
+
+    /// Queues one reverse keyboard-focus step for the next scene update.
+    pub fn request_focus_previous(&mut self) {
+        self.pending_focus_traversal = self.pending_focus_traversal.saturating_sub(1);
+    }
+
+    pub fn focused_widget(&self) -> Option<WidgetId> {
+        self.focused
+    }
+
+    pub fn is_focus_visible(&self) -> bool {
+        self.focus_visible
     }
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
@@ -283,15 +305,27 @@ impl UiScene {
             && !widget_exists(self.root(), focused)
         {
             self.focused = None;
+            self.focus_visible = false;
             self.dirty = true;
         }
 
         if input.pointer_pressed {
             if let Some(pointer) = input.pointer {
-                self.focused = hit_test_widget(self.root(), pointer.position);
+                self.focused = hit_test_focusable_widget(self.root(), pointer.position);
             } else {
                 self.focused = None;
             }
+            self.focus_visible = false;
+            self.dirty = true;
+        }
+
+        if self.pending_focus_traversal != 0 {
+            let direction = self.pending_focus_traversal.signum();
+            for _ in 0..self.pending_focus_traversal.unsigned_abs() {
+                self.focused = navigate_focus(self.root(), self.focused, direction);
+            }
+            self.pending_focus_traversal = 0;
+            self.focus_visible = self.focused.is_some();
             self.dirty = true;
         }
 
@@ -305,6 +339,7 @@ impl UiScene {
         };
         let mut focus_request = None;
         let focused_id = self.focused;
+        let focus_visible = self.focus_visible;
 
         if let Some(pointer) = input.pointer {
             if input.pointer_pressed {
@@ -373,6 +408,7 @@ impl UiScene {
             self.root_mut(),
             input.pointer,
             focused_id,
+            focus_visible,
             input.activate,
             input.text_edit.as_ref(),
             &mut frame,
@@ -383,6 +419,7 @@ impl UiScene {
 
         if let Some(requested) = focus_request {
             self.focused = Some(requested);
+            self.focus_visible = false;
             self.dirty = true;
         }
 
@@ -535,6 +572,7 @@ fn update_widget_interactions(
     widget: &mut dyn Widget,
     pointer: Option<PointerState>,
     focused: Option<WidgetId>,
+    focus_visible: bool,
     activate: bool,
     text_edit: Option<&TextEditState>,
     frame: &mut UiFrame,
@@ -543,11 +581,13 @@ fn update_widget_interactions(
 ) {
     let widget_id = widget.id();
     let is_focused = focused == Some(widget_id);
+    let is_focus_visible = is_focused && focus_visible;
 
     if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
         let event = button.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -559,6 +599,7 @@ fn update_widget_interactions(
         let event = checkbox.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -569,6 +610,7 @@ fn update_widget_interactions(
         let response = slider.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -579,6 +621,7 @@ fn update_widget_interactions(
         let event = radio.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -589,6 +632,7 @@ fn update_widget_interactions(
         let event = segmented.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -599,6 +643,7 @@ fn update_widget_interactions(
         let event = switch.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -609,6 +654,7 @@ fn update_widget_interactions(
         let event = input_number.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: if is_focused { text_edit.cloned() } else { None },
         });
@@ -619,6 +665,7 @@ fn update_widget_interactions(
         let event = select.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -629,6 +676,7 @@ fn update_widget_interactions(
         let event = popover.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -639,6 +687,7 @@ fn update_widget_interactions(
         let event = popconfirm.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -649,6 +698,7 @@ fn update_widget_interactions(
         let event = message.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -659,6 +709,7 @@ fn update_widget_interactions(
         let event = window.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -672,6 +723,7 @@ fn update_widget_interactions(
         let event = text_input.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: if is_focused { text_edit.cloned() } else { None },
         });
@@ -692,6 +744,7 @@ fn update_widget_interactions(
         let event = dropdown.update_interaction(WidgetInteraction {
             pointer: dropdown_pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -703,6 +756,7 @@ fn update_widget_interactions(
             let event = context_menu.update_interaction(WidgetInteraction {
                 pointer,
                 focus: is_focused,
+                focus_visible: is_focus_visible,
                 activate: activate && is_focused,
                 text_edit: None,
             });
@@ -714,6 +768,7 @@ fn update_widget_interactions(
         let event = color_picker.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -728,6 +783,7 @@ fn update_widget_interactions(
         let event = tab_view.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -738,6 +794,7 @@ fn update_widget_interactions(
         let event = menu.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -748,6 +805,7 @@ fn update_widget_interactions(
         let event = list_view.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -758,6 +816,7 @@ fn update_widget_interactions(
         let event = tree_view.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -768,6 +827,7 @@ fn update_widget_interactions(
         let response = inspector.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused || inspector.has_text_focus(),
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: text_edit.cloned(),
         });
@@ -778,6 +838,7 @@ fn update_widget_interactions(
         let event = modal.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
+            focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
         });
@@ -791,6 +852,7 @@ fn update_widget_interactions(
             child,
             pointer,
             focused,
+            focus_visible,
             activate,
             text_edit,
             frame,
@@ -1086,11 +1148,63 @@ fn find_widget_mut(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Wid
 }
 
 fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
-    find_widget(widget, id).is_some()
+    if widget.id() == id {
+        return true;
+    }
+    let mut exists = false;
+    widget.visit_children(&mut |child| {
+        if !exists {
+            exists = widget_exists(child, id);
+        }
+    });
+    exists
 }
 
-fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
-    hit_test_path(widget, position).and_then(|path| path.last().copied())
+fn hit_test_focusable_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    hit_test_path(widget, position).and_then(|path| {
+        path.into_iter()
+            .rev()
+            .find(|id| widget_is_focusable(widget, *id))
+    })
+}
+
+fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
+    if widget.id() == id {
+        return widget.is_focusable();
+    }
+    let mut focusable = false;
+    widget.visit_children(&mut |child| {
+        if !focusable {
+            focusable = widget_is_focusable(child, id);
+        }
+    });
+    focusable
+}
+
+fn navigate_focus(root: &dyn Widget, current: Option<WidgetId>, direction: i8) -> Option<WidgetId> {
+    let mut focusable = Vec::new();
+    collect_focusable_widgets(root, &mut focusable);
+    if focusable.is_empty() {
+        return None;
+    }
+
+    let current_index =
+        current.and_then(|id| focusable.iter().position(|candidate| *candidate == id));
+    let next_index = match (direction.is_positive(), current_index) {
+        (true, Some(index)) => (index + 1) % focusable.len(),
+        (false, Some(0)) => focusable.len() - 1,
+        (false, Some(index)) => index - 1,
+        (true, None) => 0,
+        (false, None) => focusable.len() - 1,
+    };
+    Some(focusable[next_index])
+}
+
+fn collect_focusable_widgets(widget: &dyn Widget, output: &mut Vec<WidgetId>) {
+    if widget.is_focusable() {
+        output.push(widget.id());
+    }
+    widget.visit_children(&mut |child| collect_focusable_widgets(child, output));
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1495,6 +1609,100 @@ mod tests {
     };
     use math::{Color32, Rect, Vec2};
     use uuid::Uuid;
+
+    #[test]
+    fn tab_navigation_wraps_and_pointer_focus_stays_invisible() {
+        let mut root = Panel::new();
+        let first = root.push(Button::new("First"));
+        let second = root.push(Button::new("Second"));
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+
+        scene.request_focus_next();
+        scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+        assert_eq!(scene.focused_widget(), Some(first));
+        assert!(scene.is_focus_visible());
+        let first_button = scene
+            .widget(first)
+            .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+            .unwrap();
+        assert!(first_button.is_focused());
+        assert!(first_button.is_focus_visible());
+
+        scene.request_focus_previous();
+        scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+        assert_eq!(scene.focused_widget(), Some(second));
+
+        let first_bounds = scene.widget(first).unwrap().bounds();
+        let pointer_position = Vec2::new(
+            (first_bounds.min.x + first_bounds.max.x) * 0.5,
+            (first_bounds.min.y + first_bounds.max.y) * 0.5,
+        );
+        scene.update(
+            Vec2::new(240.0, 160.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: pointer_position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(scene.focused_widget(), Some(first));
+        assert!(!scene.is_focus_visible());
+        let first_button = scene
+            .widget(first)
+            .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+            .unwrap();
+        assert!(first_button.is_focused());
+        assert!(!first_button.is_focus_visible());
+    }
+
+    #[test]
+    fn pointer_focused_text_input_edits_without_showing_keyboard_focus() {
+        let mut root = Panel::new();
+        let input_id = root.push(TextInput::new());
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(240.0, 100.0), UiInput::default());
+        let bounds = scene.widget(input_id).unwrap().bounds();
+        let position = Vec2::new(
+            (bounds.min.x + bounds.max.x) * 0.5,
+            (bounds.min.y + bounds.max.y) * 0.5,
+        );
+
+        scene.update(
+            Vec2::new(240.0, 100.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            Vec2::new(240.0, 100.0),
+            UiInput {
+                text_edit: Some(TextEditState {
+                    insert: Some("abc".into()),
+                    ..TextEditState::default()
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        let input = scene
+            .widget(input_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<TextInput>())
+            .unwrap();
+        assert_eq!(input.text(), "abc");
+        assert!(input.is_focused());
+        assert!(!input.is_focus_visible());
+    }
 
     #[test]
     fn pointer_down_event_captures_target_and_bubbles() {

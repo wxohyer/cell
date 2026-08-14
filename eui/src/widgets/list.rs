@@ -258,6 +258,10 @@ impl Widget for ListView {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
     }

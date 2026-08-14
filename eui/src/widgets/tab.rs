@@ -403,6 +403,10 @@ impl Widget for TabView {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         let mut width = self.style.outer_padding.x * 2.0 + self.style.content_padding.x * 2.0;
         let mut height = self.style.outer_padding.y * 2.0 + self.style.content_padding.y * 2.0;

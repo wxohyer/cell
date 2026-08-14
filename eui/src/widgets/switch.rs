@@ -177,6 +177,10 @@ impl Widget for Switch {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        self.enabled
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.style.size
     }

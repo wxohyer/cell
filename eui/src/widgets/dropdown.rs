@@ -347,6 +347,7 @@ impl Dropdown {
             let menu_event = self.menu.update_interaction(WidgetInteraction {
                 pointer,
                 focus: interaction.focus,
+                focus_visible: interaction.focus_visible,
                 activate: interaction.activate,
                 text_edit: None,
             });
@@ -461,6 +462,10 @@ impl Dropdown {
 impl Widget for Dropdown {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -719,6 +724,7 @@ mod tests {
                 released: true,
             }),
             focus: true,
+            focus_visible: true,
             ..Default::default()
         })
     }

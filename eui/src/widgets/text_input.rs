@@ -20,6 +20,7 @@ pub struct TextInput {
     selection_anchor: Option<usize>,
     pointer_selecting: bool,
     focused: bool,
+    focus_visible: bool,
     hovered: bool,
     multiline: bool,
     dirty: bool,
@@ -48,6 +49,7 @@ impl TextInput {
             selection_anchor: None,
             pointer_selecting: false,
             focused: false,
+            focus_visible: false,
             hovered: false,
             multiline: false,
             dirty: true,
@@ -82,6 +84,14 @@ impl TextInput {
 
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn is_focus_visible(&self) -> bool {
+        self.focus_visible
     }
 
     pub fn set_cursor(&mut self, cursor: usize) {
@@ -167,6 +177,10 @@ impl TextInput {
 
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
+            self.dirty = true;
+        }
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
 
@@ -396,6 +410,10 @@ impl Widget for TextInput {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.style.min_size
     }
@@ -425,7 +443,7 @@ impl Widget for TextInput {
     fn render(&self, renderer: &mut Renderer) {
         self.caret_rect.set(None);
 
-        let (background, border_color) = if self.focused {
+        let (background, border_color) = if self.focus_visible {
             (self.style.background_focus, self.style.border_focus)
         } else if self.hovered {
             (self.style.background_hover, self.style.border_color)
@@ -636,6 +654,7 @@ mod tests {
 
         let event = input.update_interaction(WidgetInteraction {
             focus: true,
+            focus_visible: true,
             text_edit: Some(TextEditState {
                 insert: Some("新内容".into()),
                 ..Default::default()
@@ -669,6 +688,7 @@ mod tests {
                 released: false,
             }),
             focus: true,
+            focus_visible: true,
             ..Default::default()
         });
 

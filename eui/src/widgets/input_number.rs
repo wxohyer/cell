@@ -37,6 +37,7 @@ pub struct InputNumber {
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     focused: bool,
+    focus_visible: bool,
     edit_buffer: String,
     cursor: usize,
     dirty: bool,
@@ -68,6 +69,7 @@ impl InputNumber {
             hovered: None,
             active: None,
             focused: false,
+            focus_visible: false,
             edit_buffer: String::new(),
             cursor: 0,
             dirty: true,
@@ -295,6 +297,10 @@ impl InputNumber {
                 self.active = None;
             }
         }
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
 
         if self.focused
             && let Some(edit) = interaction.text_edit
@@ -316,6 +322,10 @@ impl InputNumber {
 impl Widget for InputNumber {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -370,7 +380,7 @@ impl Widget for InputNumber {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let border_color = if self.focused {
+        let border_color = if self.focus_visible {
             self.style.focused_border_color.or(self.style.border_color)
         } else {
             self.style.border_color

@@ -116,6 +116,16 @@ impl UiRuntime {
         self.activate_requested = true;
     }
 
+    /// Moves visible keyboard focus to the next focusable widget on the next update.
+    pub fn focus_next(&mut self) {
+        self.scene.request_focus_next();
+    }
+
+    /// Moves visible keyboard focus to the previous focusable widget on the next update.
+    pub fn focus_previous(&mut self) {
+        self.scene.request_focus_previous();
+    }
+
     /// 提交当前文本输入内容。
     pub fn submit_text(&mut self) {
         self.text_edit_state.submit = true;

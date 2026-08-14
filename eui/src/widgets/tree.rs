@@ -401,6 +401,10 @@ impl Widget for TreeView {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         if let Some(cached) = self.cached_preferred_size.get() {
             return cached;

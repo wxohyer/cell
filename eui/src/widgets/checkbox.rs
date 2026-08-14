@@ -27,6 +27,7 @@ pub struct Checkbox {
     enabled: bool,
     hovered: bool,
     focused: bool,
+    focus_visible: bool,
     pressed: bool,
     bounds: Rect,
     box_rect: Rect,
@@ -49,6 +50,7 @@ impl Checkbox {
             enabled: true,
             hovered: false,
             focused: false,
+            focus_visible: false,
             pressed: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             box_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -99,6 +101,10 @@ impl Checkbox {
                 self.focused = false;
                 self.dirty = true;
             }
+            if self.focus_visible {
+                self.focus_visible = false;
+                self.dirty = true;
+            }
             if self.pressed {
                 self.pressed = false;
                 self.dirty = true;
@@ -133,6 +139,10 @@ impl Checkbox {
                 self.focused = false;
                 changed = true;
             }
+            if self.focus_visible {
+                self.focus_visible = false;
+                changed = true;
+            }
             if self.pressed {
                 self.pressed = false;
                 changed = true;
@@ -146,6 +156,10 @@ impl Checkbox {
         let mut event = CheckboxEvent::None;
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
+            self.dirty = true;
+        }
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
 
@@ -194,6 +208,10 @@ impl Checkbox {
 impl Widget for Checkbox {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -261,7 +279,7 @@ impl Widget for Checkbox {
             self.style.disabled
         } else if self.pressed {
             self.style.pressed
-        } else if self.focused {
+        } else if self.focus_visible {
             self.style.focus
         } else if self.hovered {
             self.style.hover
@@ -474,6 +492,7 @@ mod tests {
                 released: false,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };
@@ -487,6 +506,7 @@ mod tests {
                 released: true,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };

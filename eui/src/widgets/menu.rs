@@ -519,6 +519,10 @@ impl Widget for Menu {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.preferred_metrics()
     }
@@ -1022,6 +1026,7 @@ mod tests {
                 released: true,
             }),
             focus: true,
+            focus_visible: true,
             ..Default::default()
         });
         assert_eq!(event.clicked.as_deref(), Some("home"));

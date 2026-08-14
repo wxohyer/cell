@@ -242,6 +242,10 @@ impl Widget for SegmentedControl {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.compute_preferred()
     }
@@ -576,6 +580,7 @@ mod tests {
                 released: false,
             }),
             focus: false,
+            focus_visible: false,
             activate: false,
             text_edit: None,
         };
@@ -590,6 +595,7 @@ mod tests {
                 released: true,
             }),
             focus: false,
+            focus_visible: false,
             activate: false,
             text_edit: None,
         };

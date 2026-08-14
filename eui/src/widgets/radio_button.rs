@@ -23,6 +23,7 @@ pub struct RadioButton {
     enabled: bool,
     hovered: bool,
     focused: bool,
+    focus_visible: bool,
     pressed: bool,
     bounds: Rect,
     circle_center: Vec2,
@@ -45,6 +46,7 @@ impl RadioButton {
             enabled: true,
             hovered: false,
             focused: false,
+            focus_visible: false,
             pressed: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             circle_center: Vec2::ZERO,
@@ -96,6 +98,10 @@ impl RadioButton {
                 self.focused = false;
                 changed = true;
             }
+            if self.focus_visible {
+                self.focus_visible = false;
+                changed = true;
+            }
             if self.pressed {
                 self.pressed = false;
                 changed = true;
@@ -133,6 +139,10 @@ impl RadioButton {
                 self.focused = false;
                 changed = true;
             }
+            if self.focus_visible {
+                self.focus_visible = false;
+                changed = true;
+            }
             if self.pressed {
                 self.pressed = false;
                 changed = true;
@@ -146,6 +156,10 @@ impl RadioButton {
         let mut event = RadioButtonEvent::None;
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
+            self.dirty = true;
+        }
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
 
@@ -194,6 +208,10 @@ impl RadioButton {
 impl Widget for RadioButton {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -256,7 +274,7 @@ impl Widget for RadioButton {
             self.style.disabled
         } else if self.pressed {
             self.style.pressed
-        } else if self.focused {
+        } else if self.focus_visible {
             self.style.focus
         } else if self.hovered {
             self.style.hover
@@ -432,6 +450,7 @@ mod tests {
                 released: false,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };
@@ -444,6 +463,7 @@ mod tests {
                 released: true,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };
@@ -459,6 +479,7 @@ mod tests {
                 released: false,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };
@@ -474,6 +495,7 @@ mod tests {
                 released: true,
             }),
             focus: true,
+            focus_visible: true,
             activate: false,
             text_edit: None,
         };

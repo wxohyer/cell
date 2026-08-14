@@ -4,7 +4,10 @@ use super::{pointer_state::PointerState, text_edit_state::TextEditState};
 #[derive(Clone, Debug, Default)]
 pub struct WidgetInteraction {
     pub pointer: Option<PointerState>,
+    /// Logical keyboard focus, used for editing and activation.
     pub focus: bool,
+    /// Whether focus affordances should be painted for the current input modality.
+    pub focus_visible: bool,
     pub activate: bool,
     pub text_edit: Option<TextEditState>,
 }

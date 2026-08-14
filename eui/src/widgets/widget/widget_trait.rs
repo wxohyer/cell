@@ -60,6 +60,10 @@ pub trait Widget: Any {
     fn needs_frame(&self) -> bool {
         false
     }
+    /// Whether this node participates in sequential keyboard focus navigation.
+    fn is_focusable(&self) -> bool {
+        false
+    }
     /// Applies runtime theme roles owned by this widget.
     fn apply_theme(&mut self, _theme: &Theme) {}
     /// 允许向下转型。

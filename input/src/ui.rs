@@ -4,6 +4,13 @@ use math::Vec2;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+/// A platform-independent request to move keyboard focus through the UI tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiFocusNavigation {
+    Next,
+    Previous,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
     pub pointer_position: Option<Vec2>,
@@ -14,6 +21,7 @@ pub struct UiInputFrame {
     pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
+    focus_navigation: Vec<UiFocusNavigation>,
     submit_text: bool,
     inserted_text: String,
     backspace: u32,
@@ -46,6 +54,12 @@ impl UiInputFrame {
         }
         if self.activate {
             runtime.activate();
+        }
+        for navigation in &self.focus_navigation {
+            match navigation {
+                UiFocusNavigation::Next => runtime.focus_next(),
+                UiFocusNavigation::Previous => runtime.focus_previous(),
+            }
         }
         if self.submit_text {
             runtime.submit_text();
@@ -108,6 +122,10 @@ impl UiInputFrame {
         self.activate
     }
 
+    pub fn focus_navigation(&self) -> &[UiFocusNavigation] {
+        &self.focus_navigation
+    }
+
     pub fn text_submitted(&self) -> bool {
         self.submit_text
     }
@@ -155,6 +173,7 @@ pub struct UiInputCollector {
     pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
+    focus_navigation: Vec<UiFocusNavigation>,
     submit_text: bool,
     inserted_text: String,
     backspace: u32,
@@ -209,34 +228,45 @@ impl UiInputCollector {
             self.push_text(text);
         }
         if let winit::keyboard::Key::Named(named) = &event.logical_key {
-            match named {
-                NamedKey::Enter => {
-                    self.activate = true;
-                    self.submit_text = true;
-                }
-                NamedKey::Space => {
-                    self.activate = true;
-                }
-                NamedKey::Backspace => {
-                    self.backspace = self.backspace.saturating_add(1);
-                }
-                NamedKey::Delete => {
-                    self.delete = self.delete.saturating_add(1);
-                }
-                NamedKey::ArrowLeft => {
-                    self.move_left = self.move_left.saturating_add(1);
-                }
-                NamedKey::ArrowRight => {
-                    self.move_right = self.move_right.saturating_add(1);
-                }
-                NamedKey::Home => {
-                    self.move_to_start = true;
-                }
-                NamedKey::End => {
-                    self.move_to_end = true;
-                }
-                _ => {}
+            self.named_key_pressed(*named);
+        }
+    }
+
+    fn named_key_pressed(&mut self, named: NamedKey) {
+        match named {
+            NamedKey::Enter => {
+                self.activate = true;
+                self.submit_text = true;
             }
+            NamedKey::Space => {
+                self.activate = true;
+            }
+            NamedKey::Tab => {
+                self.focus_navigation.push(if self.modifiers.shift_key() {
+                    UiFocusNavigation::Previous
+                } else {
+                    UiFocusNavigation::Next
+                });
+            }
+            NamedKey::Backspace => {
+                self.backspace = self.backspace.saturating_add(1);
+            }
+            NamedKey::Delete => {
+                self.delete = self.delete.saturating_add(1);
+            }
+            NamedKey::ArrowLeft => {
+                self.move_left = self.move_left.saturating_add(1);
+            }
+            NamedKey::ArrowRight => {
+                self.move_right = self.move_right.saturating_add(1);
+            }
+            NamedKey::Home => {
+                self.move_to_start = true;
+            }
+            NamedKey::End => {
+                self.move_to_end = true;
+            }
+            _ => {}
         }
     }
 
@@ -280,6 +310,7 @@ impl UiInputCollector {
             pointer_down: self.pointer_down,
             scroll_delta: self.scroll_delta,
             activate: self.activate,
+            focus_navigation: std::mem::take(&mut self.focus_navigation),
             submit_text: self.submit_text,
             inserted_text: std::mem::take(&mut self.inserted_text),
             backspace: self.backspace,
@@ -366,5 +397,23 @@ mod tests {
         assert!(frame.pointer_left());
         assert!(frame.pointer_released());
         assert!(!frame.pointer_down());
+    }
+
+    #[test]
+    fn tab_navigation_is_normalized_and_transient() {
+        let mut collector = UiInputCollector::default();
+        collector.named_key_pressed(NamedKey::Tab);
+        assert_eq!(
+            collector.next_frame(None).focus_navigation(),
+            [UiFocusNavigation::Next]
+        );
+        assert!(collector.next_frame(None).focus_navigation().is_empty());
+
+        collector.modifiers_changed(ModifiersState::SHIFT);
+        collector.named_key_pressed(NamedKey::Tab);
+        assert_eq!(
+            collector.next_frame(None).focus_navigation(),
+            [UiFocusNavigation::Previous]
+        );
     }
 }

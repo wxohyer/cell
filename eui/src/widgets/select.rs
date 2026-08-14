@@ -236,6 +236,10 @@ impl Widget for Select {
         self.id
     }
 
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.style.size
     }

@@ -12,7 +12,8 @@
 - 可启停且有优先级的 Context，以及阻止事件下传的 `consume`；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
-- Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标和 EUI 输入收集；
+- Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标，以及包含
+  Tab / Shift+Tab 焦点导航在内的 EUI 输入收集；
 - RON 解析、完整校验，以及可选的 `eui` / `ecs` 集成。
 
 ## 快速开始
@@ -116,6 +117,10 @@ input = { path = "../input", default-features = false }
 即使关闭 `eui`，`UiInputFrame` 及其只读查询仍然可用；只是没有依赖 EUI 的
 `apply` 方法。`UiInputPlugin` 只负责创建默认资源，不会替宿主采集事件或自动写入每帧
 快照。
+
+EUI 应用应把 `UiInputFrame` 作为唯一输入边界。平台适配器可以在 `input` 内部消费
+Winit 事件，但 Widget 和应用业务层不应接收原始 `WindowEvent`。Tab 与 Shift+Tab 会被
+归一化为 `UiFocusNavigation::Next / Previous`，并在 `apply` 时驱动 EUI 的顺序焦点。
 
 ## 重构后的接口边界
 

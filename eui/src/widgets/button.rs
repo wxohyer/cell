@@ -32,6 +32,7 @@ pub struct Button {
     text_origin: Vec2,
     hovered: bool,
     focused: bool,
+    focus_visible: bool,
     pressed: bool,
     enabled: bool,
     motion: InteractionMotion,
@@ -50,6 +51,7 @@ impl Button {
             text_origin: Vec2::new(0.0, 0.0),
             hovered: false,
             focused: false,
+            focus_visible: false,
             pressed: false,
             enabled: true,
             motion: InteractionMotion::default(),
@@ -107,12 +109,16 @@ impl Button {
     }
 
     pub fn set_focused(&mut self, focused: bool) {
-        if !self.enabled {
-            self.focused = false;
-        } else if self.focused != focused {
+        let focused = self.enabled && focused;
+        if self.focused != focused || self.focus_visible != focused {
             self.focused = focused;
+            self.focus_visible = focused;
             self.dirty = true;
         }
+    }
+
+    pub fn is_focus_visible(&self) -> bool {
+        self.focus_visible
     }
 
     pub fn is_pressed(&self) -> bool {
@@ -137,6 +143,10 @@ impl Button {
                 self.focused = false;
                 self.dirty = true;
             }
+            if self.focus_visible {
+                self.focus_visible = false;
+                self.dirty = true;
+            }
             if self.pressed {
                 self.pressed = false;
                 self.dirty = true;
@@ -148,9 +158,10 @@ impl Button {
     /// 根据输入状态更新按钮，并返回一次性事件
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
         if !self.enabled {
-            if self.hovered || self.focused || self.pressed {
+            if self.hovered || self.focused || self.focus_visible || self.pressed {
                 self.hovered = false;
                 self.focused = false;
+                self.focus_visible = false;
                 self.pressed = false;
                 self.dirty = true;
             }
@@ -159,6 +170,10 @@ impl Button {
 
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
+            self.dirty = true;
+        }
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
         let mut event = ButtonEvent::None;
@@ -206,7 +221,7 @@ impl Button {
         if self.motion.update(
             self.enabled && self.hovered,
             self.enabled && self.pressed,
-            false,
+            self.enabled && self.focus_visible,
             delta_seconds,
             theme,
         ) {
@@ -222,6 +237,10 @@ impl Button {
 impl Widget for Button {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -263,17 +282,12 @@ impl Widget for Button {
         let visual = if !self.enabled {
             self.style.disabled
         } else {
-            let base = if self.focused {
-                self.style.focus
-            } else {
-                self.style.normal
-            };
-            let hover = if self.focused { base } else { self.style.hover };
-            ButtonVisual::lerp(
-                ButtonVisual::lerp(base, hover, self.motion.hover()),
+            let pointer_visual = ButtonVisual::lerp(
+                ButtonVisual::lerp(self.style.normal, self.style.hover, self.motion.hover()),
                 self.style.pressed,
                 self.motion.press(),
-            )
+            );
+            ButtonVisual::lerp(pointer_visual, self.style.focus, self.motion.focus())
         };
 
         renderer.draw_rounded_rect_with_shadow(
@@ -483,6 +497,7 @@ mod tests {
         let inside_pos = Vec2::new(b.min.x + 1.0, b.min.y + 1.0);
         let interact_press = WidgetInteraction {
             focus: true,
+            focus_visible: true,
             pointer: Some(crate::widgets::widget::PointerState {
                 position: inside_pos,
                 pressed: true,
@@ -496,6 +511,7 @@ mod tests {
 
         let interact_release = WidgetInteraction {
             focus: true,
+            focus_visible: true,
             pointer: Some(crate::widgets::widget::PointerState {
                 position: inside_pos,
                 pressed: false,
@@ -511,6 +527,7 @@ mod tests {
         btn.set_enabled(false);
         let interact = WidgetInteraction {
             focus: false,
+            focus_visible: false,
             pointer: None,
             activate: false,
             text_edit: None,

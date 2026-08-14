@@ -266,6 +266,7 @@ impl Inspector {
                     category_index,
                     property_index,
                     None,
+                    false,
                     None,
                     None,
                     &mut response,
@@ -329,6 +330,7 @@ impl Inspector {
                     category_index,
                     property_index,
                     focus,
+                    interaction.focus_visible,
                     pointer,
                     interaction.text_edit.clone(),
                     &mut response,
@@ -412,6 +414,10 @@ impl Inspector {
 impl Widget for Inspector {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -774,6 +780,7 @@ fn update_row(
     category: usize,
     property: usize,
     focus: Option<EditorFocus>,
+    focus_visible: bool,
     pointer: Option<super::PointerState>,
     text_edit: Option<TextEditState>,
     response: &mut InspectorResponse,
@@ -784,6 +791,7 @@ fn update_row(
             let event = editor.update_interaction(WidgetInteraction {
                 pointer,
                 focus: focus.is_some(),
+                focus_visible: focus.is_some() && focus_visible,
                 text_edit,
                 ..Default::default()
             });
@@ -803,6 +811,7 @@ fn update_row(
             let event = editor.update_interaction(WidgetInteraction {
                 pointer,
                 focus: focus.is_some(),
+                focus_visible: focus.is_some() && focus_visible,
                 text_edit,
                 ..Default::default()
             });
@@ -818,6 +827,7 @@ fn update_row(
             if let SwitchEvent::Toggled(value) = editor.update_interaction(WidgetInteraction {
                 pointer,
                 focus: focus.is_some(),
+                focus_visible: focus.is_some() && focus_visible,
                 ..Default::default()
             }) {
                 let value = InspectorValue::Boolean(value);
@@ -835,6 +845,7 @@ fn update_row(
                     editor.update_interaction(WidgetInteraction {
                         pointer,
                         focus: active,
+                        focus_visible: active && focus_visible,
                         text_edit: active.then(|| text_edit.clone()).flatten(),
                         ..Default::default()
                     }),
@@ -857,6 +868,7 @@ fn update_row(
                     editor.update_interaction(WidgetInteraction {
                         pointer,
                         focus: active,
+                        focus_visible: active && focus_visible,
                         text_edit: active.then(|| text_edit.clone()).flatten(),
                         ..Default::default()
                     }),
@@ -1106,6 +1118,7 @@ mod tests {
         });
         let response = inspector.update_interaction(WidgetInteraction {
             focus: true,
+            focus_visible: true,
             text_edit: Some(TextEditState {
                 insert: Some(" Node".into()),
                 ..Default::default()

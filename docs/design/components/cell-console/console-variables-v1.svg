@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="820" viewBox="0 0 1600 820" role="img" aria-labelledby="title desc">
+  <title id="title">Cell 控制台 · 变量面板与状态规格</title>
+  <desc id="desc">按命名空间分组的变量巡检面板，以及字段、建议行与语义色在默认、悬停、聚焦、只读、错误状态下的规格样张。</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}
+      .mono{font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+      .title{fill:#F4F7FB;font-size:14px;font-weight:700}
+      .section{fill:#C7D0DC;font-size:11px;font-weight:700;letter-spacing:.8px}
+      .group{fill:#5C6779;font-size:10.5px;font-weight:700;letter-spacing:.6px}
+      .main{fill:#E7EDF5;font-size:12.5px}
+      .muted{fill:#93A0B2;font-size:11.5px}
+      .faint{fill:#5C6779;font-size:11px}
+      .small{fill:#93A0B2;font-size:10.5px}
+      .caption{fill:#93A0B2;font-size:11px}
+      .line{stroke:#3A4553;stroke-opacity:.7}
+      .field{fill:#11161D;stroke:#3A4553}
+      .chip{fill:#11161D;stroke:#3A4553}
+      .icon{fill:none;stroke:#93A0B2;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+
+  <rect width="1600" height="820" rx="14" fill="#0F1318"/>
+
+  <!-- ============ left: variables panel ============ -->
+  <text class="section" x="40" y="36">变量面板</text>
+  <rect x="40" y="52" width="760" height="720" rx="10" fill="#222A34" stroke="#3A4553"/>
+
+  <!-- search -->
+  <rect x="64" y="76" width="712" height="30" rx="6" class="field"/>
+  <circle cx="82" cy="91" r="5" fill="none" stroke="#5C6779" stroke-width="1.6"/><path d="M86 95l5 5" stroke="#5C6779" stroke-width="1.6" stroke-linecap="round"/>
+  <text class="mono faint" x="100" y="95">按名称筛选，例如 render.</text>
+
+  <!-- group: render -->
+  <text class="group" x="64" y="132">RENDER</text>
+  <g class="mono">
+    <text class="main" x="64" y="160"><tspan class="faint">render.</tspan>vsync</text>
+    <rect x="500" y="146" width="70" height="22" rx="5" class="chip"/><text class="small" x="518" y="161">bool</text>
+    <rect x="590" y="145" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="163">true</text>
+
+    <text class="main" x="64" y="196"><tspan class="faint">render.</tspan>fov</text>
+    <rect x="500" y="182" width="70" height="22" rx="5" class="chip"/><text class="small" x="524" y="197">number</text>
+    <rect x="590" y="181" width="150" height="26" rx="6" fill="#11161D" stroke="#3FB2FF" stroke-width="2"/><text class="main" x="602" y="199">75</text>
+    <text class="small" x="590" y="222" fill="#3FB2FF">聚焦编辑中</text>
+
+    <text class="main" x="64" y="256" fill="#F1F5FA"><tspan class="faint">render.</tspan>force_wireframe</text>
+    <rect x="500" y="242" width="70" height="22" rx="5" class="chip"/><text class="small" x="518" y="257">bool</text>
+    <rect x="590" y="241" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="259">false</text>
+    <rect x="56" y="238" width="712" height="34" rx="6" fill="#FFFFFF" fill-opacity=".03"/>
+    <text class="small" x="590" y="282" fill="#93A0B2">悬停行</text>
+
+    <text class="main" x="64" y="316"><tspan class="faint">render.</tspan>max_fps</text>
+    <rect x="500" y="302" width="70" height="22" rx="5" class="chip"/><text class="small" x="524" y="317">number</text>
+    <rect x="590" y="301" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="319">240</text>
+  </g>
+  <path d="M64 340h712" class="line"/>
+
+  <!-- group: app -->
+  <text class="group" x="64" y="368">APP</text>
+  <g class="mono">
+    <text class="main" x="64" y="396"><tspan class="faint">app.</tspan>fps_limit</text>
+    <rect x="500" y="382" width="70" height="22" rx="5" class="chip"/><text class="small" x="524" y="397">number</text>
+    <rect x="590" y="381" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="399">60</text>
+
+    <text class="main" x="64" y="432"><tspan class="faint">app.</tspan>window_title</text>
+    <rect x="500" y="418" width="70" height="22" rx="5" class="chip"/><text class="small" x="518" y="433">string</text>
+    <rect x="590" y="417" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="435">cell_app</text>
+
+    <text class="main" x="64" y="468" fill="#6B7688"><tspan class="faint">app.</tspan>build</text>
+    <rect x="500" y="454" width="70" height="22" rx="5" class="chip"/><text class="small" x="518" y="469">string</text>
+    <rect x="590" y="453" width="150" height="26" rx="6" fill="transparent" stroke="none"/><text class="muted" x="602" y="471">0.4.2-dev</text>
+    <g transform="translate(752 456)" class="icon"><rect x="1" y="7" width="14" height="10" rx="2"/><path d="M4 7V5a4 4 0 0 1 8 0v2"/></g>
+    <text class="small" x="590" y="492" fill="#5C6779">只读 · 由构建流程写入</text>
+  </g>
+  <path d="M64 512h712" class="line"/>
+
+  <!-- group: blueprint -->
+  <text class="group" x="64" y="540">BLUEPRINT</text>
+  <g class="mono">
+    <text class="main" x="64" y="568"><tspan class="faint">blueprint.</tspan>tick_rate</text>
+    <rect x="500" y="554" width="70" height="22" rx="5" class="chip"/><text class="small" x="524" y="569">number</text>
+    <rect x="590" y="553" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="571">60</text>
+
+    <text class="main" x="64" y="604"><tspan class="faint">blueprint.</tspan>pause_on_error</text>
+    <rect x="500" y="590" width="70" height="22" rx="5" class="chip"/><text class="small" x="518" y="605">bool</text>
+    <rect x="590" y="589" width="150" height="26" rx="6" fill="#11161D" stroke="#EB5D64" stroke-width="2"/><text class="main" x="602" y="607">yes</text>
+    <text class="small" x="590" y="630" fill="#EB5D64">需要 bool：true / false</text>
+  </g>
+  <path d="M64 648h712" class="line"/>
+
+  <!-- group: ui -->
+  <text class="group" x="64" y="676">UI</text>
+  <g class="mono">
+    <text class="main" x="64" y="704"><tspan class="faint">ui.</tspan>scale</text>
+    <rect x="500" y="690" width="70" height="22" rx="5" class="chip"/><text class="small" x="524" y="705">number</text>
+    <rect x="590" y="689" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="707">1.0</text>
+
+    <text class="main" x="64" y="740"><tspan class="faint">ui.</tspan>theme</text>
+    <rect x="500" y="726" width="70" height="22" rx="5" class="chip"/><text class="small" x="528" y="741">enum</text>
+    <rect x="590" y="725" width="150" height="26" rx="6" class="field"/><text class="main" x="602" y="743">midnight</text>
+    <path d="m724 734 6 5 6-5" fill="none" stroke="#93A0B2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ============ right: state specimens ============ -->
+  <text class="section" x="860" y="36">字段状态</text>
+  <g class="mono">
+    <text class="caption" x="860" y="66">默认</text>
+    <rect x="860" y="76" width="220" height="32" rx="6" class="field"/><text class="main" x="874" y="97">75</text>
+
+    <text class="caption" x="1110" y="66">悬停</text>
+    <rect x="1110" y="76" width="220" height="32" rx="6" fill="#151A21" stroke="#4A5665"/><text class="main" x="1124" y="97">75</text>
+
+    <text class="caption" x="860" y="134">聚焦（编辑中）</text>
+    <rect x="860" y="144" width="220" height="32" rx="6" fill="#11161D" stroke="#3FB2FF" stroke-width="2"/><text class="main" x="874" y="165">75|</text>
+    <text class="small" x="860" y="192" fill="#5C6779">2px Accent 外环，2px 间隔</text>
+
+    <text class="caption" x="1110" y="134">只读</text>
+    <rect x="1110" y="144" width="220" height="32" rx="6" fill="transparent" stroke="none"/><text class="muted" x="1124" y="165">0.4.2-dev</text>
+    <g transform="translate(1300 150)" class="icon"><rect x="1" y="7" width="14" height="10" rx="2"/><path d="M4 7V5a4 4 0 0 1 8 0v2"/></g>
+
+    <text class="caption" x="860" y="222">错误</text>
+    <rect x="860" y="232" width="220" height="32" rx="6" fill="#11161D" stroke="#EB5D64" stroke-width="2"/><text class="main" x="874" y="253">yes</text>
+    <text class="small" x="860" y="280" fill="#EB5D64">类型不匹配需具体说明预期类型</text>
+  </g>
+
+  <path d="M860 306h480" class="line"/>
+
+  <text class="section" x="860" y="336">建议行状态</text>
+  <g class="mono">
+    <rect x="860" y="352" width="480" height="34" rx="7" fill="#11161D"/>
+    <circle cx="882" cy="369" r="3" fill="#93A0B2"/><text class="main" x="900" y="374">render.fov_min</text><text class="caption" x="1250" y="374">默认</text>
+
+    <rect x="860" y="392" width="480" height="34" rx="7" fill="#FFFFFF" fill-opacity=".04"/>
+    <circle cx="882" cy="409" r="3" fill="#93A0B2"/><text class="main" x="900" y="414">render.force_wireframe</text><text class="caption" x="1250" y="414">悬停</text>
+
+    <rect x="860" y="432" width="480" height="34" rx="7" fill="#3FB2FF" fill-opacity=".14"/>
+    <circle cx="882" cy="449" r="3" fill="#3FB2FF"/><text class="main" x="900" y="454" fill="#3FB2FF" font-weight="700">render.fov</text><text class="caption" x="1250" y="454">键盘选中</text>
+
+    <rect x="860" y="472" width="480" height="34" rx="7" fill="#11161D" opacity=".55"/>
+    <circle cx="882" cy="489" r="3" fill="#5C6779"/><text class="muted" x="900" y="494">blueprint.step_into</text><text class="caption" x="1250" y="494">禁用</text>
+    <text class="small" x="900" y="516" fill="#5C6779">未处于暂停状态，附原因提示</text>
+  </g>
+
+  <path d="M860 546h480" class="line"/>
+
+  <text class="section" x="860" y="576">日志语义色</text>
+  <g class="mono">
+    <circle cx="872" cy="600" r="5" fill="#3FB2FF"/><text class="small" x="886" y="604">echo 回显输入</text>
+    <circle cx="872" cy="628" r="5" fill="#93A0B2"/><text class="small" x="886" y="632">info 提示信息</text>
+    <circle cx="1080" cy="600" r="5" fill="#58D88B"/><text class="small" x="1094" y="604">ok 执行成功</text>
+    <circle cx="1080" cy="628" r="5" fill="#F2B84B"/><text class="small" x="1094" y="632">warn 可恢复警告</text>
+    <circle cx="1290" cy="600" r="5" fill="#EB5D64"/><text class="small" x="1304" y="604">error 执行失败</text>
+  </g>
+
+  <path d="M860 656h480" class="line"/>
+  <text class="section" x="860" y="686">建议图标</text>
+  <g class="mono">
+    <circle cx="880" cy="708" r="8" fill="#11161D"/><circle cx="880" cy="708" r="3" fill="#3FB2FF"/>
+    <text class="small" x="898" y="712">变量 · 可读可写的状态值</text>
+    <circle cx="1180" cy="708" r="8" fill="#11161D"/><path d="m1177 704 6 4-6 4" fill="none" stroke="#3FB2FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="small" x="1198" y="712">命令 · 触发一次性动作</text>
+  </g>
+</svg>

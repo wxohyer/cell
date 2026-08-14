@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Cell 控制台 · 输出与建议</title>
+  <desc id="desc">运行时开发者控制台以覆盖层形式呈现在应用视口之上，包含标签切换、输出日志、自动补全建议浮层和命令输入行。</desc>
+  <defs>
+    <pattern id="cc-grid-small" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#46515E" stroke-opacity=".16" stroke-width="1"/></pattern>
+    <pattern id="cc-grid-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#cc-grid-small)"/><path d="M100 0H0V100" fill="none" stroke="#5A6675" stroke-opacity=".2" stroke-width="1"/></pattern>
+    <linearGradient id="cc-app-icon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#71D7FF"/><stop offset="1" stop-color="#1689D0"/></linearGradient>
+    <filter id="cc-shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".5"/></filter>
+    <filter id="cc-pop-shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity=".55"/></filter>
+    <style>
+      text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}
+      .mono{font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+      .title{fill:#F4F7FB;font-size:14px;font-weight:700}
+      .app-sub{fill:#93A0B2;font-size:11px}
+      .section{fill:#C7D0DC;font-size:11px;font-weight:700;letter-spacing:.8px}
+      .main{fill:#E7EDF5;font-size:12.5px}
+      .muted{fill:#93A0B2;font-size:11.5px}
+      .faint{fill:#5C6779;font-size:11px}
+      .small{fill:#93A0B2;font-size:10.5px}
+      .line{stroke:#3A4553;stroke-opacity:.7}
+      .field{fill:#11161D;stroke:#3A4553}
+      .chip{fill:#11161D;stroke:#3A4553}
+      .icon{fill:none;stroke:#93A0B2;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" rx="14" fill="#0F1318"/>
+
+  <!-- app chrome -->
+  <rect width="1600" height="52" fill="#1A1F27"/><path d="M0 52h1600" class="line"/>
+  <circle cx="19" cy="18" r="5" fill="#EC6A5F"/><circle cx="35" cy="18" r="5" fill="#F3BF4F"/><circle cx="51" cy="18" r="5" fill="#61C554"/>
+  <rect x="72" y="10" width="20" height="20" rx="5" fill="url(#cc-app-icon)"/>
+  <text class="title" x="102" y="27">cell_app</text>
+  <text class="app-sub" x="102" y="41">Viewport · Desktop</text>
+  <rect x="1420" y="10" width="150" height="32" rx="8" fill="#16261D" stroke="#3C7652"/>
+  <circle cx="1438" cy="26" r="5" fill="#58D88B"/><text x="1452" y="30" fill="#B9EDCE" font-size="11" font-weight="700">RUNNING · 60 FPS</text>
+
+  <!-- viewport behind overlay -->
+  <rect x="0" y="52" width="1600" height="948" fill="#0F1318"/>
+  <rect x="0" y="52" width="1600" height="948" fill="url(#cc-grid-large)"/>
+  <rect x="0" y="52" width="1600" height="948" fill="#06090C" opacity=".22"/>
+  <g opacity=".4" stroke="#6FD0FF" stroke-width="1.4" fill="none">
+    <path d="M1330 760 1430 710 1530 760 1430 810 Z"/>
+    <path d="M1330 760 1330 660 1430 610 1430 710 Z"/>
+    <path d="M1530 760 1530 660 1430 610"/>
+  </g>
+
+  <!-- console panel -->
+  <g filter="url(#cc-shadow)">
+    <rect x="0" y="52" width="1600" height="546" fill="#222A34"/>
+  </g>
+  <path d="M0 598h1600" class="line"/>
+
+  <!-- header -->
+  <rect x="0" y="52" width="1600" height="44" fill="#1A1F27"/><path d="M0 96h1600" class="line"/>
+  <text class="mono" x="20" y="79" fill="#3FB2FF" font-weight="700" font-size="14">›_</text>
+  <text class="main" x="46" y="79" font-weight="700">Cell 控制台</text>
+  <rect x="176" y="63" width="148" height="22" rx="6" class="chip"/><circle cx="192" cy="74" r="4" fill="#58D88B"/><text class="small" x="202" y="78">cell_app · local</text>
+  <rect x="342" y="61" width="132" height="26" rx="7" fill="#11161D" stroke="#3A4553"/>
+  <rect x="346" y="65" width="60" height="18" rx="5" fill="#2A323C"/><text x="360" y="78" fill="#E7EDF5" font-size="10.5">输出</text>
+  <text class="small" x="418" y="78">变量</text>
+  <!-- clear icon -->
+  <g transform="translate(1494 64)" class="icon"><path d="M2 3h12M5 3V1h6v2M3.5 3l.9 12h7.2l.9-12"/></g>
+  <!-- close icon -->
+  <g transform="translate(1534 64)" class="icon"><path d="M3 3l10 10M13 3L3 13"/></g>
+  <text class="faint" x="1568" y="79">Esc</text>
+
+  <!-- log body -->
+  <g class="mono">
+    <text x="24" y="124"><tspan class="faint">12:04:18</tspan><tspan class="muted" dx="16">Cell Console 已连接 · cell_app (local)</tspan></text>
+    <text x="24" y="152"><tspan class="faint">12:04:19</tspan><tspan fill="#3FB2FF" font-weight="700" dx="16">›</tspan><tspan class="main" font-weight="600" dx="6">render.vsync</tspan></text>
+    <text x="24" y="180"><tspan class="faint">12:04:19</tspan><tspan fill="#58D88B" dx="16">render.vsync = 1 (bool · 默认 1)</tspan></text>
+    <text x="24" y="208"><tspan class="faint">12:04:22</tspan><tspan fill="#3FB2FF" font-weight="700" dx="16">›</tspan><tspan class="main" font-weight="600" dx="6">render.fov 75</tspan></text>
+    <text x="24" y="236"><tspan class="faint">12:04:22</tspan><tspan fill="#58D88B" dx="16">render.fov 60 → 75</tspan></text>
+    <text x="24" y="264"><tspan class="faint">12:04:25</tspan><tspan fill="#3FB2FF" font-weight="700" dx="16">›</tspan><tspan class="main" font-weight="600" dx="6">blueprint.pause</tspan></text>
+    <text x="24" y="292"><tspan class="faint">12:04:25</tspan><tspan fill="#F2B84B" dx="16">blueprint.pause 需要目标处于 Running 状态</tspan></text>
+    <text x="24" y="320"><tspan class="faint">12:04:31</tspan><tspan fill="#3FB2FF" font-weight="700" dx="16">›</tspan><tspan class="main" font-weight="600" dx="6">app.fps_limit abc</tspan></text>
+    <text x="24" y="348"><tspan class="faint">12:04:31</tspan><tspan fill="#EB5D64" dx="16">无法解析 "abc"：app.fps_limit 需要 uint</tspan></text>
+    <text x="24" y="376"><tspan class="faint">12:04:37</tspan><tspan fill="#3FB2FF" font-weight="700" dx="16">›</tspan><tspan class="main" font-weight="600" dx="6">help render</tspan></text>
+    <text x="24" y="404"><tspan class="faint">12:04:37</tspan><tspan class="muted" dx="16">render.* 共 14 个变量，输入 "render." 查看自动补全</tspan></text>
+  </g>
+  <rect x="1584" y="106" width="6" height="180" rx="3" fill="#2C3542"/>
+
+  <!-- suggestion popover -->
+  <g filter="url(#cc-pop-shadow)">
+    <rect x="20" y="360" width="780" height="166" rx="10" fill="#262F3A" stroke="#3A4553"/>
+  </g>
+  <text class="small" x="36" y="382">4 项匹配 · Tab 补全 · ↑↓ 选择</text>
+  <path d="M20 390h780" class="line"/>
+
+  <rect x="26" y="396" width="768" height="34" rx="7" fill="#3FB2FF" fill-opacity=".14"/>
+  <circle cx="48" cy="413" r="8" fill="#3FB2FF" fill-opacity=".18"/><circle cx="48" cy="413" r="3" fill="#3FB2FF"/>
+  <text class="mono" x="66" y="417"><tspan fill="#E7EDF5">render.</tspan><tspan fill="#3FB2FF" font-weight="700">fov</tspan></text>
+  <text class="small mono" x="240" y="417">相机水平视野角度</text>
+  <text class="muted mono" x="700" y="417">= 75</text>
+
+  <circle cx="48" cy="447" r="8" fill="#11161D"/><circle cx="48" cy="447" r="3" fill="#93A0B2"/>
+  <text class="mono main" x="66" y="451"><tspan fill="#E7EDF5">render.</tspan><tspan fill="#3FB2FF" font-weight="700">fov</tspan><tspan fill="#E7EDF5">_min</tspan></text>
+  <text class="small mono" x="240" y="451">FOV 动态调整下限</text>
+  <text class="muted mono" x="700" y="451">= 40</text>
+
+  <circle cx="48" cy="481" r="8" fill="#11161D"/><circle cx="48" cy="481" r="3" fill="#93A0B2"/>
+  <text class="mono main" x="66" y="485"><tspan fill="#E7EDF5">render.</tspan><tspan fill="#3FB2FF" font-weight="700">fo</tspan><tspan fill="#E7EDF5">rce_wireframe</tspan></text>
+  <text class="small mono" x="400" y="485">强制线框渲染</text>
+  <text class="muted mono" x="700" y="485">= false</text>
+
+  <circle cx="48" cy="509" r="8" fill="#11161D"/><path d="m45 505 6 4-6 4" fill="none" stroke="#3FB2FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="mono main" x="66" y="513" fill="#E7EDF5">render.reload_shaders</text>
+  <text class="small mono" x="330" y="513">重新编译并热替换所有着色器</text>
+  <text class="muted mono" x="700" y="513">命令</text>
+
+  <!-- input row -->
+  <rect x="0" y="532" width="1600" height="38" fill="#11161D"/><path d="M0 532h1600" class="line"/>
+  <text class="mono" x="20" y="556" fill="#3FB2FF" font-weight="700" font-size="14">›</text>
+  <text class="mono" x="40" y="556"><tspan fill="#E7EDF5">render.fo</tspan><tspan fill="#5C6779">v</tspan></text>
+  <rect x="128" y="543" width="2" height="16" fill="#3FB2FF"/>
+
+  <!-- footer hints -->
+  <rect x="0" y="570" width="1600" height="28" fill="#1A1F27"/>
+  <g class="mono small" fill="#93A0B2">
+    <rect x="20" y="577" width="30" height="15" rx="4" class="field"/><text x="27" y="588">Tab</text><text x="56" y="588" fill="#5C6779">补全</text>
+    <rect x="120" y="577" width="18" height="15" rx="4" class="field"/><text x="125" y="588">↑</text>
+    <rect x="142" y="577" width="18" height="15" rx="4" class="field"/><text x="147" y="588">↓</text><text x="166" y="588" fill="#5C6779">历史 / 建议</text>
+    <rect x="290" y="577" width="42" height="15" rx="4" class="field"/><text x="297" y="588">Enter</text><text x="338" y="588" fill="#5C6779">执行</text>
+    <rect x="410" y="577" width="30" height="15" rx="4" class="field"/><text x="417" y="588">Esc</text><text x="446" y="588" fill="#5C6779">关闭</text>
+    <text x="1440" y="588" fill="#5C6779">呼出键</text><rect x="1490" y="577" width="18" height="15" rx="4" class="field"/><text x="1495" y="588">`</text>
+  </g>
+</svg>

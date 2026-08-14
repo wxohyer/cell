@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">Cell UI Editor 设计工作台</title><desc id="desc">深色编辑界面，包含命令栏、模式活动栏、控件库/层级/模板左栏、EUI 实时画布、Inspector 属性面板与 XML/CSS 源码面板。</desc>
+  <defs>
+    <linearGradient id="ui-badge-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse"><stop stop-color="#1B3A4D"/><stop offset="1" stop-color="#0B141C"/></linearGradient>
+    <linearGradient id="ui-badge-panel" x1="0" y1="0" x2="26" y2="15" gradientUnits="userSpaceOnUse"><stop stop-color="#8FE3FF"/><stop offset="1" stop-color="#2B93D8"/></linearGradient>
+    <pattern id="grid-small" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#46515E" stroke-opacity=".22" stroke-width="1"/></pattern>
+    <pattern id="grid-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#grid-small)"/><path d="M100 0H0V100" fill="none" stroke="#718092" stroke-opacity=".28" stroke-width="1"/></pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#000" flood-opacity=".4"/></filter>
+    <style>text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.main{fill:#E8EEF6;font-size:13px}.muted{fill:#8E9BAD;font-size:11px}.small{fill:#A7B2C1;font-size:10px}.title{fill:#F4F7FB;font-size:14px;font-weight:700}.section{fill:#C7D0DC;font-size:11px;font-weight:700;letter-spacing:.8px}.line{stroke:#303A46}.panel{fill:#151A21}.field{fill:#10151B;stroke:#374250}.chip{fill:#202832;stroke:#3A4654}.accent{fill:#3FB2FF}.nodebody{fill:#191C22;stroke:#3A404A}.icon{fill:none;stroke:#AAB5C4;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.iconA{fill:none;stroke:#8FD6FF;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}</style>
+  </defs>
+  <rect width="1440" height="900" rx="14" fill="#0C1015"/>
+
+  <!-- command/title bar -->
+  <rect x="0" y="0" width="1440" height="58" fill="#171C23"/><path d="M0 58h1440" class="line"/>
+  <circle cx="19" cy="20" r="5" fill="#EC6A5F"/><circle cx="35" cy="20" r="5" fill="#F3BF4F"/><circle cx="51" cy="20" r="5" fill="#61C554"/>
+  <g transform="translate(72 13)"><rect width="32" height="32" rx="8" fill="url(#ui-badge-bg)" stroke="#3FB2FF" stroke-opacity=".35"/><rect x="6" y="6" width="20" height="9" rx="2.5" fill="url(#ui-badge-panel)"/><rect x="6" y="17" width="9" height="9" rx="2.5" fill="#2B93D8" fill-opacity=".55"/><rect x="17" y="17" width="9" height="9" rx="2.5" fill="#2B93D8" fill-opacity=".85"/></g>
+  <text class="title" x="116" y="33">Cell UI Editor</text><text class="muted" x="246" y="32">dashboard.eui.xml</text>
+  <text class="muted" x="350" y="32">文件</text><text class="muted" x="392" y="32">编辑</text><text class="muted" x="434" y="32">视图</text><text class="muted" x="476" y="32">控件</text>
+  <rect x="560" y="13" width="360" height="32" rx="8" fill="#10151B" stroke="#384453"/><path d="M578 24a6 6 0 1 1-1 8l7 7" class="icon"/><text class="muted" x="600" y="33">搜索命令、控件或模板</text><text class="small" x="876" y="33">⌘K</text>
+  <g transform="translate(1054 13)"><rect width="36" height="32" rx="7" fill="#16233A" stroke="#3FB2FF"/><rect x="8" y="8" width="20" height="13" rx="2" fill="none" stroke="#8FD6FF" stroke-width="1.6"/><path d="M14 25h8" stroke="#8FD6FF" stroke-width="1.6" stroke-linecap="round"/></g>
+  <g transform="translate(1094 13)"><rect width="36" height="32" rx="7" class="chip"/><rect x="11" y="6" width="14" height="20" rx="2.5" fill="none" class="icon"/></g>
+  <g transform="translate(1134 13)"><rect width="36" height="32" rx="7" class="chip"/><rect x="13" y="6" width="10" height="20" rx="2.5" fill="none" class="icon"/></g>
+  <g transform="translate(1194 13)"><rect width="84" height="32" rx="7" class="chip"/><rect x="10" y="9" width="14" height="14" rx="2" fill="none" class="icon"/><path d="M14 9v5h6V9" class="icon"/><text class="muted" x="34" y="21">保存</text></g>
+  <g transform="translate(1294 13)"><rect width="130" height="32" rx="7" fill="#123244" stroke="#3FB2FF"/><path d="M12 16s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" class="iconA"/><circle cx="22" cy="16" r="3" fill="none" stroke="#8FD6FF" stroke-width="1.7"/><text x="42" y="20" fill="#BFE8FF" font-size="12">预览模式</text></g>
+
+  <!-- mode activity rail -->
+  <rect x="0" y="58" width="48" height="812" fill="#11161C"/><path d="M48 58v812" class="line"/>
+  <rect x="2" y="80" width="3" height="40" rx="1.5" fill="#3FB2FF"/>
+  <g transform="translate(12 88)" class="iconA"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></g>
+  <g transform="translate(12 140)" class="icon"><path d="M6 6h12M6 12h12M6 18h12"/><circle cx="3" cy="6" r="1.2" fill="#AAB5C4" stroke="none"/><circle cx="3" cy="12" r="1.2" fill="#AAB5C4" stroke="none"/><circle cx="3" cy="18" r="1.2" fill="#AAB5C4" stroke="none"/></g>
+  <g transform="translate(12 192)" class="icon"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></g>
+  <path d="M14 236h20" class="line"/>
+  <g transform="translate(12 250)" class="icon"><circle cx="8" cy="16" r="4"/><circle cx="16" cy="8" r="4"/><path d="M11 13l2-2"/></g>
+  <g transform="translate(12 302)" class="icon"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></g>
+  <g transform="translate(12 816)" class="icon"><circle cx="12" cy="12" r="5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></g>
+
+  <!-- left dock: control library -->
+  <rect x="48" y="58" width="278" height="812" class="panel"/><path d="M326 58v812" class="line"/>
+  <text class="section" x="64" y="84">组件库</text>
+  <rect x="60" y="96" width="232" height="32" rx="6" class="field"/><path d="M74 106a6 6 0 1 1-1 8l6 6" class="icon"/><text class="muted" x="94" y="117">搜索控件</text>
+
+  <text class="small" x="60" y="148" fill="#7F8DA4">布局容器</text>
+  <rect x="60" y="158" width="16" height="16" rx="4" fill="#34475E"/><text class="main" x="84" y="170">Canvas 画布</text>
+  <rect x="60" y="186" width="16" height="16" rx="4" fill="#34475E"/><text class="main" x="84" y="198">Panel 面板</text>
+  <rect x="58" y="212" width="236" height="26" rx="5" fill="#202832"/><rect x="60" y="214" width="16" height="16" rx="4" fill="#34475E"/><text class="main" x="84" y="226">VBox 垂直布局</text>
+  <rect x="60" y="242" width="16" height="16" rx="4" fill="#34475E"/><text class="main" x="84" y="254">HBox 水平布局</text>
+
+  <text class="small" x="60" y="276" fill="#7F8DA4">基础控件</text>
+  <rect x="60" y="286" width="16" height="16" rx="4" fill="#2A6170"/><text class="main" x="84" y="298">Label 标签</text>
+  <rect x="58" y="312" width="236" height="26" rx="5" fill="#202832"/><rect x="60" y="314" width="16" height="16" rx="4" fill="#2A6170"/><text class="main" x="84" y="326">Button 按钮</text><rect x="2" y="312" width="3" height="26" fill="#3FB2FF"/>
+  <rect x="60" y="342" width="16" height="16" rx="4" fill="#2A6170"/><text class="main" x="84" y="354">TextInput 输入框</text>
+  <rect x="60" y="370" width="16" height="16" rx="4" fill="#2A6170"/><text class="main" x="84" y="382">Slider 滑块</text>
+
+  <text class="small" x="60" y="404" fill="#7F8DA4">组件模板</text>
+  <rect x="60" y="414" width="16" height="16" rx="4" fill="#623D7C"/><text class="main" x="84" y="426">信息卡片</text>
+  <rect x="60" y="442" width="16" height="16" rx="4" fill="#623D7C"/><text class="main" x="84" y="454">登录表单</text><circle cx="278" cy="450" r="3.5" fill="#3FB2FF"/>
+  <rect x="60" y="470" width="16" height="16" rx="4" fill="#623D7C"/><text class="main" x="84" y="482">操作栏</text>
+
+  <path d="M60 502h232" class="line"/>
+  <text class="small" x="60" y="520" fill="#7F8DA4">最近使用</text>
+  <rect x="60" y="528" width="76" height="24" rx="12" class="chip"/><text class="small" x="72" y="544">登录表单</text>
+  <rect x="142" y="528" width="76" height="24" rx="12" class="chip"/><text class="small" x="154" y="544">Button</text>
+  <text class="small" x="64" y="842" fill="#65718A">拖动到画布 · 双击快速创建</text>
+
+  <!-- center workspace -->
+  <rect x="326" y="58" width="784" height="44" fill="#12171D"/><path d="M326 102h784" class="line"/>
+  <rect x="338" y="66" width="170" height="36" rx="6" fill="#1A2129"/><path d="M338 101h170" stroke="#3FB2FF" stroke-width="2"/><path d="M352 74h14v16h-14zM352 78h14" class="icon"/><text class="main" x="374" y="88">Dashboard.eui.xml</text><text class="muted" x="486" y="88">×</text>
+  <text class="muted" x="524" y="88">LoginForm.eui.xml</text>
+
+  <rect x="326" y="102" width="784" height="40" fill="#151B22"/><text class="muted" x="344" y="126">Prototype</text><text class="small" x="404" y="126">›</text><text class="main" x="420" y="126">Dashboard.eui.xml</text>
+  <g transform="translate(920 109)"><rect width="34" height="26" rx="5" class="chip"/><path d="M11 13h12" class="icon"/><rect x="42" width="34" height="26" rx="5" class="chip"/><path d="M53 13h12M59 7v12" class="icon"/><rect x="84" width="90" height="26" rx="5" class="chip"/><text class="small" x="99" y="17">100% · 适配</text></g>
+
+  <!-- canvas -->
+  <rect x="326" y="142" width="784" height="578" fill="#28323D"/><rect x="326" y="142" width="784" height="578" fill="url(#grid-large)"/>
+  <text class="small" x="342" y="164" fill="#9FB4C4">画布 · Ocean 主题</text>
+
+  <g filter="url(#shadow)">
+    <rect x="548" y="280" width="360" height="300" rx="12" fill="#EFF4FA"/>
+    <text x="576" y="326" fill="#1B222B" font-size="18" font-weight="700">欢迎回来</text>
+    <text x="576" y="346" fill="#667085" font-size="12">登录以继续使用 Cell</text>
+    <rect x="576" y="366" width="304" height="40" rx="8" fill="#FFFFFF" stroke="#D7DEE8"/><text x="590" y="391" fill="#98A2B3" font-size="12">用户名</text>
+    <rect x="576" y="418" width="304" height="40" rx="8" fill="#FFFFFF" stroke="#D7DEE8"/><text x="590" y="443" fill="#98A2B3" font-size="12">密码</text>
+    <rect x="576" y="474" width="304" height="44" rx="8" fill="#2F7FE0"/><text x="728" y="501" fill="#FFFFFF" font-size="13" text-anchor="middle" font-weight="600">登录</text>
+    <rect x="572" y="470" width="312" height="52" rx="10" fill="none" stroke="#3FB2FF" stroke-width="2"/>
+    <rect x="569" y="467" width="6" height="6" fill="#FFFFFF" stroke="#3FB2FF"/><rect x="881" y="467" width="6" height="6" fill="#FFFFFF" stroke="#3FB2FF"/><rect x="569" y="519" width="6" height="6" fill="#FFFFFF" stroke="#3FB2FF"/><rect x="881" y="519" width="6" height="6" fill="#FFFFFF" stroke="#3FB2FF"/>
+  </g>
+
+  <!-- bottom source tabs -->
+  <rect x="326" y="720" width="784" height="34" fill="#171C23"/><path d="M326 754h784" class="line"/>
+  <rect x="338" y="727" width="94" height="22" rx="5" fill="#202832"/><text class="small" x="352" y="742">EUI XML</text><path d="M338 749h94" stroke="#3FB2FF" stroke-width="2"/>
+  <text class="muted" x="446" y="742">EUI CSS</text>
+  <rect x="326" y="754" width="784" height="116" fill="#10151B"/>
+  <text x="342" y="776" font-size="11" fill="#7B8AA0" xml:space="preserve">&lt;VBox class="login-card"&gt;</text>
+  <text x="358" y="794" font-size="11" fill="#7B8AA0" xml:space="preserve">&lt;Label class="title" text="欢迎回来"/&gt;</text>
+  <text x="358" y="812" font-size="11" fill="#7B8AA0" xml:space="preserve">&lt;TextInput id="username" placeholder="用户名"/&gt;</text>
+  <text x="358" y="830" font-size="11" xml:space="preserve"><tspan fill="#7B8AA0">&lt;Button id="save-btn" </tspan><tspan fill="#6FB7E8">bind-property</tspan><tspan fill="#7B8AA0">="label:vm.saveLabel" </tspan><tspan fill="#6FB7E8">on-click</tspan><tspan fill="#7B8AA0">="ui.command.button.save"/&gt;</tspan></text>
+  <text x="342" y="848" font-size="11" fill="#7B8AA0" xml:space="preserve">&lt;/VBox&gt;</text>
+
+  <!-- right dock: inspector -->
+  <rect x="1110" y="58" width="330" height="812" class="panel"/>
+  <text class="section" x="1126" y="84">INSPECTOR</text><text class="muted" x="1424" y="84" text-anchor="end">•••</text>
+  <text class="muted" x="1126" y="102">登录表单 › 主要按钮</text>
+  <path d="M1126 114h288" class="line"/>
+
+  <text class="small" x="1126" y="136" fill="#7F8DA4">外观</text>
+  <text class="muted" x="1126" y="160">背景色</text><rect x="1210" y="146" width="210" height="26" rx="5" class="field"/><rect x="1220" y="153" width="12" height="12" rx="3" fill="#2B7FE0"/><text class="small" x="1240" y="163">#2B7FE0</text>
+  <text class="muted" x="1126" y="192">边框</text><rect x="1210" y="178" width="210" height="26" rx="5" class="field"/><text class="small" x="1220" y="195">1px #3FB2FF</text>
+  <text class="muted" x="1126" y="224">圆角</text><rect x="1210" y="210" width="210" height="26" rx="5" class="field"/><text class="small" x="1220" y="227">8</text>
+
+  <text class="small" x="1126" y="248" fill="#7F8DA4">布局</text>
+  <text class="muted" x="1126" y="268">宽度</text><rect x="1210" y="254" width="210" height="26" rx="5" class="field"/><text class="small" x="1220" y="271">160</text>
+  <text class="muted" x="1126" y="300">高度</text><rect x="1210" y="286" width="210" height="26" rx="5" class="field"/><text class="small" x="1220" y="303">40</text>
+  <text class="muted" x="1126" y="332">内边距</text><rect x="1210" y="318" width="210" height="26" rx="5" class="field"/><text class="small" x="1220" y="335">8 16</text>
+
+  <path d="M1126 352h288" class="line"/>
+  <text class="small" x="1126" y="374" fill="#8FD6FF">绑定 · BlueprintUiBridge</text>
+  <rect x="1126" y="384" width="288" height="30" rx="6" fill="#1B2A38" stroke="#2E4E63"/><path d="M1136 399l3-3M1138 394a3 3 0 0 1 4 4l-1.5 1.5" class="icon"/><text class="small" x="1152" y="403" fill="#8E9BAD">bind-property</text><text class="small" x="1250" y="403" fill="#8FD6FF">label:vm.saveLabel</text>
+  <rect x="1126" y="420" width="288" height="30" rx="6" fill="#1B2A38" stroke="#2E4E63"/><path d="M1136 435l3-3M1138 430a3 3 0 0 1 4 4l-1.5 1.5" class="icon"/><text class="small" x="1152" y="439" fill="#8E9BAD">on-click</text><text class="small" x="1240" y="439" fill="#8FD6FF">ui.command.button.save</text>
+
+  <text class="small" x="1126" y="480" fill="#7F8DA4">元数据</text>
+  <text class="muted" x="1126" y="500">控件 ID</text><text class="small" x="1300" y="500">save-btn</text>
+  <text class="muted" x="1126" y="522">图层</text><text class="small" x="1300" y="522">Root › Card › Actions</text>
+
+  <path d="M1126 544h288" class="line"/>
+  <text class="small" x="1126" y="566" fill="#7F8DA4">状态预览 · 组件要求</text>
+  <g transform="translate(1126 580)"><rect width="62" height="30" rx="6" fill="#2F7FE0"/><text x="31" y="19" fill="#fff" font-size="10" text-anchor="middle">默认</text><text x="31" y="44" class="small" text-anchor="middle">default</text></g>
+  <g transform="translate(1198 580)"><rect width="62" height="30" rx="6" fill="#4C93EE"/><text x="31" y="19" fill="#fff" font-size="10" text-anchor="middle">悬停</text><text x="31" y="44" class="small" text-anchor="middle">hover</text></g>
+  <g transform="translate(1270 580)"><rect width="62" height="30" rx="6" fill="#1F5FB0"/><text x="31" y="19" fill="#fff" font-size="10" text-anchor="middle">按下</text><text x="31" y="44" class="small" text-anchor="middle">press</text></g>
+  <g transform="translate(1342 580)"><rect width="62" height="30" rx="6" fill="#2F7FE0" fill-opacity=".52"/><text x="31" y="19" fill="#fff" font-size="10" text-anchor="middle" fill-opacity=".8">禁用</text><text x="31" y="44" class="small" text-anchor="middle">disabled</text></g>
+
+  <!-- status bar -->
+  <rect x="0" y="870" width="1440" height="30" fill="#171C23"/><path d="M0 870h1440" class="line"/>
+  <circle cx="16" cy="885" r="4" fill="#58D88B"/><text class="small" x="26" y="889">已保存 · 12:04</text>
+  <text class="small" x="130" y="889">42 个控件</text>
+  <text class="small" x="220" y="889">3 层深度</text>
+  <text class="small" x="1180" y="889">缩放 100%</text>
+  <text class="small" x="1290" y="889">macOS · Web 预览</text>
+</svg>

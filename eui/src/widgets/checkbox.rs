@@ -1,12 +1,14 @@
 //! 复选框控件，表示可独立切换的布尔值。
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
 use crate::{
     frame::Shadow,
+    motion::{InteractionMotion, MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 复选框事件：仅在状态改变时产生
@@ -33,16 +35,27 @@ pub struct Checkbox {
     box_rect: Rect,
     text_origin: Vec2,
     style: CheckboxStyle,
+    interaction_motion: InteractionMotion,
+    selection_motion: SelectionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Checkbox {
     pub fn new(label: impl Into<String>) -> Self {
-        Self::with_style(label, CheckboxStyle::default())
+        Self::themed(
+            label.into(),
+            CheckboxStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(label: impl Into<String>, style: CheckboxStyle) -> Self {
-        let label = label.into();
+        Self::themed(label.into(), style, false)
+    }
+
+    fn themed(label: String, style: CheckboxStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             label,
@@ -56,7 +69,11 @@ impl Checkbox {
             box_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
             style,
+            interaction_motion: InteractionMotion::default(),
+            selection_motion: SelectionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -69,6 +86,7 @@ impl Checkbox {
         if self.label != new_label {
             self.label = new_label;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -79,6 +97,7 @@ impl Checkbox {
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
             self.checked = checked;
+            self.selection_motion.snap_to(checked);
             self.dirty = true;
         }
     }
@@ -109,6 +128,7 @@ impl Checkbox {
                 self.pressed = false;
                 self.dirty = true;
             }
+            self.interaction_motion.snap_to(false, false, false);
         }
     }
 
@@ -117,6 +137,9 @@ impl Checkbox {
     }
 
     pub fn style_mut(&mut self) -> &mut CheckboxStyle {
+        self.theme_managed = false;
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -203,6 +226,22 @@ impl Checkbox {
 
         event
     }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        let interaction_changed = self.interaction_motion.update(
+            self.enabled && self.hovered,
+            self.enabled && self.pressed,
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        );
+        let selection_changed = self
+            .selection_motion
+            .update(self.checked, delta_seconds, theme);
+        if interaction_changed || selection_changed {
+            self.dirty = true;
+        }
+    }
 }
 
 impl Widget for Checkbox {
@@ -268,6 +307,7 @@ impl Widget for Checkbox {
             self.text_origin = new_origin;
             self.dirty = true;
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -277,26 +317,40 @@ impl Widget for Checkbox {
     fn render(&self, renderer: &mut Renderer) {
         let visual = if !self.enabled {
             self.style.disabled
-        } else if self.pressed {
-            self.style.pressed
-        } else if self.focus_visible {
-            self.style.focus
-        } else if self.hovered {
-            self.style.hover
         } else {
-            self.style.normal
+            let pointer = CheckboxVisual::lerp(
+                CheckboxVisual::lerp(
+                    self.style.normal,
+                    self.style.hover,
+                    self.interaction_motion.hover(),
+                ),
+                self.style.pressed,
+                self.interaction_motion.press(),
+            );
+            CheckboxVisual::lerp(pointer, self.style.focus, self.interaction_motion.focus())
         };
 
         let stroke = StrokeStyle::new(visual.border_color, self.style.border_width);
-        renderer.draw_rounded_rect_with_shadow(
-            self.box_rect,
-            self.style.corner_radii,
-            Some(visual.background),
-            Some(stroke),
-            self.style.shadow,
-        );
+        if self.style.shadow.is_some() {
+            renderer.draw_rounded_rect_with_shadow(
+                self.box_rect,
+                self.style.corner_radii,
+                Some(visual.background),
+                Some(stroke),
+                self.style.shadow,
+            );
+        } else {
+            renderer.draw_rounded_rect_aa(
+                self.box_rect,
+                self.style.corner_radii,
+                Some(visual.background),
+                Some(stroke),
+            );
+        }
 
-        if self.checked {
+        let selection = self.selection_motion.value();
+        if selection > 0.0 {
+            let check_color = multiply_alpha(visual.check_color, selection);
             let inset = self
                 .style
                 .check_inset
@@ -308,7 +362,7 @@ impl Widget for Checkbox {
                     Vec2::new(self.box_rect.max.x - inset, self.box_rect.max.y - inset),
                 );
                 let inner_rounding = self.style.corner_radii.shrink(inset);
-                renderer.draw_rounded_rect(inner, inner_rounding, Some(visual.check_color), None);
+                renderer.draw_rounded_rect_aa(inner, inner_rounding, Some(check_color), None);
             }
 
             if self.style.draw_checkmark {
@@ -328,7 +382,7 @@ impl Widget for Checkbox {
                 );
                 renderer.draw_polyline(
                     &[start, mid, end],
-                    StrokeStyle::new(visual.check_color, self.style.check_stroke_width),
+                    StrokeStyle::new(check_color, self.style.check_stroke_width),
                     false,
                 );
             }
@@ -349,8 +403,31 @@ impl Widget for Checkbox {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.interaction_motion.is_active() || self.selection_motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = CheckboxStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -385,6 +462,15 @@ impl CheckboxVisual {
             label_color,
         }
     }
+
+    fn lerp(from: Self, to: Self, amount: f32) -> Self {
+        Self {
+            background: lerp_color(from.background, to.background, amount),
+            border_color: lerp_color(from.border_color, to.border_color, amount),
+            check_color: lerp_color(from.check_color, to.check_color, amount),
+            label_color: lerp_color(from.label_color, to.label_color, amount),
+        }
+    }
 }
 
 /// 复选框样式配置
@@ -409,68 +495,76 @@ pub struct CheckboxStyle {
     pub check_stroke_width: f32,
 }
 
-impl Default for CheckboxStyle {
-    fn default() -> Self {
-        let normal = CheckboxVisual::new(
-            Color32::from_rgb(40, 40, 45),
-            Color32::from_rgb(200, 200, 210),
-            Color32::from_rgb(65, 105, 225),
-            Color32::from_rgb(220, 220, 225),
-        );
-        let hover = CheckboxVisual::new(
-            Color32::from_rgb(55, 55, 60),
-            Color32::from_rgb(235, 235, 240),
-            Color32::from_rgb(90, 140, 255),
-            Color32::from_rgb(240, 240, 245),
-        );
-        let focus = CheckboxVisual::new(
-            Color32::from_rgb(50, 50, 55),
-            Color32::from_rgb(255, 255, 255),
-            Color32::from_rgb(90, 140, 255),
-            Color32::from_rgb(240, 240, 245),
-        );
-        let pressed = CheckboxVisual::new(
-            Color32::from_rgb(35, 35, 40),
-            Color32::from_rgb(200, 200, 210),
-            Color32::from_rgb(50, 90, 200),
-            Color32::from_rgb(220, 220, 225),
-        );
-        let disabled = CheckboxVisual::new(
-            Color32::from_rgb(30, 30, 35),
-            Color32::from_rgb(100, 100, 105),
-            Color32::from_rgb(100, 100, 110),
-            Color32::from_rgb(120, 120, 130),
-        );
-
+impl CheckboxStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            normal,
-            hover,
-            focus,
-            pressed,
-            disabled,
+            normal: CheckboxVisual::new(
+                palette.field,
+                palette.border,
+                palette.accent,
+                palette.text,
+            ),
+            hover: CheckboxVisual::new(
+                palette.elevated,
+                palette.accent,
+                palette.accent,
+                palette.text,
+            ),
+            focus: CheckboxVisual::new(palette.field, palette.accent, palette.accent, palette.text),
+            pressed: CheckboxVisual::new(
+                palette.surface,
+                palette.accent,
+                palette.accent,
+                palette.text,
+            ),
+            disabled: CheckboxVisual::new(
+                palette.surface,
+                palette.border,
+                palette.muted,
+                palette.muted,
+            ),
             border_width: 1.0,
-            padding: Vec2::new(5.0, 4.0),
-            spacing: 7.0,
+            padding: Vec2::new(4.0, 4.0),
+            spacing: metrics.spacing,
             font_size: 15.0,
-            box_size: Vec2::new(18.0, 18.0),
-            check_inset: 4.0,
-            min_size: Vec2::new(80.0, 28.0),
+            box_size: Vec2::splat(16.0),
+            check_inset: 3.0,
+            min_size: Vec2::new(72.0, metrics.control_height_compact),
             corner_radii: CornerRadii::same(4.0),
-            shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 1.0),
-                spread: 0.0,
-                blur: 6.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
-            }),
+            shadow: None,
             draw_check_fill: true,
             draw_checkmark: true,
-            check_stroke_width: 2.5,
+            check_stroke_width: 2.0,
         }
+    }
+}
+
+impl Default for CheckboxStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let from = Rgba::from(from).to_array();
+    let to = Rgba::from(to).to_array();
+    let amount = amount.clamp(0.0, 1.0);
+    Color32::from(Rgba::from([
+        from[0] + (to[0] - from[0]) * amount,
+        from[1] + (to[1] - from[1]) * amount,
+        from[2] + (to[2] - from[2]) * amount,
+        from[3] + (to[3] - from[3]) * amount,
+    ]))
+}
+
+fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
+    Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
 }
 
 #[cfg(test)]
@@ -513,5 +607,24 @@ mod tests {
         let event = checkbox.update_interaction(release);
         assert_eq!(event, CheckboxEvent::Changed(true));
         assert!(checkbox.is_checked());
+    }
+
+    #[test]
+    fn checkbox_theme_and_selection_motion_are_paint_only() {
+        let mut checkbox = Checkbox::new("Animated");
+        assert_eq!(checkbox.style().box_size, Vec2::splat(16.0));
+        checkbox.layout(Vec2::ZERO, Vec2::new(200.0, 40.0));
+        checkbox.mark_clean();
+        checkbox.checked = true;
+        checkbox.advance_motion(0.08, MotionTheme::default());
+        assert!(checkbox.selection_motion.value() > 0.0);
+        assert!(checkbox.needs_frame());
+        assert_eq!(checkbox.invalidation(), WidgetInvalidation::Paint);
+
+        checkbox.apply_theme(&Theme::light());
+        assert_eq!(
+            checkbox.style().normal.background,
+            Theme::light().palette.field
+        );
     }
 }

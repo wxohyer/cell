@@ -606,6 +606,7 @@ fn update_widget_interactions(
         if event != CheckboxEvent::None {
             frame.checkbox_events.push((widget_id, event));
         }
+        checkbox.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
         let response = slider.update_interaction(WidgetInteraction {
             pointer,

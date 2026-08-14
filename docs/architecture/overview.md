@@ -28,11 +28,12 @@ flowchart TD
 
     Editor --> Blueprint
     Editor --> Math
-    Animation --> Render
+    Animation --> Math
     Render --> Input
     Render --> EUI
     Render --> Math
     Input --> Math
+    EUI --> Animation
     EUI --> Math
 ```
 

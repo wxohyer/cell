@@ -10,12 +10,12 @@
 | crate | 直接内部依赖 |
 | --- | --- |
 | `math`、`core`、`blueprint`、`doc`、`cell_perf` | 无 |
-| `eui` | `math` |
+| `eui` | `animation`、`math` |
 | `eui_winit` | `eui`、`input`、`math`、`render` |
 | `editor` | `blueprint`、`math` |
 | `input` | `math`；可选 `eui`、`core` |
 | `render` | `math`、`eui`、`input` |
-| `animation` | `math`、`eui`、`input`、`render` |
+| `animation` | `math`；可选 glTF 资产导入不改变内部 crate 依赖 |
 | `app/*`、`arena/*` | 按应用目标装配上述模块 |
 
 重新生成检查数据：
@@ -32,6 +32,8 @@ cargo metadata --no-deps --format-version 1
 - 正式 crate 不依赖 `app/*` 或 `arena/*`。
 - 应用层负责选择 feature 和具体适配器。
 - 新增跨 crate 边时，必须在本页说明责任归属和替代方案。
+- `animation` 的正式 API 保持 UI/窗口/GPU 无关，使 `eui` 可以复用缓动与补间而不
+  形成循环依赖；相关集成示例使用 dev-dependencies。
 
 ## 第三方依赖
 

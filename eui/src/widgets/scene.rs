@@ -44,6 +44,7 @@ use crate::image::{SharedImageAtlas, UiTextureAtlas};
 use crate::layout::{
     Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
+use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
@@ -57,6 +58,7 @@ pub struct UiScene {
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
     pointer_capture: Option<Vec<WidgetId>>,
+    motion_theme: MotionTheme,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -68,6 +70,8 @@ pub struct UiInput {
     pub text_edit: Option<TextEditState>,
     /// Logical-pixel scroll delta. Positive values move content right/down.
     pub scroll_delta: Vec2,
+    /// Normalized frame time used to advance visual interaction transitions.
+    pub delta_seconds: f32,
 }
 
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
@@ -76,6 +80,8 @@ pub struct UiFrame {
     pub mesh: UiMesh,
     /// Whether `mesh` was rebuilt instead of cloned from the scene cache.
     pub mesh_changed: bool,
+    /// True while at least one widget needs another frame to finish a transition.
+    pub animations_active: bool,
     /// CPU timings for the main retained-UI phases in this update.
     pub timings: UiFrameTimings,
     pub button_events: Vec<(WidgetId, ButtonEvent)>,
@@ -105,6 +111,8 @@ pub struct UiFrame {
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
+    motion_delta_seconds: f32,
+    motion_theme: MotionTheme,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -163,6 +171,7 @@ impl UiScene {
             last_size: None,
             last_pointer_position: None,
             pointer_capture: None,
+            motion_theme: MotionTheme::default(),
         }
     }
 
@@ -190,6 +199,15 @@ impl UiScene {
     /// 返回共享的图片图集。
     pub fn image_atlas(&self) -> SharedImageAtlas {
         self.images.clone()
+    }
+
+    pub fn motion_theme(&self) -> MotionTheme {
+        self.motion_theme
+    }
+
+    pub fn set_motion_theme(&mut self, motion_theme: MotionTheme) {
+        self.motion_theme = motion_theme;
+        self.dirty = true;
     }
 
     /// 根据控件 ID 查找不可变引用。
@@ -265,6 +283,8 @@ impl UiScene {
             dropdown_overlay_owner: input
                 .pointer
                 .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position)),
+            motion_delta_seconds: input.delta_seconds,
+            motion_theme: self.motion_theme,
             ..UiFrame::default()
         };
         let mut focus_request = None;
@@ -618,6 +638,8 @@ fn update_widget_interactions(
         if event != ButtonEvent::None {
             frame.button_events.push((widget_id, event));
         }
+        button.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
+        frame.animations_active |= button.is_animating();
     } else if let Some(checkbox) = widget.as_any_mut().downcast_mut::<Checkbox>() {
         let event = checkbox.update_interaction(WidgetInteraction {
             pointer,
@@ -1960,6 +1982,7 @@ mod tests {
                 activate: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
+                delta_seconds: 0.0,
             },
         );
 
@@ -2006,6 +2029,7 @@ mod tests {
                 activate: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
+                delta_seconds: 0.0,
             },
         );
 
@@ -2053,6 +2077,7 @@ mod tests {
                 activate: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
+                delta_seconds: 0.0,
             },
         );
 
@@ -2170,6 +2195,35 @@ mod tests {
             },
         );
         assert!(scene.root().vertical_scroll_offset() > 0.0);
+    }
+
+    #[test]
+    fn button_hover_motion_requests_frames_until_it_finishes() {
+        let mut root = Panel::new();
+        root.push(Button::new("Hover"));
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(200.0, 100.0), UiInput::default());
+
+        let hovering = |delta_seconds| UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                ..Default::default()
+            }),
+            delta_seconds,
+            ..Default::default()
+        };
+
+        let entered = scene.update(Vec2::new(200.0, 100.0), hovering(0.016));
+        assert!(entered.animations_active);
+        assert!(entered.mesh_changed);
+
+        let settled = scene.update(Vec2::new(200.0, 100.0), hovering(0.2));
+        assert!(!settled.animations_active);
+        assert!(settled.mesh_changed);
+
+        let idle = scene.update(Vec2::new(200.0, 100.0), hovering(0.016));
+        assert!(!idle.animations_active);
+        assert!(!idle.mesh_changed);
     }
 
     #[test]

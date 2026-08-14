@@ -7,6 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiInputFrame {
     pub pointer_position: Option<Vec2>,
+    delta_seconds: f32,
     pointer_left: bool,
     pointer_pressed: bool,
     pointer_released: bool,
@@ -27,6 +28,7 @@ pub struct UiInputFrame {
 impl UiInputFrame {
     #[cfg(feature = "eui")]
     pub fn apply(&self, runtime: &mut UiRuntime) {
+        runtime.advance_time(self.delta_seconds);
         match (self.pointer_left, self.pointer_position) {
             (true, _) => runtime.pointer_left(),
             (_, Some(position)) => runtime.pointer_moved(position),
@@ -76,6 +78,10 @@ impl UiInputFrame {
 
     pub fn pointer_pressed(&self) -> bool {
         self.pointer_pressed
+    }
+
+    pub fn delta_seconds(&self) -> f32 {
+        self.delta_seconds
     }
 
     pub fn pointer_position(&self) -> Option<Vec2> {
@@ -251,9 +257,23 @@ impl UiInputCollector {
         self.push_text(text);
     }
 
+    #[cfg(test)]
     pub fn next_frame(&mut self, cursor: Option<Vec2>) -> UiInputFrame {
+        self.next_frame_with_delta(cursor, 0.0)
+    }
+
+    pub fn next_frame_with_delta(
+        &mut self,
+        cursor: Option<Vec2>,
+        delta_seconds: f32,
+    ) -> UiInputFrame {
         let frame = UiInputFrame {
             pointer_position: cursor.or(self.pointer_position),
+            delta_seconds: if delta_seconds.is_finite() && delta_seconds >= 0.0 {
+                delta_seconds
+            } else {
+                0.0
+            },
             pointer_left: self.pointer_left,
             pointer_pressed: self.pointer_pressed,
             pointer_released: self.pointer_released,
@@ -317,6 +337,22 @@ mod tests {
         assert!(next.pointer_down());
         assert_eq!(next.scroll_delta(), Vec2::ZERO);
         assert!(next.inserted_text().is_empty());
+    }
+
+    #[test]
+    fn frame_delta_is_normalized_and_emitted_once() {
+        let mut collector = UiInputCollector::default();
+        assert_eq!(
+            collector.next_frame_with_delta(None, 0.016).delta_seconds(),
+            0.016
+        );
+        assert_eq!(collector.next_frame(None).delta_seconds(), 0.0);
+        assert_eq!(
+            collector
+                .next_frame_with_delta(None, f32::NAN)
+                .delta_seconds(),
+            0.0
+        );
     }
 
     #[test]

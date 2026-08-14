@@ -89,6 +89,12 @@ pub trait EuiApplication: 'static {
 
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
 
+    /// Applications with continuous work outside EUI transitions can opt into
+    /// paced redraws. Pure EUI applications remain event-driven while idle.
+    fn needs_continuous_redraw(&self) -> bool {
+        false
+    }
+
     fn update(&mut self, size: Vec2) -> UiFrame {
         self.runtime_mut().update(size)
     }
@@ -110,6 +116,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
 
     let mut state = pollster::block_on(HostState::<U>::new(Arc::clone(&window), spec.clear_color))?;
     let mut scheduler = FrameScheduler::default();
+    // Keep the scheduler active until the first RedrawRequested is delivered.
+    // Some platforms may discard a redraw requested before `run` starts, so
+    // entering event-driven mode here can leave a newly opened window blank.
+    window.request_redraw();
 
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
@@ -118,6 +128,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 state.reset_frame_clock();
             }
             state.collect_input(&event);
+            if window_event_needs_ui_frame(&event) {
+                window.request_redraw();
+            }
             match event {
                 WindowEvent::CloseRequested => target.exit(),
                 WindowEvent::Resized(size) => state.resize(size),
@@ -126,18 +139,21 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     if scheduler.is_active() {
                         state.advance_frame();
                     }
-                    if scheduler.is_active()
-                        && let Err(error) = state.render()
-                    {
-                        match surface_error_action(&error) {
-                            SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
-                            SurfaceErrorAction::SkipFrame => {}
-                            SurfaceErrorAction::PauseUntilVisible => {
-                                scheduler.set_occluded(true);
+                    if scheduler.is_active() {
+                        match state.render() {
+                            Ok(()) => {
+                                scheduler.set_continuous_redraw(state.animations_active);
                             }
-                            SurfaceErrorAction::Report => {
-                                log::error!("render error: {error:?}");
-                            }
+                            Err(error) => match surface_error_action(&error) {
+                                SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                SurfaceErrorAction::SkipFrame => {}
+                                SurfaceErrorAction::PauseUntilVisible => {
+                                    scheduler.set_occluded(true);
+                                }
+                                SurfaceErrorAction::Report => {
+                                    log::error!("render error: {error:?}");
+                                }
+                            },
                         }
                     }
                 }
@@ -173,6 +189,7 @@ struct HostState<'a, U: EuiApplication> {
     clear_color: Color,
     last_frame_seconds: f64,
     has_uploaded_mesh: bool,
+    animations_active: bool,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
@@ -211,6 +228,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             clear_color,
             last_frame_seconds: frame_time_seconds(),
             has_uploaded_mesh: false,
+            animations_active: false,
         };
         state.update_ui(&InputFrame::default());
         Ok(state)
@@ -239,6 +257,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let frame = self.app.update(self.logical_size);
         let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
+        self.animations_active = frame.animations_active || self.app.needs_continuous_redraw();
         let output = self.app.process_frame(frame, self.logical_size);
 
         self.renderer
@@ -299,6 +318,25 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer
             .render_to_surface(&self.bootstrap.context, self.clear_color)
     }
+}
+
+fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Focused(_)
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Ime(_)
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. }
+            | WindowEvent::PanGesture { .. }
+    )
 }
 
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {

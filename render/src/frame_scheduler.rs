@@ -43,6 +43,7 @@ pub struct FrameScheduler {
     focused: bool,
     occluded: bool,
     suspended: bool,
+    continuous_redraw: bool,
 }
 
 impl Default for FrameScheduler {
@@ -64,6 +65,7 @@ impl FrameScheduler {
             focused: true,
             occluded: false,
             suspended: false,
+            continuous_redraw: true,
         }
     }
 
@@ -74,6 +76,20 @@ impl FrameScheduler {
     /// Returns whether foreground frame pacing is currently selected.
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// Controls whether the scheduler should keep producing frames while the
+    /// window is otherwise idle. Event-driven clients can enable this only
+    /// while an animation or another continuous task is active.
+    pub fn set_continuous_redraw(&mut self, continuous_redraw: bool) {
+        if self.continuous_redraw != continuous_redraw {
+            self.continuous_redraw = continuous_redraw;
+            self.next_frame_seconds = frame_time_seconds();
+        }
+    }
+
+    pub fn continuous_redraw(&self) -> bool {
+        self.continuous_redraw
     }
 
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> ActivityTransition {
@@ -89,7 +105,7 @@ impl FrameScheduler {
     }
 
     pub fn control_flow(&self) -> ControlFlow {
-        if self.is_active() {
+        if self.is_active() && self.continuous_redraw {
             let wait_seconds = (self.next_frame_seconds - frame_time_seconds()).max(0.0);
             ControlFlow::wait_duration(Duration::from_secs_f64(wait_seconds))
         } else {
@@ -100,7 +116,7 @@ impl FrameScheduler {
     /// Requests one frame when its deadline is reached. The next deadline is
     /// advanced before returning so repeated `AboutToWait` events cannot spin.
     pub fn request_redraw_if_due(&mut self, window: &Window) -> bool {
-        if !self.is_active() {
+        if !self.is_active() || !self.continuous_redraw {
             return false;
         }
         let now = frame_time_seconds();
@@ -206,6 +222,18 @@ mod tests {
         assert_eq!(scheduler.set_occluded(false), ActivityTransition::None);
         assert_eq!(scheduler.set_suspended(false), ActivityTransition::Resumed);
         assert!(scheduler.is_active());
+        assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
+
+    #[test]
+    fn event_driven_mode_waits_until_continuous_work_resumes() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_continuous_redraw(false);
+        assert!(!scheduler.continuous_redraw());
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+
+        scheduler.set_continuous_redraw(true);
+        assert!(scheduler.continuous_redraw());
         assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
     }
 }

@@ -8,6 +8,7 @@
 - measure/arrange 两阶段布局与逻辑像素坐标；
 - 捕获、目标、冒泡三阶段指针事件；
 - 指针捕获、焦点、滚动和文本输入；
+- 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
 - Button、Text、Panel、Menu、Dropdown、Inspector、Modal、Tree 等控件；
 - 声明式 EUI XML/CSS 构建；

@@ -443,7 +443,9 @@ impl InputManager {
         InputFrame {
             actions,
             pointer_position: self.cursor_position,
-            ui: self.ui.next_frame(self.cursor_position),
+            ui: self
+                .ui
+                .next_frame_with_delta(self.cursor_position, delta_seconds),
         }
     }
 

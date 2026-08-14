@@ -17,6 +17,7 @@ pub struct UiRuntime {
     text_edit_state: TextEditState,
     text_edit_pending: bool,
     scroll_delta: Vec2,
+    delta_seconds: f32,
 }
 
 impl UiRuntime {
@@ -32,6 +33,7 @@ impl UiRuntime {
             text_edit_state: TextEditState::default(),
             text_edit_pending: false,
             scroll_delta: Vec2::ZERO,
+            delta_seconds: 0.0,
         }
     }
 
@@ -86,6 +88,13 @@ impl UiRuntime {
     pub fn scroll(&mut self, delta: Vec2) {
         if delta.x.is_finite() && delta.y.is_finite() {
             self.scroll_delta += delta;
+        }
+    }
+
+    /// Accumulates normalized frame time for interaction animations.
+    pub fn advance_time(&mut self, delta_seconds: f32) {
+        if delta_seconds.is_finite() && delta_seconds >= 0.0 {
+            self.delta_seconds += delta_seconds;
         }
     }
 
@@ -176,6 +185,7 @@ impl UiRuntime {
                 activate: self.activate_requested,
                 text_edit,
                 scroll_delta: self.scroll_delta,
+                delta_seconds: self.delta_seconds,
             },
         );
 
@@ -185,6 +195,7 @@ impl UiRuntime {
         self.text_edit_state = TextEditState::default();
         self.text_edit_pending = false;
         self.scroll_delta = Vec2::ZERO;
+        self.delta_seconds = 0.0;
 
         frame
     }
@@ -218,6 +229,7 @@ mod tests {
         runtime.move_right();
         runtime.move_to_start();
         runtime.move_to_end();
+        runtime.advance_time(0.016);
 
         let frame = runtime.update(Vec2::new(200.0, 100.0));
         assert!(!frame.mesh.vertices.is_empty() || !frame.mesh.glyphs.is_empty());
@@ -234,6 +246,7 @@ mod tests {
         assert!(!runtime.text_edit_state.move_to_end);
         assert!(!runtime.text_edit_state.submit);
         assert!(!runtime.text_edit_pending);
+        assert_eq!(runtime.delta_seconds, 0.0);
         assert_eq!(runtime.pointer_position, Some(Vec2::new(10.0, 20.0)));
         assert!(!runtime.pointer_down);
     }

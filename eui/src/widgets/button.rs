@@ -1,11 +1,12 @@
 //! 按钮控件：维护 hover、focus、pressed 状态并产生点击事件。
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
 use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
 use crate::{
     frame::Shadow,
+    motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
 };
 
@@ -32,6 +33,7 @@ pub struct Button {
     focused: bool,
     pressed: bool,
     enabled: bool,
+    motion: InteractionMotion,
     dirty: bool,
 }
 
@@ -47,6 +49,7 @@ impl Button {
             focused: false,
             pressed: false,
             enabled: true,
+            motion: InteractionMotion::default(),
             dirty: true,
         }
     }
@@ -128,6 +131,7 @@ impl Button {
                 self.pressed = false;
                 self.dirty = true;
             }
+            self.motion.snap_to(false, false, false);
         }
     }
 
@@ -188,6 +192,22 @@ impl Button {
         event
     }
 
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.enabled && self.hovered,
+            self.enabled && self.pressed,
+            false,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
+        }
+    }
+
+    pub(crate) fn is_animating(&self) -> bool {
+        self.motion.is_active()
+    }
+
     fn measure_label(&self) -> Vec2 {
         estimate_text_size(&self.label, self.style.font_size)
     }
@@ -235,14 +255,18 @@ impl Widget for Button {
     fn render(&self, renderer: &mut Renderer) {
         let visual = if !self.enabled {
             self.style.disabled
-        } else if self.pressed {
-            self.style.pressed
-        } else if self.focused {
-            self.style.focus
-        } else if self.hovered {
-            self.style.hover
         } else {
-            self.style.normal
+            let base = if self.focused {
+                self.style.focus
+            } else {
+                self.style.normal
+            };
+            let hover = if self.focused { base } else { self.style.hover };
+            ButtonVisual::lerp(
+                ButtonVisual::lerp(base, hover, self.motion.hover()),
+                self.style.pressed,
+                self.motion.press(),
+            )
         };
 
         renderer.draw_rounded_rect_with_shadow(
@@ -294,6 +318,23 @@ impl ButtonVisual {
             background,
             text_color,
             border_color,
+        }
+    }
+
+    fn lerp(from: Self, to: Self, amount: f32) -> Self {
+        Self {
+            background: lerp_color(from.background, to.background, amount),
+            text_color: lerp_color(from.text_color, to.text_color, amount),
+            border_color: match (from.border_color, to.border_color) {
+                (Some(from), Some(to)) => Some(lerp_color(from, to, amount)),
+                (from, to) => {
+                    if amount < 0.5 {
+                        from
+                    } else {
+                        to
+                    }
+                }
+            },
         }
     }
 }
@@ -401,6 +442,18 @@ impl Default for ButtonStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let from = Rgba::from(from).to_array();
+    let to = Rgba::from(to).to_array();
+    let amount = amount.clamp(0.0, 1.0);
+    Color32::from(Rgba::from([
+        from[0] + (to[0] - from[0]) * amount,
+        from[1] + (to[1] - from[1]) * amount,
+        from[2] + (to[2] - from[2]) * amount,
+        from[3] + (to[3] - from[3]) * amount,
+    ]))
 }
 
 #[cfg(test)]

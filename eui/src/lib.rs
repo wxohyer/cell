@@ -22,6 +22,8 @@ pub mod frame;
 pub mod image;
 /// 布局系统与节点测量逻辑。
 pub mod layout;
+/// 控件交互状态使用的统一缓动参数和进度通道。
+pub mod motion;
 /// 预导出模块，聚合常用类型。
 pub mod prelude;
 /// UI 网格、纹理与绘制命令的封装。
@@ -45,6 +47,8 @@ pub use font::{FontAtlas, FontId, SharedFontAtlas};
 pub use frame::{Frame, Margin, Shadow};
 /// UI 图片图集相关的类型。
 pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, UiTextureAtlas};
+/// UI 交互缓动的公共类型。
+pub use motion::{InteractionMotion, MotionTheme, TransitionSpec};
 /// 渲染器与描边样式。
 pub use renderer::{Renderer, StrokeStyle};
 /// UI 运行时入口。

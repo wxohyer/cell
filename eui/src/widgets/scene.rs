@@ -642,6 +642,7 @@ fn update_widget_interactions(
         if !matches!(event, SegmentedEvent::None) {
             frame.segmented_events.push((widget_id, event));
         }
+        segmented.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(switch) = widget.as_any_mut().downcast_mut::<Switch>() {
         let event = switch.update_interaction(WidgetInteraction {
             pointer,

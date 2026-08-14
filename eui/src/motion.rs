@@ -92,6 +92,13 @@ pub struct SelectionMotion {
     value: Transition<f32>,
 }
 
+/// One reusable scalar channel for controls whose selected indicator moves
+/// between indexed items, such as segmented controls and tabs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SelectionPositionMotion {
+    value: Transition<f32>,
+}
+
 impl SelectionMotion {
     pub fn value(&self) -> f32 {
         self.value.value()
@@ -111,6 +118,28 @@ impl SelectionMotion {
 
     pub fn snap_to(&mut self, selected: bool) {
         self.value.snap_to(progress_target(selected));
+    }
+}
+
+impl SelectionPositionMotion {
+    pub fn value(&self) -> f32 {
+        self.value.value()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.value.is_active()
+    }
+
+    pub fn update(&mut self, target: f32, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let before = self.value();
+        let spec = theme.spec(true, theme.selection, theme.selection);
+        self.value.retarget(target, spec.duration, spec.easing);
+        self.value.advance(delta_seconds);
+        before != self.value()
+    }
+
+    pub fn snap_to(&mut self, target: f32) {
+        self.value.snap_to(target);
     }
 }
 
@@ -213,6 +242,20 @@ mod tests {
         assert!(motion.value() > 0.0 && motion.value() < 1.0);
         assert!(motion.is_active());
         motion.update(true, 0.08, MotionTheme::default());
+        assert_eq!(motion.value(), 1.0);
+        assert!(!motion.is_active());
+    }
+
+    #[test]
+    fn selection_position_retargets_without_jumping() {
+        let mut motion = SelectionPositionMotion::default();
+        assert!(motion.update(2.0, 0.08, MotionTheme::default()));
+        let midway = motion.value();
+        assert!(midway > 0.0 && midway < 2.0);
+
+        motion.update(1.0, 0.0, MotionTheme::default());
+        assert_eq!(motion.value(), midway);
+        motion.update(1.0, 0.16, MotionTheme::default());
         assert_eq!(motion.value(), 1.0);
         assert!(!motion.is_active());
     }

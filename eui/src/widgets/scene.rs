@@ -629,6 +629,7 @@ fn update_widget_interactions(
         if event != RadioButtonEvent::None {
             frame.radio_button_events.push((widget_id, event));
         }
+        radio.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(segmented) = widget.as_any_mut().downcast_mut::<SegmentedControl>() {
         let event = segmented.update_interaction(WidgetInteraction {
             pointer,

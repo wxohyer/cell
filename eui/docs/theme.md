@@ -18,8 +18,8 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
-更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox` 和 `Switch` 已
-接入这一协议，其他控件在迁移前继续使用各自的 typed style。
+更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`
+和 `Switch` 已接入这一协议，其他控件在迁移前继续使用各自的 typed style。
 
 `Switch` 采用规范中的 36 × 20 px 尺寸，轨道和滑块都使用覆盖率抗锯齿网格。开关位置、
 hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；动画只产生 Paint 失效，
@@ -28,6 +28,9 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 `Checkbox` 使用 16 px 选择框，并复用 hover、press、focus 与 selection 动画通道。
 勾选内容在切换时渐入/渐出；默认主题使用覆盖率抗锯齿几何，显式带阴影的自定义样式则
 保留原有阴影绘制路径。
+
+`RadioButton` 使用 16 px 圆环和 6 px 选中圆点。圆环与圆点都走覆盖率抗锯齿路径，
+圆点以 selection 通道同步缩放和渐显，状态帧同样只触发 Paint。
 
 控件实现 `Widget::apply_theme` 时应只更新由主题拥有的字段，并准确返回 Paint 或 Layout
 失效。颜色变化通常是 Paint；控件高度、padding、字体尺寸和圆角参与几何生成时属于

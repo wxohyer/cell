@@ -1,10 +1,14 @@
 //! 单选按钮控件，通常与同组按钮共享一个选中值。
 
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
+use crate::{
+    motion::{InteractionMotion, MotionTheme, SelectionMotion},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 单选按钮事件：仅当进入选中状态时触发
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -29,16 +33,27 @@ pub struct RadioButton {
     circle_center: Vec2,
     text_origin: Vec2,
     style: RadioButtonStyle,
+    interaction_motion: InteractionMotion,
+    selection_motion: SelectionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl RadioButton {
     pub fn new(label: impl Into<String>) -> Self {
-        Self::with_style(label, RadioButtonStyle::default())
+        Self::themed(
+            label.into(),
+            RadioButtonStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(label: impl Into<String>, style: RadioButtonStyle) -> Self {
-        let label = label.into();
+        Self::themed(label.into(), style, false)
+    }
+
+    fn themed(label: String, style: RadioButtonStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             label,
@@ -52,7 +67,11 @@ impl RadioButton {
             circle_center: Vec2::ZERO,
             text_origin: Vec2::ZERO,
             style,
+            interaction_motion: InteractionMotion::default(),
+            selection_motion: SelectionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -65,6 +84,7 @@ impl RadioButton {
         if self.label != new_label {
             self.label = new_label;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -75,6 +95,7 @@ impl RadioButton {
     pub fn set_selected(&mut self, selected: bool) {
         if self.selected != selected {
             self.selected = selected;
+            self.selection_motion.snap_to(selected);
             self.dirty = true;
         }
     }
@@ -109,6 +130,7 @@ impl RadioButton {
             if changed {
                 self.dirty = true;
             }
+            self.interaction_motion.snap_to(false, false, false);
         }
     }
 
@@ -117,6 +139,9 @@ impl RadioButton {
     }
 
     pub fn style_mut(&mut self) -> &mut RadioButtonStyle {
+        self.theme_managed = false;
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -203,6 +228,22 @@ impl RadioButton {
 
         event
     }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        let interaction_changed = self.interaction_motion.update(
+            self.enabled && self.hovered,
+            self.enabled && self.pressed,
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        );
+        let selection_changed = self
+            .selection_motion
+            .update(self.selected, delta_seconds, theme);
+        if interaction_changed || selection_changed {
+            self.dirty = true;
+        }
+    }
 }
 
 impl Widget for RadioButton {
@@ -263,6 +304,7 @@ impl Widget for RadioButton {
             self.text_origin = new_origin;
             self.dirty = true;
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -272,19 +314,26 @@ impl Widget for RadioButton {
     fn render(&self, renderer: &mut Renderer) {
         let visual = if !self.enabled {
             self.style.disabled
-        } else if self.pressed {
-            self.style.pressed
-        } else if self.focus_visible {
-            self.style.focus
-        } else if self.hovered {
-            self.style.hover
         } else {
-            self.style.normal
+            let pointer = RadioVisual::lerp(
+                RadioVisual::lerp(
+                    self.style.normal,
+                    self.style.hover,
+                    self.interaction_motion.hover(),
+                ),
+                self.style.pressed,
+                self.interaction_motion.press(),
+            );
+            RadioVisual::lerp(pointer, self.style.focus, self.interaction_motion.focus())
         };
 
-        renderer.draw_circle(
+        let circle_bounds = Rect::from_center_size(
             self.circle_center,
-            self.style.circle_radius,
+            Vec2::splat(self.style.circle_radius * 2.0),
+        );
+        renderer.draw_rounded_rect_aa(
+            circle_bounds,
+            CornerRadii::same(self.style.circle_radius),
             Some(visual.background),
             Some(StrokeStyle::new(
                 visual.border_color,
@@ -292,14 +341,19 @@ impl Widget for RadioButton {
             )),
         );
 
-        if self.selected {
+        let selection = self.selection_motion.value();
+        if selection > 0.0 {
             let inner_radius = (self.style.circle_radius - self.style.dot_inset)
                 .clamp(0.0, self.style.circle_radius);
             if inner_radius > 0.0 {
-                renderer.draw_circle(
+                let dot_bounds = Rect::from_center_size(
                     self.circle_center,
-                    inner_radius,
-                    Some(visual.dot_color),
+                    Vec2::splat(inner_radius * 2.0 * selection),
+                );
+                renderer.draw_rounded_rect_aa(
+                    dot_bounds,
+                    CornerRadii::same(inner_radius * selection),
+                    Some(multiply_alpha(visual.dot_color, selection)),
                     None,
                 );
             }
@@ -320,8 +374,31 @@ impl Widget for RadioButton {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.interaction_motion.is_active() || self.selection_motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = RadioButtonStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -357,6 +434,15 @@ impl RadioVisual {
             label_color,
         }
     }
+
+    fn lerp(from: Self, to: Self, amount: f32) -> Self {
+        Self {
+            background: lerp_color(from.background, to.background, amount),
+            border_color: lerp_color(from.border_color, to.border_color, amount),
+            dot_color: lerp_color(from.dot_color, to.dot_color, amount),
+            label_color: lerp_color(from.label_color, to.label_color, amount),
+        }
+    }
 }
 
 /// 单选按钮样式配置
@@ -377,58 +463,66 @@ pub struct RadioButtonStyle {
     pub min_size: Vec2,
 }
 
+impl RadioButtonStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            normal: RadioVisual::new(palette.field, palette.border, palette.accent, palette.text),
+            hover: RadioVisual::new(
+                palette.elevated,
+                palette.accent,
+                palette.accent,
+                palette.text,
+            ),
+            focus: RadioVisual::new(palette.field, palette.accent, palette.accent, palette.text),
+            pressed: RadioVisual::new(
+                palette.surface,
+                palette.accent,
+                palette.accent,
+                palette.text,
+            ),
+            disabled: RadioVisual::new(
+                palette.surface,
+                palette.border,
+                palette.muted,
+                palette.muted,
+            ),
+            border_width: 1.0,
+            padding: Vec2::new(4.0, 4.0),
+            spacing: metrics.spacing,
+            font_size: 15.0,
+            circle_radius: 8.0,
+            dot_inset: 5.0,
+            min_size: Vec2::new(72.0, metrics.control_height_compact),
+        }
+    }
+}
+
 impl Default for RadioButtonStyle {
     fn default() -> Self {
-        let normal = RadioVisual::new(
-            Color32::from_rgb(40, 40, 45),
-            Color32::from_rgb(200, 200, 210),
-            Color32::from_rgb(65, 105, 225),
-            Color32::from_rgb(220, 220, 225),
-        );
-        let hover = RadioVisual::new(
-            Color32::from_rgb(55, 55, 60),
-            Color32::from_rgb(235, 235, 240),
-            Color32::from_rgb(90, 140, 255),
-            Color32::from_rgb(240, 240, 245),
-        );
-        let focus = RadioVisual::new(
-            Color32::from_rgb(50, 50, 55),
-            Color32::from_rgb(255, 255, 255),
-            Color32::from_rgb(90, 140, 255),
-            Color32::from_rgb(240, 240, 245),
-        );
-        let pressed = RadioVisual::new(
-            Color32::from_rgb(35, 35, 40),
-            Color32::from_rgb(200, 200, 210),
-            Color32::from_rgb(50, 90, 200),
-            Color32::from_rgb(220, 220, 225),
-        );
-        let disabled = RadioVisual::new(
-            Color32::from_rgb(30, 30, 35),
-            Color32::from_rgb(100, 100, 105),
-            Color32::from_rgb(100, 100, 110),
-            Color32::from_rgb(120, 120, 130),
-        );
-
-        Self {
-            normal,
-            hover,
-            focus,
-            pressed,
-            disabled,
-            border_width: 1.0,
-            padding: Vec2::new(5.0, 4.0),
-            spacing: 7.0,
-            font_size: 15.0,
-            circle_radius: 9.0,
-            dot_inset: 4.0,
-            min_size: Vec2::new(80.0, 28.0),
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let from = Rgba::from(from).to_array();
+    let to = Rgba::from(to).to_array();
+    let amount = amount.clamp(0.0, 1.0);
+    Color32::from(Rgba::from([
+        from[0] + (to[0] - from[0]) * amount,
+        from[1] + (to[1] - from[1]) * amount,
+        from[2] + (to[2] - from[2]) * amount,
+        from[3] + (to[3] - from[3]) * amount,
+    ]))
+}
+
+fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
+    Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
 }
 
 #[cfg(test)]
@@ -504,5 +598,25 @@ mod tests {
             RadioButtonEvent::None
         );
         assert!(radio.is_selected());
+    }
+
+    #[test]
+    fn radio_theme_and_selection_motion_are_paint_only() {
+        let mut radio = RadioButton::new("Animated");
+        assert_eq!(radio.style().circle_radius, 8.0);
+        assert_eq!(radio.style().circle_radius - radio.style().dot_inset, 3.0);
+        radio.layout(Vec2::ZERO, Vec2::new(200.0, 40.0));
+        radio.mark_clean();
+        radio.selected = true;
+        radio.advance_motion(0.08, MotionTheme::default());
+        assert!(radio.selection_motion.value() > 0.0);
+        assert!(radio.needs_frame());
+        assert_eq!(radio.invalidation(), WidgetInvalidation::Paint);
+
+        radio.apply_theme(&Theme::light());
+        assert_eq!(
+            radio.style().normal.background,
+            Theme::light().palette.field
+        );
     }
 }

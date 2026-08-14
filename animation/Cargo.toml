@@ -3,11 +3,19 @@ name = "animation"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["gltf"]
+gltf = ["dep:anyhow", "dep:gltf"]
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 math = { path = "../math" }
+anyhow = { workspace = true, optional = true }
+gltf = { workspace = true, optional = true }
+
+[dev-dependencies]
 eui = { path = "../eui" }
 input = { path = "../input" }
 render = { path = "../render" }
@@ -17,5 +25,3 @@ pollster = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 bytemuck = { workspace = true }
-anyhow = { workspace = true }
-gltf = { workspace = true }

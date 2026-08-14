@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(feature = "gltf")]
 pub mod gltf;
 
 #[derive(Error, Debug)]

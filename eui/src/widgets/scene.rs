@@ -48,6 +48,7 @@ use crate::layout::{
 };
 use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
+use crate::style::Theme;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
@@ -60,7 +61,7 @@ pub struct UiScene {
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
     pointer_capture: Option<Vec<WidgetId>>,
-    motion_theme: MotionTheme,
+    theme: Theme,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -163,7 +164,8 @@ impl UiScene {
         font: SharedFontAtlas,
         images: SharedImageAtlas,
     ) -> Self {
-        Self {
+        let theme = Theme::default();
+        let mut scene = Self {
             root,
             font,
             images,
@@ -173,8 +175,10 @@ impl UiScene {
             last_size: None,
             last_pointer_position: None,
             pointer_capture: None,
-            motion_theme: MotionTheme::default(),
-        }
+            theme,
+        };
+        apply_theme_to_tree(&mut scene.root, &theme);
+        scene
     }
 
     pub fn root(&self) -> &Panel {
@@ -204,11 +208,21 @@ impl UiScene {
     }
 
     pub fn motion_theme(&self) -> MotionTheme {
-        self.motion_theme
+        self.theme.motion
     }
 
     pub fn set_motion_theme(&mut self, motion_theme: MotionTheme) {
-        self.motion_theme = motion_theme;
+        self.theme.motion = motion_theme;
+        self.dirty = true;
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        apply_theme_to_tree(&mut self.root, &theme);
         self.dirty = true;
     }
 
@@ -286,7 +300,7 @@ impl UiScene {
                 .pointer
                 .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position)),
             motion_delta_seconds: input.delta_seconds,
-            motion_theme: self.motion_theme,
+            motion_theme: self.theme.motion,
             ..UiFrame::default()
         };
         let mut focus_request = None;
@@ -500,6 +514,11 @@ fn tree_needs_frame(widget: &dyn Widget) -> bool {
         needs_frame |= tree_needs_frame(child);
     });
     needs_frame
+}
+
+fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
+    widget.apply_theme(theme);
+    widget.visit_children_mut(&mut |child| apply_theme_to_tree(child, theme));
 }
 
 fn glyph_intersects(glyph: GlyphQuad, bounds: Rect) -> bool {
@@ -1470,7 +1489,10 @@ mod tests {
 
     use super::*;
     use crate::renderer::Renderer;
-    use crate::widgets::{DropdownTrigger, MenuEntry, widget::WidgetRef};
+    use crate::{
+        style::ThemeMode,
+        widgets::{ButtonStyle, DropdownTrigger, MenuEntry, widget::WidgetRef},
+    };
     use math::{Color32, Rect, Vec2};
     use uuid::Uuid;
 
@@ -1820,6 +1842,43 @@ mod tests {
 
         assert!(next.animations_active);
         assert!(next.mesh_changed);
+    }
+
+    #[test]
+    fn runtime_theme_switch_updates_managed_widgets_only() {
+        let managed = Button::new("Managed");
+        let managed_id = managed.id();
+        let mut custom_style = ButtonStyle::default();
+        custom_style.normal.background = Color32::from_rgb(255, 0, 255);
+        let custom = Button::new("Custom").with_style(custom_style);
+        let custom_id = custom.id();
+        let mut root = Panel::new();
+        root.add_child(Box::new(managed));
+        root.add_child(Box::new(custom));
+        let mut scene = UiScene::new(root);
+
+        let light = Theme::light().with_reduced_motion(true);
+        scene.set_theme(light);
+
+        let managed = scene
+            .widget(managed_id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap();
+        let custom = scene
+            .widget(custom_id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap();
+        assert_eq!(managed.style().normal.background, light.palette.surface);
+        assert_eq!(
+            custom.style().normal.background,
+            Color32::from_rgb(255, 0, 255)
+        );
+        assert_eq!(scene.theme().mode, ThemeMode::Light);
+        assert!(scene.motion_theme().reduced_motion);
     }
 
     #[test]

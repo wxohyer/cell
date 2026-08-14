@@ -14,7 +14,7 @@ cargo run -p cell_blueprint
 运行 EUI 验证程序：
 
 ```bash
-cargo run -p eui_test
+cargo run -p widgets
 ```
 
 运行工作区测试：
@@ -23,8 +23,8 @@ cargo run -p eui_test
 cargo test --workspace --all-targets
 ```
 
-Web EUI 的准备与启动方式见
-[`app/web_eui_test/README.md`](app/web_eui_test/README.md)。
+桌面与 Web 目标的当前入口和验证方式见
+[开发指南](docs/development/desktop-and-web.md)。
 
 ## 工作区
 

@@ -23,16 +23,17 @@ trunk serve
 桌面端：
 
 ```bash
-cargo run -p eui_test
+cargo run -p widgets
 ```
 
-Web 端使用仓库脚本：
+当前工作区没有独立的 Web EUI showcase。EUI、Input 和 Blueprint 的 Web 兼容性通过
+实际 WASM 目标编译验证：
 
 ```bash
-./scripts/serve_web_eui_test.sh
+cargo check -p eui -p input -p cell_blueprint --target wasm32-unknown-unknown
 ```
 
-详细说明见 [`app/web_eui_test/README.md`](../../app/web_eui_test/README.md)。
+桌面控件示例见 [`examples/eui/widgets`](../../examples/eui/widgets/README.md)。
 
 ## 平台差异
 

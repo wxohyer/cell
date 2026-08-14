@@ -28,6 +28,10 @@ Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化
 `Panel`、`VBox`、`HBox`、`GridPanel` 和 `WrapBox` 专注于布局。视觉装饰通过
 `Frame`/`FrameContainer` 组合，避免容器根据具体 Widget 类型分支。
 
+`Theme` 聚合语义色、共享尺寸、Frame 视觉和 `MotionTheme`。运行时主题切换沿统一
+Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于主题默认值，不应在
+切换时被静默覆盖。详见 [Theme](theme.md)。
+
 ## 与其他模块协作
 
 - `math`：提供几何、颜色、描边、Path 和 UI mesh 类型。

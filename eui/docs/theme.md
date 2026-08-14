@@ -1,0 +1,26 @@
+# EUI Theme
+
+`Theme` 是 EUI 运行时视觉令牌的单一入口，由语义色、共享尺寸、Frame 视觉和
+`MotionTheme` 组成。深色主题采用控件视觉规范中的已批准令牌；浅色主题是保持同等
+语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
+
+```rust
+use eui::{Theme, UiRuntime};
+
+fn use_light_theme(runtime: &mut UiRuntime) {
+    runtime.set_theme(Theme::light());
+}
+
+fn reduce_motion(runtime: &mut UiRuntime) {
+    runtime.set_theme(runtime.theme().with_reduced_motion(true));
+}
+```
+
+主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
+默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
+更高优先级，运行时切换不会覆盖调用方选择。当前 `Button` 已接入这一协议，其他控件在
+迁移前继续使用各自的 typed style。
+
+控件实现 `Widget::apply_theme` 时应只更新由主题拥有的字段，并准确返回 Paint 或 Layout
+失效。颜色变化通常是 Paint；控件高度、padding、字体尺寸和圆角参与几何生成时属于
+Layout。持续动画应通过 `Widget::needs_frame` 请求下一帧。

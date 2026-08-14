@@ -8,6 +8,7 @@ use crate::{
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 按钮事件，用于反馈不同的交互阶段
@@ -34,6 +35,7 @@ pub struct Button {
     pressed: bool,
     enabled: bool,
     motion: InteractionMotion,
+    theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -43,7 +45,7 @@ impl Button {
         Self {
             id: Uuid::new_v4(),
             label: label.into(),
-            style: ButtonStyle::default(),
+            style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             text_origin: Vec2::new(0.0, 0.0),
             hovered: false,
@@ -51,6 +53,7 @@ impl Button {
             pressed: false,
             enabled: true,
             motion: InteractionMotion::default(),
+            theme_managed: true,
             dirty: true,
             layout_dirty: true,
         }
@@ -58,6 +61,7 @@ impl Button {
 
     pub fn with_style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
+        self.theme_managed = false;
         self
     }
 
@@ -79,6 +83,7 @@ impl Button {
     }
 
     pub fn style_mut(&mut self) -> &mut ButtonStyle {
+        self.theme_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -312,6 +317,14 @@ impl Widget for Button {
         self.motion.is_active()
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ButtonStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -373,6 +386,24 @@ pub struct ButtonStyle {
 }
 
 impl ButtonStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            normal: ButtonVisual::new(palette.surface, palette.text, Some(palette.border)),
+            hover: ButtonVisual::new(palette.elevated, palette.text, Some(palette.accent)),
+            focus: ButtonVisual::new(palette.elevated, palette.text, Some(palette.accent)),
+            pressed: ButtonVisual::new(palette.field, palette.text, Some(palette.accent)),
+            disabled: ButtonVisual::new(palette.surface, palette.muted, Some(palette.border)),
+            border_width: 1.0,
+            padding: Vec2::new(12.0, 6.0),
+            font_size: 15.0,
+            min_size: Vec2::new(72.0, metrics.control_height),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            shadow: None,
+        }
+    }
+
     pub fn with_padding(mut self, padding: Vec2) -> Self {
         self.padding = padding;
         self
@@ -411,49 +442,7 @@ impl ButtonStyle {
 
 impl Default for ButtonStyle {
     fn default() -> Self {
-        let normal = ButtonVisual::new(
-            Color32::from_rgb(53, 57, 66),
-            Color32::from_rgb(226, 229, 236),
-            Some(Color32::from_rgb(72, 77, 89)),
-        );
-        let hover = ButtonVisual::new(
-            Color32::from_rgb(64, 69, 80),
-            Color32::white(),
-            Some(Color32::from_rgb(92, 130, 205)),
-        );
-        let focus = ButtonVisual::new(
-            Color32::from_rgb(56, 64, 80),
-            Color32::white(),
-            Some(Color32::from_rgb(90, 140, 255)),
-        );
-        let pressed = ButtonVisual::new(
-            Color32::from_rgb(43, 47, 56),
-            Color32::white(),
-            Some(Color32::from_rgb(100, 148, 238)),
-        );
-        let disabled = ButtonVisual::new(
-            Color32::from_rgb(70, 70, 80),
-            Color32::from_rgb(160, 160, 170),
-            Some(Color32::from_rgb(90, 90, 100)),
-        );
-        Self {
-            normal,
-            hover,
-            focus,
-            pressed,
-            disabled,
-            border_width: 1.0,
-            padding: Vec2::new(12.0, 5.0),
-            font_size: 15.0,
-            min_size: Vec2::new(72.0, 30.0),
-            corner_radii: CornerRadii::same(5.0),
-            shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 2.0),
-                spread: 0.0,
-                blur: 4.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 70),
-            }),
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 

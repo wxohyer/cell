@@ -13,7 +13,9 @@ pub use crate::frame::{Frame, Margin, Shadow};
 pub use crate::motion::{InteractionMotion, MotionTheme, TransitionSpec};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
-pub use crate::style::{FrameVisuals, Spacing as FrameSpacing, Style};
+pub use crate::style::{
+    FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
+};
 
 pub use crate::widgets::{
     Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas, CanvasTransform, Checkbox,

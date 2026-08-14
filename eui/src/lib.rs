@@ -54,7 +54,9 @@ pub use renderer::{Renderer, StrokeStyle};
 /// UI 运行时入口。
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
-pub use style::{FrameVisuals, Spacing as FrameSpacing, Style};
+pub use style::{
+    FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
+};
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widgets::{
     Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas, CanvasTransform, Checkbox,

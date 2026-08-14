@@ -209,7 +209,7 @@ for (widget, event) in &frame.button_events {
 ## 暂未暴露声明式标签的控件
 
 以下控件目前只能通过 Rust API 使用，可先查阅 `eui::prelude` 与
-[`eui_test`](../../../app/eui_test/README.md) 的可视验证：
+本示例的运行窗口进行可视验证：
 
 | 控件 | 事件/状态 | 常用构造 |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ use math::{Color32, Vec2};
 
 use crate::{
     FontAtlas, Panel, SharedFontAtlas, SharedImageAtlas, SizeBox, UiFrame, UiRuntime, UiScene,
-    WidgetId,
+    WidgetId, style::Theme,
 };
 
 use super::{
@@ -47,6 +47,14 @@ impl DeclarativeBuildStage {
 }
 
 impl DeclarativeUi {
+    pub fn theme(&self) -> Theme {
+        self.runtime.theme()
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.runtime.set_theme(theme);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         xml: &str,

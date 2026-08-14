@@ -10,6 +10,7 @@
 - 指针捕获、焦点、滚动和文本输入；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
+- 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
 - Button、Text、Panel、Menu、Dropdown、Inspector、Modal、Tree 等控件；
 - 声明式 EUI XML/CSS 构建；
@@ -40,5 +41,6 @@ cargo run -p eui_test
 
 - [架构与帧生命周期](docs/architecture.md)
 - [事件系统](docs/event-system.md)
+- [主题、样式优先级与运行时切换](docs/theme.md)
 - [复合控件参考](docs/components.md)
-- [EUI 测试程序](../app/eui_test/README.md)
+- [EUI Widgets 示例](../examples/eui/widgets/README.md)

@@ -2,7 +2,7 @@ use std::any::Any;
 
 use math::{Rect, Vec2};
 
-use crate::renderer::Renderer;
+use crate::{renderer::Renderer, style::Theme};
 
 use super::{event_context::EventContext, ui_event::UiEvent, widget_id::WidgetId};
 
@@ -60,6 +60,8 @@ pub trait Widget: Any {
     fn needs_frame(&self) -> bool {
         false
     }
+    /// Applies runtime theme roles owned by this widget.
+    fn apply_theme(&mut self, _theme: &Theme) {}
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;

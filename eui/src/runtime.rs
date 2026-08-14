@@ -1,6 +1,9 @@
 use math::{UiMesh, Vec2};
 
-use crate::widgets::{PointerState, TextEditState, UiFrame, UiInput, UiScene};
+use crate::{
+    style::Theme,
+    widgets::{PointerState, TextEditState, UiFrame, UiInput, UiScene},
+};
 
 /// 控制 UI 场景运行时状态的封装，负责聚合输入并驱动保留模式控件树。
 ///
@@ -45,6 +48,16 @@ impl UiRuntime {
     /// 可变访问场景，用于在处理事件时更新控件状态。
     pub fn scene_mut(&mut self) -> &mut UiScene {
         &mut self.scene
+    }
+
+    /// Returns the complete runtime theme currently applied to managed widgets.
+    pub fn theme(&self) -> Theme {
+        self.scene.theme()
+    }
+
+    /// Applies a new theme without rebuilding the widget tree or losing state.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.scene.set_theme(theme);
     }
 
     /// 返回共享字体图集，便于渲染后端同步纹理数据。

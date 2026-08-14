@@ -1,12 +1,14 @@
 //! 滑杆控件，把指针位置映射为指定范围内的数值。
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId};
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation};
 use crate::{
     frame::Shadow,
+    motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 水平滑杆控件，可通过拖拽调整数值
@@ -22,15 +24,23 @@ pub struct Slider {
     bounds: Rect,
     dragging: bool,
     hovered: bool,
+    focus_visible: bool,
+    motion: InteractionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Slider {
     pub fn new(min: f32, max: f32) -> Self {
-        Self::with_style(min, max, SliderStyle::default())
+        Self::themed(min, max, SliderStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(min: f32, max: f32, style: SliderStyle) -> Self {
+        Self::themed(min, max, style, false)
+    }
+
+    fn themed(min: f32, max: f32, style: SliderStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             value: min,
@@ -41,7 +51,11 @@ impl Slider {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dragging: false,
             hovered: false,
+            focus_visible: false,
+            motion: InteractionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -75,6 +89,9 @@ impl Slider {
     }
 
     pub fn style_mut(&mut self) -> &mut SliderStyle {
+        self.theme_managed = false;
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -153,11 +170,13 @@ impl Slider {
         }
     }
 
-    pub fn update_interaction(
-        &mut self,
-        interaction: super::widget::WidgetInteraction,
-    ) -> SliderResponse {
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SliderResponse {
         let mut response = SliderResponse::default();
+
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
 
         if let Some(pointer_state) = interaction.pointer {
             let handle = self.handle_rect();
@@ -208,6 +227,18 @@ impl Slider {
 
         response
     }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.hovered,
+            self.dragging,
+            self.focus_visible,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
+        }
+    }
 }
 
 impl Widget for Slider {
@@ -234,6 +265,7 @@ impl Widget for Slider {
             self.bounds = new_bounds;
             self.dirty = true;
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -254,28 +286,62 @@ impl Widget for Slider {
             .style
             .track_border_color
             .map(|color| StrokeStyle::new(color, self.style.track_border_width));
-        renderer.draw_rounded_rect_with_shadow(
-            track,
-            track_rounding,
-            Some(self.style.track_color),
-            track_stroke,
-            self.style.track_shadow,
-        );
+        if self.style.track_shadow.is_some() {
+            renderer.draw_rounded_rect_with_shadow(
+                track,
+                track_rounding,
+                Some(self.style.track_color),
+                track_stroke,
+                self.style.track_shadow,
+            );
+        } else {
+            renderer.draw_rounded_rect_aa(
+                track,
+                track_rounding,
+                Some(self.style.track_color),
+                track_stroke,
+            );
+        }
 
         if fill_rect.max.x > fill_rect.min.x {
             let fill_rounding = self.style.fill_corner_radii.min(track_rounding);
-            renderer.draw_rounded_rect(fill_rect, fill_rounding, Some(self.style.fill_color), None);
+            renderer.draw_rounded_rect_aa(
+                fill_rect,
+                fill_rounding,
+                Some(self.style.fill_color),
+                None,
+            );
         }
 
         let handle_rect = self.handle_rect();
         let track_center = self.handle_center(track);
-        let handle_color = if self.dragging {
-            self.style.handle_drag_color
-        } else if self.hovered {
-            self.style.handle_hover_color
-        } else {
-            self.style.handle_color
-        };
+        let handle_color = lerp_color(
+            lerp_color(
+                self.style.handle_color,
+                self.style.handle_hover_color,
+                self.motion.hover(),
+            ),
+            self.style.handle_drag_color,
+            self.motion.press(),
+        );
+        if self.motion.focus() > 0.0 {
+            let outset = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
+            let focus_rect = Rect::from_min_max(
+                handle_rect.min - Vec2::splat(outset),
+                handle_rect.max + Vec2::splat(outset),
+            );
+            self.style.handle_shape.draw(
+                renderer,
+                track_center,
+                focus_rect,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+                None,
+            );
+        }
         let handle_border = self
             .style
             .handle_border_color
@@ -302,8 +368,31 @@ impl Widget for Slider {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = SliderStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -327,39 +416,43 @@ pub struct SliderStyle {
     pub handle_border_color: Option<Color32>,
     pub handle_border_width: f32,
     pub handle_shadow: Option<Shadow>,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
+}
+
+impl SliderStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            preferred_size: Vec2::new(200.0, metrics.control_height_compact),
+            padding: Vec2::new(7.0, 6.0),
+            track_height: 4.0,
+            track_color: palette.field,
+            track_corner_radii: CornerRadii::same(2.0),
+            track_shadow: None,
+            track_border_color: Some(palette.border),
+            track_border_width: 1.0,
+            fill_color: palette.accent,
+            fill_corner_radii: CornerRadii::same(2.0),
+            handle_shape: SliderHandleShape::Circle { radius: 7.0 },
+            handle_color: palette.text,
+            handle_hover_color: lerp_color(palette.text, palette.accent, 0.25),
+            handle_drag_color: palette.accent,
+            handle_border_color: Some(palette.border),
+            handle_border_width: 1.0,
+            handle_shadow: None,
+            focus_ring_color: palette.accent,
+            focus_ring_width: metrics.focus_ring_width,
+            focus_ring_gap: metrics.focus_ring_gap,
+        }
+    }
 }
 
 impl Default for SliderStyle {
     fn default() -> Self {
-        Self {
-            preferred_size: Vec2::new(200.0, 28.0),
-            padding: Vec2::new(10.0, 6.0),
-            track_height: 4.0,
-            track_color: Color32::from_rgb(60, 60, 66),
-            track_corner_radii: CornerRadii::same(3.0),
-            track_shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 1.5),
-                spread: 0.0,
-                blur: 4.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 80),
-            }),
-            track_border_color: Some(Color32::from_rgb(90, 90, 98)),
-            track_border_width: 1.0,
-            fill_color: Color32::from_rgb(90, 160, 255),
-            fill_corner_radii: CornerRadii::same(3.0),
-            handle_shape: SliderHandleShape::Circle { radius: 9.0 },
-            handle_color: Color32::from_rgb(200, 200, 210),
-            handle_hover_color: Color32::from_rgb(220, 220, 230),
-            handle_drag_color: Color32::from_rgb(255, 220, 170),
-            handle_border_color: Some(Color32::from_rgb(120, 120, 128)),
-            handle_border_width: 1.0,
-            handle_shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 2.0),
-                spread: 0.0,
-                blur: 6.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 100),
-            }),
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -374,6 +467,22 @@ pub struct SliderResponse {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let from = Rgba::from(from).to_array();
+    let to = Rgba::from(to).to_array();
+    let amount = amount.clamp(0.0, 1.0);
+    Color32::from(Rgba::from([
+        from[0] + (to[0] - from[0]) * amount,
+        from[1] + (to[1] - from[1]) * amount,
+        from[2] + (to[2] - from[2]) * amount,
+        from[3] + (to[3] - from[3]) * amount,
+    ]))
+}
+
+fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
+    Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
 }
 /// 滑块的形状定义，支持矩形与圆形两种样式。
 #[derive(Clone, Copy, Debug)]
@@ -419,24 +528,82 @@ impl SliderHandleShape {
     ) {
         match *self {
             SliderHandleShape::Rect { corner_radii, .. } => {
-                renderer.draw_rounded_rect_with_shadow(
-                    rect,
-                    corner_radii,
-                    Some(color),
-                    border,
-                    shadow,
-                );
+                if shadow.is_some() {
+                    renderer.draw_rounded_rect_with_shadow(
+                        rect,
+                        corner_radii,
+                        Some(color),
+                        border,
+                        shadow,
+                    );
+                } else {
+                    renderer.draw_rounded_rect_aa(rect, corner_radii, Some(color), border);
+                }
             }
-            SliderHandleShape::Circle { radius } => {
+            SliderHandleShape::Circle { .. } => {
+                let radius = rect.width().min(rect.height()) * 0.5;
                 let rounded_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
-                renderer.draw_rounded_rect_with_shadow(
-                    rounded_rect,
-                    radius,
-                    Some(color),
-                    border,
-                    shadow,
-                );
+                if shadow.is_some() {
+                    renderer.draw_rounded_rect_with_shadow(
+                        rounded_rect,
+                        radius,
+                        Some(color),
+                        border,
+                        shadow,
+                    );
+                } else {
+                    renderer.draw_rounded_rect_aa(rounded_rect, radius, Some(color), border);
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{font::FontAtlas, widgets::PointerState};
+
+    #[test]
+    fn slider_uses_design_metrics_motion_and_aa_geometry() {
+        let mut slider = Slider::new(0.0, 100.0);
+        assert_eq!(slider.style().track_height, 4.0);
+        assert!(matches!(
+            slider.style().handle_shape,
+            SliderHandleShape::Circle { radius } if (radius - 7.0).abs() < f32::EPSILON
+        ));
+        slider.layout(Vec2::ZERO, slider.preferred_size());
+        slider.mark_clean();
+        let response = slider.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(100.0, 14.0),
+                pressed: true,
+                released: false,
+            }),
+            focus: true,
+            focus_visible: true,
+            ..WidgetInteraction::default()
+        });
+        assert!(response.drag_started);
+        assert!((slider.value() - 50.0).abs() < 1.0);
+        slider.advance_motion(0.03, MotionTheme::default());
+        assert!(slider.motion.hover() > 0.0);
+        assert!(slider.motion.press() > 0.0);
+        assert!(slider.motion.focus() > 0.0);
+        assert_eq!(slider.invalidation(), WidgetInvalidation::Paint);
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        slider.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+    }
+
+    #[test]
+    fn managed_slider_follows_runtime_theme() {
+        let mut slider = Slider::new(0.0, 1.0);
+        slider.apply_theme(&Theme::light());
+        assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
+        assert_eq!(slider.style().handle_color, Theme::light().palette.text);
     }
 }

@@ -618,6 +618,7 @@ fn update_widget_interactions(
         if response.changed || response.drag_started || response.drag_ended {
             frame.slider_events.push((widget_id, response));
         }
+        slider.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(radio) = widget.as_any_mut().downcast_mut::<RadioButton>() {
         let event = radio.update_interaction(WidgetInteraction {
             pointer,

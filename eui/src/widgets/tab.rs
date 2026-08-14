@@ -646,10 +646,30 @@ impl Widget for TabView {
         self.pages.iter().any(|page| page.content().is_dirty())
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
         for page in &mut self.pages {
             page.content_mut().mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(page) = self.active_page() {
+            visitor(page.content());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(page) = self.active_page_mut() {
+            visitor(page.content_mut());
         }
     }
 

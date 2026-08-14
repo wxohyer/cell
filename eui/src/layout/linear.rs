@@ -219,6 +219,10 @@ impl LinearPanel {
         self.children.iter().any(|child| child.is_dirty())
     }
 
+    pub(crate) fn own_dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub(crate) fn mark_clean(&mut self) {
         self.dirty = false;
         for child in &mut self.children {

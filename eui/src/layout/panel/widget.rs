@@ -801,10 +801,30 @@ impl Widget for Panel {
         self.children.iter().any(|child| child.is_dirty())
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
         for child in &mut self.children {
             child.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for child in &self.children {
+            visitor(child.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in &mut self.children {
+            visitor(child.as_mut());
         }
     }
 

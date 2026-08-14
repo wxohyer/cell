@@ -191,10 +191,30 @@ impl Widget for Modal {
         }
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
         if self.visible {
             self.content.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if self.visible {
+            visitor(self.content.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if self.visible {
+            visitor(self.content.as_mut());
         }
     }
 

@@ -27,6 +27,8 @@ use super::modal::{Modal, ModalEvent};
 use super::popconfirm::{Popconfirm, PopconfirmEvent};
 use super::popover::{Popover, PopoverEvent};
 use super::radio_button::{RadioButton, RadioButtonEvent};
+use super::retainer::RetainerPanel;
+use super::scroll_view::ScrollView;
 use super::segmented::{SegmentedControl, SegmentedEvent};
 use super::select::{Select, SelectEvent};
 use super::slider::{Slider, SliderResponse};
@@ -36,7 +38,7 @@ use super::text_input::{TextInput, TextInputEvent};
 use super::tree::{TreeView, TreeViewEvent};
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
 };
 use super::window::{Window, WindowEvent};
 use crate::font::{FontAtlas, SharedFontAtlas};
@@ -229,7 +231,7 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let needs_layout = size_changed || self.root.is_dirty();
+        let needs_layout = size_changed || tree_invalidation(&self.root).needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
@@ -250,7 +252,7 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let needs_layout = size_changed || self.root.is_dirty();
+        let needs_layout = size_changed || tree_invalidation(&self.root).needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
@@ -363,6 +365,7 @@ impl UiScene {
             &mut focus_request,
             &mut cursor_icon,
         );
+        frame.animations_active = tree_needs_frame(self.root());
 
         if let Some(requested) = focus_request {
             self.focused = Some(requested);
@@ -370,7 +373,7 @@ impl UiScene {
         }
 
         frame.cursor_icon = cursor_icon;
-        frame.mesh_changed = self.dirty || self.root.is_dirty();
+        frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
         let mesh_started = Instant::now();
@@ -382,7 +385,7 @@ impl UiScene {
 
     fn render_after_layout(&mut self) -> UiMesh {
         let mut font = self.font.borrow_mut();
-        if self.root.is_dirty() {
+        if tree_invalidation(&self.root).needs_paint() {
             self.dirty = true;
         }
         if !self.dirty {
@@ -440,71 +443,7 @@ fn prepare_dropdown_overlays(widget: &mut dyn Widget, viewport: Rect) {
         return;
     }
 
-    if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
-        if window.is_open() && !window.is_collapsed() {
-            for child in window.content_mut().children_mut() {
-                prepare_dropdown_overlays(child.as_mut(), viewport);
-            }
-        }
-    } else if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
-        if modal.is_visible() {
-            prepare_dropdown_overlays(modal.content_mut().as_mut(), viewport);
-        }
-    } else if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
-        for child in panel.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
-        if let Some(child) = dock.top_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-        if let Some(child) = dock.bottom_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-        if let Some(child) = dock.left_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-        if let Some(child) = dock.right_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-        if let Some(child) = dock.center_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
-        for child in vbox.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
-        for child in hbox.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
-        for child in wrap.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
-        for child in grid.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
-        for child in uniform.children_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
-        if let Some(child) = size_box.child_mut() {
-            prepare_dropdown_overlays(child.as_mut(), viewport);
-        }
-    } else if let Some(container) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
-        prepare_dropdown_overlays(container.content_mut().as_mut(), viewport);
-    } else if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
-        if let Some(page) = tab_view.active_page_mut() {
-            prepare_dropdown_overlays(page.content_mut(), viewport);
-        }
-    } else if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>()
-        && let Some(child) = canvas.content_mut()
-    {
-        prepare_dropdown_overlays(child.as_mut(), viewport);
-    }
+    widget.visit_children_mut(&mut |child| prepare_dropdown_overlays(child, viewport));
 }
 
 /// Dropdown 的浮层最后绘制，脱离 Panel/Canvas 的裁剪和普通兄弟节点的覆盖。
@@ -541,68 +480,26 @@ fn visit_dropdowns(widget: &dyn Widget, visitor: &mut dyn FnMut(&Dropdown)) {
         return;
     }
 
-    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
-        if window.is_open() && !window.is_collapsed() {
-            for child in window.content().children() {
-                visit_dropdowns(child.as_ref(), visitor);
-            }
-        }
-    } else if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
-        if modal.is_visible() {
-            visit_dropdowns(modal.content().as_ref(), visitor);
-        }
-    } else if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
-        for child in panel.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
-        for child in [
-            dock.top(),
-            dock.bottom(),
-            dock.left(),
-            dock.right(),
-            dock.center(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            visit_dropdowns(child, visitor);
-        }
-    } else if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
-        for child in vbox.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
-        for child in hbox.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
-        for child in wrap.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
-        for child in grid.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
-        for child in uniform.children() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>() {
-        if let Some(child) = size_box.child() {
-            visit_dropdowns(child.as_ref(), visitor);
-        }
-    } else if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
-        visit_dropdowns(container.content().as_ref(), visitor);
-    } else if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
-        if let Some(page) = tab_view.active_page() {
-            visit_dropdowns(page.content(), visitor);
-        }
-    } else if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>()
-        && let Some(child) = canvas.content()
-    {
-        visit_dropdowns(child.as_ref(), visitor);
+    widget.visit_children(&mut |child| visit_dropdowns(child, visitor));
+}
+
+fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
+    let mut invalidation = widget.invalidation();
+    widget.visit_children(&mut |child| {
+        invalidation = invalidation.max(tree_invalidation(child));
+    });
+    invalidation
+}
+
+fn tree_needs_frame(widget: &dyn Widget) -> bool {
+    if widget.needs_frame() {
+        return true;
     }
+    let mut needs_frame = false;
+    widget.visit_children(&mut |child| {
+        needs_frame |= tree_needs_frame(child);
+    });
+    needs_frame
 }
 
 fn glyph_intersects(glyph: GlyphQuad, bounds: Rect) -> bool {
@@ -639,7 +536,6 @@ fn update_widget_interactions(
             frame.button_events.push((widget_id, event));
         }
         button.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-        frame.animations_active |= button.is_animating();
     } else if let Some(checkbox) = widget.as_any_mut().downcast_mut::<Checkbox>() {
         let event = checkbox.update_interaction(WidgetInteraction {
             pointer,
@@ -753,20 +649,6 @@ fn update_widget_interactions(
         if let Some(icon) = window.cursor_icon() {
             *cursor_icon = Some(icon);
         }
-        if window.is_open() && !window.is_collapsed() {
-            for child in window.content_mut().children_mut() {
-                update_widget_interactions(
-                    child.as_mut(),
-                    pointer,
-                    focused,
-                    activate,
-                    text_edit,
-                    frame,
-                    focus_request,
-                    cursor_icon,
-                );
-            }
-        }
     } else if let Some(text_input) = widget.as_any_mut().downcast_mut::<TextInput>() {
         let event = text_input.update_interaction(WidgetInteraction {
             pointer,
@@ -823,66 +705,6 @@ fn update_widget_interactions(
         if let Some(icon) = dock.update_interaction(pointer) {
             *cursor_icon = Some(icon);
         }
-        if let Some(child) = dock.top_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-        if let Some(child) = dock.bottom_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-        if let Some(child) = dock.left_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-        if let Some(child) = dock.right_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-        if let Some(child) = dock.center_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
     } else if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
         let event = tab_view.update_interaction(WidgetInteraction {
             pointer,
@@ -892,18 +714,6 @@ fn update_widget_interactions(
         });
         if event != TabEvent::None {
             frame.tab_events.push((widget_id, event));
-        }
-        if let Some(active) = tab_view.active_page_mut() {
-            update_widget_interactions(
-                active.content_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
         }
     } else if let Some(menu) = widget.as_any_mut().downcast_mut::<Menu>() {
         let event = menu.update_interaction(WidgetInteraction {
@@ -955,115 +765,11 @@ fn update_widget_interactions(
         if event != ModalEvent::None {
             frame.modal_events.push((widget_id, event));
         }
-        if modal.is_visible() {
-            let child = modal.content_mut();
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
     }
 
-    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
-        for child in panel.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
-        for child in vbox.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
-        for child in hbox.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
-        for child in wrap.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
-        for child in grid.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
-        for child in uniform.children_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
-        if let Some(child) = size_box.child_mut() {
-            update_widget_interactions(
-                child.as_mut(),
-                pointer,
-                focused,
-                activate,
-                text_edit,
-                frame,
-                focus_request,
-                cursor_icon,
-            );
-        }
-    } else if let Some(container) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
+    widget.visit_children_mut(&mut |child| {
         update_widget_interactions(
-            container.content_mut().as_mut(),
+            child,
             pointer,
             focused,
             activate,
@@ -1071,8 +777,8 @@ fn update_widget_interactions(
             frame,
             focus_request,
             cursor_icon,
-        );
-    }
+        )
+    });
 }
 
 fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
@@ -1203,6 +909,16 @@ fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
         && let Some(child) = canvas.content()
     {
         return find_widget(child.as_ref(), id);
+    }
+
+    if let Some(scroll) = widget.as_any().downcast_ref::<ScrollView>()
+        && let Some(child) = scroll.content()
+    {
+        return find_widget(child.as_ref(), id);
+    }
+
+    if let Some(retainer) = widget.as_any().downcast_ref::<RetainerPanel>() {
+        return find_widget(retainer.content().as_ref(), id);
     }
 
     None
@@ -1336,145 +1052,22 @@ fn find_widget_mut(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Wid
             return find_widget_mut(child.as_mut(), id);
         }
         return None;
+    } else if widget.as_any().is::<ScrollView>() {
+        let scroll = widget.as_any_mut().downcast_mut::<ScrollView>().unwrap();
+        if let Some(child) = scroll.content_mut() {
+            return find_widget_mut(child.as_mut(), id);
+        }
+        return None;
+    } else if widget.as_any().is::<RetainerPanel>() {
+        let retainer = widget.as_any_mut().downcast_mut::<RetainerPanel>().unwrap();
+        return find_widget_mut(retainer.content_mut().as_mut(), id);
     }
 
     None
 }
 
 fn widget_exists(widget: &dyn Widget, id: WidgetId) -> bool {
-    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
-        if !window.is_open() {
-            return false;
-        }
-        if window.id() == id {
-            return true;
-        }
-        if !window.is_collapsed() {
-            for child in window.content().children() {
-                if widget_exists(child.as_ref(), id) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    if widget.id() == id {
-        return true;
-    }
-
-    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
-        if !modal.is_visible() {
-            return false;
-        }
-        if widget.id() == id {
-            return true;
-        }
-        return widget_exists(modal.content().as_ref(), id);
-    }
-
-    if let Some(panel) = widget.as_any().downcast_ref::<Panel>() {
-        for child in panel.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
-        if let Some(child) = dock.top()
-            && widget_exists(child, id)
-        {
-            return true;
-        }
-        if let Some(child) = dock.bottom()
-            && widget_exists(child, id)
-        {
-            return true;
-        }
-        if let Some(child) = dock.left()
-            && widget_exists(child, id)
-        {
-            return true;
-        }
-        if let Some(child) = dock.right()
-            && widget_exists(child, id)
-        {
-            return true;
-        }
-        if let Some(child) = dock.center()
-            && widget_exists(child, id)
-        {
-            return true;
-        }
-    }
-
-    if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
-        for child in vbox.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
-        for child in hbox.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
-        for child in wrap.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
-        for child in grid.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
-        for child in uniform.children() {
-            if widget_exists(child.as_ref(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>()
-        && let Some(child) = size_box.child()
-        && widget_exists(child.as_ref(), id)
-    {
-        return true;
-    }
-
-    if let Some(container) = widget.as_any().downcast_ref::<FrameContainer>() {
-        return widget_exists(container.content().as_ref(), id);
-    }
-
-    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
-        for page in tab_view.pages() {
-            if widget_exists(page.content(), id) {
-                return true;
-            }
-        }
-    }
-
-    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>()
-        && let Some(child) = canvas.content()
-    {
-        return widget_exists(child.as_ref(), id);
-    }
-
-    false
+    find_widget(widget, id).is_some()
 }
 
 fn hit_test_widget(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
@@ -1653,117 +1246,17 @@ fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Op
 where
     F: FnOnce(&mut dyn Widget) -> R,
 {
-    if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>() {
-        for child in panel.children_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
-        }
-        return None;
-    }
-
-    if let Some(vbox) = widget.as_any_mut().downcast_mut::<VBox>() {
-        for child in vbox.children_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
-        }
-        return None;
-    }
-
-    if let Some(hbox) = widget.as_any_mut().downcast_mut::<HBox>() {
-        for child in hbox.children_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
-        }
-        return None;
-    }
-
-    if let Some(wrap) = widget.as_any_mut().downcast_mut::<WrapBox>() {
-        for child in wrap.children_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
-        }
-        return None;
-    }
-
-    if let Some(grid) = widget.as_any_mut().downcast_mut::<GridPanel>() {
-        if let Some(child) = grid.child_mut(child_id) {
-            return Some(f(child));
-        }
-        return None;
-    }
-
-    if let Some(uniform) = widget.as_any_mut().downcast_mut::<UniformGridPanel>() {
-        if let Some(child) = uniform.child_mut(child_id) {
-            return Some(f(child));
-        }
-        return None;
-    }
-
-    if let Some(size_box) = widget.as_any_mut().downcast_mut::<SizeBox>() {
-        if let Some(child) = size_box.child_mut()
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_children_mut(&mut |child| {
+        if result.is_none()
             && child.id() == child_id
+            && let Some(callback) = callback.take()
         {
-            return Some(f(child.as_mut()));
+            result = Some(callback(child));
         }
-        return None;
-    }
-
-    if let Some(frame) = widget.as_any_mut().downcast_mut::<FrameContainer>() {
-        if frame.content().id() == child_id {
-            return Some(f(frame.content_mut().as_mut()));
-        }
-        return None;
-    }
-
-    if let Some(canvas) = widget.as_any_mut().downcast_mut::<Canvas>() {
-        if let Some(child) = canvas.content_mut()
-            && child.id() == child_id
-        {
-            return Some(f(child.as_mut()));
-        }
-        return None;
-    }
-
-    if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
-        if let Some(child) = dock.child_mut(child_id) {
-            return Some(f(child));
-        }
-        return None;
-    }
-
-    if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
-        if let Some(child) = tab_view.child_mut(child_id) {
-            return Some(f(child));
-        }
-        return None;
-    }
-
-    if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
-        if !modal.is_visible() {
-            return None;
-        }
-        if modal.content().id() == child_id {
-            return Some(f(modal.content_mut().as_mut()));
-        }
-        return None;
-    }
-
-    if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
-        if !window.is_open() || window.is_collapsed() {
-            return None;
-        }
-        for child in window.content_mut().children_mut() {
-            if child.id() == child_id {
-                return Some(f(child.as_mut()));
-            }
-        }
-    }
-
-    None
+    });
+    result
 }
 
 fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
@@ -1950,11 +1443,31 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
         return Some(vec![canvas.id()]);
     }
 
+    if let Some(scroll) = widget.as_any().downcast_ref::<ScrollView>() {
+        if rect_contains(scroll.viewport_rect(), position)
+            && let Some(child) = scroll.content()
+            && let Some(mut path) = hit_test_path(child.as_ref(), position)
+        {
+            path.insert(0, scroll.id());
+            return Some(path);
+        }
+        return Some(vec![scroll.id()]);
+    }
+
+    if let Some(retainer) = widget.as_any().downcast_ref::<RetainerPanel>()
+        && let Some(mut path) = hit_test_path(retainer.content().as_ref(), position)
+    {
+        path.insert(0, retainer.id());
+        return Some(path);
+    }
+
     Some(vec![widget.id()])
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use super::*;
     use crate::renderer::Renderer;
     use crate::widgets::{DropdownTrigger, MenuEntry, widget::WidgetRef};
@@ -2227,6 +1740,89 @@ mod tests {
     }
 
     #[test]
+    fn paint_only_hover_motion_does_not_repeat_layout() {
+        let layout_count = Rc::new(Cell::new(0));
+        let mut root = Panel::new();
+        root.add_child(Box::new(CountingContainer::new(
+            Box::new(Button::new("Hover")),
+            Rc::clone(&layout_count),
+        )));
+        let mut scene = UiScene::new(root);
+
+        scene.update(Vec2::new(200.0, 100.0), UiInput::default());
+        assert_eq!(layout_count.get(), 1);
+
+        let frame = scene.update(
+            Vec2::new(200.0, 100.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    ..Default::default()
+                }),
+                delta_seconds: 0.016,
+                ..Default::default()
+            },
+        );
+
+        assert!(frame.animations_active);
+        assert!(frame.mesh_changed);
+        assert_eq!(layout_count.get(), 1);
+    }
+
+    #[test]
+    fn composite_protocol_reaches_retainer_and_scroll_children() {
+        let button = Button::new("Nested");
+        let button_id = button.id();
+        let scroll = ScrollView::with_content(Box::new(button));
+        let retainer = RetainerPanel::new(Box::new(scroll));
+        let mut root = Panel::new();
+        root.add_child(Box::new(retainer));
+        let mut scene = UiScene::new(root);
+
+        scene.update(Vec2::new(240.0, 140.0), UiInput::default());
+        assert!(scene.widget(button_id).is_some());
+
+        let frame = scene.update(
+            Vec2::new(240.0, 140.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(24.0, 24.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+
+        assert!(
+            frame
+                .button_events
+                .contains(&(button_id, ButtonEvent::Pressed))
+        );
+        assert!(
+            frame.ui_events.iter().any(|record| {
+                record.widget == button_id && record.phase == UiEventPhase::Target
+            })
+        );
+    }
+
+    #[test]
+    fn retainer_continuous_modes_keep_the_frame_scheduler_awake() {
+        let mut retainer = RetainerPanel::new(Box::new(TestLeaf::default()));
+        retainer.set_update_mode(crate::widgets::RetainerUpdateMode::Always);
+        let mut root = Panel::new();
+        root.add_child(Box::new(retainer));
+        let mut scene = UiScene::new(root);
+
+        scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+        let next = scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+
+        assert!(next.animations_active);
+        assert!(next.mesh_changed);
+    }
+
+    #[test]
     fn open_dropdown_overlay_blocks_hover_dropdown_below_it() {
         let mut first = Dropdown::new("一级菜单");
         first.push(MenuEntry::item("one", "菜单项一")).unwrap();
@@ -2334,6 +1930,84 @@ mod tests {
         }
     }
 
+    struct CountingContainer {
+        id: WidgetId,
+        child: WidgetRef,
+        bounds: Rect,
+        layout_count: Rc<Cell<usize>>,
+        dirty: bool,
+    }
+
+    impl CountingContainer {
+        fn new(child: WidgetRef, layout_count: Rc<Cell<usize>>) -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                child,
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                layout_count,
+                dirty: true,
+            }
+        }
+    }
+
+    impl Widget for CountingContainer {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.child.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.layout_count.set(self.layout_count.get() + 1);
+            self.bounds = Rect::from_min_max(origin, origin + max_size);
+            self.child.layout(origin, max_size);
+            self.dirty = false;
+        }
+
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.child.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.dirty || self.child.is_dirty()
+        }
+
+        fn invalidation(&self) -> WidgetInvalidation {
+            if self.dirty {
+                WidgetInvalidation::Layout
+            } else {
+                WidgetInvalidation::Clean
+            }
+        }
+
+        fn mark_clean(&mut self) {
+            self.dirty = false;
+            self.child.mark_clean();
+        }
+
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            visitor(self.child.as_ref());
+        }
+
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            visitor(self.child.as_mut());
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
     struct Interceptor {
         panel: Panel,
         stop_phase: Option<UiEventPhase>,
@@ -2383,6 +2057,18 @@ mod tests {
 
         fn mark_clean(&mut self) {
             self.panel.mark_clean();
+        }
+
+        fn invalidation(&self) -> WidgetInvalidation {
+            self.panel.invalidation()
+        }
+
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            self.panel.visit_children(visitor);
+        }
+
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            self.panel.visit_children_mut(visitor);
         }
 
         fn as_any(&self) -> &dyn std::any::Any {

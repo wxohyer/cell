@@ -77,8 +77,8 @@ pub use widgets::{
     SliderResponse, SliderStyle, Switch, SwitchEvent, SwitchStyle, TabEvent, TabId, TabPage,
     TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle,
     TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene,
-    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetRef, Window, WindowEvent,
-    WindowStyle, WrapBox,
+    UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
+    Window, WindowEvent, WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

@@ -88,8 +88,28 @@ impl Widget for VBox {
         self.inner.is_dirty()
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.inner.own_dirty() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.inner.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for child in self.inner.children() {
+            visitor(child.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in self.inner.children_mut() {
+            visitor(child.as_mut());
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

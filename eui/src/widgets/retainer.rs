@@ -196,10 +196,35 @@ impl Widget for RetainerPanel {
         self.dirty || self.content.is_dirty()
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty || self.manual_invalidation.get() {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else if matches!(
+            self.update_mode,
+            RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_)
+        ) {
+            crate::widgets::widget::WidgetInvalidation::Paint
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.manual_invalidation.set(false);
         self.content.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+    }
+
+    fn needs_frame(&self) -> bool {
+        !matches!(self.update_mode, RetainerUpdateMode::WhenDirty)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

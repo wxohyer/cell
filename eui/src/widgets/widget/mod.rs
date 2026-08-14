@@ -22,4 +22,4 @@ pub use text_edit_state::TextEditState;
 pub use text_measure::estimate_text_size;
 pub use ui_event::{UiEvent, UiEventKind};
 pub use widget_id::WidgetId;
-pub use widget_trait::{Widget, WidgetRef};
+pub use widget_trait::{Widget, WidgetInvalidation, WidgetRef};

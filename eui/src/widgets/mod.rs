@@ -89,6 +89,6 @@ pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
 pub use widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetRef,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

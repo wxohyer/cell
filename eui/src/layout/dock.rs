@@ -941,6 +941,14 @@ impl Widget for DockPanel {
                 .unwrap_or(false)
     }
 
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Layout
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
         if let Some(child) = self.top.as_mut() {
@@ -957,6 +965,39 @@ impl Widget for DockPanel {
         }
         if let Some(child) = self.center.as_mut() {
             child.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for child in [
+            self.top(),
+            self.bottom(),
+            self.left(),
+            self.right(),
+            self.center(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            visitor(child);
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(child) = self.top_mut() {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = self.bottom_mut() {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = self.left_mut() {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = self.right_mut() {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = self.center_mut() {
+            visitor(child.as_mut());
         }
     }
 

@@ -3,7 +3,7 @@
 use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
 use crate::{
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme},
@@ -35,6 +35,7 @@ pub struct Button {
     enabled: bool,
     motion: InteractionMotion,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Button {
@@ -51,6 +52,7 @@ impl Button {
             enabled: true,
             motion: InteractionMotion::default(),
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -68,6 +70,7 @@ impl Button {
         if self.label != new_label {
             self.label = new_label;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -76,6 +79,8 @@ impl Button {
     }
 
     pub fn style_mut(&mut self) -> &mut ButtonStyle {
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -204,10 +209,6 @@ impl Button {
         }
     }
 
-    pub(crate) fn is_animating(&self) -> bool {
-        self.motion.is_active()
-    }
-
     fn measure_label(&self) -> Vec2 {
         estimate_text_size(&self.label, self.style.font_size)
     }
@@ -246,6 +247,7 @@ impl Widget for Button {
             self.text_origin = new_origin;
             self.dirty = true;
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -291,8 +293,23 @@ impl Widget for Button {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

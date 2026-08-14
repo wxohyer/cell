@@ -6,6 +6,28 @@ use crate::renderer::Renderer;
 
 use super::{event_context::EventContext, ui_event::UiEvent, widget_id::WidgetId};
 
+/// The minimum work required to make a widget's current state visible.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum WidgetInvalidation {
+    /// Cached layout and paint output remain valid.
+    #[default]
+    Clean,
+    /// Geometry must be regenerated, but existing bounds remain valid.
+    Paint,
+    /// Preferred sizes or arranged bounds may have changed.
+    Layout,
+}
+
+impl WidgetInvalidation {
+    pub fn needs_paint(self) -> bool {
+        self >= Self::Paint
+    }
+
+    pub fn needs_layout(self) -> bool {
+        self >= Self::Layout
+    }
+}
+
 /// 所有 UI 控件必须实现的基础接口。
 pub trait Widget: Any {
     /// 控件唯一标识。
@@ -20,8 +42,24 @@ pub trait Widget: Any {
     fn render(&self, renderer: &mut Renderer);
     /// 控件当前是否需要重新生成几何。
     fn is_dirty(&self) -> bool;
+    /// Describes invalidation owned by this node, excluding descendants.
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.is_dirty() {
+            WidgetInvalidation::Layout
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
     /// 渲染完成后清除脏标记。
     fn mark_clean(&mut self);
+    /// Visits active structural children in paint order.
+    fn visit_children(&self, _visitor: &mut dyn FnMut(&dyn Widget)) {}
+    /// Visits active structural children in paint order.
+    fn visit_children_mut(&mut self, _visitor: &mut dyn FnMut(&mut dyn Widget)) {}
+    /// Returns true while this node requires another frame without new input.
+    fn needs_frame(&self) -> bool {
+        false
+    }
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;

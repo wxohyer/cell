@@ -2,7 +2,7 @@
 
 ## 元数据
 
-- 状态：`review`
+- 状态：`approved`
 - 最后更新：2026-08-13
 - 目标平台：macOS / Web
 - 实现来源：`eui/src/widgets/mod.rs`

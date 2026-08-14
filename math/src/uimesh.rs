@@ -624,6 +624,29 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds an open polyline as one continuous four-band strip.
+    ///
+    /// The requested stroke boundary is kept at the middle of the feather:
+    /// two opaque inner vertices form the solid core while the two outer bands
+    /// fade to transparent. Sharing one row of vertices at every join avoids
+    /// the overlap and seams produced by tessellating every segment separately.
+    pub fn add_polyline_aa(&mut self, points: &[Vec2], stroke: Stroke, feather: f32) -> &mut Self {
+        self.add_polyline_aa_with_clip(points, stroke, feather, None)
+    }
+
+    pub fn add_polyline_aa_with_clip(
+        &mut self,
+        points: &[Vec2],
+        stroke: Stroke,
+        feather: f32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if stroke.is_visible() {
+            self.stroke_open_polyline_aa(points, stroke, feather, clip);
+        }
+        self
+    }
+
     pub fn add_polygon_shadow(
         &mut self,
         points: &[Vec2],
@@ -1042,6 +1065,96 @@ impl UiMeshBuilder {
         self.mesh.record_range(UiPrimitiveKind::Stroke, start);
     }
 
+    fn stroke_open_polyline_aa(
+        &mut self,
+        points: &[Vec2],
+        stroke: Stroke,
+        feather: f32,
+        clip: Option<Rect>,
+    ) {
+        let mut points = normalize_polyline(points, false);
+        if points.len() < 2 {
+            return;
+        }
+
+        let half_width = stroke.width * 0.5;
+        let feather = feather.max(0.0).min(stroke.width);
+        let half_feather = feather * 0.5;
+        let inner_half_width = (half_width - half_feather).max(0.0);
+        let outer_half_width = half_width + half_feather;
+
+        if stroke.line_cap == LineCap::Square {
+            let start_direction = (points[1] - points[0]).normalize_or_zero();
+            points[0] -= start_direction * half_width;
+            let last = points.len() - 1;
+            let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
+            points[last] += end_direction * half_width;
+        }
+
+        let transparent = stroke.color.with_alpha(0);
+        let base = self.mesh.vertices.len() as u32;
+        for index in 0..points.len() {
+            let miter = polyline_miter(&points, index);
+            self.mesh.vertices.extend_from_slice(&[
+                Vertex::new(points[index] + miter * outer_half_width, transparent).with_clip(clip),
+                Vertex::new(points[index] + miter * inner_half_width, stroke.color).with_clip(clip),
+                Vertex::new(points[index] - miter * inner_half_width, stroke.color).with_clip(clip),
+                Vertex::new(points[index] - miter * outer_half_width, transparent).with_clip(clip),
+            ]);
+        }
+
+        let start = self.mesh.indices.len();
+        for segment in 0..(points.len() - 1) {
+            let current = base + segment as u32 * 4;
+            let next = current + 4;
+            for band in 0..3 {
+                let current_outer = current + band;
+                let current_inner = current_outer + 1;
+                let next_outer = next + band;
+                let next_inner = next_outer + 1;
+                self.mesh.indices.extend_from_slice(&[
+                    current_outer,
+                    current_inner,
+                    next_outer,
+                    current_inner,
+                    next_inner,
+                    next_outer,
+                ]);
+            }
+        }
+
+        if stroke.line_cap == LineCap::Round {
+            let start_direction = (points[1] - points[0]).normalize_or_zero();
+            let last = points.len() - 1;
+            let end_direction = (points[last] - points[last - 1]).normalize_or_zero();
+            add_round_cap(
+                &mut self.mesh,
+                RoundCap {
+                    center: points[0],
+                    direction: -start_direction,
+                    radius: outer_half_width,
+                    feather,
+                    color: stroke.color,
+                    start: true,
+                    clip,
+                },
+            );
+            add_round_cap(
+                &mut self.mesh,
+                RoundCap {
+                    center: points[last],
+                    direction: end_direction,
+                    radius: outer_half_width,
+                    feather,
+                    color: stroke.color,
+                    start: false,
+                    clip,
+                },
+            );
+        }
+        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
+    }
+
     fn stroke_closed_ring(
         &mut self,
         ring: &[Vec2],
@@ -1167,6 +1280,29 @@ impl UiMeshBuilder {
     }
 }
 
+fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
+    debug_assert!(points.len() >= 2);
+    if index == 0 {
+        return (points[1] - points[0]).normalize_or_zero().perp();
+    }
+    if index + 1 == points.len() {
+        return (points[index] - points[index - 1])
+            .normalize_or_zero()
+            .perp();
+    }
+
+    let previous_direction = (points[index] - points[index - 1]).normalize_or_zero();
+    let next_direction = (points[index + 1] - points[index]).normalize_or_zero();
+    let previous_normal = previous_direction.perp();
+    let next_normal = next_direction.perp();
+    let mut miter = (previous_normal + next_normal).normalize_or_zero();
+    if miter.length_squared() <= f32::EPSILON {
+        miter = previous_normal;
+    }
+    let scale = (1.0 / miter.dot(previous_normal).abs().max(1.0e-3)).min(4.0);
+    miter * scale
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1213,6 +1349,51 @@ mod tests {
         let mesh = builder.finish();
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn polyline_aa_builds_one_continuous_solid_and_feather_strip() {
+        let points = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(20.0, 5.0),
+        ];
+        let mut builder = UiMeshBuilder::new();
+        builder.add_polyline_aa(&points, Stroke::new(4.0, Color32::white()), 1.0);
+
+        let mesh = builder.finish();
+        assert_eq!(mesh.vertices.len(), points.len() * 4);
+        assert_eq!(mesh.indices.len(), (points.len() - 1) * 3 * 6);
+        assert_eq!(
+            mesh.vertices
+                .iter()
+                .filter(|vertex| vertex.color.a() == 0)
+                .count(),
+            points.len() * 2
+        );
+        assert_eq!(
+            mesh.vertices
+                .iter()
+                .filter(|vertex| vertex.color.a() == 255)
+                .count(),
+            points.len() * 2
+        );
+        assert_eq!(mesh.primitive_ranges().len(), 1);
+        assert_eq!(mesh.primitive_ranges()[0].kind, UiPrimitiveKind::Stroke);
+    }
+
+    #[test]
+    fn polyline_aa_centers_the_feather_on_the_requested_width() {
+        let points = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)];
+        let mut builder = UiMeshBuilder::new();
+        builder.add_polyline_aa(&points, Stroke::new(4.0, Color32::white()), 1.0);
+
+        let mesh = builder.finish();
+        let first_row = &mesh.vertices[..4];
+        assert!((first_row[0].pos.y - 2.5).abs() < 1.0e-4);
+        assert!((first_row[1].pos.y - 1.5).abs() < 1.0e-4);
+        assert!((first_row[2].pos.y + 1.5).abs() < 1.0e-4);
+        assert!((first_row[3].pos.y + 2.5).abs() < 1.0e-4);
     }
 
     #[test]

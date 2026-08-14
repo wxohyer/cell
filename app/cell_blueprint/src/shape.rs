@@ -13,6 +13,9 @@ use math::{Color32, Rect, Vec2};
 const HEADER_HEIGHT: f32 = 36.0;
 const PIN_TOP: f32 = 58.0;
 const PIN_GAP: f32 = 28.0;
+const WIRE_MIN_SEGMENTS: usize = 24;
+const WIRE_MAX_SEGMENTS: usize = 96;
+const WIRE_TARGET_SEGMENT_LENGTH: f32 = 10.0;
 
 pub struct BlueprintShapeLayer;
 
@@ -79,24 +82,10 @@ impl BlueprintShapeLayer {
         let distance = (end.x - start.x).abs().max(90.0) * 0.52;
         let c1 = Vec2::new(start.x + distance, start.y);
         let c2 = Vec2::new(end.x - distance, end.y);
-        let mut points = Vec::with_capacity(25);
-        for index in 0..=24 {
-            let t = index as f32 / 24.0;
-            let u = 1.0 - t;
-            points.push(
-                start * (u * u * u)
-                    + c1 * (3.0 * u * u * t)
-                    + c2 * (3.0 * u * t * t)
-                    + end * (t * t * t),
-            );
-        }
+        let points = sample_wire_curve(start, c1, c2, end);
         let base = pin_color(data_type);
         let alpha = (base.a() as f32 * opacity.clamp(0.0, 1.0)) as u8;
-        renderer.draw_polyline(
-            &points,
-            StrokeStyle::new(base.with_alpha(alpha), 2.25),
-            false,
-        );
+        renderer.draw_polyline_aa(&points, StrokeStyle::new(base.with_alpha(alpha), 2.25));
     }
 
     pub fn draw_node(
@@ -296,6 +285,25 @@ impl BlueprintShapeLayer {
     }
 }
 
+fn sample_wire_curve(start: Vec2, c1: Vec2, c2: Vec2, end: Vec2) -> Vec<Vec2> {
+    let control_polygon_length = (c1 - start).length() + (c2 - c1).length() + (end - c2).length();
+    let segments = (control_polygon_length / WIRE_TARGET_SEGMENT_LENGTH)
+        .ceil()
+        .clamp(WIRE_MIN_SEGMENTS as f32, WIRE_MAX_SEGMENTS as f32) as usize;
+    let mut points = Vec::with_capacity(segments + 1);
+    for index in 0..=segments {
+        let t = index as f32 / segments as f32;
+        let u = 1.0 - t;
+        points.push(
+            start * (u * u * u)
+                + c1 * (3.0 * u * u * t)
+                + c2 * (3.0 * u * t * t)
+                + end * (t * t * t),
+        );
+    }
+    points
+}
+
 /// Draws an execution port as a compact capsule with a directional chevron.
 ///
 /// The outline/solid connection states preserve the familiar Blueprint
@@ -438,5 +446,27 @@ mod tests {
         assert_eq!(points[0].x, points[2].x);
         assert_eq!(points[1].y, center.y);
         assert!((points[0].y + points[2].y - center.y * 2.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn wire_curve_sampling_adapts_to_screen_length() {
+        let short = sample_wire_curve(
+            Vec2::ZERO,
+            Vec2::new(30.0, 0.0),
+            Vec2::new(60.0, 20.0),
+            Vec2::new(90.0, 20.0),
+        );
+        let long = sample_wire_curve(
+            Vec2::ZERO,
+            Vec2::new(260.0, 0.0),
+            Vec2::new(540.0, 180.0),
+            Vec2::new(800.0, 180.0),
+        );
+
+        assert_eq!(short.len(), WIRE_MIN_SEGMENTS + 1);
+        assert!(long.len() > short.len());
+        assert!(long.len() <= WIRE_MAX_SEGMENTS + 1);
+        assert_eq!(short.first().copied(), Some(Vec2::ZERO));
+        assert_eq!(short.last().copied(), Some(Vec2::new(90.0, 20.0)));
     }
 }

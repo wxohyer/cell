@@ -13,7 +13,7 @@ use crate::font::{FontAtlas, FontId, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 8;
-const FILL_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
+const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,7 +135,7 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        let feather = FILL_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
         let clip = self.current_clip();
         self.builder.add_rounded_rect_aa_with_clip(
             rounded,
@@ -206,6 +206,22 @@ impl<'a> Renderer<'a> {
         let clip = self.current_clip();
         self.builder
             .add_polyline_with_clip(points, stroke, closed, clip);
+    }
+
+    /// 将开放折线绘制为连续的实色线芯和双侧透明羽化带。
+    ///
+    /// 相邻线段共享同一排连接顶点，曲线转折处不会重复叠加；羽化宽度固定为一个
+    /// 设备像素，因此可用于需要稳定高 DPI 边缘质量的连接线和轨迹。
+    pub fn draw_polyline_aa(&mut self, points: &[Vec2], stroke: StrokeStyle) {
+        if points.len() < 2 || stroke.width <= f32::EPSILON {
+            return;
+        }
+
+        let stroke = Stroke::new(stroke.width, stroke.color);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let clip = self.current_clip();
+        self.builder
+            .add_polyline_aa_with_clip(points, stroke, feather, clip);
     }
 
     /// 绘制带阴影的圆角矩形。阴影参数为 [`Shadow`]，当颜色透明或模糊为零时将跳过阴影绘制。
@@ -543,6 +559,25 @@ mod tests {
             .fold(f32::INFINITY, f32::min);
         assert!((min_x + 0.25).abs() < 0.01);
         assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+    }
+
+    #[test]
+    fn polyline_aa_keeps_a_one_physical_pixel_side_feather() {
+        let mut font = FontAtlas::default();
+        assert!(font.set_scale_factor(2.0));
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.draw_polyline_aa(
+            &[Vec2::ZERO, Vec2::new(20.0, 0.0)],
+            StrokeStyle::new(Color32::white(), 2.0),
+        );
+
+        let mesh = renderer.into_mesh();
+        let first_row = &mesh.vertices[..4];
+        assert!((first_row[0].pos.y - first_row[1].pos.y - 0.5).abs() < 1.0e-4);
+        assert_eq!(first_row[0].color.a(), 0);
+        assert_eq!(first_row[1].color.a(), 255);
+        assert_eq!(first_row[2].color.a(), 255);
+        assert_eq!(first_row[3].color.a(), 0);
     }
 
     #[test]

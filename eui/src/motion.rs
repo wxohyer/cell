@@ -86,6 +86,34 @@ pub struct InteractionMotion {
     focus: Transition<f32>,
 }
 
+/// One reusable 0..1 channel for selection and toggle state transitions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SelectionMotion {
+    value: Transition<f32>,
+}
+
+impl SelectionMotion {
+    pub fn value(&self) -> f32 {
+        self.value.value()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.value.is_active()
+    }
+
+    pub fn update(&mut self, selected: bool, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let before = self.value();
+        let spec = theme.spec(selected, theme.selection, theme.selection);
+        retarget(&mut self.value, selected, spec);
+        self.value.advance(delta_seconds);
+        before != self.value()
+    }
+
+    pub fn snap_to(&mut self, selected: bool) {
+        self.value.snap_to(progress_target(selected));
+    }
+}
+
 impl InteractionMotion {
     pub fn hover(&self) -> f32 {
         self.hover.value()
@@ -175,6 +203,17 @@ mod tests {
         assert_eq!(motion.hover(), 1.0);
         assert_eq!(motion.press(), 1.0);
         assert_eq!(motion.focus(), 1.0);
+        assert!(!motion.is_active());
+    }
+
+    #[test]
+    fn selection_motion_uses_the_shared_theme_timing() {
+        let mut motion = SelectionMotion::default();
+        assert!(motion.update(true, 0.08, MotionTheme::default()));
+        assert!(motion.value() > 0.0 && motion.value() < 1.0);
+        assert!(motion.is_active());
+        motion.update(true, 0.08, MotionTheme::default());
+        assert_eq!(motion.value(), 1.0);
         assert!(!motion.is_active());
     }
 }

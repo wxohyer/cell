@@ -1,10 +1,14 @@
 //! 二态开关控件，负责显示开关状态并产生切换事件。
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation};
+use crate::{
+    motion::{InteractionMotion, MotionTheme, SelectionMotion},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitchEvent {
@@ -23,8 +27,13 @@ pub struct Switch {
     checked: bool,
     hovered: bool,
     pressed: bool,
+    focus_visible: bool,
     enabled: bool,
+    interaction_motion: InteractionMotion,
+    selection_motion: SelectionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for Switch {
@@ -35,10 +44,14 @@ impl Default for Switch {
 
 impl Switch {
     pub fn new() -> Self {
-        Self::with_style(SwitchStyle::default())
+        Self::themed(SwitchStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: SwitchStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: SwitchStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -47,8 +60,13 @@ impl Switch {
             checked: false,
             hovered: false,
             pressed: false,
+            focus_visible: false,
             enabled: true,
+            interaction_motion: InteractionMotion::default(),
+            selection_motion: SelectionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -56,9 +74,14 @@ impl Switch {
         self.checked
     }
 
+    pub fn knob_bounds(&self) -> Rect {
+        self.knob_bounds
+    }
+
     pub fn set_checked(&mut self, checked: bool) {
         if self.checked != checked {
             self.checked = checked;
+            self.selection_motion.snap_to(checked);
             self.update_knob_bounds();
             self.dirty = true;
         }
@@ -70,6 +93,8 @@ impl Switch {
             if !enabled {
                 self.hovered = false;
                 self.pressed = false;
+                self.focus_visible = false;
+                self.interaction_motion.snap_to(false, false, false);
             }
             self.dirty = true;
         }
@@ -80,7 +105,9 @@ impl Switch {
     }
 
     pub fn style_mut(&mut self) -> &mut SwitchStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -92,11 +119,9 @@ impl Switch {
         );
         let knob_diameter = (track.height() - self.style.knob_margin * 2.0).max(0.0);
         let knob_size = Vec2::splat(knob_diameter);
-        let knob_min_x = if self.checked {
-            track.max.x - knob_diameter - self.style.knob_margin
-        } else {
-            track.min.x + self.style.knob_margin
-        };
+        let off_x = track.min.x + self.style.knob_margin;
+        let on_x = track.max.x - knob_diameter - self.style.knob_margin;
+        let knob_min_x = off_x + (on_x - off_x) * self.selection_motion.value();
         let knob_min = Vec2::new(knob_min_x, track.min.y + self.style.knob_margin);
         let knob_max = knob_min + knob_size;
         let new_bounds = Rect::from_min_max(knob_min, knob_max);
@@ -110,22 +135,27 @@ impl Switch {
         if !self.enabled {
             return self.style.background_disabled;
         }
-        if self.checked {
-            if self.hovered {
-                return self.style.background_on_hover;
-            }
-            self.style.background_on
-        } else {
-            if self.hovered {
-                return self.style.background_off_hover;
-            }
-            self.style.background_off
-        }
+        let off = lerp_color(
+            self.style.background_off,
+            self.style.background_off_hover,
+            self.interaction_motion.hover(),
+        );
+        let on = lerp_color(
+            self.style.background_on,
+            self.style.background_on_hover,
+            self.interaction_motion.hover(),
+        );
+        lerp_color(off, on, self.selection_motion.value())
     }
 
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SwitchEvent {
         if !self.enabled {
             return SwitchEvent::None;
+        }
+
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
         }
 
         let mut event = SwitchEvent::None;
@@ -144,7 +174,6 @@ impl Switch {
             if pointer.released {
                 if self.pressed && inside {
                     self.checked = !self.checked;
-                    self.update_knob_bounds();
                     self.dirty = true;
                     event = SwitchEvent::Toggled(self.checked);
                 }
@@ -163,12 +192,28 @@ impl Switch {
 
         if interaction.activate {
             self.checked = !self.checked;
-            self.update_knob_bounds();
             self.dirty = true;
             event = SwitchEvent::Toggled(self.checked);
         }
 
         event
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        let interaction_changed = self.interaction_motion.update(
+            self.enabled && self.hovered,
+            self.enabled && self.pressed,
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        );
+        let selection_changed = self
+            .selection_motion
+            .update(self.checked, delta_seconds, theme);
+        if interaction_changed || selection_changed {
+            self.update_knob_bounds();
+            self.dirty = true;
+        }
     }
 }
 
@@ -196,6 +241,7 @@ impl Widget for Switch {
             self.dirty = true;
         }
         self.update_knob_bounds();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -203,6 +249,24 @@ impl Widget for Switch {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if self.interaction_motion.focus() > 0.0 {
+            let outset = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
+            let focus_bounds = Rect::from_min_max(
+                self.bounds.min - Vec2::splat(outset),
+                self.bounds.max + Vec2::splat(outset),
+            );
+            let focus_alpha =
+                (self.style.focus_ring_color.a() as f32 * self.interaction_motion.focus()) as u8;
+            renderer.draw_rounded_rect_aa(
+                focus_bounds,
+                CornerRadii::same(focus_bounds.height() * 0.5),
+                None,
+                Some(StrokeStyle::new(
+                    self.style.focus_ring_color.with_alpha(focus_alpha),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
         let track_color = self.track_color();
         renderer.draw_rounded_rect_aa(
             self.bounds,
@@ -213,14 +277,19 @@ impl Widget for Switch {
                 .map(|color| StrokeStyle::new(color, self.style.border_width)),
         );
 
-        let knob_color = if self.checked {
-            self.style.knob_color_on
-        } else {
-            self.style.knob_color
-        };
+        let knob_color = lerp_color(
+            self.style.knob_color,
+            self.style.knob_color_on,
+            self.selection_motion.value(),
+        );
+        let press_inset = self.interaction_motion.press() * 0.75;
+        let knob_bounds = Rect::from_min_max(
+            self.knob_bounds.min + Vec2::splat(press_inset),
+            self.knob_bounds.max - Vec2::splat(press_inset),
+        );
         renderer.draw_rounded_rect_aa(
-            self.knob_bounds,
-            CornerRadii::same(self.knob_bounds.height() * 0.5),
+            knob_bounds,
+            CornerRadii::same(knob_bounds.height() * 0.5),
             Some(knob_color),
             None,
         );
@@ -238,8 +307,31 @@ impl Widget for Switch {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.interaction_motion.is_active() || self.selection_motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = SwitchStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -258,28 +350,108 @@ pub struct SwitchStyle {
     pub knob_margin: f32,
     pub border_color: Option<Color32>,
     pub border_width: f32,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
+}
+
+impl SwitchStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            size: Vec2::new(36.0, 20.0),
+            padding: Vec2::ZERO,
+            corner_radii: CornerRadii::same(10.0),
+            background_on: palette.accent,
+            background_on_hover: lerp_color(palette.accent, palette.text, 0.12),
+            background_off: palette.field,
+            background_off_hover: palette.elevated,
+            background_disabled: palette.surface,
+            knob_color: palette.muted,
+            knob_color_on: palette.text,
+            knob_margin: 2.0,
+            border_color: Some(palette.border),
+            border_width: 1.0,
+            focus_ring_color: palette.accent,
+            focus_ring_width: metrics.focus_ring_width,
+            focus_ring_gap: metrics.focus_ring_gap,
+        }
+    }
 }
 
 impl Default for SwitchStyle {
     fn default() -> Self {
-        Self {
-            size: Vec2::new(44.0, 24.0),
-            padding: Vec2::splat(2.0),
-            corner_radii: CornerRadii::same(12.0),
-            background_on: Color32::from_rgb(52, 213, 135),
-            background_on_hover: Color32::from_rgb(62, 223, 145),
-            background_off: Color32::from_rgb(72, 76, 88),
-            background_off_hover: Color32::from_rgb(86, 90, 102),
-            background_disabled: Color32::from_rgb(54, 56, 64),
-            knob_color: Color32::from_rgb(240, 242, 247),
-            knob_color_on: Color32::from_rgb(240, 242, 247),
-            knob_margin: 2.0,
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
-            border_width: 1.0,
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
+    let from = Rgba::from(from).to_array();
+    let to = Rgba::from(to).to_array();
+    let amount = amount.clamp(0.0, 1.0);
+    Color32::from(Rgba::from([
+        from[0] + (to[0] - from[0]) * amount,
+        from[1] + (to[1] - from[1]) * amount,
+        from[2] + (to[2] - from[2]) * amount,
+        from[3] + (to[3] - from[3]) * amount,
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::PointerState;
+
+    #[test]
+    fn switch_uses_design_metrics_and_animates_toggle_position() {
+        let mut switch = Switch::new();
+        assert_eq!(switch.preferred_size(), Vec2::new(36.0, 20.0));
+        switch.layout(Vec2::ZERO, switch.preferred_size());
+        let off_x = switch.knob_bounds().min.x;
+        let center = Vec2::new(18.0, 10.0);
+
+        switch.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert_eq!(
+            switch.update_interaction(WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: center,
+                    pressed: false,
+                    released: true,
+                }),
+                ..WidgetInteraction::default()
+            }),
+            SwitchEvent::Toggled(true)
+        );
+
+        switch.advance_motion(0.08, MotionTheme::default());
+        let moving_x = switch.knob_bounds().min.x;
+        assert!(moving_x > off_x);
+        assert!(moving_x < 18.0);
+        assert!(switch.needs_frame());
+
+        switch.advance_motion(0.08, MotionTheme::default());
+        assert!((switch.knob_bounds().min.x - 18.0).abs() < 1.0e-4);
+        assert!(!switch.needs_frame());
+        assert_eq!(switch.invalidation(), WidgetInvalidation::Paint);
+    }
+
+    #[test]
+    fn managed_switch_follows_runtime_theme() {
+        let mut switch = Switch::new();
+        switch.apply_theme(&Theme::light());
+        assert_eq!(switch.style().background_on, Theme::light().palette.accent);
+        assert_eq!(switch.style().size, Vec2::new(36.0, 20.0));
+    }
 }

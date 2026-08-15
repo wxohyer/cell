@@ -1,0 +1,140 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use cell_permission::PrincipalId;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{AssetId, AssetRevisionId, BlobId, ProjectCheckpointId, ProjectId, ResourceError};
+
+pub const CATALOG_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Blueprint,
+    Scene,
+    Model,
+    Material,
+    Texture,
+    Font,
+    Image,
+    Presentation,
+    Binary,
+    Custom(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AssetPath(String);
+
+impl AssetPath {
+    pub fn new(value: impl Into<String>) -> Result<Self, ResourceError> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > 1_024
+            || value.starts_with('/')
+            || value.ends_with('/')
+            || value.contains(['\\', '\0'])
+            || value
+                .split('/')
+                .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+        {
+            return Err(ResourceError::InvalidAssetPath(value));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetRecord {
+    pub id: AssetId,
+    pub kind: AssetKind,
+    pub path: AssetPath,
+    pub display_name: String,
+    #[serde(default)]
+    pub tags: BTreeSet<String>,
+    pub current_revision: Option<AssetRevisionId>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobReference {
+    pub role: String,
+    pub blob: BlobId,
+    pub len: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetRevision {
+    pub id: AssetRevisionId,
+    pub asset_id: AssetId,
+    pub parent: Option<AssetRevisionId>,
+    pub author: PrincipalId,
+    pub created_at: DateTime<Utc>,
+    pub message: String,
+    pub blobs: Vec<BlobReference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyEdge {
+    pub source: AssetId,
+    pub target: AssetId,
+    pub pinned_revision: Option<AssetRevisionId>,
+    pub role: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCheckpoint {
+    pub id: ProjectCheckpointId,
+    pub created_at: DateTime<Utc>,
+    pub author: PrincipalId,
+    pub message: String,
+    pub revisions: BTreeMap<AssetId, AssetRevisionId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceCatalog {
+    pub schema_version: u32,
+    pub project_id: ProjectId,
+    pub project_name: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub assets: BTreeMap<AssetId, AssetRecord>,
+    #[serde(default)]
+    pub revisions: BTreeMap<AssetRevisionId, AssetRevision>,
+    #[serde(default)]
+    pub dependencies: Vec<DependencyEdge>,
+    #[serde(default)]
+    pub checkpoints: BTreeMap<ProjectCheckpointId, ProjectCheckpoint>,
+}
+
+impl ResourceCatalog {
+    pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            schema_version: CATALOG_SCHEMA_VERSION,
+            project_id,
+            project_name: name.into(),
+            created_at: now,
+            updated_at: now,
+            assets: BTreeMap::new(),
+            revisions: BTreeMap::new(),
+            dependencies: Vec::new(),
+            checkpoints: BTreeMap::new(),
+        }
+    }
+
+    pub fn asset_by_path(&self, path: &AssetPath) -> Option<&AssetRecord> {
+        self.assets.values().find(|asset| &asset.path == path)
+    }
+
+    pub fn current_revision(&self, asset: AssetId) -> Option<&AssetRevision> {
+        let revision = self.assets.get(&asset)?.current_revision?;
+        self.revisions.get(&revision)
+    }
+}

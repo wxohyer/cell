@@ -5,6 +5,10 @@
 
 ## 职责
 
+- 使用统一类型化 ID 标识工程、资源、资源版本和工程检查点；
+- 维护可仅加载元数据的资源目录；
+- 使用 SHA-256 内容寻址对象存储正文，相同内容只保存一份；
+- 提交不可变资源版本、建立工程检查点并切换当前版本；
 - 定义 `Project`、`Document`、`Canvas` 和持久化节点模型；
 - 加载和保存工程数据；
 - 通过 `ProjectRepository` 和事务控制写入；
@@ -19,6 +23,9 @@
 
 ## 公共入口
 
+- `ResourceRepository` / `ResourceCatalog`
+- `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`
+- `AssetRecord` / `AssetRevision` / `ProjectCheckpoint`
 - `ProjectLoader` / `ProjectSaver`
 - `ProjectRepository` / `ProjectTransaction`
 - `History`
@@ -30,9 +37,14 @@
 cargo test -p db
 ```
 
-当前实现、格式和错误契约以源码与测试为准；版本控制和实时协作属于未来能力，不能
-视为现有 API。
+新资源仓库基于 `cell_storage::AsyncStorage`，因此内存、桌面和 Web 后端共享同一领域
+契约。打开仓库只读取 `project://catalog.json`；资源正文位于
+`project://objects/<hash-prefix>/<sha256>`，在请求具体版本时才读取并校验。
+
+当前实现已包含资源级不可变版本、内容去重、当前版本回退和工程检查点。旧的 RON
+`Project` API 仍然保留，尚未接入新目录；旧工程导入、操作式撤销/重做、自动恢复日志、
+权限入口和发布包仍属于后续实施范围，不能视为现有 API。
 
 已接受的资源、版本、加载和权限演进方案见
-[文档与资源管理系统](../docs/architecture/document-resource-system.md)。该文档描述目标架构，
-在相应 API 和测试落地前不代表当前实现。
+[文档与资源管理系统](../docs/architecture/document-resource-system.md)。其中每项能力以本文和
+源码标明的落地状态为准。

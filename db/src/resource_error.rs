@@ -10,6 +10,8 @@ pub enum ResourceError {
     InvalidAssetPath(String),
     #[error("asset path is already registered: {0}")]
     DuplicateAssetPath(String),
+    #[error("asset ID is already registered: {0}")]
+    DuplicateAssetId(AssetId),
     #[error("asset not found: {0}")]
     AssetNotFound(AssetId),
     #[error("revision not found: {0}")]

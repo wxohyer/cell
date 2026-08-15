@@ -1,5 +1,6 @@
 pub mod error;
 pub mod history;
+pub mod legacy_import;
 pub mod model;
 pub mod operation_history;
 pub mod resource;
@@ -11,18 +12,24 @@ pub mod transaction;
 
 pub use error::DocError;
 pub use history::History;
-pub use model::{Canvas, Document, Node, Project, ProjectMetadata};
+pub use legacy_import::{
+    CanvasSnapshot, DOCUMENT_SNAPSHOT_VERSION, DocumentNodeSnapshot, DocumentSnapshot,
+    LegacyImportError, LegacyImportReport, LegacyProjectImporter,
+    PROJECT_METADATA_SNAPSHOT_VERSION, ProjectMetadataSnapshot,
+};
+pub use model::{Canvas, Document, Node, NodeKind, Point, Project, ProjectMetadata};
 pub use operation_history::{
     ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,
     OperationHistoryError, ReversibleOperation,
 };
 pub use resource::{
-    AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference, CATALOG_SCHEMA_VERSION,
-    DependencyEdge, ProjectCheckpoint, ResourceCatalog,
+    AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference,
+    CATALOG_SCHEMA_VERSION, DependencyEdge, ProjectCheckpoint, ResourceCatalog,
 };
 pub use resource_error::ResourceError;
 pub use resource_id::{
-    AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectCheckpointId, ProjectId,
+    AssetId, AssetRevisionId, BlobId, CanvasId, ChangeSetId, DocumentId, DocumentNodeId,
+    ProjectCheckpointId, ProjectId,
 };
 pub use resource_repository::ResourceRepository;
 pub use storage::{ProjectLoader, ProjectSaver};

@@ -6,9 +6,9 @@ use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, 
 use chrono::Utc;
 
 use crate::{
-    AssetId, AssetKind, AssetPath, AssetRecord, AssetRevision, AssetRevisionId, BlobId,
-    BlobReference, CATALOG_SCHEMA_VERSION, ProjectCheckpoint, ProjectCheckpointId, ProjectId,
-    ResourceCatalog, ResourceError,
+    AssetId, AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, AssetRevisionId,
+    BlobId, BlobReference, CATALOG_SCHEMA_VERSION, ProjectCheckpoint, ProjectCheckpointId,
+    ProjectId, ResourceCatalog, ResourceError,
 };
 
 const CATALOG_PATH: &str = "catalog.json";
@@ -178,6 +178,103 @@ where
         next.updated_at = now;
         self.commit_catalog(next, context).await?;
         Ok(revision_id)
+    }
+
+    /// Imports multiple new assets with one catalog publication.
+    ///
+    /// Content objects are written first and may remain unreachable if a later write fails. The
+    /// catalog is atomically replaced only after every object is available, so readers observe
+    /// either the catalog before the batch or the complete imported batch.
+    pub async fn import_assets_atomically(
+        &mut self,
+        imports: Vec<AssetImport>,
+        author: PrincipalId,
+        context: &OperationContext,
+    ) -> Result<Vec<(AssetId, AssetRevisionId)>, ResourceError> {
+        if imports.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut asset_ids = self.catalog.assets.keys().copied().collect::<BTreeSet<_>>();
+        let mut paths = self
+            .catalog
+            .assets
+            .values()
+            .map(|asset| asset.path.clone())
+            .collect::<BTreeSet<_>>();
+        for import in &imports {
+            if !asset_ids.insert(import.id) {
+                return Err(ResourceError::DuplicateAssetId(import.id));
+            }
+            if !paths.insert(import.path.clone()) {
+                return Err(ResourceError::DuplicateAssetPath(
+                    import.path.as_str().to_owned(),
+                ));
+            }
+            context.check(import.bytes.len() as u64)?;
+        }
+
+        let mut blobs = Vec::with_capacity(imports.len());
+        for import in &imports {
+            let blob = BlobId::for_bytes(&import.bytes);
+            let object_path = blob_path(blob)?;
+            match self.storage.metadata_async(&object_path).await {
+                Ok(metadata) => {
+                    if metadata.is_directory || metadata.len != import.bytes.len() as u64 {
+                        return Err(ResourceError::InconsistentCatalog(format!(
+                            "content object {blob} has unexpected metadata"
+                        )));
+                    }
+                }
+                Err(StorageError::NotFound(_)) => {
+                    self.storage
+                        .write_atomic_async(&object_path, &import.bytes, context)
+                        .await?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            blobs.push(blob);
+        }
+
+        let now = Utc::now();
+        let mut next = self.catalog.clone();
+        let mut imported = Vec::with_capacity(imports.len());
+        for (import, blob) in imports.into_iter().zip(blobs) {
+            let revision_id = self.ids.generate::<AssetRevisionId>();
+            next.assets.insert(
+                import.id,
+                AssetRecord {
+                    id: import.id,
+                    kind: import.kind,
+                    path: import.path,
+                    display_name: import.display_name,
+                    tags: import.tags,
+                    current_revision: Some(revision_id),
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+            next.revisions.insert(
+                revision_id,
+                AssetRevision {
+                    id: revision_id,
+                    asset_id: import.id,
+                    parent: None,
+                    author,
+                    created_at: now,
+                    message: import.message,
+                    blobs: vec![BlobReference {
+                        role: PRIMARY_BLOB_ROLE.to_owned(),
+                        blob,
+                        len: import.bytes.len() as u64,
+                    }],
+                },
+            );
+            imported.push((import.id, revision_id));
+        }
+        next.updated_at = now;
+        self.commit_catalog(next, context).await?;
+        Ok(imported)
     }
 
     pub async fn load_current(
@@ -584,6 +681,56 @@ mod tests {
                 reopened.catalog().assets[&asset].current_revision,
                 Some(first)
             );
+        });
+    }
+
+    #[test]
+    fn failed_atomic_import_does_not_publish_any_asset() {
+        pollster::block_on(async {
+            let storage = MemoryStorage::default();
+            let mut repository =
+                ResourceRepository::create(storage, SequenceIdGenerator::default(), "Course")
+                    .await
+                    .unwrap();
+            let mut external_ids = SequenceIdGenerator::new(20_000);
+            let author = principal(&mut external_ids);
+            let asset = external_ids.generate();
+            let bytes = b"prewritten import object".to_vec();
+            let blob = BlobId::for_bytes(&bytes);
+            repository
+                .storage()
+                .insert_read_only(blob_path(blob).unwrap(), bytes.clone())
+                .unwrap();
+            repository.storage().inject_next_write_failure();
+
+            let result = repository
+                .import_assets_atomically(
+                    vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Binary,
+                        path: AssetPath::new("imports/file.bin").unwrap(),
+                        display_name: "File".to_owned(),
+                        tags: BTreeSet::new(),
+                        message: "Import".to_owned(),
+                        bytes,
+                    }],
+                    author,
+                    &OperationContext::default(),
+                )
+                .await;
+
+            assert!(matches!(
+                result,
+                Err(ResourceError::Storage(StorageError::InjectedFailure(_)))
+            ));
+            assert!(repository.catalog().assets.is_empty());
+            let reopened = ResourceRepository::open(
+                repository.into_storage(),
+                SequenceIdGenerator::new(50_000),
+            )
+            .await
+            .unwrap();
+            assert!(reopened.catalog().assets.is_empty());
         });
     }
 }

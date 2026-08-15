@@ -11,6 +11,7 @@ pub const CATALOG_SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetKind {
+    Document,
     Blueprint,
     Scene,
     Model,
@@ -21,6 +22,17 @@ pub enum AssetKind {
     Presentation,
     Binary,
     Custom(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetImport {
+    pub id: AssetId,
+    pub kind: AssetKind,
+    pub path: AssetPath,
+    pub display_name: String,
+    pub tags: BTreeSet<String>,
+    pub message: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

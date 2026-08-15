@@ -1,7 +1,8 @@
 # 统一 ID 系统
 
-> 状态：`cell_id` 基础 crate 已实现；权限身份以及 Core 的 Setting/Command 定义已迁移，
-> 其它领域对象仍按阶段从 UUID、字符串、`u64` 和 `usize` 迁移。
+> 状态：`cell_id` 基础 crate 已实现；权限身份、Core 的 Setting/Command 定义，以及
+> `db` 的工程、资源、版本、迁移后文档、画布和节点已接入。其它领域对象仍按阶段从
+> UUID、字符串、`u64` 和 `usize` 迁移。
 
 Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接保持稳定身份。统一 ID
 系统由根目录 `id/` 中的基础 crate `cell_id` 提供。它不依赖其它 Cell crate，
@@ -94,9 +95,10 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 位置。同一逻辑对象出现在不同 Revision 中不是冲突；不同逻辑对象共享同一原始 ID
 必须被拒绝或在导入时重映射。
 
-当前 `db` UUID 可以原值包装；Editor 的 `u64`、Blueprint 的字符串和 UI 文档的本地
-整数由所属文档 ID 加旧值确定性迁移。迁移必须可重复、有 Fixture 测试，并保留原工程
-备份。
+`db::LegacyProjectImporter` 以新工程 ID 为命名空间，把旧 Document、Canvas 和 Node UUID
+确定性派生为类型化 ID，并在映射结果中保留旧 UUID；导入只读访问旧目录。Editor 的
+`u64`、Blueprint 的字符串和 UI 文档的本地整数仍需由所属文档 ID 加旧值确定性迁移。
+迁移必须可重复、有 Fixture 测试，并保留原工程或采用不会改写源工程的只读导入。
 
 ## 验证要求
 

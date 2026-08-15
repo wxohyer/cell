@@ -1,4 +1,4 @@
-use ecs_core::{App, Plugin, World};
+use cell_core::{App, Plugin, World};
 
 use crate::{InputFrame, UiInputFrame};
 

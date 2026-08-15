@@ -1,6 +1,8 @@
 [package]
-name = "core"
+name = "cell_core"
 version = "0.1.0"
 edition = "2024"
+description = "Platform-neutral foundation services and ECS primitives for Cell"
+readme = "README.md"
 
 [dependencies]

@@ -1,8 +1,9 @@
-// Bevy-inspired lightweight ECS core used across the workspace. The crate
-// exposes a tiny set of building blocks (`App`, `World`, `System`, `Plugin`,
-// `Schedule`) that mirror Bevy’s architecture while remaining easy to reason
-// about for editor utilities.
+//! Platform-neutral foundation services used across the Cell workspace.
+//!
+//! [`ecs`] contains the existing lightweight ECS. Runtime control variables
+//! and commands live in the sibling [`control`] module so both systems remain
+//! independent from UI, rendering, networking, and platform event loops.
 
-pub mod core;
+pub mod ecs;
 
-pub use core::{App, Component, Entity, Plugin, Resource, Schedule, System, SystemStage, World};
+pub use ecs::{App, Component, Entity, Plugin, Resource, Schedule, System, SystemStage, World};

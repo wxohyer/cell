@@ -9,9 +9,11 @@
 - `MemoryStorage`：确定性测试、故障注入和 WASM 可用的临时存储；
 - `DesktopFsStorage`：桌面目录映射、同目录临时文件 + rename 原子替换、持久化刷新；
 - `PackageStorage`：由包解析器填充的只读随机访问后端。
+- `WebStorage`：WASM 下的 IndexedDB 持久化后端，写入在单个事务中原子替换。
 
-IndexedDB/OPFS `WebStorage` 尚未实现；`wasm32` 当前验证的是公共契约和内存/包后端，
-不能当作浏览器持久化已完成。
+跨平台调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端通过 blanket adapter
+同时实现该异步契约，仍保留同步 `Storage` 便捷 API。Web v1 的范围读取会先读取完整
+IndexedDB 值再切片，后续资源分块阶段再提供真正的分块随机访问。
 
 ```rust
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
@@ -32,4 +34,6 @@ assert_eq!(storage.read(&path, &OperationContext::default())?, b"scene");
 cargo test -p cell_storage
 cargo clippy -p cell_storage --all-targets -- -D warnings
 cargo check -p cell_storage --target wasm32-unknown-unknown
+# 需要与本机 Chrome 主版本匹配的 CHROMEDRIVER
+cargo test -p cell_storage --target wasm32-unknown-unknown --test web_storage
 ```

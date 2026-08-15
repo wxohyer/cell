@@ -1,3 +1,4 @@
+mod async_storage;
 mod error;
 mod memory;
 mod package;
@@ -6,7 +7,10 @@ mod storage;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
+pub use async_storage::{AsyncStorage, StorageFuture};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{DesktopFsStorage, DesktopFsStorageBuilder};
 pub use error::StorageError;
@@ -17,3 +21,5 @@ pub use storage::{
     ByteRange, CancellationToken, OperationContext, OperationPriority, Storage,
     StorageCapabilities, StorageLimits, StorageMetadata,
 };
+#[cfg(target_arch = "wasm32")]
+pub use web::WebStorage;

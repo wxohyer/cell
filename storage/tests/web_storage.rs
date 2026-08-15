@@ -1,0 +1,91 @@
+#![cfg(target_arch = "wasm32")]
+
+use cell_storage::{
+    AsyncStorage, ByteRange, OperationContext, StorageError, VirtualPath, WebStorage,
+};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn path(value: &str) -> VirtualPath {
+    value.parse().unwrap()
+}
+
+fn database_name() -> String {
+    format!(
+        "cell-storage-test-{}-{}",
+        js_sys::Date::now(),
+        js_sys::Math::random()
+    )
+}
+
+#[wasm_bindgen_test(async)]
+async fn indexed_db_backend_persists_and_matches_core_contract() {
+    let database = database_name();
+    let storage = WebStorage::open(&database).await.unwrap();
+    let context = OperationContext::default();
+    let source = path("project://assets/source.bin");
+    storage
+        .write_atomic_async(&source, b"012345", &context)
+        .await
+        .unwrap();
+    assert_eq!(
+        storage.read_async(&source, &context).await.unwrap(),
+        b"012345"
+    );
+    assert_eq!(
+        storage
+            .read_range_async(&source, ByteRange::new(2, 3), &context)
+            .await
+            .unwrap(),
+        b"234"
+    );
+    assert_eq!(
+        storage
+            .list_async(&path("project://assets"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let reopened = WebStorage::open(&database).await.unwrap();
+    assert_eq!(
+        reopened.read_async(&source, &context).await.unwrap(),
+        b"012345"
+    );
+
+    let moved = path("project://moved.bin");
+    reopened
+        .move_path_async(&source, &moved, &context)
+        .await
+        .unwrap();
+    assert!(matches!(
+        reopened.read_async(&source, &context).await,
+        Err(StorageError::NotFound(_))
+    ));
+    reopened.remove_async(&moved).await.unwrap();
+}
+
+#[wasm_bindgen_test(async)]
+async fn indexed_db_backend_honors_cancellation_and_budget() {
+    let storage = WebStorage::open(&database_name()).await.unwrap();
+    let path = path("user://settings.bin");
+    storage
+        .write_atomic_async(&path, b"settings", &OperationContext::default())
+        .await
+        .unwrap();
+
+    let cancelled = OperationContext::default();
+    cancelled.cancellation.cancel();
+    assert_eq!(
+        storage.read_async(&path, &cancelled).await,
+        Err(StorageError::Cancelled)
+    );
+    assert!(matches!(
+        storage
+            .read_async(&path, &OperationContext::default().with_budget(2))
+            .await,
+        Err(StorageError::BudgetExceeded { .. })
+    ));
+}

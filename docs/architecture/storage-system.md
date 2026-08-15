@@ -1,8 +1,8 @@
 # 跨平台存储系统
 
-> 状态：`cell_storage` v1 基础契约、内存、桌面和只读包后端已实现；IndexedDB/OPFS
-> `WebStorage`、变更观察和跨操作总配额仍待实现。当前 `db` 尚未迁移，仍直接使用桌面
-> `std::fs` 写入目录。
+> 状态：`cell_storage` v1 同步/异步契约、内存、桌面、只读包和 IndexedDB Web 后端
+> 已实现；变更观察、跨操作总配额和 OPFS/分块随机读取仍待实现。当前 `db` 尚未迁移，
+> 仍直接使用桌面 `std::fs` 写入目录。
 
 根目录 `storage/` 中的 `cell_storage` 提供平台无关的字节存储、虚拟路径和原子文件
 操作。它不理解 Asset、Blueprint、版本、权限或 UI；`db` 在它之上实现文档与资源
@@ -42,12 +42,16 @@ package://   已挂载的只读发布包
 | --- | --- |
 | `MemoryStorage` | 单元测试、故障注入和确定性回放 |
 | `DesktopFsStorage` | 桌面目录、原子 rename 和范围读取 |
-| `WebStorage` | IndexedDB 或 OPFS；尚未实现 |
+| `WebStorage` | IndexedDB；OPFS/分块存储待后续性能阶段 |
 | `PackageStorage` | `.cellpack` 只读随机访问 |
 
-公开接口不把 `std::fs::File` 或平台路径暴露给 `db` 和领域模块。桌面实现通过 target
-配置与 WASM 隔离；当前 WASM 仅提供公共契约、内存和包后端，不能声称已实现浏览器
-持久化。
+公开接口不把 `std::fs::File`、浏览器对象或平台路径暴露给 `db` 和领域模块。跨平台
+调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端还提供同步 `Storage`。平台
+实现通过 target 配置隔离。
+
+IndexedDB v1 的范围读取语义正确，但当前会读取完整值后切片，不应当作大 Blob 的高性能
+随机访问。资源系统接入时需要以内容分块或 OPFS 实现真正的范围读取，并在性能基线中
+验证。
 
 ## 与其它模块的关系
 
@@ -75,4 +79,4 @@ package://   已挂载的只读发布包
 - 路径遍历、符号链接和只读写入拒绝测试；
 - 范围读取、取消和并发读取测试；
 - 桌面与 `wasm32` 编译；
-- Web 后端在真实浏览器存储环境中验证，不能只报告编译成功。
+- Web 后端在真实 Chrome IndexedDB 环境中验证，不能只报告编译成功。

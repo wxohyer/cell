@@ -1,0 +1,512 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
+
+use js_sys::{Array, Uint8Array};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Event, IdbDatabase, IdbRequest, IdbTransaction, IdbTransactionMode};
+
+use crate::{
+    AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
+    StorageLimits, StorageMetadata, StorageScheme, VirtualPath,
+};
+
+const STORE_NAME: &str = "files";
+const DATABASE_VERSION: u32 = 1;
+
+pub struct WebStorage {
+    database: IdbDatabase,
+    limits: StorageLimits,
+}
+
+impl WebStorage {
+    pub async fn open(name: &str) -> Result<Self, StorageError> {
+        Self::open_with_limits(name, StorageLimits::default()).await
+    }
+
+    pub async fn open_with_limits(name: &str, limits: StorageLimits) -> Result<Self, StorageError> {
+        let window = web_sys::window().ok_or_else(|| StorageError::Io {
+            operation: "open IndexedDB",
+            message: "browser Window is unavailable".to_owned(),
+        })?;
+        let factory = window
+            .indexed_db()
+            .map_err(|error| js_error("open IndexedDB", error))?
+            .ok_or_else(|| StorageError::Io {
+                operation: "open IndexedDB",
+                message: "IndexedDB is unavailable".to_owned(),
+            })?;
+        let request = factory
+            .open_with_u32(name, DATABASE_VERSION)
+            .map_err(|error| js_error("open IndexedDB database", error))?;
+        let upgrade_request = request.clone();
+        let on_upgrade = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            if let Ok(value) = upgrade_request.result()
+                && let Ok(database) = value.dyn_into::<IdbDatabase>()
+                && !database.object_store_names().contains(STORE_NAME)
+            {
+                let _ = database.create_object_store(STORE_NAME);
+            }
+        });
+        request.set_onupgradeneeded(Some(on_upgrade.as_ref().unchecked_ref()));
+        let value = RequestFuture::new(request.clone().unchecked_into()).await?;
+        request.set_onupgradeneeded(None);
+        drop(on_upgrade);
+        let database = value
+            .dyn_into::<IdbDatabase>()
+            .map_err(|error| js_error("decode IndexedDB database", error))?;
+        Ok(Self { database, limits })
+    }
+
+    fn check_scheme(scheme: StorageScheme) -> Result<(), StorageError> {
+        if scheme == StorageScheme::Package {
+            Err(StorageError::Unmounted(scheme.to_string()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_size(&self, requested: u64) -> Result<(), StorageError> {
+        if requested > self.limits.max_file_size {
+            return Err(StorageError::SizeLimitExceeded {
+                requested,
+                limit: self.limits.max_file_size,
+            });
+        }
+        Ok(())
+    }
+
+    async fn read_bytes(&self, path: &VirtualPath) -> Result<Vec<u8>, StorageError> {
+        Self::check_scheme(path.scheme())?;
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
+            .map_err(|error| js_error("start IndexedDB read transaction", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        let request = store
+            .get(&JsValue::from_str(&path.to_string()))
+            .map_err(|error| js_error("read IndexedDB value", error))?;
+        let value = RequestFuture::new(request).await?;
+        completion.await?;
+        if value.is_undefined() {
+            return Err(StorageError::NotFound(path.clone()));
+        }
+        let bytes = Uint8Array::new(&value).to_vec();
+        self.check_size(bytes.len() as u64)?;
+        Ok(bytes)
+    }
+
+    async fn all_entries(&self) -> Result<Vec<(VirtualPath, Vec<u8>)>, StorageError> {
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
+            .map_err(|error| js_error("start IndexedDB list transaction", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        let keys_request = store
+            .get_all_keys()
+            .map_err(|error| js_error("list IndexedDB keys", error))?;
+        let values_request = store
+            .get_all()
+            .map_err(|error| js_error("list IndexedDB values", error))?;
+        let keys = Array::from(&RequestFuture::new(keys_request).await?);
+        let values = Array::from(&RequestFuture::new(values_request).await?);
+        completion.await?;
+        let mut entries = Vec::with_capacity(keys.length() as usize);
+        for index in 0..keys.length() {
+            let key = keys
+                .get(index)
+                .as_string()
+                .ok_or_else(|| StorageError::Io {
+                    operation: "decode IndexedDB key",
+                    message: "stored key is not a string".to_owned(),
+                })?;
+            let path = key.parse::<VirtualPath>()?;
+            let bytes = Uint8Array::new(&values.get(index)).to_vec();
+            entries.push((path, bytes));
+        }
+        Ok(entries)
+    }
+
+    async fn write_bytes(
+        &self,
+        path: &VirtualPath,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> Result<(), StorageError> {
+        Self::check_scheme(path.scheme())?;
+        if path.is_root() {
+            return Err(StorageError::IsDirectory(path.clone()));
+        }
+        self.check_size(bytes.len() as u64)?;
+        context.check(bytes.len() as u64)?;
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
+            .map_err(|error| js_error("start IndexedDB write transaction", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        let value = Uint8Array::from(bytes);
+        let request = store
+            .put_with_key(value.as_ref(), &JsValue::from_str(&path.to_string()))
+            .map_err(|error| js_error("write IndexedDB value", error))?;
+        RequestFuture::new(request).await?;
+        completion.await?;
+        context.check(bytes.len() as u64)
+    }
+
+    async fn remove_value(&self, path: &VirtualPath) -> Result<(), StorageError> {
+        self.read_bytes(path).await?;
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
+            .map_err(|error| js_error("start IndexedDB delete transaction", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        let request = store
+            .delete(&JsValue::from_str(&path.to_string()))
+            .map_err(|error| js_error("delete IndexedDB value", error))?;
+        RequestFuture::new(request).await?;
+        completion.await
+    }
+
+    async fn metadata_value(&self, path: &VirtualPath) -> Result<StorageMetadata, StorageError> {
+        Self::check_scheme(path.scheme())?;
+        let entries = self.all_entries().await?;
+        if let Some((_, bytes)) = entries.iter().find(|(candidate, _)| candidate == path) {
+            return Ok(StorageMetadata {
+                path: path.clone(),
+                len: bytes.len() as u64,
+                is_directory: false,
+                read_only: false,
+            });
+        }
+        if path.is_root()
+            || entries
+                .iter()
+                .any(|(candidate, _)| candidate.starts_with(path))
+        {
+            return Ok(StorageMetadata {
+                path: path.clone(),
+                len: 0,
+                is_directory: true,
+                read_only: false,
+            });
+        }
+        Err(StorageError::NotFound(path.clone()))
+    }
+
+    async fn list_values(
+        &self,
+        directory: &VirtualPath,
+    ) -> Result<Vec<StorageMetadata>, StorageError> {
+        if !self.metadata_value(directory).await?.is_directory {
+            return Err(StorageError::NotDirectory(directory.clone()));
+        }
+        let entries = self.all_entries().await?;
+        let mut children = BTreeMap::<VirtualPath, StorageMetadata>::new();
+        for (path, bytes) in entries {
+            if !path.starts_with(directory) || &path == directory {
+                continue;
+            }
+            let remainder = if directory.path().is_empty() {
+                path.path()
+            } else {
+                &path.path()[directory.path().len() + 1..]
+            };
+            let (child_name, nested) = remainder
+                .split_once('/')
+                .map_or((remainder, false), |(name, _)| (name, true));
+            let child = directory.join(child_name)?;
+            children.entry(child.clone()).or_insert(StorageMetadata {
+                path: child,
+                len: if nested { 0 } else { bytes.len() as u64 },
+                is_directory: nested,
+                read_only: false,
+            });
+        }
+        Ok(children.into_values().collect())
+    }
+}
+
+impl AsyncStorage for WebStorage {
+    fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities> {
+        Box::pin(async move {
+            Self::check_scheme(scheme)?;
+            Ok(StorageCapabilities {
+                read_only: false,
+                range_read: true,
+                atomic_replace: true,
+                durable_flush: false,
+                change_observation: false,
+            })
+        })
+    }
+
+    fn read_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            context.check(0)?;
+            let bytes = self.read_bytes(path).await?;
+            context.check(bytes.len() as u64)?;
+            Ok(bytes)
+        })
+    }
+
+    fn read_range_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            context.check(range.length)?;
+            let bytes = self.read_bytes(path).await?;
+            let size = bytes.len() as u64;
+            let end = range.offset.checked_add(range.length).ok_or_else(|| {
+                StorageError::InvalidRange {
+                    path: path.clone(),
+                    offset: range.offset,
+                    length: range.length,
+                    size,
+                }
+            })?;
+            if end > size {
+                return Err(StorageError::InvalidRange {
+                    path: path.clone(),
+                    offset: range.offset,
+                    length: range.length,
+                    size,
+                });
+            }
+            Ok(bytes[range.offset as usize..end as usize].to_vec())
+        })
+    }
+
+    fn write_atomic_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        bytes: &'a [u8],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.write_bytes(path, bytes, context).await })
+    }
+
+    fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {
+        Box::pin(async move { self.metadata_value(path).await })
+    }
+
+    fn list_async<'a>(
+        &'a self,
+        directory: &'a VirtualPath,
+    ) -> StorageFuture<'a, Vec<StorageMetadata>> {
+        Box::pin(async move { self.list_values(directory).await })
+    }
+
+    fn copy_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let bytes = self.read_async(source, context).await?;
+            self.write_atomic_async(destination, &bytes, context).await
+        })
+    }
+
+    fn move_path_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            self.copy_async(source, destination, context).await?;
+            self.remove_async(source).await
+        })
+    }
+
+    fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.remove_value(path).await })
+    }
+
+    fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
+        Box::pin(async move { Self::check_scheme(scheme) })
+    }
+}
+
+struct FutureState<T> {
+    result: Option<Result<T, StorageError>>,
+    waker: Option<Waker>,
+}
+
+impl<T> Default for FutureState<T> {
+    fn default() -> Self {
+        Self {
+            result: None,
+            waker: None,
+        }
+    }
+}
+
+fn finish<T>(state: &Rc<RefCell<FutureState<T>>>, result: Result<T, StorageError>) {
+    let mut state = state.borrow_mut();
+    state.result = Some(result);
+    if let Some(waker) = state.waker.take() {
+        waker.wake();
+    }
+}
+
+struct RequestFuture {
+    request: IdbRequest,
+    state: Rc<RefCell<FutureState<JsValue>>>,
+    _success: Closure<dyn FnMut(Event)>,
+    _error: Closure<dyn FnMut(Event)>,
+}
+
+impl RequestFuture {
+    fn new(request: IdbRequest) -> Self {
+        let state = Rc::new(RefCell::new(FutureState::default()));
+        let success_state = state.clone();
+        let success_request = request.clone();
+        let success = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            let result = success_request
+                .result()
+                .map_err(|error| js_error("complete IndexedDB request", error));
+            finish(&success_state, result);
+        });
+        let error_state = state.clone();
+        let error = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            finish(
+                &error_state,
+                Err(StorageError::Io {
+                    operation: "complete IndexedDB request",
+                    message: "IndexedDB request failed".to_owned(),
+                }),
+            );
+        });
+        request.set_onsuccess(Some(success.as_ref().unchecked_ref()));
+        request.set_onerror(Some(error.as_ref().unchecked_ref()));
+        Self {
+            request,
+            state,
+            _success: success,
+            _error: error,
+        }
+    }
+}
+
+impl Future for RequestFuture {
+    type Output = Result<JsValue, StorageError>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.state.borrow_mut();
+        if let Some(result) = state.result.take() {
+            Poll::Ready(result)
+        } else {
+            state.waker = Some(context.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+impl Drop for RequestFuture {
+    fn drop(&mut self) {
+        self.request.set_onsuccess(None);
+        self.request.set_onerror(None);
+    }
+}
+
+struct TransactionFuture {
+    transaction: IdbTransaction,
+    state: Rc<RefCell<FutureState<()>>>,
+    _complete: Closure<dyn FnMut(Event)>,
+    _error: Closure<dyn FnMut(Event)>,
+    _abort: Closure<dyn FnMut(Event)>,
+}
+
+impl TransactionFuture {
+    fn new(transaction: IdbTransaction) -> Self {
+        let state = Rc::new(RefCell::new(FutureState::default()));
+        let complete_state = state.clone();
+        let complete = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            finish(&complete_state, Ok(()));
+        });
+        let error_state = state.clone();
+        let error = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            finish(
+                &error_state,
+                Err(StorageError::Io {
+                    operation: "commit IndexedDB transaction",
+                    message: "IndexedDB transaction failed".to_owned(),
+                }),
+            );
+        });
+        let abort_state = state.clone();
+        let abort = Closure::<dyn FnMut(Event)>::new(move |_event| {
+            finish(
+                &abort_state,
+                Err(StorageError::Io {
+                    operation: "commit IndexedDB transaction",
+                    message: "IndexedDB transaction was aborted".to_owned(),
+                }),
+            );
+        });
+        transaction.set_oncomplete(Some(complete.as_ref().unchecked_ref()));
+        transaction.set_onerror(Some(error.as_ref().unchecked_ref()));
+        transaction.set_onabort(Some(abort.as_ref().unchecked_ref()));
+        Self {
+            transaction,
+            state,
+            _complete: complete,
+            _error: error,
+            _abort: abort,
+        }
+    }
+}
+
+impl Future for TransactionFuture {
+    type Output = Result<(), StorageError>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = self.state.borrow_mut();
+        if let Some(result) = state.result.take() {
+            Poll::Ready(result)
+        } else {
+            state.waker = Some(context.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+impl Drop for TransactionFuture {
+    fn drop(&mut self) {
+        self.transaction.set_oncomplete(None);
+        self.transaction.set_onerror(None);
+        self.transaction.set_onabort(None);
+    }
+}
+
+fn js_error(operation: &'static str, value: JsValue) -> StorageError {
+    StorageError::Io {
+        operation,
+        message: value.as_string().unwrap_or_else(|| format!("{value:?}")),
+    }
+}

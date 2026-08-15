@@ -1,0 +1,119 @@
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::{
+    ByteRange, OperationContext, Storage, StorageCapabilities, StorageError, StorageMetadata,
+    StorageScheme, VirtualPath,
+};
+
+pub type StorageFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StorageError>> + 'a>>;
+
+/// Object-safe asynchronous storage contract used by cross-platform consumers such as `db`.
+pub trait AsyncStorage {
+    fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities>;
+    fn read_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>>;
+    fn read_range_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>>;
+    fn write_atomic_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        bytes: &'a [u8],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()>;
+    fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata>;
+    fn list_async<'a>(
+        &'a self,
+        directory: &'a VirtualPath,
+    ) -> StorageFuture<'a, Vec<StorageMetadata>>;
+    fn copy_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()>;
+    fn move_path_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()>;
+    fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()>;
+    fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()>;
+}
+
+impl<T: Storage> AsyncStorage for T {
+    fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities> {
+        Box::pin(async move { self.capabilities(scheme) })
+    }
+
+    fn read_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move { self.read(path, context) })
+    }
+
+    fn read_range_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move { self.read_range(path, range, context) })
+    }
+
+    fn write_atomic_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        bytes: &'a [u8],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.write_atomic(path, bytes, context) })
+    }
+
+    fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {
+        Box::pin(async move { self.metadata(path) })
+    }
+
+    fn list_async<'a>(
+        &'a self,
+        directory: &'a VirtualPath,
+    ) -> StorageFuture<'a, Vec<StorageMetadata>> {
+        Box::pin(async move { self.list(directory) })
+    }
+
+    fn copy_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.copy(source, destination, context) })
+    }
+
+    fn move_path_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.move_path(source, destination, context) })
+    }
+
+    fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.remove(path) })
+    }
+
+    fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
+        Box::pin(async move { self.flush(scheme) })
+    }
+}

@@ -607,6 +607,24 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds a convex polygon whose fill fades across a coverage fringe.
+    pub fn add_polygon_aa_with_clip(
+        &mut self,
+        points: &[Vec2],
+        feather: f32,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if let Some(color) = fill {
+            self.tessellate_convex_polygon_aa(points, color, feather, clip);
+        }
+        if let Some(stroke) = stroke.filter(|stroke| stroke.is_visible()) {
+            self.stroke_polyline(points, stroke, true, stroke.kind, clip);
+        }
+        self
+    }
+
     pub fn add_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) -> &mut Self {
         self.add_polyline_with_clip(points, stroke, closed, None)
     }

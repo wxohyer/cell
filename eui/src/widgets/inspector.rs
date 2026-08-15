@@ -747,6 +747,8 @@ fn switch_style(style: &InspectorStyle) -> SwitchStyle {
     SwitchStyle {
         size: Vec2::new(38.0, 20.0),
         corner_radii: CornerRadii::same(10.0),
+        knob_size: 14.0,
+        knob_margin: 3.0,
         background_on: style.accent_color,
         background_on_hover: Color32::from_rgb(62, 162, 224),
         background_off: Color32::from_rgb(67, 72, 82),

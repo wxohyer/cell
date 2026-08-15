@@ -24,6 +24,7 @@ struct WidgetIds {
     widget_tabs: WidgetId,
     sidebar_menu: WidgetId,
     project_tree: WidgetId,
+    event_list: WidgetId,
 }
 
 pub struct WidgetsDemo {
@@ -137,6 +138,13 @@ impl EuiApplication for WidgetsDemo {
             }
         }
 
+        for (_widget, event) in &frame.list_events {
+            if event.selection_changed {
+                self.set_status("列表选择已更新");
+                changed = true;
+            }
+        }
+
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -183,6 +191,7 @@ impl WidgetIds {
             widget_tabs: id("widget-tabs")?,
             sidebar_menu: id("sidebar-menu")?,
             project_tree: id("project-tree")?,
+            event_list: id("event-list")?,
         })
     }
 }
@@ -274,6 +283,14 @@ mod tests {
                 .unwrap()
                 .as_any()
                 .downcast_ref::<eui::TreeView>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.event_list)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::ListView>()
                 .is_some()
         );
     }

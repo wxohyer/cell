@@ -170,6 +170,30 @@ impl<'a> Renderer<'a> {
             .add_polygon_with_clip(points, fill, stroke, clip);
     }
 
+    /// 绘制带覆盖抗锯齿的凸多边形。
+    pub fn draw_polygon_aa(
+        &mut self,
+        points: &[Vec2],
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+    ) {
+        if points.len() < 3 && stroke.is_none() {
+            return;
+        }
+
+        let stroke = stroke.and_then(|style| {
+            if style.width > 0.0 {
+                Some(Stroke::new(style.width, style.color))
+            } else {
+                None
+            }
+        });
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let clip = self.current_clip();
+        self.builder
+            .add_polygon_aa_with_clip(points, feather, fill, stroke, clip);
+    }
+
     /// 绘制带阴影的凸多边形。常用于绘制带箭头的浮层等元素。
     pub fn draw_polygon_with_shadow(
         &mut self,

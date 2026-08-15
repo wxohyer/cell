@@ -819,6 +819,7 @@ fn update_widget_interactions(
         if event.selection_changed || event.hover_changed {
             frame.list_events.push((widget_id, event));
         }
+        list_view.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(tree_view) = widget.as_any_mut().downcast_mut::<TreeView>() {
         let event = tree_view.update_interaction(WidgetInteraction {
             pointer,
@@ -830,6 +831,7 @@ fn update_widget_interactions(
         if event.selection_changed || event.hover_changed || event.toggled.is_some() {
             frame.tree_events.push((widget_id, event));
         }
+        tree_view.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(inspector) = widget.as_any_mut().downcast_mut::<Inspector>() {
         let response = inspector.update_interaction(WidgetInteraction {
             pointer,

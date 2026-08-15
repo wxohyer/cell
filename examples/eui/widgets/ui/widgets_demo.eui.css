@@ -20,7 +20,7 @@
 .header-spacer { padding: 0; }
 .header-hint { color: #aebbd0; font-size: 12; padding: 0 4; min-width: 24; }
 .header-slider { width: 150; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }
-.header-switch { width: 42; height: 24; on-color: #5b8fe3; off-color: #3a4759; }
+.header-switch { width: 38; height: 22; on-color: #3fb2ff; off-color: #303946; knob-size: 16; knob-margin: 3; }
 .header-button {
   width: 74;
   height: 32;
@@ -66,8 +66,8 @@
   row-spacing: 1;
   font-size: 13;
   color: #b9c5d6;
-  hover-background: #26334a;
-  selected-background: #30476d;
+  hover-background: #3fb2ff14;
+  selected-background: #3fb2ff1f;
 }
 
 .widget-tabs {
@@ -137,7 +137,7 @@
   corner-radius: 7;
 }
 
-.demo-switch { width: 42; height: 24; on-color: #5b8fe3; off-color: #3a4759; }
+.demo-switch { width: 38; height: 22; on-color: #3fb2ff; off-color: #303946; knob-size: 16; knob-margin: 3; }
 .demo-slider { width: 320; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }
 
 .segmented {
@@ -197,6 +197,23 @@
   row-spacing: 1;
   font-size: 13;
   color: #b9c5d6;
-  hover-background: #26334a;
-  selected-background: #30476d;
+  hover-background: #3fb2ff14;
+  selected-background: #3fb2ff1f;
+}
+
+.event-list {
+  background: #11161d;
+  border-color: #3a4553;
+  border-width: 1;
+  corner-radius: 6;
+  padding: 6;
+  row-height: 32;
+  row-spacing: 0;
+  font-size: 14;
+  secondary-font-size: 12;
+  color: #e7edf5;
+  secondary-color: #93a0b2;
+  hover-background: #3fb2ff14;
+  selected-background: #3fb2ff1f;
+  selection-indicator-color: #3fb2ff;
 }

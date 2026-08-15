@@ -17,6 +17,17 @@
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，
 业务层消费 `InspectorEvent` 后写回自己的领域模型。控件不直接持有编辑器对象。
 
+## ListView
+
+`ListView` 用于稳定顺序的单选列表。每个 `ListItem` 提供稳定 key、主文字、可选辅助文字和
+disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从
+`UiFrame::list_events` 返回。
+
+## TreeView
+
+`TreeView` 用于层级数据。节点内容按 20 px 缩进，但 hover、selection 与命中区域覆盖完整行；
+展开状态使用 Chevron 和连接线表达。指针选择不显示 Focus 外环，只有 Tab 导航显示。
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点
@@ -30,9 +41,9 @@
 
 ## 验证入口
 
-新增或修改控件时同时更新 `app/eui_test` 中的可视验证页面，并运行：
+新增或修改控件时同时更新 `examples/eui/widgets` 中的可视验证页面，并运行：
 
 ```bash
 cargo test -p eui
-cargo run -p eui_test
+cargo run -p widgets
 ```

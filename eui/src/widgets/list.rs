@@ -3,8 +3,15 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+};
+use crate::{
+    motion::{InteractionMotion, MotionTheme},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 列表项的唯一标识，基于 `Uuid` 生成。
 pub type ListItemId = Uuid;
@@ -13,17 +20,37 @@ pub type ListItemId = Uuid;
 #[derive(Clone, Debug)]
 pub struct ListItem {
     pub id: ListItemId,
+    pub key: String,
     pub label: String,
+    pub secondary: Option<String>,
     pub enabled: bool,
 }
 
 impl ListItem {
     pub fn new(label: impl Into<String>) -> Self {
+        let id = Uuid::new_v4();
         Self {
-            id: Uuid::new_v4(),
+            id,
+            key: id.to_string(),
             label: label.into(),
+            secondary: None,
             enabled: true,
         }
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
+        self.secondary = Some(secondary.into());
+        self
+    }
+
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 }
 
@@ -45,9 +72,15 @@ pub struct ListView {
     bounds: Rect,
     item_bounds: Vec<Rect>,
     text_origins: Vec<Vec2>,
+    secondary_origins: Vec<Option<Vec2>>,
     hovered: Option<usize>,
     selected: Option<usize>,
+    pressed: bool,
+    focus_visible: bool,
+    motion: InteractionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for ListView {
@@ -58,10 +91,14 @@ impl Default for ListView {
 
 impl ListView {
     pub fn new() -> Self {
-        Self::with_style(ListViewStyle::default())
+        Self::themed(ListViewStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: ListViewStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: ListViewStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             items: Vec::new(),
@@ -69,9 +106,15 @@ impl ListView {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             item_bounds: Vec::new(),
             text_origins: Vec::new(),
+            secondary_origins: Vec::new(),
             hovered: None,
             selected: None,
+            pressed: false,
+            focus_visible: false,
+            motion: InteractionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -90,6 +133,8 @@ impl ListView {
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
         self.text_origins
             .resize(self.items.len(), Vec2::new(0.0, 0.0));
+        self.secondary_origins.resize(self.items.len(), None);
+        self.layout_dirty = true;
         self.dirty = true;
         id
     }
@@ -98,8 +143,10 @@ impl ListView {
         self.items.clear();
         self.item_bounds.clear();
         self.text_origins.clear();
+        self.secondary_origins.clear();
         self.hovered = None;
         self.selected = None;
+        self.layout_dirty = true;
         self.dirty = true;
     }
 
@@ -108,6 +155,7 @@ impl ListView {
     }
 
     pub fn items_mut(&mut self) -> &mut [ListItem] {
+        self.layout_dirty = true;
         self.dirty = true;
         &mut self.items
     }
@@ -133,14 +181,33 @@ impl ListView {
     }
 
     pub fn style_mut(&mut self) -> &mut ListViewStyle {
+        self.theme_managed = false;
+        self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.hovered.is_some(),
+            self.pressed,
+            self.focus_visible,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
+        }
     }
 
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ListViewEvent {
         let mut event = ListViewEvent::default();
         let mut hovered_changed = false;
         let mut selection_changed = false;
+
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
 
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
@@ -152,6 +219,10 @@ impl ListView {
                     self.hovered = new_hover;
                     self.dirty = true;
                     hovered_changed = true;
+                }
+
+                if pointer.pressed {
+                    self.pressed = self.hovered.is_some();
                 }
 
                 if pointer.released
@@ -167,15 +238,20 @@ impl ListView {
                     self.dirty = true;
                     selection_changed = true;
                 }
+                if pointer.released {
+                    self.pressed = false;
+                }
             } else if self.hovered.is_some() {
                 self.hovered = None;
                 self.dirty = true;
                 hovered_changed = true;
+                self.pressed = false;
             }
         } else if self.hovered.is_some() {
             self.hovered = None;
             self.dirty = true;
             hovered_changed = true;
+            self.pressed = false;
         }
 
         if interaction.activate
@@ -208,7 +284,18 @@ impl ListView {
         let mut max_width = self.style.min_width;
         for item in &self.items {
             let text_width = estimate_text_size(&item.label, self.style.font_size).x;
-            let total = text_width + self.style.text_padding.x * 2.0;
+            let secondary_width = item
+                .secondary
+                .as_deref()
+                .map(|text| estimate_text_size(text, self.style.secondary_font_size).x)
+                .unwrap_or(0.0);
+            let secondary_gap = if secondary_width > 0.0 {
+                self.style.secondary_gap
+            } else {
+                0.0
+            };
+            let total =
+                text_width + secondary_width + secondary_gap + self.style.text_padding.x * 2.0;
             max_width = max_width.max(total);
         }
         max_width + self.style.padding.x * 2.0
@@ -226,6 +313,7 @@ impl ListView {
     fn recompute_item_geometry(&mut self) {
         self.item_bounds.clear();
         self.text_origins.clear();
+        self.secondary_origins.clear();
         if self.items.is_empty() {
             return;
         }
@@ -247,9 +335,21 @@ impl ListView {
                 item_rect.min.x + text_offset.x,
                 item_rect.min.y + text_offset.y,
             ));
+            let item = &self.items[self.item_bounds.len() - 1];
+            self.secondary_origins
+                .push(item.secondary.as_deref().map(|text| {
+                    let text_width = estimate_text_size(text, self.style.secondary_font_size).x;
+                    Vec2::new(
+                        item_rect.max.x - self.style.text_padding.x - text_width,
+                        item_rect.min.y
+                            + (self.style.row_height - self.style.secondary_font_size) * 0.5
+                            + self.style.text_padding.y,
+                    )
+                }));
             cursor_y = item_rect.max.y + self.style.row_spacing;
         }
         self.dirty = true;
+        self.layout_dirty = false;
     }
 }
 
@@ -275,6 +375,7 @@ impl Widget for ListView {
             self.dirty = true;
         }
         self.recompute_item_geometry();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -282,14 +383,26 @@ impl Widget for ListView {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if self.motion.focus() > 0.0 {
+            let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
+            renderer.draw_rounded_rect_aa(
+                expand_rect(self.bounds, extent),
+                expand_radii(self.style.corner_radii, extent),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
         if let Some(bg) = self.style.background {
             let stroke = self
                 .style
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(bg), stroke);
+            renderer.draw_rounded_rect_aa(self.bounds, self.style.corner_radii, Some(bg), stroke);
         } else if let Some(color) = self.style.border_color {
-            renderer.draw_rounded_rect(
+            renderer.draw_rounded_rect_aa(
                 self.bounds,
                 self.style.corner_radii,
                 None,
@@ -299,15 +412,46 @@ impl Widget for ListView {
 
         for (index, item) in self.items.iter().enumerate() {
             if let Some(rect) = self.item_bounds.get(index).copied() {
-                let highlight = if self.selected == Some(index) {
+                let mut highlight = if self.selected == Some(index) {
                     Some(self.style.selected_color)
                 } else if self.hovered == Some(index) {
-                    Some(self.style.hover_color)
+                    Some(lerp_color(
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                        self.style.hover_color,
+                        self.motion.hover(),
+                    ))
                 } else {
                     None
                 };
+                if self.hovered == Some(index) && self.motion.press() > 0.0 {
+                    highlight = Some(lerp_color(
+                        highlight.unwrap_or(self.style.hover_color),
+                        self.style.pressed_color,
+                        self.motion.press(),
+                    ));
+                }
                 if let Some(color) = highlight {
-                    renderer.draw_rect(rect, Some(color), None);
+                    renderer.draw_rounded_rect_aa(
+                        rect,
+                        CornerRadii::same(self.style.row_corner_radius),
+                        Some(color),
+                        None,
+                    );
+                }
+                if self.selected == Some(index) {
+                    let indicator = Rect::from_min_max(
+                        rect.min,
+                        Vec2::new(
+                            rect.min.x + self.style.selection_indicator_width,
+                            rect.max.y,
+                        ),
+                    );
+                    renderer.draw_rounded_rect_aa(
+                        indicator,
+                        CornerRadii::same(self.style.selection_indicator_width * 0.5),
+                        Some(self.style.selection_indicator_color),
+                        None,
+                    );
                 }
                 let origin = self.text_origins.get(index).copied().unwrap_or(rect.min);
                 let text_color = if item.enabled {
@@ -316,6 +460,21 @@ impl Widget for ListView {
                     self.style.disabled_text_color
                 };
                 renderer.draw_text(origin, &item.label, text_color, self.style.font_size, None);
+                if let (Some(text), Some(origin)) =
+                    (item.secondary.as_deref(), self.secondary_origins[index])
+                {
+                    renderer.draw_text(
+                        origin,
+                        text,
+                        if item.enabled {
+                            self.style.secondary_text_color
+                        } else {
+                            self.style.disabled_text_color
+                        },
+                        self.style.secondary_font_size,
+                        None,
+                    );
+                }
             }
         }
     }
@@ -326,6 +485,29 @@ impl Widget for ListView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ListViewStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -353,30 +535,123 @@ pub struct ListViewStyle {
     pub disabled_text_color: Color32,
     pub hover_color: Color32,
     pub selected_color: Color32,
+    pub pressed_color: Color32,
+    pub secondary_text_color: Color32,
+    pub secondary_font_size: f32,
+    pub secondary_gap: f32,
+    pub row_corner_radius: f32,
+    pub selection_indicator_color: Color32,
+    pub selection_indicator_width: f32,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
     pub min_width: f32,
 }
 
-impl Default for ListViewStyle {
-    fn default() -> Self {
+impl ListViewStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            background: Some(Color32::from_rgb(40, 40, 46)),
-            border_color: Some(Color32::from_rgb(70, 70, 78)),
+            background: Some(palette.field),
+            border_color: Some(palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
-            padding: Vec2::new(8.0, 8.0),
-            row_height: 28.0,
-            row_spacing: 4.0,
-            text_padding: Vec2::new(8.0, 0.0),
-            font_size: 16.0,
-            text_color: Color32::from_rgb(220, 220, 230),
-            disabled_text_color: Color32::from_rgb(140, 140, 150),
-            hover_color: Color32::from_rgba_unmultiplied(90, 120, 200, 80),
-            selected_color: Color32::from_rgba_unmultiplied(90, 140, 220, 120),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            padding: Vec2::new(6.0, 6.0),
+            row_height: metrics.control_height,
+            row_spacing: 0.0,
+            text_padding: Vec2::new(12.0, 0.0),
+            font_size: 14.0,
+            text_color: palette.text,
+            disabled_text_color: multiply_alpha(palette.muted, 0.55),
+            hover_color: multiply_alpha(palette.accent, 0.08),
+            selected_color: multiply_alpha(palette.accent, 0.12),
+            pressed_color: multiply_alpha(palette.accent, 0.18),
+            secondary_text_color: palette.muted,
+            secondary_font_size: 12.0,
+            secondary_gap: 16.0,
+            row_corner_radius: 5.0,
+            selection_indicator_color: palette.accent,
+            selection_indicator_width: 3.0,
+            focus_ring_color: palette.accent,
+            focus_ring_width: metrics.focus_ring_width,
+            focus_ring_gap: metrics.focus_ring_gap,
             min_width: 160.0,
         }
     }
 }
 
+impl Default for ListViewStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::PointerState;
+
+    #[test]
+    fn list_uses_theme_metrics_secondary_text_and_full_width_rows() {
+        let mut list = ListView::new();
+        let selected = list.add_item(
+            ListItem::new("Print String")
+                .with_key("print")
+                .with_secondary("工具"),
+        );
+        list.add_item(ListItem::new("Disabled").with_enabled(false));
+        list.layout(Vec2::ZERO, Vec2::new(320.0, 200.0));
+
+        assert_eq!(list.style().row_height, 32.0);
+        assert_eq!(
+            list.item_bounds[0].min.x,
+            list.bounds.min.x + list.style.padding.x
+        );
+        assert!(list.secondary_origins[0].is_some());
+
+        let center = Vec2::new(40.0, 20.0);
+        list.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+        let event = list.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: false,
+                released: true,
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert_eq!(event.selected, Some(selected));
+        assert_eq!(list.selected(), Some(selected));
+    }
+
+    #[test]
+    fn managed_list_follows_theme_and_focus_motion_is_paint_only() {
+        let mut list = ListView::new();
+        list.add_item(ListItem::new("Item"));
+        list.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        list.mark_clean();
+        list.apply_theme(&Theme::light());
+        assert_eq!(list.style().background, Some(Theme::light().palette.field));
+        list.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        list.mark_clean();
+        list.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..WidgetInteraction::default()
+        });
+        list.advance_motion(0.06, MotionTheme::default());
+        assert_eq!(list.invalidation(), WidgetInvalidation::Paint);
+        assert!(list.needs_frame());
+    }
 }

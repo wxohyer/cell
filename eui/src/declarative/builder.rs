@@ -3,7 +3,7 @@
 //! 构建阶段同时登记字符串 id、模型绑定和命令名称，运行时可据此完成
 //! ViewModel 与控件之间的同步，而不需要把业务逻辑写进 XML。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use math::{Color32, CornerRadii, Stroke, Vec2};
 
@@ -16,10 +16,10 @@ use crate::{
     widgets::{
         Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
         FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle, Label,
-        LabelStyle, Menu, MenuEntry, MenuMode, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent, Slider, Switch,
-        SwitchEvent, TabView, TextInput, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene,
-        WidgetId, WidgetRef,
+        LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode,
+        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
+        SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput,
+        TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -353,6 +353,7 @@ impl Builder<'_> {
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
+            "ListView" => Box::new(self.build_list_view(element, &style)?),
             "TreeView" => Box::new(self.build_tree_view(element, &style)?),
             "Inspector" | "DetailsPanel" => Box::new(self.build_inspector(element, &style)?),
             "TabView" => Box::new(self.build_tab_view(element, &style)?),
@@ -691,6 +692,24 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<TreeView, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "padding",
+                "row-height",
+                "row-spacing",
+                "font-size",
+                "color",
+                "hover-background",
+                "selected-background",
+                "pressed-background",
+            ],
+        );
         let mut target = TreeViewStyle::default();
         if let Some(value) = color(element, style, "background")? {
             target.background = value;
@@ -725,11 +744,124 @@ impl Builder<'_> {
         if let Some(value) = color(element, style, "selected-background")?.flatten() {
             target.selected_color = value;
         }
-        let mut tree = TreeView::with_style(target);
+        if let Some(value) = color(element, style, "pressed-background")?.flatten() {
+            target.pressed_color = value;
+        }
+        let mut tree = if visual_override {
+            TreeView::with_style(target)
+        } else {
+            TreeView::new()
+        };
         for child in &element.children {
             tree.add_root(build_tree_node(child)?);
         }
         Ok(tree)
+    }
+
+    fn build_list_view(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ListView, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "padding",
+                "row-height",
+                "row-spacing",
+                "font-size",
+                "secondary-font-size",
+                "color",
+                "secondary-color",
+                "hover-background",
+                "selected-background",
+                "pressed-background",
+                "selection-indicator-color",
+            ],
+        );
+        let mut target = ListViewStyle::default();
+        if let Some(value) = color(element, style, "background")? {
+            target.background = value;
+        }
+        if let Some(value) = color(element, style, "border-color")? {
+            target.border_color = value;
+        }
+        if let Some(value) = number(element, style, "border-width")? {
+            target.border_width = value;
+        }
+        if let Some(value) = number(element, style, "corner-radius")? {
+            target.corner_radii = CornerRadii::same(value);
+        }
+        if let Some(value) = vector(element, style, "padding")? {
+            target.padding = value;
+        }
+        if let Some(value) = number(element, style, "row-height")? {
+            target.row_height = value;
+        }
+        if let Some(value) = number(element, style, "row-spacing")? {
+            target.row_spacing = value;
+        }
+        if let Some(value) = number(element, style, "font-size")? {
+            target.font_size = value;
+        }
+        if let Some(value) = number(element, style, "secondary-font-size")? {
+            target.secondary_font_size = value;
+        }
+        if let Some(Some(value)) = color(element, style, "color")? {
+            target.text_color = value;
+        }
+        if let Some(value) = color(element, style, "secondary-color")?.flatten() {
+            target.secondary_text_color = value;
+        }
+        if let Some(value) = color(element, style, "hover-background")?.flatten() {
+            target.hover_color = value;
+        }
+        if let Some(value) = color(element, style, "selected-background")?.flatten() {
+            target.selected_color = value;
+        }
+        if let Some(value) = color(element, style, "pressed-background")?.flatten() {
+            target.pressed_color = value;
+        }
+        if let Some(value) = color(element, style, "selection-indicator-color")?.flatten() {
+            target.selection_indicator_color = value;
+        }
+
+        let selected_key = element.attribute("selected");
+        let mut selected_id = None;
+        let mut keys = HashSet::new();
+        let mut list = if visual_override {
+            ListView::with_style(target)
+        } else {
+            ListView::new()
+        };
+        for child in &element.children {
+            let item = build_list_item(child)?;
+            if !keys.insert(item.key.clone()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate ListItem key '{}'", item.key),
+                ));
+            }
+            if selected_key == Some(item.key.as_str()) {
+                selected_id = Some(item.id);
+            }
+            list.add_item(item);
+        }
+        if let Some(selected_key) = selected_key
+            && selected_id.is_none()
+        {
+            return Err(build_error(
+                element,
+                format!("selected ListItem key '{selected_key}' does not exist"),
+            ));
+        }
+        list.set_selected(selected_id);
+        Ok(list)
     }
 
     fn build_inspector(
@@ -805,7 +937,30 @@ impl Builder<'_> {
         if let Some(value) = number(element, style, "value")? {
             input.set_value(f64::from(value));
         }
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "background-hover",
+                "background-focus",
+                "background-read-only",
+                "background-disabled",
+                "color",
+                "text-read-only",
+                "text-disabled",
+                "border-color",
+                "error-border",
+                "border-disabled",
+                "focus-ring-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+            ],
+        ) {
             let target = input.style_mut();
             if let Some(size) = size(element, style)? {
                 target.size = size;
@@ -1348,7 +1503,24 @@ impl Builder<'_> {
     ) -> Result<Switch, DeclarativeError> {
         let mut control = Switch::new();
         control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
-        {
+        control.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "on-color",
+                "off-color",
+                "knob-color",
+                "knob-on-color",
+                "knob-size",
+                "knob-margin",
+                "corner-radius",
+                "border-color",
+                "border-width",
+            ],
+        ) {
             let target = control.style_mut();
             if let Some(value) = size(element, style)? {
                 target.size = value;
@@ -1360,6 +1532,27 @@ impl Builder<'_> {
             if let Some(value) = color(element, style, "off-color")?.flatten() {
                 target.background_off = value;
                 target.background_off_hover = value;
+            }
+            if let Some(value) = color(element, style, "knob-color")?.flatten() {
+                target.knob_color = value;
+            }
+            if let Some(value) = color(element, style, "knob-on-color")?.flatten() {
+                target.knob_color_on = value;
+            }
+            if let Some(value) = number(element, style, "knob-size")? {
+                target.knob_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "knob-margin")? {
+                target.knob_margin = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value);
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value;
             }
         }
         Ok(control)
@@ -1483,6 +1676,35 @@ fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
     Ok(node)
 }
 
+fn build_list_item(element: &UiElement) -> Result<ListItem, DeclarativeError> {
+    if element.tag != "ListItem" {
+        return Err(build_error(
+            element,
+            "ListView children must use <ListItem>",
+        ));
+    }
+    let label = element
+        .attribute("label")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(element.text.as_str());
+    if label.trim().is_empty() {
+        return Err(build_error(element, "ListItem requires a non-empty label"));
+    }
+    let key = element
+        .attribute("key")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(label);
+    let mut item = ListItem::new(label).with_key(key);
+    if let Some(secondary) = element
+        .attribute("secondary")
+        .filter(|value| !value.is_empty())
+    {
+        item = item.with_secondary(secondary);
+    }
+    item.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
+    Ok(item)
+}
+
 fn element_text(element: &UiElement) -> String {
     element
         .attribute("text")
@@ -1492,6 +1714,12 @@ fn element_text(element: &UiElement) -> String {
 
 fn property<'a>(element: &'a UiElement, style: &'a ResolvedStyle, name: &str) -> Option<&'a str> {
     element.attribute(name).or_else(|| style.get(name))
+}
+
+fn has_any_property(element: &UiElement, style: &ResolvedStyle, names: &[&str]) -> bool {
+    names
+        .iter()
+        .any(|name| property(element, style, name).is_some())
 }
 
 fn number(
@@ -1757,7 +1985,7 @@ fn build_error(element: &UiElement, message: impl Into<String>) -> DeclarativeEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FontAtlas, UiRuntime};
+    use crate::{FontAtlas, Theme, UiRuntime};
 
     fn build(source: &str) -> BuildOutput {
         UiDocument::parse(source)
@@ -1849,6 +2077,74 @@ mod tests {
         assert_eq!(menu.selected_key(), Some("home"));
         assert_eq!(menu.entries().len(), 4);
         assert_eq!(menu.style().background, Color32::from_rgb(0, 21, 41));
+    }
+
+    #[test]
+    fn builds_list_view_with_secondary_text_selection_and_disabled_item() {
+        let mut output = build(
+            r#"
+            <ListView id="events" selected="print">
+              <ListItem key="begin" label="BeginPlay" secondary="事件"/>
+              <ListItem key="print" label="Print String" secondary="工具"/>
+              <ListItem key="disabled" label="Unavailable" disabled="true"/>
+            </ListView>
+            "#,
+        );
+        let root = output.take_root();
+        let list = root
+            .as_any()
+            .downcast_ref::<ListView>()
+            .expect("ListView XML should build a ListView widget");
+        assert_eq!(list.items().len(), 3);
+        assert_eq!(list.items()[0].secondary.as_deref(), Some("事件"));
+        assert_eq!(list.selected(), Some(list.items()[1].id));
+        assert!(!list.items()[2].enabled);
+    }
+
+    #[test]
+    fn rejects_duplicate_list_item_keys() {
+        let document = UiDocument::parse(
+            r#"
+            <ListView>
+              <ListItem key="same" label="One"/>
+              <ListItem key="same" label="Two"/>
+            </ListView>
+            "#,
+        )
+        .unwrap();
+        let error = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .err()
+            .expect("duplicate ListItem keys must fail");
+        assert!(error.to_string().contains("duplicate ListItem key 'same'"));
+    }
+
+    #[test]
+    fn unstyled_declarative_widgets_remain_theme_managed() {
+        let mut switch_output = build(r#"<Switch/>"#);
+        let mut switch = switch_output.take_root();
+        switch.apply_theme(&Theme::light());
+        assert_eq!(
+            switch
+                .as_any()
+                .downcast_ref::<Switch>()
+                .unwrap()
+                .style()
+                .background_on,
+            Theme::light().palette.accent
+        );
+
+        let mut list_output = build(r#"<ListView><ListItem key="one" label="One"/></ListView>"#);
+        let mut list = list_output.take_root();
+        list.apply_theme(&Theme::light());
+        assert_eq!(
+            list.as_any()
+                .downcast_ref::<ListView>()
+                .unwrap()
+                .style()
+                .background,
+            Some(Theme::light().palette.field)
+        );
     }
 
     #[test]

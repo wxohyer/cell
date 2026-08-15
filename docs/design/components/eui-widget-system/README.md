@@ -63,7 +63,7 @@
 | `Button` | 中性表面；主按钮使用 Accent；图标与文字间距 8 px | default、hover、pressed、focus、disabled、loading |
 | `Checkbox` | 16 px 方框；选中为实心 Accent 和勾；混合态为短横 | unchecked、checked、mixed、focus、disabled |
 | `RadioButton` | 16 px 圆环；选中使用 6 px 实心圆点 | unchecked、checked、focus、disabled |
-| `Switch` | 36 × 20 px 轨道；开启后滑块右移，轨道变 Accent | off、on、hover、focus、disabled |
+| `Switch` | 38 × 22 px 轨道、16 px 滑块；开启后滑块右移，轨道变 Accent | off、on、hover、focus、disabled |
 | `Slider` | 4 px 轨道、14 px 滑块；已完成段使用 Accent | rest、hover、drag、focus、disabled |
 | `TextInput` | Field 背景；聚焦 Accent 外环；错误在下方显示原因 | empty、filled、focus、readonly、disabled、error |
 | `InputNumber` | TextInput 视觉；右侧上下步进区，拖拽时显示增量 | rest、focus、step-hover、drag、error、disabled |

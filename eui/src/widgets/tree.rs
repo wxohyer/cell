@@ -5,8 +5,15 @@ use std::cell::Cell;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+};
+use crate::{
+    motion::{InteractionMotion, MotionTheme},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 树节点的唯一标识。
 pub type TreeNodeId = Uuid;
@@ -74,6 +81,9 @@ pub struct TreeView {
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    focus_visible: bool,
+    motion: InteractionMotion,
+    theme_managed: bool,
     cached_preferred_size: Cell<Option<Vec2>>,
     layout_dirty: bool,
     dirty: bool,
@@ -89,6 +99,8 @@ struct RowInfo {
     has_children: bool,
     enabled: bool,
     label: String,
+    depth: usize,
+    content_x: f32,
 }
 
 impl Default for TreeView {
@@ -99,10 +111,14 @@ impl Default for TreeView {
 
 impl TreeView {
     pub fn new() -> Self {
-        Self::with_style(TreeViewStyle::default())
+        Self::themed(TreeViewStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: TreeViewStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: TreeViewStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             roots: Vec::new(),
@@ -114,9 +130,36 @@ impl TreeView {
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            focus_visible: false,
+            motion: InteractionMotion::default(),
+            theme_managed,
             cached_preferred_size: Cell::new(None),
             layout_dirty: true,
             dirty: true,
+        }
+    }
+
+    pub fn style(&self) -> &TreeViewStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut TreeViewStyle {
+        self.theme_managed = false;
+        self.cached_preferred_size.set(None);
+        self.layout_dirty = true;
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.hovered.is_some(),
+            self.pointer_down,
+            self.focus_visible,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
         }
     }
 
@@ -169,6 +212,11 @@ impl TreeView {
         let mut hovered_changed = false;
         let mut selection_changed = false;
         let mut toggled = None;
+
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
 
         if let Some(pointer) = interaction.pointer {
             let hovered_row = self
@@ -326,8 +374,9 @@ impl TreeView {
         ) {
             for node in nodes {
                 let indent = depth as f32 * style.indent;
-                let row_min_x = bounds.min.x + style.padding.x + indent;
+                let row_min_x = bounds.min.x + style.padding.x;
                 let row_max_x = bounds.max.x - style.padding.x;
+                let content_x = row_min_x + indent;
                 let row_rect = Rect::from_min_max(
                     Vec2::new(row_min_x, *cursor_y),
                     Vec2::new(row_max_x, *cursor_y + style.row_height),
@@ -338,11 +387,11 @@ impl TreeView {
                     let size = style.toggle_size;
                     let offset_y = (style.row_height - size) * 0.5;
                     Some(Rect::from_min_max(
-                        Vec2::new(row_min_x, row_rect.min.y + offset_y),
-                        Vec2::new(row_min_x + size, row_rect.min.y + offset_y + size),
+                        Vec2::new(content_x, row_rect.min.y + offset_y),
+                        Vec2::new(content_x + size, row_rect.min.y + offset_y + size),
                     ))
                 };
-                let text_x = row_rect.min.x
+                let text_x = content_x
                     + if toggle.is_some() {
                         style.toggle_size + style.text_padding.x
                     } else {
@@ -360,6 +409,8 @@ impl TreeView {
                     has_children: !node.children.is_empty(),
                     enabled: node.enabled,
                     label: node.label.clone(),
+                    depth,
+                    content_x,
                 });
                 *cursor_y = row_rect.max.y + style.row_spacing;
                 if node.expanded && !node.children.is_empty() {
@@ -435,14 +486,26 @@ impl Widget for TreeView {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if self.motion.focus() > 0.0 {
+            let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
+            renderer.draw_rounded_rect_aa(
+                expand_rect(self.bounds, extent),
+                expand_radii(self.style.corner_radii, extent),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
         if let Some(bg) = self.style.background {
             let stroke = self
                 .style
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(bg), stroke);
+            renderer.draw_rounded_rect_aa(self.bounds, self.style.corner_radii, Some(bg), stroke);
         } else if let Some(color) = self.style.border_color {
-            renderer.draw_rounded_rect(
+            renderer.draw_rounded_rect_aa(
                 self.bounds,
                 self.style.corner_radii,
                 None,
@@ -456,49 +519,74 @@ impl Widget for TreeView {
             if !renderer.is_rect_visible(row.bounds) {
                 continue;
             }
-            if let Some(color) = if self.selected == Some(row.id) {
+            let mut highlight = if self.selected == Some(row.id) {
                 Some(self.style.selected_color)
             } else if self.hovered == Some(row.id) {
-                Some(self.style.hover_color)
+                Some(lerp_color(
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                    self.style.hover_color,
+                    self.motion.hover(),
+                ))
             } else {
                 None
-            } {
-                renderer.draw_rect(row.bounds, Some(color), None);
+            };
+            if self.hovered == Some(row.id) && self.motion.press() > 0.0 {
+                highlight = Some(lerp_color(
+                    highlight.unwrap_or(self.style.hover_color),
+                    self.style.pressed_color,
+                    self.motion.press(),
+                ));
+            }
+            if let Some(color) = highlight {
+                renderer.draw_rounded_rect_aa(
+                    row.bounds,
+                    CornerRadii::same(self.style.row_corner_radius),
+                    Some(color),
+                    None,
+                );
+            }
+
+            if row.depth > 0 {
+                let center_y = (row.bounds.min.y + row.bounds.max.y) * 0.5;
+                let branch_x = row.content_x - self.style.indent * 0.5;
+                let branch_end = row.content_x - self.style.connector_gap;
+                let connector = [
+                    Vec2::new(branch_x, row.bounds.min.y),
+                    Vec2::new(branch_x, center_y),
+                    Vec2::new(branch_end, center_y),
+                ];
+                renderer.draw_polyline_aa(
+                    &connector,
+                    StrokeStyle::new(
+                        self.style.connector_color,
+                        self.style.connector_stroke_width,
+                    ),
+                );
             }
 
             if let Some(toggle) = row.toggle {
-                renderer.draw_rect(
-                    toggle,
-                    Some(self.style.toggle_background),
-                    Some(StrokeStyle::new(self.style.toggle_border, 1.0)),
-                );
                 let center = Vec2::new(
                     (toggle.min.x + toggle.max.x) * 0.5,
                     (toggle.min.y + toggle.max.y) * 0.5,
                 );
-                let horizontal = [
-                    Vec2::new(toggle.min.x + self.style.toggle_padding(), center.y),
-                    Vec2::new(toggle.max.x - self.style.toggle_padding(), center.y),
-                ];
-                renderer.draw_polyline(
-                    &horizontal,
+                let radius = self.style.toggle_size * 0.28;
+                let chevron = if row.expanded {
+                    [
+                        Vec2::new(center.x - radius, center.y - radius * 0.5),
+                        Vec2::new(center.x, center.y + radius * 0.5),
+                        Vec2::new(center.x + radius, center.y - radius * 0.5),
+                    ]
+                } else {
+                    [
+                        Vec2::new(center.x - radius * 0.5, center.y - radius),
+                        Vec2::new(center.x + radius * 0.5, center.y),
+                        Vec2::new(center.x - radius * 0.5, center.y + radius),
+                    ]
+                };
+                renderer.draw_polyline_aa(
+                    &chevron,
                     StrokeStyle::new(self.style.toggle_icon_color, self.style.toggle_stroke_width),
-                    false,
                 );
-                if !row.expanded {
-                    let vertical = [
-                        Vec2::new(center.x, toggle.min.y + self.style.toggle_padding()),
-                        Vec2::new(center.x, toggle.max.y - self.style.toggle_padding()),
-                    ];
-                    renderer.draw_polyline(
-                        &vertical,
-                        StrokeStyle::new(
-                            self.style.toggle_icon_color,
-                            self.style.toggle_stroke_width,
-                        ),
-                        false,
-                    );
-                }
             }
 
             let text_color = if row.enabled {
@@ -522,6 +610,30 @@ impl Widget for TreeView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TreeViewStyle::from_theme(theme);
+            self.cached_preferred_size.set(None);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -534,8 +646,39 @@ impl Widget for TreeView {
 }
 
 impl TreeViewStyle {
-    fn toggle_padding(&self) -> f32 {
-        (self.toggle_size - self.toggle_stroke_width).max(1.0) * 0.25
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            background: Some(palette.field),
+            border_color: Some(palette.border),
+            border_width: 1.0,
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            padding: Vec2::new(6.0, 6.0),
+            row_height: 26.0,
+            row_spacing: 0.0,
+            font_size: 14.0,
+            text_padding: Vec2::new(6.0, 0.0),
+            indent: 20.0,
+            text_color: palette.text,
+            disabled_text_color: multiply_alpha(palette.muted, 0.55),
+            hover_color: multiply_alpha(palette.accent, 0.08),
+            selected_color: multiply_alpha(palette.accent, 0.12),
+            pressed_color: multiply_alpha(palette.accent, 0.18),
+            toggle_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            toggle_border: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            toggle_icon_color: palette.muted,
+            toggle_size: 14.0,
+            toggle_stroke_width: 1.5,
+            connector_color: multiply_alpha(palette.border, 0.75),
+            connector_stroke_width: 1.0,
+            connector_gap: 3.0,
+            row_corner_radius: 5.0,
+            focus_ring_color: palette.accent,
+            focus_ring_width: metrics.focus_ring_width,
+            focus_ring_gap: metrics.focus_ring_gap,
+            min_width: 220.0,
+        }
     }
 }
 
@@ -556,38 +699,25 @@ pub struct TreeViewStyle {
     pub disabled_text_color: Color32,
     pub hover_color: Color32,
     pub selected_color: Color32,
+    pub pressed_color: Color32,
     pub toggle_background: Color32,
     pub toggle_border: Color32,
     pub toggle_icon_color: Color32,
     pub toggle_size: f32,
     pub toggle_stroke_width: f32,
+    pub connector_color: Color32,
+    pub connector_stroke_width: f32,
+    pub connector_gap: f32,
+    pub row_corner_radius: f32,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
     pub min_width: f32,
 }
 
 impl Default for TreeViewStyle {
     fn default() -> Self {
-        Self {
-            background: Some(Color32::from_rgb(38, 38, 44)),
-            border_color: Some(Color32::from_rgb(70, 70, 78)),
-            border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
-            padding: Vec2::new(8.0, 8.0),
-            row_height: 28.0,
-            row_spacing: 4.0,
-            font_size: 16.0,
-            text_padding: Vec2::new(8.0, 0.0),
-            indent: 18.0,
-            text_color: Color32::from_rgb(220, 220, 230),
-            disabled_text_color: Color32::from_rgb(140, 140, 150),
-            hover_color: Color32::from_rgba_unmultiplied(80, 120, 200, 70),
-            selected_color: Color32::from_rgba_unmultiplied(90, 140, 220, 110),
-            toggle_background: Color32::from_rgb(58, 58, 64),
-            toggle_border: Color32::from_rgb(90, 90, 100),
-            toggle_icon_color: Color32::from_rgb(220, 220, 230),
-            toggle_size: 14.0,
-            toggle_stroke_width: 1.6,
-            min_width: 220.0,
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -624,5 +754,39 @@ mod tests {
 
         let _ = tree.roots_mut();
         assert!(tree.cached_preferred_size.get().is_none());
+    }
+
+    #[test]
+    fn rows_highlight_full_width_while_content_uses_twenty_pixel_indent() {
+        let mut root = TreeNode::new("Root");
+        root.add_child(TreeNode::new("Child"));
+        let mut tree = TreeView::new();
+        tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+
+        assert_eq!(tree.style().indent, 20.0);
+        assert_eq!(tree.rows[0].bounds.min.x, tree.rows[1].bounds.min.x);
+        assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 20.0);
+        assert_eq!(tree.rows[1].depth, 1);
+    }
+
+    #[test]
+    fn managed_tree_follows_theme_and_focus_motion_is_paint_only() {
+        let mut tree = TreeView::new();
+        tree.add_root(TreeNode::new("Root"));
+        tree.layout(Vec2::ZERO, Vec2::new(240.0, 80.0));
+        tree.mark_clean();
+        tree.apply_theme(&Theme::light());
+        assert_eq!(tree.style().background, Some(Theme::light().palette.field));
+        tree.layout(Vec2::ZERO, Vec2::new(240.0, 80.0));
+        tree.mark_clean();
+        tree.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..WidgetInteraction::default()
+        });
+        tree.advance_motion(0.06, MotionTheme::default());
+        assert_eq!(tree.invalidation(), WidgetInvalidation::Paint);
+        assert!(tree.needs_frame());
     }
 }

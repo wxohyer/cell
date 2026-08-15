@@ -120,7 +120,11 @@ impl Switch {
             Vec2::new(self.bounds.min.x + padding.x, self.bounds.min.y + padding.y),
             Vec2::new(self.bounds.max.x - padding.x, self.bounds.max.y - padding.y),
         );
-        let knob_diameter = (track.height() - self.style.knob_margin * 2.0).max(0.0);
+        let knob_diameter = self
+            .style
+            .knob_size
+            .min((track.height() - self.style.knob_margin * 2.0).max(0.0))
+            .min(track.width().max(0.0));
         let knob_size = Vec2::splat(knob_diameter);
         let off_x = track.min.x + self.style.knob_margin;
         let on_x = track.max.x - knob_diameter - self.style.knob_margin;
@@ -350,6 +354,7 @@ pub struct SwitchStyle {
     pub background_disabled: Color32,
     pub knob_color: Color32,
     pub knob_color_on: Color32,
+    pub knob_size: f32,
     pub knob_margin: f32,
     pub border_color: Option<Color32>,
     pub border_width: f32,
@@ -363,9 +368,9 @@ impl SwitchStyle {
         let palette = theme.palette;
         let metrics = theme.metrics;
         Self {
-            size: Vec2::new(36.0, 20.0),
+            size: Vec2::new(38.0, 22.0),
             padding: Vec2::ZERO,
-            corner_radii: CornerRadii::same(10.0),
+            corner_radii: CornerRadii::same(11.0),
             background_on: palette.accent,
             background_on_hover: lerp_color(palette.accent, palette.text, 0.12),
             background_off: palette.field,
@@ -373,7 +378,8 @@ impl SwitchStyle {
             background_disabled: palette.surface,
             knob_color: palette.muted,
             knob_color_on: palette.text,
-            knob_margin: 2.0,
+            knob_size: 16.0,
+            knob_margin: 3.0,
             border_color: Some(palette.border),
             border_width: 1.0,
             focus_ring_color: palette.accent,
@@ -401,10 +407,10 @@ mod tests {
     #[test]
     fn switch_uses_design_metrics_and_animates_toggle_position() {
         let mut switch = Switch::new();
-        assert_eq!(switch.preferred_size(), Vec2::new(36.0, 20.0));
+        assert_eq!(switch.preferred_size(), Vec2::new(38.0, 22.0));
         switch.layout(Vec2::ZERO, switch.preferred_size());
         let off_x = switch.knob_bounds().min.x;
-        let center = Vec2::new(18.0, 10.0);
+        let center = Vec2::new(19.0, 11.0);
 
         switch.update_interaction(WidgetInteraction {
             pointer: Some(PointerState {
@@ -429,11 +435,11 @@ mod tests {
         switch.advance_motion(0.08, MotionTheme::default());
         let moving_x = switch.knob_bounds().min.x;
         assert!(moving_x > off_x);
-        assert!(moving_x < 18.0);
+        assert!(moving_x < 19.0);
         assert!(switch.needs_frame());
 
         switch.advance_motion(0.08, MotionTheme::default());
-        assert!((switch.knob_bounds().min.x - 18.0).abs() < 1.0e-4);
+        assert!((switch.knob_bounds().min.x - 19.0).abs() < 1.0e-4);
         assert!(!switch.needs_frame());
         assert_eq!(switch.invalidation(), WidgetInvalidation::Paint);
     }
@@ -443,6 +449,7 @@ mod tests {
         let mut switch = Switch::new();
         switch.apply_theme(&Theme::light());
         assert_eq!(switch.style().background_on, Theme::light().palette.accent);
-        assert_eq!(switch.style().size, Vec2::new(36.0, 20.0));
+        assert_eq!(switch.style().size, Vec2::new(38.0, 22.0));
+        assert_eq!(switch.style().knob_size, 16.0);
     }
 }

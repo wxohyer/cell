@@ -672,20 +672,6 @@ impl Widget for InputNumber {
             Some(field_background),
             None,
         );
-        if self.style.border_width > 0.0 {
-            let half = self.style.border_width * 0.5;
-            let border_bounds = Rect::from_min_max(
-                self.control_bounds.min + Vec2::splat(half),
-                self.control_bounds.max - Vec2::splat(half),
-            );
-            renderer.draw_rounded_rect_aa(
-                border_bounds,
-                self.style.corner_radii.shrink(half),
-                None,
-                Some(StrokeStyle::new(border_color, self.style.border_width)),
-            );
-        }
-
         if self.style.spinner_width > 0.0 {
             let separator = Rect::from_min_max(
                 Vec2::new(self.field_bounds.max.x, self.control_bounds.min.y),
@@ -713,20 +699,38 @@ impl Widget for InputNumber {
             draw_spinner_button(
                 renderer,
                 self.increment_bounds,
+                true,
                 self.hovered == Some(InputRegion::Increment),
                 self.active == Some(InputRegion::Increment),
-                "▲",
                 &self.style,
+                self.motion.hover(),
                 self.motion.press(),
             );
             draw_spinner_button(
                 renderer,
                 self.decrement_bounds,
+                false,
                 self.hovered == Some(InputRegion::Decrement),
                 self.active == Some(InputRegion::Decrement),
-                "▼",
                 &self.style,
+                self.motion.hover(),
                 self.motion.press(),
+            );
+        }
+
+        // Internal spinner surfaces are intentionally painted first. Keeping the
+        // outer stroke last prevents opaque hover/pressed fills from covering it.
+        if self.style.border_width > 0.0 {
+            let half = self.style.border_width * 0.5;
+            let border_bounds = Rect::from_min_max(
+                self.control_bounds.min + Vec2::splat(half),
+                self.control_bounds.max - Vec2::splat(half),
+            );
+            renderer.draw_rounded_rect_aa(
+                border_bounds,
+                self.style.corner_radii.shrink(half),
+                None,
+                Some(StrokeStyle::new(border_color, self.style.border_width)),
             );
         }
 
@@ -850,34 +854,50 @@ impl Widget for InputNumber {
 fn draw_spinner_button(
     renderer: &mut Renderer,
     rect: Rect,
+    increment: bool,
     hovered: bool,
     pressed: bool,
-    symbol: &str,
     style: &InputNumberStyle,
+    hover_amount: f32,
     press_amount: f32,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    let background = if pressed {
+    let background = if hovered {
         lerp_color(
-            style.spinner_pressed_background,
+            style.spinner_background,
             style.spinner_hover_background,
-            press_amount,
+            hover_amount,
         )
-    } else if hovered {
-        style.spinner_hover_background
     } else {
         style.spinner_background
     };
-    renderer.draw_rounded_rect_aa(rect, CornerRadii::ZERO, Some(background), None);
-    let symbol_color = style.spinner_icon_color;
-    let symbol_size = estimate_text_size(symbol, style.font_size * 0.9);
-    let origin = Vec2::new(
-        rect.min.x + (rect.width() - symbol_size.x) * 0.5,
-        rect.min.y + (rect.height() - symbol_size.y) * 0.5,
+    let background = if pressed {
+        lerp_color(background, style.spinner_pressed_background, press_amount)
+    } else {
+        background
+    };
+    let radii = if increment {
+        CornerRadii::new(0.0, style.corner_radii.top_right, 0.0, 0.0)
+    } else {
+        CornerRadii::new(0.0, 0.0, style.corner_radii.bottom_right, 0.0)
+    };
+    renderer.draw_rounded_rect_aa(rect, radii, Some(background), None);
+
+    let center = Vec2::new(
+        (rect.min.x + rect.max.x) * 0.5,
+        (rect.min.y + rect.max.y) * 0.5,
     );
-    renderer.draw_text(origin, symbol, symbol_color, style.font_size * 0.9, None);
+    let half_width = (rect.width() * 0.14).clamp(2.5, 4.0);
+    let half_height = (rect.height() * 0.18).clamp(1.75, 3.0);
+    let direction = if increment { -1.0 } else { 1.0 };
+    let points = [
+        Vec2::new(center.x, center.y + direction * half_height),
+        Vec2::new(center.x - half_width, center.y - direction * half_height),
+        Vec2::new(center.x + half_width, center.y - direction * half_height),
+    ];
+    renderer.draw_polygon_aa(&points, Some(style.spinner_icon_color), None);
 }
 
 fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
@@ -948,7 +968,7 @@ impl InputNumberStyle {
         let palette = theme.palette;
         let metrics = theme.metrics;
         Self {
-            size: Vec2::new(220.0, metrics.control_height),
+            size: Vec2::new(246.0, 34.0),
             corner_radii: CornerRadii::same(metrics.corner_radius),
             background_color: palette.field,
             background_hover: palette.elevated,
@@ -960,7 +980,7 @@ impl InputNumberStyle {
             text_disabled: multiply_alpha(palette.muted, 0.55),
             font_size: 14.0,
             padding: Vec2::new(10.0, 6.0),
-            spinner_width: 28.0,
+            spinner_width: 34.0,
             spinner_background: palette.surface,
             spinner_hover_background: multiply_alpha(palette.surface, 0.86),
             spinner_pressed_background: palette.elevated,
@@ -1005,6 +1025,8 @@ mod tests {
     fn input_number_theme_motion_and_error_layout_are_distinct() {
         let mut input = InputNumber::new();
         assert_eq!(input.style().background_color, Theme::dark().palette.field);
+        assert_eq!(input.style().size, Vec2::new(246.0, 34.0));
+        assert_eq!(input.style().spinner_width, 34.0);
         input.layout(Vec2::ZERO, Vec2::new(220.0, 64.0));
         input.mark_clean();
 
@@ -1092,5 +1114,27 @@ mod tests {
         input.set_enabled(false);
         assert!(!input.is_focusable());
         assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
+    }
+
+    #[test]
+    fn spinner_surfaces_keep_the_outer_stroke_on_top() {
+        let mut input = InputNumber::new();
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+        assert_eq!(input.increment_bounds.max.x, input.control_bounds.max.x);
+        assert_eq!(input.decrement_bounds.max.y, input.control_bounds.max.y);
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert_eq!(
+            mesh.primitive_ranges().last().map(|range| range.kind),
+            Some(math::UiPrimitiveKind::Stroke),
+            "the unified outer border must be the final mesh primitive"
+        );
+        assert!(
+            mesh.vertices.iter().any(|vertex| vertex.color.a() == 0),
+            "spinner triangles and rounded surfaces should carry AA feather vertices"
+        );
     }
 }

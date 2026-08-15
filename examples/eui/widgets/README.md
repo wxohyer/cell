@@ -43,6 +43,7 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | `SegmentedControl` | `<SegmentedControl>` | 分段选择 |
 | `Dropdown` | `<Dropdown>` | 命令下拉浮层 |
 | `Menu` | `<Menu>` | 常驻导航菜单 |
+| `ListView` | `<ListView>` | 带稳定 key 和辅助文字的单选列表 |
 | `TreeView` | `<TreeView>` | 树形结构 |
 | `TabView` | `<TabView>` | 多页切换 |
 
@@ -127,13 +128,20 @@ examples/eui/widgets/
   </TreeNode>
 </TreeView>
 
+<ListView selected="print">
+  <ListItem key="begin" label="Event BeginPlay" secondary="事件"/>
+  <ListItem key="print" label="Print String" secondary="工具"/>
+  <ListItem key="disabled" label="Unavailable" disabled="true"/>
+</ListView>
+
 <TabView selected="0">
   <Tab title="第一页"><VBox><Label text="内容"/></VBox></Tab>
 </TabView>
 ```
 
 `Menu` / `Dropdown` 的子节点只接受 `MenuItem`、`SubMenu`、`MenuGroup` 和
-`MenuDivider`；`TreeView` 的子节点只接受 `TreeNode`；`SegmentedControl` 的子节点
+`MenuDivider`；`TreeView` 的子节点只接受 `TreeNode`；`ListView` 的子节点只接受
+具有唯一 `key` 的 `ListItem`；`SegmentedControl` 的子节点
 只接受 `Item`；`TabView` 的子节点只接受 `Tab`。
 
 ### 常用 CSS 属性
@@ -203,6 +211,7 @@ for (widget, event) in &frame.button_events {
 | `dropdown_events` | `DropdownEvent` |
 | `menu_events` | `MenuEvent` |
 | `tree_events` | `TreeViewEvent` |
+| `list_events` | `ListViewEvent` |
 | `tab_events` | `TabEvent` |
 | `checkbox_events` / `radio_button_events` / `select_events` 等 | 对应控件事件 |
 
@@ -219,7 +228,7 @@ for (widget, event) in &frame.button_events {
 | `ProgressBar` | `set_value` / `set_range` | `ProgressBar::new(min, max)` |
 | `ColorPicker` | `ColorPickerEvent` | Rust API |
 | `Message` / `Modal` / `Popover` / `Popconfirm` | 对应事件 | Rust API |
-| `ListView` / `ContextMenu` | 对应事件 | Rust API |
+| `ContextMenu` | 对应事件 | Rust API |
 | `Divider` / `Icon` / `Image` | 静态或资源型 | Rust API |
 | `Window` / `ScrollView` / `RetainerPanel` | 容器/面板 | Rust API |
 

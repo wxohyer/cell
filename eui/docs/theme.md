@@ -19,10 +19,12 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
-`SegmentedControl`、`Slider`、`Switch`、`TextInput` 与 `InputNumber` 已接入这一协议，其他控件在迁移前
+`SegmentedControl`、`Slider`、`Switch`、`TextInput`、`InputNumber`、`ListView` 与
+`TreeView` 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
 
-`Switch` 采用规范中的 36 × 20 px 尺寸，轨道和滑块都使用覆盖率抗锯齿网格。开关位置、
+`Switch` 采用规范中的 38 × 22 px 轨道和独立的 16 px 滑块，轨道和滑块都使用覆盖率
+抗锯齿网格。开关位置、
 hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；动画只产生 Paint 失效，
 不会在每一帧重复布局。
 
@@ -48,6 +50,10 @@ Paint 失效，错误说明的出现与消失则正确产生 Layout 失效。
 `InputNumber` 使用统一 AA 文字与圆角矩形边框，支持拖拽增量、disabled、readonly、error、
 Focus 外环与 hover/press 渐变。Tab 聚焦时显示外环（focus ring），并且错误文案会影响布局高度，
 保证与 `TextInput` 在输入反馈与动画契约上保持一致。
+
+`ListView` 使用 32 px 行、完整行 hover/selection 面和 3 px Accent 选择指示条；主文字与
+右对齐辅助文字共享布局。`TreeView` 使用 20 px 层级缩进、Chevron 展开图标、层级连接线和
+完整行选择面。两者的 hover、press 与仅键盘可见 Focus 均由共享 motion 驱动。
 
 控件实现 `Widget::apply_theme` 时应只更新由主题拥有的字段，并准确返回 Paint 或 Layout
 失效。颜色变化通常是 Paint；控件高度、padding、字体尺寸和圆角参与几何生成时属于

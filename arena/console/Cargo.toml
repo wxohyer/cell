@@ -1,7 +1,9 @@
 [package]
 name = "console"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+description = "Terminal adapter and runtime verification for cell_core::control"
+readme = "README.md"
 
 [lib]
 name = "console"
@@ -12,3 +14,4 @@ name = "console"
 path = "src/main.rs"
 
 [dependencies]
+cell_core = { workspace = true }

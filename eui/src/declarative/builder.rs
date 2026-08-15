@@ -790,6 +790,15 @@ impl Builder<'_> {
             number(element, style, "min")?.map(f64::from),
             number(element, style, "max")?.map(f64::from),
         );
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+            input.set_read_only(true);
+        }
+        if let Some(error) = element.attribute("error") {
+            input.set_error(error);
+        }
         if let Some(value) = number(element, style, "step")? {
             input.set_step(f64::from(value));
         }
@@ -803,14 +812,43 @@ impl Builder<'_> {
             }
             if let Some(value) = color(element, style, "background")?.flatten() {
                 target.background_color = value;
+                target.background_hover = value;
+                target.background_focus = value;
+            }
+            if let Some(value) = color(element, style, "background-hover")?.flatten() {
+                target.background_hover = value;
+            }
+            if let Some(value) = color(element, style, "background-focus")?.flatten() {
+                target.background_focus = value;
+            }
+            if let Some(value) = color(element, style, "background-read-only")?.flatten() {
+                target.background_read_only = value;
+            }
+            if let Some(value) = color(element, style, "background-disabled")?.flatten() {
+                target.background_disabled = value;
             }
             if let Some(value) = color(element, style, "color")?.flatten() {
                 target.text_color = value;
             }
-            if let Some(value) = color(element, style, "border-color")? {
+            if let Some(value) = color(element, style, "text-read-only")?.flatten() {
+                target.text_read_only = value;
+            }
+            if let Some(value) = color(element, style, "text-disabled")?.flatten() {
+                target.text_disabled = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
                 target.border_color = value;
             }
-            if let Some(value) = color(element, style, "focus-border-color")? {
+            if let Some(value) = color(element, style, "error-border")?.flatten() {
+                target.border_error = value;
+            }
+            if let Some(value) = color(element, style, "border-disabled")?.flatten() {
+                target.border_disabled = value;
+            }
+            if let Some(value) = color(element, style, "focus-ring-color")?.flatten() {
+                target.focus_ring_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
                 target.focused_border_color = value;
             }
             if let Some(value) = number(element, style, "font-size")? {

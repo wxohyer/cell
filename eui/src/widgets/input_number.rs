@@ -3,8 +3,17 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{TextEditState, Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    widget::{
+        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size,
+    },
+};
+use crate::{
+    motion::{InteractionMotion, MotionTheme},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum InputNumberEvent {
@@ -26,6 +35,7 @@ enum InputRegion {
 pub struct InputNumber {
     id: WidgetId,
     bounds: Rect,
+    control_bounds: Rect,
     field_bounds: Rect,
     increment_bounds: Rect,
     decrement_bounds: Rect,
@@ -36,11 +46,21 @@ pub struct InputNumber {
     step: f64,
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
+    dragging: bool,
+    drag_origin_x: f32,
+    drag_start_value: f64,
+    drag_delta: f64,
     focused: bool,
     focus_visible: bool,
     edit_buffer: String,
     cursor: usize,
+    enabled: bool,
+    read_only: bool,
+    error: Option<String>,
+    motion: InteractionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for InputNumber {
@@ -51,13 +71,18 @@ impl Default for InputNumber {
 
 impl InputNumber {
     pub fn new() -> Self {
-        Self::with_style(InputNumberStyle::default())
+        Self::themed(InputNumberStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: InputNumberStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: InputNumberStyle, theme_managed: bool) -> Self {
         let mut input = Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            control_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             increment_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             decrement_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -68,11 +93,21 @@ impl InputNumber {
             step: 1.0,
             hovered: None,
             active: None,
+            dragging: false,
+            drag_origin_x: 0.0,
+            drag_start_value: 0.0,
+            drag_delta: 0.0,
             focused: false,
             focus_visible: false,
             edit_buffer: String::new(),
             cursor: 0,
+            enabled: true,
+            read_only: false,
+            error: None,
+            motion: InteractionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         };
         input.sync_buffer_with_value();
         input
@@ -102,6 +137,82 @@ impl InputNumber {
     pub fn set_step(&mut self, step: f64) {
         if step > 0.0 {
             self.step = step;
+            if self.dragging {
+                self.dragging = false;
+            }
+            let clamped = self.clamp_value(self.value);
+            if (self.value - clamped).abs() > f64::EPSILON {
+                self.value = clamped;
+                if !self.focused {
+                    self.sync_buffer_with_value();
+                }
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if !enabled {
+            self.hovered = None;
+            self.active = None;
+            self.dragging = false;
+            self.drag_delta = 0.0;
+            self.focused = false;
+            self.focus_visible = false;
+            self.motion.snap_to(false, false, false);
+        }
+        self.dirty = true;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn is_focus_visible(&self) -> bool {
+        self.focus_visible
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn set_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        let message = message.trim();
+        if message.is_empty() {
+            self.clear_error();
+            return;
+        }
+        if self.error.as_deref() != Some(message) {
+            self.error = Some(message.to_string());
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn clear_error(&mut self) {
+        if self.error.take().is_some() {
+            self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -110,13 +221,48 @@ impl InputNumber {
     }
 
     pub fn style_mut(&mut self) -> &mut InputNumberStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.enabled
+                && matches!(
+                    self.hovered,
+                    Some(InputRegion::Field | InputRegion::Increment | InputRegion::Decrement)
+                ),
+            self.enabled && self.dragging,
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
+        }
+    }
+
+    fn error_height(&self) -> f32 {
+        if self.has_error() {
+            self.style.error_gap + self.style.error_font_size * 1.2
+        } else {
+            0.0
+        }
+    }
+
+    fn has_error(&self) -> bool {
+        self.enabled
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|error| !error.trim().is_empty())
     }
 
     fn sync_buffer_with_value(&mut self) {
         self.edit_buffer = self.format_value();
         self.cursor = self.edit_buffer.len();
+        self.dirty = true;
     }
 
     fn format_value(&self) -> String {
@@ -124,6 +270,14 @@ impl InputNumber {
             format!("{:.0}", self.value)
         } else {
             format!("{}", self.value)
+        }
+    }
+
+    fn format_delta(&self, value: f64) -> String {
+        if (value.fract()).abs() < f64::EPSILON {
+            format!("{:+.0}", value)
+        } else {
+            format!("{:+.3}", value)
         }
     }
 
@@ -142,10 +296,14 @@ impl InputNumber {
         clamped
     }
 
+    fn effective_step(&self) -> f64 {
+        self.step.max(f64::EPSILON)
+    }
+
     fn hit_test(&self, position: Vec2) -> Option<InputRegion> {
-        if self.focused && rect_contains(self.increment_bounds, position) {
+        if rect_contains(self.increment_bounds, position) {
             Some(InputRegion::Increment)
-        } else if self.focused && rect_contains(self.decrement_bounds, position) {
+        } else if rect_contains(self.decrement_bounds, position) {
             Some(InputRegion::Decrement)
         } else if rect_contains(self.field_bounds, position) {
             Some(InputRegion::Field)
@@ -167,6 +325,27 @@ impl InputNumber {
                 Some(InputNumberEvent::Decremented(self.value))
             }
         } else {
+            None
+        }
+    }
+
+    fn update_drag_value(&mut self, pointer_x: f32) -> Option<InputNumberEvent> {
+        if !self.dragging || self.read_only || !self.enabled {
+            return None;
+        }
+        let delta = pointer_x - self.drag_origin_x;
+        let step = self.effective_step();
+        let target = self.clamp_value(
+            self.drag_start_value + f64::from(delta / self.style.drag_sensitivity) * step,
+        );
+        if (target - self.value).abs() > f64::EPSILON {
+            self.value = target;
+            self.drag_delta = target - self.drag_start_value;
+            self.sync_buffer_with_value();
+            self.dirty = true;
+            Some(InputNumberEvent::Changed(self.value))
+        } else {
+            self.drag_delta = 0.0;
             None
         }
     }
@@ -246,6 +425,24 @@ impl InputNumber {
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> InputNumberEvent {
         let mut result = InputNumberEvent::None;
 
+        if !self.enabled {
+            if self.hovered.is_some()
+                || self.focused
+                || self.focus_visible
+                || self.dragging
+                || self.active.is_some()
+            {
+                self.hovered = None;
+                self.active = None;
+                self.dragging = false;
+                self.drag_delta = 0.0;
+                self.focused = false;
+                self.focus_visible = false;
+                self.dirty = true;
+            }
+            return InputNumberEvent::None;
+        }
+
         if let Some(pointer) = interaction.pointer {
             let region = self.hit_test(pointer.position);
             if self.hovered != region {
@@ -253,32 +450,49 @@ impl InputNumber {
                 self.dirty = true;
             }
 
-            if pointer.pressed
-                && matches!(
-                    region,
-                    Some(InputRegion::Increment | InputRegion::Decrement)
-                )
-            {
+            if pointer.pressed && !matches!(self.active, Some(_)) {
                 self.active = region;
+                if matches!(region, Some(InputRegion::Field)) && !self.read_only {
+                    self.dragging = true;
+                    self.drag_origin_x = pointer.position.x;
+                    self.drag_start_value = self.value;
+                    self.drag_delta = 0.0;
+                    self.dirty = true;
+                }
+            }
+
+            if self.dragging {
+                result = self.update_drag_value(pointer.position.x).unwrap_or(result);
             }
 
             if pointer.released {
-                if let (Some(active), Some(hit)) = (self.active, region)
-                    && active == hit
-                {
-                    let event = match active {
-                        InputRegion::Increment => self.adjust_by_step(1.0),
-                        InputRegion::Decrement => self.adjust_by_step(-1.0),
-                        InputRegion::Field => None,
-                    };
-                    if let Some(event) = event {
-                        result = event;
+                if let Some(active_region) = self.active {
+                    if let Some(hit_region) = region
+                        && active_region == hit_region
+                    {
+                        if let InputRegion::Increment = active_region {
+                            if let Some(event) = self.adjust_by_step(1.0) {
+                                result = event;
+                            }
+                        } else if let InputRegion::Decrement = active_region {
+                            if let Some(event) = self.adjust_by_step(-1.0) {
+                                result = event;
+                            }
+                        }
                     }
                 }
                 self.active = None;
+                self.dragging = false;
+                self.drag_delta = 0.0;
+                self.dirty = true;
             }
         } else {
             if self.hovered.take().is_some() {
+                self.dirty = true;
+            }
+            if self.dragging {
+                self.dragging = false;
+                self.drag_delta = 0.0;
                 self.dirty = true;
             }
             self.active = None;
@@ -290,19 +504,23 @@ impl InputNumber {
             if self.focused {
                 self.sync_buffer_with_value();
             } else {
+                self.active = None;
+                self.dragging = false;
                 if let Some(event) = self.commit_edit_buffer() {
                     result = event;
                 }
-                self.hovered = None;
-                self.active = None;
+                self.drag_delta = 0.0;
             }
         }
+
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
         }
 
         if self.focused
+            && !self.read_only
+            && !self.dragging
             && let Some(edit) = interaction.text_edit
         {
             if self.apply_text_edit(&edit) {
@@ -325,54 +543,78 @@ impl Widget for InputNumber {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.size
+        Vec2::new(self.style.size.x, self.style.size.y + self.error_height())
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
-        );
-        let new_bounds = Rect::from_min_max(origin, origin + size);
+        let preferred = self.preferred_size();
+        let width = preferred.x.min(max_size.x).max(0.0);
+        let error_height = self.error_height();
+        let control_height = (preferred.y - error_height).max(0.0);
+        let total_height = (control_height + error_height).min(max_size.y);
+        let control_available = (total_height - error_height).max(0.0);
+        let control_height = control_available.min(control_height).max(0.0);
+
+        let new_bounds =
+            Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + total_height));
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
         }
 
-        let spinner_width = if self.focused {
-            self.style.spinner_width.min(size.x * 0.5)
-        } else {
-            0.0
-        };
-        let field_width = (size.x - spinner_width).max(0.0);
-
-        self.field_bounds = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x, self.bounds.min.y),
-            Vec2::new(self.bounds.min.x + field_width, self.bounds.max.y),
+        let new_control_bounds = Rect::from_min_max(
+            origin,
+            Vec2::new(origin.x + width, origin.y + control_height),
         );
+        if self.control_bounds != new_control_bounds {
+            self.control_bounds = new_control_bounds;
+            self.dirty = true;
+        }
 
-        if spinner_width > 0.0 {
-            let spinner_min = Vec2::new(self.field_bounds.max.x, self.bounds.min.y);
-            let spinner_max = Vec2::new(self.bounds.max.x, self.bounds.max.y);
-            let spinner_rect = Rect::from_min_max(spinner_min, spinner_max);
-            let half_height = spinner_rect.height() * 0.5;
+        let spinner_width = self.style.spinner_width.min(self.control_bounds.width());
+        let field_max_x =
+            (self.control_bounds.max.x - spinner_width).max(self.control_bounds.min.x);
+        let new_field_bounds = Rect::from_min_max(
+            Vec2::new(self.control_bounds.min.x, self.control_bounds.min.y),
+            Vec2::new(field_max_x, self.control_bounds.max.y),
+        );
+        if self.field_bounds != new_field_bounds {
+            self.field_bounds = new_field_bounds;
+            self.dirty = true;
+        }
+
+        if spinner_width > 0.0 && control_height > 0.0 {
+            let spinner_min_x = new_field_bounds.max.x;
+            let spinner_max_x = self.control_bounds.max.x;
+            let spinner_rect = Rect::from_min_max(
+                Vec2::new(spinner_min_x, self.control_bounds.min.y),
+                Vec2::new(spinner_max_x, self.control_bounds.max.y),
+            );
+            let half = spinner_rect.height() * 0.5;
             self.increment_bounds = Rect::from_min_max(
                 spinner_rect.min,
-                Vec2::new(spinner_rect.max.x, spinner_rect.min.y + half_height),
+                Vec2::new(spinner_rect.max.x, spinner_rect.min.y + half),
             );
             self.decrement_bounds = Rect::from_min_max(
-                Vec2::new(spinner_rect.min.x, spinner_rect.min.y + half_height),
+                Vec2::new(spinner_rect.min.x, spinner_rect.min.y + half),
                 spinner_rect.max,
             );
         } else {
-            let collapsed = Rect::from_min_max(self.bounds.max, self.bounds.max);
+            let collapsed = Rect::from_min_max(self.control_bounds.max, self.control_bounds.max);
             self.increment_bounds = collapsed;
             self.decrement_bounds = collapsed;
         }
+
+        let clamped_cursor = self.cursor.min(self.edit_buffer.len());
+        if self.cursor != clamped_cursor {
+            self.cursor = clamped_cursor;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -380,18 +622,113 @@ impl Widget for InputNumber {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let border_color = if self.focus_visible {
-            self.style.focused_border_color.or(self.style.border_color)
+        let mut border_color = if !self.enabled {
+            self.style.border_disabled
+        } else if self.focus_visible {
+            self.style.focused_border_color
         } else {
             self.style.border_color
         };
 
-        renderer.draw_rounded_rect(
-            self.bounds,
+        let (field_background, text_color) = if !self.enabled {
+            (self.style.background_disabled, self.style.text_disabled)
+        } else if self.read_only {
+            (self.style.background_read_only, self.style.text_read_only)
+        } else {
+            let background = lerp_color(
+                lerp_color(
+                    self.style.background_color,
+                    self.style.background_hover,
+                    self.motion.hover(),
+                ),
+                self.style.background_focus,
+                self.motion.press(),
+            );
+            let background =
+                lerp_color(background, self.style.background_focus, self.motion.focus());
+            (background, self.style.text_color)
+        };
+
+        if self.has_error() {
+            border_color = self.style.border_error;
+        };
+
+        if self.motion.focus() > 0.0 {
+            let focus_extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
+            renderer.draw_rounded_rect_aa(
+                expand_rect(self.control_bounds, focus_extent),
+                expand_radii(self.style.corner_radii, focus_extent),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
+
+        renderer.draw_rounded_rect_aa(
+            self.control_bounds,
             self.style.corner_radii,
-            Some(self.style.background_color),
-            border_color.map(|color| StrokeStyle::new(color, self.style.border_width)),
+            Some(field_background),
+            None,
         );
+        if self.style.border_width > 0.0 {
+            let half = self.style.border_width * 0.5;
+            let border_bounds = Rect::from_min_max(
+                self.control_bounds.min + Vec2::splat(half),
+                self.control_bounds.max - Vec2::splat(half),
+            );
+            renderer.draw_rounded_rect_aa(
+                border_bounds,
+                self.style.corner_radii.shrink(half),
+                None,
+                Some(StrokeStyle::new(border_color, self.style.border_width)),
+            );
+        }
+
+        if self.style.spinner_width > 0.0 {
+            let separator = Rect::from_min_max(
+                Vec2::new(self.field_bounds.max.x, self.control_bounds.min.y),
+                Vec2::new(
+                    self.field_bounds.max.x + self.style.separator_width,
+                    self.control_bounds.max.y,
+                ),
+            );
+            let separator_color = if self.enabled {
+                lerp_color(
+                    self.style.spinner_separator_color,
+                    multiply_alpha(self.style.spinner_separator_color, 0.5),
+                    self.motion.hover(),
+                )
+            } else {
+                multiply_alpha(self.style.spinner_separator_color, 0.25)
+            };
+            renderer.draw_rounded_rect_aa(
+                separator,
+                CornerRadii::ZERO,
+                Some(separator_color),
+                None,
+            );
+
+            draw_spinner_button(
+                renderer,
+                self.increment_bounds,
+                self.hovered == Some(InputRegion::Increment),
+                self.active == Some(InputRegion::Increment),
+                "▲",
+                &self.style,
+                self.motion.press(),
+            );
+            draw_spinner_button(
+                renderer,
+                self.decrement_bounds,
+                self.hovered == Some(InputRegion::Decrement),
+                self.active == Some(InputRegion::Decrement),
+                "▼",
+                &self.style,
+                self.motion.press(),
+            );
+        }
 
         let text_rect = Rect::from_min_max(
             Vec2::new(
@@ -403,64 +740,69 @@ impl Widget for InputNumber {
                 self.field_bounds.max.y - self.style.padding.y,
             ),
         );
-
-        let display_value_owned;
-        let display_value = if self.focused {
-            self.edit_buffer.as_str()
-        } else {
-            display_value_owned = self.format_value();
-            display_value_owned.as_str()
-        };
-
-        let text_size = estimate_text_size(display_value, self.style.font_size);
-        let origin = Vec2::new(
-            text_rect.min.x,
-            text_rect.min.y + (text_rect.height() - text_size.y).max(0.0) * 0.5,
-        );
-        renderer.draw_text(
-            origin,
-            display_value,
-            self.style.text_color,
-            self.style.font_size,
-            None,
-        );
-
-        if self.focused {
-            let caret_prefix = &self.edit_buffer[..self.cursor.min(self.edit_buffer.len())];
-            let caret_offset = estimate_text_size(caret_prefix, self.style.font_size).x;
-            let caret_x = (origin.x + caret_offset).min(self.field_bounds.max.x - 1.0);
-            let caret_min = Vec2::new(caret_x, self.field_bounds.min.y + self.style.padding.y);
-            let caret_max = Vec2::new(
-                caret_x + self.style.caret_width,
-                self.field_bounds.max.y - self.style.padding.y,
+        if text_rect.max.x > text_rect.min.x && text_rect.max.y > text_rect.min.y {
+            let display_value = if self.focused {
+                self.edit_buffer.clone()
+            } else {
+                self.format_value()
+            };
+            let text_size = estimate_text_size(&display_value, self.style.font_size);
+            let text_origin = Vec2::new(
+                text_rect.min.x,
+                text_rect.min.y + (text_rect.height() - text_size.y).max(0.0) * 0.5,
             );
-            let caret_rect = Rect::from_min_max(caret_min, caret_max);
-            renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
+            renderer.draw_text(
+                text_origin,
+                display_value.as_str(),
+                text_color,
+                self.style.font_size,
+                Some(self.control_bounds.width()),
+            );
+
+            if self.focused && self.drag_delta != 0.0 {
+                let delta_text = self.format_delta(self.drag_delta);
+                let delta_width = estimate_text_size(&delta_text, self.style.font_size * 0.85).x;
+                let delta_origin = Vec2::new(
+                    (text_rect.max.x - delta_width).max(text_rect.min.x),
+                    text_rect.min.y + self.style.font_size * 0.22,
+                );
+                renderer.draw_text(
+                    delta_origin,
+                    &delta_text,
+                    self.style.drag_delta_color,
+                    self.style.font_size * 0.85,
+                    None,
+                );
+            }
+
+            if self.focused && self.enabled && !self.read_only {
+                let caret_prefix = &self.edit_buffer[..self.cursor.min(self.edit_buffer.len())];
+                let caret_offset = estimate_text_size(caret_prefix, self.style.font_size).x;
+                let caret_x = (text_origin.x + caret_offset).min(self.field_bounds.max.x - 1.0);
+                let caret_min = Vec2::new(caret_x, self.field_bounds.min.y + self.style.padding.y);
+                let caret_max = Vec2::new(
+                    caret_x + self.style.caret_width,
+                    self.field_bounds.max.y - self.style.padding.y,
+                );
+                let caret_rect = Rect::from_min_max(caret_min, caret_max);
+                renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
+            }
         }
 
-        if self.focused {
-            let separator = Rect::from_min_max(
-                Vec2::new(self.field_bounds.max.x, self.bounds.min.y),
+        if let Some(error) = self
+            .error
+            .as_deref()
+            .filter(|error| !error.trim().is_empty())
+        {
+            renderer.draw_text(
                 Vec2::new(
-                    self.field_bounds.max.x + self.style.separator_width,
-                    self.bounds.max.y,
+                    self.control_bounds.min.x,
+                    self.control_bounds.max.y + self.style.error_gap,
                 ),
-            );
-            renderer.draw_rect(separator, Some(self.style.spinner_separator_color), None);
-
-            draw_spinner_button(
-                renderer,
-                self.increment_bounds,
-                self.hovered == Some(InputRegion::Increment),
-                "▲",
-                &self.style,
-            );
-            draw_spinner_button(
-                renderer,
-                self.decrement_bounds,
-                self.hovered == Some(InputRegion::Decrement),
-                "▼",
-                &self.style,
+                error,
+                self.style.error_color,
+                self.style.error_font_size,
+                None,
             );
         }
     }
@@ -477,8 +819,31 @@ impl Widget for InputNumber {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = InputNumberStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -486,30 +851,33 @@ fn draw_spinner_button(
     renderer: &mut Renderer,
     rect: Rect,
     hovered: bool,
+    pressed: bool,
     symbol: &str,
     style: &InputNumberStyle,
+    press_amount: f32,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    let fill = if hovered {
+    let background = if pressed {
+        lerp_color(
+            style.spinner_pressed_background,
+            style.spinner_hover_background,
+            press_amount,
+        )
+    } else if hovered {
         style.spinner_hover_background
     } else {
         style.spinner_background
     };
-    renderer.draw_rect(rect, Some(fill), None);
-    let text_size = estimate_text_size(symbol, style.font_size);
+    renderer.draw_rounded_rect_aa(rect, CornerRadii::ZERO, Some(background), None);
+    let symbol_color = style.spinner_icon_color;
+    let symbol_size = estimate_text_size(symbol, style.font_size * 0.9);
     let origin = Vec2::new(
-        rect.min.x + (rect.width() - text_size.x) * 0.5,
-        rect.min.y + (rect.height() - text_size.y) * 0.5,
+        rect.min.x + (rect.width() - symbol_size.x) * 0.5,
+        rect.min.y + (rect.height() - symbol_size.y) * 0.5,
     );
-    renderer.draw_text(
-        origin,
-        symbol,
-        style.spinner_icon_color,
-        style.font_size,
-        None,
-    );
+    renderer.draw_text(origin, symbol, symbol_color, style.font_size * 0.9, None);
 }
 
 fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
@@ -542,46 +910,187 @@ pub struct InputNumberStyle {
     pub size: Vec2,
     pub corner_radii: CornerRadii,
     pub background_color: Color32,
+    pub background_hover: Color32,
+    pub background_focus: Color32,
+    pub background_read_only: Color32,
+    pub background_disabled: Color32,
     pub text_color: Color32,
+    pub text_read_only: Color32,
+    pub text_disabled: Color32,
     pub font_size: f32,
     pub padding: Vec2,
     pub spinner_width: f32,
     pub spinner_background: Color32,
     pub spinner_hover_background: Color32,
+    pub spinner_pressed_background: Color32,
     pub spinner_icon_color: Color32,
     pub spinner_separator_color: Color32,
-    pub border_color: Option<Color32>,
-    pub focused_border_color: Option<Color32>,
+    pub border_color: Color32,
+    pub focused_border_color: Color32,
+    pub border_error: Color32,
+    pub border_disabled: Color32,
     pub border_width: f32,
     pub separator_width: f32,
     pub caret_color: Color32,
     pub caret_width: f32,
+    pub focus_ring_color: Color32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
+    pub error_color: Color32,
+    pub error_font_size: f32,
+    pub error_gap: f32,
+    pub drag_sensitivity: f32,
+    pub drag_delta_color: Color32,
+}
+
+impl InputNumberStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
+        Self {
+            size: Vec2::new(220.0, metrics.control_height),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            background_color: palette.field,
+            background_hover: palette.elevated,
+            background_focus: palette.field,
+            background_read_only: multiply_alpha(palette.field, 0.75),
+            background_disabled: multiply_alpha(palette.field, 0.65),
+            text_color: palette.text,
+            text_read_only: palette.muted,
+            text_disabled: multiply_alpha(palette.muted, 0.55),
+            font_size: 14.0,
+            padding: Vec2::new(10.0, 6.0),
+            spinner_width: 28.0,
+            spinner_background: palette.surface,
+            spinner_hover_background: multiply_alpha(palette.surface, 0.86),
+            spinner_pressed_background: palette.elevated,
+            spinner_icon_color: palette.text,
+            spinner_separator_color: multiply_alpha(palette.border, 0.85),
+            border_color: palette.border,
+            focused_border_color: palette.accent,
+            border_error: palette.danger,
+            border_disabled: multiply_alpha(palette.border, 0.55),
+            border_width: 1.0,
+            separator_width: 1.0,
+            caret_color: palette.accent,
+            caret_width: 1.5,
+            focus_ring_color: palette.accent,
+            focus_ring_width: metrics.focus_ring_width,
+            focus_ring_gap: metrics.focus_ring_gap,
+            error_color: palette.danger,
+            error_font_size: 12.0,
+            error_gap: 4.0,
+            drag_sensitivity: 8.0,
+            drag_delta_color: palette.text,
+        }
+    }
 }
 
 impl Default for InputNumberStyle {
     fn default() -> Self {
-        Self {
-            size: Vec2::new(160.0, 34.0),
-            corner_radii: CornerRadii::same(8.0),
-            background_color: Color32::from_rgb(32, 34, 42),
-            text_color: Color32::from_rgb(220, 224, 235),
-            font_size: 16.0,
-            padding: Vec2::new(10.0, 6.0),
-            spinner_width: 28.0,
-            spinner_background: Color32::from_rgb(44, 48, 58),
-            spinner_hover_background: Color32::from_rgb(60, 64, 74),
-            spinner_icon_color: Color32::from_rgb(220, 224, 235),
-            spinner_separator_color: Color32::from_rgba_unmultiplied(255, 255, 255, 32),
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
-            focused_border_color: Some(Color32::from_rgb(64, 121, 255)),
-            border_width: 1.0,
-            separator_width: 1.0,
-            caret_color: Color32::from_rgb(220, 224, 235),
-            caret_width: 1.0,
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{font::FontAtlas, widgets::TextEditState};
+
+    #[test]
+    fn input_number_theme_motion_and_error_layout_are_distinct() {
+        let mut input = InputNumber::new();
+        assert_eq!(input.style().background_color, Theme::dark().palette.field);
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 64.0));
+        input.mark_clean();
+
+        input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..WidgetInteraction::default()
+        });
+        input.advance_motion(0.06, MotionTheme::default());
+        assert!(input.motion.hover() >= 0.0);
+        assert!(input.needs_frame());
+        assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
+
+        input.set_error("无效的数值");
+        assert_eq!(input.invalidation(), WidgetInvalidation::Layout);
+        assert!(input.preferred_size().y > input.style().size.y);
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 80.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+    }
+
+    #[test]
+    fn managed_input_number_follows_runtime_theme() {
+        let mut managed = InputNumber::new();
+        managed.apply_theme(&Theme::light());
+        assert_eq!(
+            managed.style().background_color,
+            Theme::light().palette.field
+        );
+        assert_eq!(managed.style().text_color, Theme::light().palette.text);
+
+        let explicit_style = InputNumberStyle {
+            background_color: Color32::from_rgb(10, 11, 12),
+            ..InputNumberStyle::default()
+        };
+        let mut explicit = InputNumber::with_style(explicit_style);
+        explicit.apply_theme(&Theme::light());
+        assert_eq!(
+            explicit.style().background_color,
+            explicit_style.background_color
+        );
+    }
+
+    #[test]
+    fn empty_error_clears_layout_and_rendering_height() {
+        let mut input = InputNumber::new();
+        input.set_error("无效");
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 80.0));
+        let error_height = input.preferred_size().y - input.style().size.y;
+        assert!(error_height > 0.0);
+
+        input.set_error("   ");
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 80.0));
+        assert_eq!(input.preferred_size().y, input.style().size.y);
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+    }
+
+    #[test]
+    fn disabled_and_read_only_inputs_reject_changes() {
+        let mut input = InputNumber::new();
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 64.0));
+        input.mark_clean();
+        assert!(input.is_focusable());
+        input.set_value(12.0);
+        input.set_read_only(true);
+        let event = input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            text_edit: Some(TextEditState {
+                insert: Some("34".into()),
+                ..TextEditState::default()
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert_eq!(event, InputNumberEvent::None);
+        assert!((input.value() - 12.0).abs() < f64::EPSILON);
+
+        input.set_enabled(false);
+        assert!(!input.is_focusable());
+        assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
+    }
 }

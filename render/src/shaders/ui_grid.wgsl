@@ -5,6 +5,7 @@ struct GridUniform {
     _padding0: vec2<f32>,
     params0: vec4<f32>,
     params1: vec4<f32>,
+    params2: vec4<f32>,
     background_color: vec4<f32>,
     minor_color: vec4<f32>,
     major_color: vec4<f32>,
@@ -36,16 +37,24 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-fn grid_line(coord: vec2<f32>, deriv: vec2<f32>, width: f32) -> f32 {
+fn grid_line(coord: vec2<f32>, deriv: vec2<f32>, core_width: f32, total_width: f32) -> f32 {
     let derivative = max(deriv, vec2<f32>(1e-4));
     let base = fract(coord);
-    let cell = vec2<f32>(
+    let boundary_distance = vec2<f32>(
         0.5 - abs(base.x - 0.5),
         0.5 - abs(base.y - 0.5),
     );
-    let line_x = 1.0 - smoothstep(0.0, derivative.x * width, cell.x);
-    let line_y = 1.0 - smoothstep(0.0, derivative.y * width, cell.y);
-    return max(line_x, line_y);
+    let core_width = max(core_width, 0.001);
+    let total_width = max(total_width, core_width);
+    let core = max(
+        1.0 - smoothstep(derivative.x * core_width * 0.55, derivative.x * core_width, boundary_distance.x),
+        1.0 - smoothstep(derivative.y * core_width * 0.55, derivative.y * core_width, boundary_distance.y),
+    );
+    let fade = max(
+        1.0 - smoothstep(0.0, derivative.x * total_width, boundary_distance.x),
+        1.0 - smoothstep(0.0, derivative.y * total_width, boundary_distance.y),
+    );
+    return max(core, fade * 0.55);
 }
 
 fn axis_highlight(distance: f32, derivative: f32, width: f32) -> f32 {
@@ -67,8 +76,18 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let uv_minor = world / minor_spacing;
     let uv_major = world / major_spacing;
 
-    let minor_line = grid_line(uv_minor, fwidth(uv_minor), 0.9);
-    let major_line = grid_line(uv_major, fwidth(uv_major), 1.4);
+    let minor_line = grid_line(
+        uv_minor,
+        fwidth(uv_minor),
+        max(grid.params2.x, 0.001),
+        max(grid.params2.y, 0.001),
+    );
+    let major_line = grid_line(
+        uv_major,
+        fwidth(uv_major),
+        max(grid.params2.z, 0.001),
+        max(grid.params2.w, 0.001),
+    );
 
     let axis_width_world = grid.params0.w / zoom;
     let axis_x = axis_highlight(abs(world.x), fwidth(world.x), axis_width_world);

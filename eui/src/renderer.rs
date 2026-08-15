@@ -12,7 +12,7 @@ use crate::frame::Shadow;
 use crate::font::{FontAtlas, FontId, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
-const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 8;
+const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。

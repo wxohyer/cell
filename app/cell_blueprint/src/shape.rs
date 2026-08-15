@@ -16,6 +16,9 @@ const PIN_GAP: f32 = 28.0;
 const WIRE_MIN_SEGMENTS: usize = 24;
 const WIRE_MAX_SEGMENTS: usize = 96;
 const WIRE_TARGET_SEGMENT_LENGTH: f32 = 10.0;
+const WIRE_CORE_WIDTH: f32 = 2.05;
+const WIRE_FEATHER_WIDTH: f32 = 2.75;
+const WIRE_FEATHER_ALPHA_SCALE: f32 = 0.42;
 
 pub struct BlueprintShapeLayer;
 
@@ -84,8 +87,15 @@ impl BlueprintShapeLayer {
         let c2 = Vec2::new(end.x - distance, end.y);
         let points = sample_wire_curve(start, c1, c2, end);
         let base = pin_color(data_type);
-        let alpha = (base.a() as f32 * opacity.clamp(0.0, 1.0)) as u8;
-        renderer.draw_polyline_aa(&points, StrokeStyle::new(base.with_alpha(alpha), 2.25));
+        let clamped_opacity = opacity.clamp(0.0, 1.0);
+        let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
+        let feather_alpha =
+            (base.a() as f32 * clamped_opacity * WIRE_FEATHER_ALPHA_SCALE).round() as u8;
+        let core_color = base.with_alpha(base_alpha);
+        let feather_color = base.with_alpha(feather_alpha);
+
+        renderer.draw_polyline_aa(&points, StrokeStyle::new(feather_color, WIRE_FEATHER_WIDTH));
+        renderer.draw_polyline_aa(&points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
     }
 
     pub fn draw_node(

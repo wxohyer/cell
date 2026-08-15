@@ -574,6 +574,10 @@ impl BlueprintUi {
             major_opacity: 0.34,
             axis_opacity: 0.0,
             major_interval: 4.0,
+            minor_line_width: 0.48,
+            minor_line_total_width: 0.9,
+            major_line_width: 0.68,
+            major_line_total_width: 1.4,
         })
     }
 

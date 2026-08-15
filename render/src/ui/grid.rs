@@ -53,6 +53,14 @@ pub struct UiGridStyle {
     pub major_opacity: f32,
     pub axis_opacity: f32,
     pub major_interval: f32,
+    /// 细网格实心中心宽度（单位：像素），其余按 `minor_line_width` 渐变过渡。
+    pub minor_line_width: f32,
+    /// 细网格总宽度（单位：像素），`minor_line_width` + 羽化带宽度决定整体羽化范围。
+    pub minor_line_total_width: f32,
+    /// 主网格实心中心宽度（单位：像素），其余按 `major_line_width` 渐变过渡。
+    pub major_line_width: f32,
+    /// 主网格总宽度（单位：像素）。
+    pub major_line_total_width: f32,
 }
 
 impl Default for UiGridStyle {
@@ -67,6 +75,10 @@ impl Default for UiGridStyle {
             major_opacity: 0.85,
             axis_opacity: 1.0,
             major_interval: 5.0,
+            minor_line_width: 0.52,
+            minor_line_total_width: 0.92,
+            major_line_width: 0.72,
+            major_line_total_width: 1.42,
         }
     }
 }
@@ -80,6 +92,7 @@ struct GridUniform {
     _padding0: [f32; 2],
     params0: [f32; 4],
     params1: [f32; 4],
+    params2: [f32; 4],
     background_color: [f32; 4],
     minor_color: [f32; 4],
     major_color: [f32; 4],
@@ -96,6 +109,7 @@ impl Default for GridUniform {
             _padding0: [0.0; 2],
             params0: [1.0, 5.0, 1.0, 1.5],
             params1: [0.55, 0.8, 1.0, 1.0],
+            params2: [0.52, 0.92, 0.72, 1.42],
             background_color: color_uniform(Color32::from_rgb(15, 19, 24)),
             minor_color: color_uniform(Color32::from_rgb(48, 59, 77)),
             major_color: color_uniform(Color32::from_rgb(79, 92, 112)),
@@ -229,6 +243,18 @@ impl UiGridRenderer {
             style.major_opacity.clamp(0.0, 1.0),
             style.axis_opacity.clamp(0.0, 1.0),
             1.0,
+        ];
+        self.uniform.params2 = [
+            style.minor_line_width.max(0.0),
+            style
+                .minor_line_total_width
+                .max(style.minor_line_width)
+                .max(0.001),
+            style.major_line_width.max(0.0),
+            style
+                .major_line_total_width
+                .max(style.major_line_width)
+                .max(0.001),
         ];
         self.uniform.background_color = color_uniform(style.background);
         self.uniform.minor_color = color_uniform(style.minor_line);

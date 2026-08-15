@@ -666,6 +666,7 @@ fn update_widget_interactions(
         if !matches!(event, InputNumberEvent::None) {
             frame.input_number_events.push((widget_id, event));
         }
+        input_number.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
         let event = select.update_interaction(WidgetInteraction {
             pointer,

@@ -79,7 +79,8 @@ manifest 和依赖策略共同决定。
 
 ID、权限以及 Storage 的桌面/内存/包/IndexedDB 基础层已经实现；Core 设置/命令已经
 具有稳定 ID、受控来源层和版本化快照交接。`db` 已落地资源目录、内容版本、迁移、操作
-历史和受控资源门面；领域资源适配、正式 Console 和远程控制仍属于已接受的目标演进：
+历史和受控资源门面，正式 `cell_console` 会话模型也已建立；领域资源适配、EUI Console
+和远程控制仍属于已接受的目标演进：
 
 ```mermaid
 flowchart TD

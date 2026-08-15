@@ -1,0 +1,9 @@
+[package]
+name = "cell_console"
+version = "0.1.0"
+edition = "2024"
+description = "Platform-neutral console session and presentation model for Cell Control"
+readme = "README.md"
+
+[dependencies]
+cell_core = { workspace = true }

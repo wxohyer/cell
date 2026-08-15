@@ -145,7 +145,9 @@ impl ControlService {
         value: impl Into<ControlValue>,
     ) -> Result<VariableSnapshot, ControlError> {
         let (change, snapshot) = self.registry.publish_variable(name, value.into())?;
-        self.push_event(ControlEventKind::VariableChanged(change));
+        if !snapshot.spec.flags.sensitive {
+            self.push_event(ControlEventKind::VariableChanged(change));
+        }
         Ok(snapshot)
     }
 
@@ -158,7 +160,9 @@ impl ControlService {
     ) -> Result<VariableSnapshot, ControlError> {
         validate_host_source(source)?;
         let (change, snapshot) = self.registry.set_variable(name, value, source)?;
-        self.push_event(ControlEventKind::VariableChanged(change));
+        if !snapshot.spec.flags.sensitive {
+            self.push_event(ControlEventKind::VariableChanged(change));
+        }
         Ok(snapshot)
     }
 
@@ -170,7 +174,9 @@ impl ControlService {
     ) -> Result<VariableSnapshot, ControlError> {
         validate_host_source(source)?;
         let (change, snapshot) = self.registry.reset_variable(name, source)?;
-        self.push_event(ControlEventKind::VariableChanged(change));
+        if !snapshot.spec.flags.sensitive {
+            self.push_event(ControlEventKind::VariableChanged(change));
+        }
         Ok(snapshot)
     }
 
@@ -268,13 +274,7 @@ impl ControlService {
                     snapshot.spec.read_permission,
                     snapshot.spec.flags,
                 )?;
-                let message = format!(
-                    "{} = {} ({:?})",
-                    name,
-                    snapshot.value.display_text(),
-                    snapshot.source
-                );
-                Ok((ControlPayload::Variable(snapshot), message, false))
+                Ok(variable_response(name, snapshot))
             }
             ControlOperation::Set {
                 name,
@@ -289,14 +289,10 @@ impl ControlService {
                     snapshot.spec.flags,
                 )?;
                 let (change, snapshot) = self.registry.set_variable(&name, &value, source)?;
-                self.push_event(ControlEventKind::VariableChanged(change));
-                let message = format!(
-                    "{} = {} ({:?})",
-                    name,
-                    snapshot.value.display_text(),
-                    snapshot.source
-                );
-                Ok((ControlPayload::Variable(snapshot), message, false))
+                if !snapshot.spec.flags.sensitive {
+                    self.push_event(ControlEventKind::VariableChanged(change));
+                }
+                Ok(variable_response(name, snapshot))
             }
             ControlOperation::Reset { name, source } => {
                 validate_request_source(&request.principal, source)?;
@@ -307,14 +303,10 @@ impl ControlService {
                     snapshot.spec.flags,
                 )?;
                 let (change, snapshot) = self.registry.reset_variable(&name, source)?;
-                self.push_event(ControlEventKind::VariableChanged(change));
-                let message = format!(
-                    "{} = {} ({:?})",
-                    name,
-                    snapshot.value.display_text(),
-                    snapshot.source
-                );
-                Ok((ControlPayload::Variable(snapshot), message, false))
+                if !snapshot.spec.flags.sensitive {
+                    self.push_event(ControlEventKind::VariableChanged(change));
+                }
+                Ok(variable_response(name, snapshot))
             }
             ControlOperation::Save { name } => {
                 let snapshot = self.registry.variable(&name)?;
@@ -372,8 +364,14 @@ impl ControlService {
                     &arguments,
                 )?;
                 let accepted = matches!(output.state, CommandState::Accepted { .. });
-                let message = output.message.clone();
-                Ok((ControlPayload::Command(output), message, accepted))
+                if let EntrySnapshot::Command(command) = &entry
+                    && command.flags.sensitive
+                {
+                    Ok((ControlPayload::None, "<redacted>".to_owned(), accepted))
+                } else {
+                    let message = output.message.clone();
+                    Ok((ControlPayload::Command(output), message, accepted))
+                }
             }
         }
     }
@@ -517,6 +515,12 @@ fn validate_host_source(source: ValueSource) -> Result<(), ControlError> {
 
 fn describe_entry(entry: &EntrySnapshot) -> String {
     match entry {
+        EntrySnapshot::Variable(variable) if variable.spec.flags.sensitive => format!(
+            "{} ({}) = <redacted>\n{}",
+            variable.spec.name,
+            variable.spec.kind(),
+            variable.spec.description
+        ),
         EntrySnapshot::Variable(variable) => format!(
             "{} ({}) = {}\n{}",
             variable.spec.name,
@@ -539,6 +543,24 @@ fn describe_entry(entry: &EntrySnapshot) -> String {
                 .join(" ");
             format!("{} {}\n{}", command.name, arguments, command.description)
         }
+    }
+}
+
+fn variable_response(name: String, snapshot: VariableSnapshot) -> (ControlPayload, String, bool) {
+    if snapshot.spec.flags.sensitive {
+        (
+            ControlPayload::None,
+            format!("{name} = <redacted> ({:?})", snapshot.source),
+            false,
+        )
+    } else {
+        let message = format!(
+            "{} = {} ({:?})",
+            name,
+            snapshot.value.display_text(),
+            snapshot.source
+        );
+        (ControlPayload::Variable(snapshot), message, false)
     }
 }
 
@@ -684,7 +706,9 @@ mod tests {
                 VariableSpec::new("remote.token", "").with_flags(EntryFlags::default().sensitive()),
             )
             .unwrap();
-        service.execute_line(developer(), "local", "set remote.token secret-value");
+        let response = service.execute_line(developer(), "local", "set remote.token secret-value");
+        assert_eq!(response.payload, ControlPayload::None);
+        assert_eq!(response.message, "remote.token = <redacted> (Session)");
         assert_eq!(
             service.history().next().unwrap().line,
             "remote.token <redacted>"
@@ -694,6 +718,9 @@ mod tests {
             service.history().last().unwrap().line,
             "remote.token <redacted>"
         );
+        assert!(service.drain_events().all(|event| {
+            !matches!(event.kind, ControlEventKind::VariableChanged(change) if change.name == "remote.token")
+        }));
     }
 
     #[test]

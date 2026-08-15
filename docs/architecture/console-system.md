@@ -1,8 +1,8 @@
 # Cell Console 系统
 
-> 状态：目标架构已接受。当前 `cell_core::control` 已提供稳定设置/命令 ID、来源层、
-> 版本化设置快照，`arena/console` 可验证 `save`；正式 `cell_console`、EUI Console 和
-> 远程适配器尚未建立。
+> 状态：`cell_core::control` 已提供稳定设置/命令 ID、来源层和版本化设置快照；正式
+> `cell_console` 已实现会话目标、Core 脱敏输入历史、导航、容量限制、输出、搜索、过滤
+> 和本地补全适配，`arena/console` 已接入。EUI Console 和远程适配器尚未建立。
 
 Console 是系统设置、观测状态和注册命令的交互前端，不拥有控制语义。根目录
 `console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接
@@ -48,9 +48,9 @@ flowchart LR
 
 ## 本地前端
 
-当前 `arena/console` 作为行为基线，正式化时迁移到可发布的终端适配器或示例。EUI
-Console 由应用使用 EUI 基础控件组合，提供 Overlay 和底部面板两种形态，包括输入、
-补全、历史、变量树、详情、任务进度、权限拒绝和连接状态。
+当前 `arena/console` 是消费正式 `cell_console` 的终端适配器和运行验证入口。EUI Console
+由应用使用 EUI 基础控件组合，提供 Overlay 和底部面板两种形态，包括输入、补全、历史、
+变量树、详情、任务进度、权限拒绝和连接状态。
 
 Blueprint Debug Console 保持具体 Blueprint 实例作用域；应用级 Cell Console 可以
 选择该实例为目标，但不能把调试器状态与全局设置注册表合并为另一套语义。
@@ -78,3 +78,7 @@ Blueprint Debug Console 保持具体 Blueprint 实例作用域；应用级 Cell 
 - 远程回环、认证失败、权限拒绝、限流、断线重连和 Release 限制测试；
 - 敏感设置和参数在历史、日志和网络响应中脱敏；
 - 桌面、Web 和协议兼容性分别验证。
+
+当前已验证终端与 `ConsoleSession` 消费同一 `ControlResponse`，输入历史只接收 Core
+脱敏文本；Core 对敏感变量和敏感命令的响应 payload、展示消息及变量变更事件也不会
+下发明文。任务取消、EUI 交互和远程协议相关条目仍待对应模块实现。

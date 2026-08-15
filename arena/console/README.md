@@ -1,13 +1,13 @@
 # Cell Runtime Control 终端适配器
 
 本程序是 `cell_core::control` 的无图形验证入口。它只负责 stdin/stdout、ANSI 清屏和
-终端提示符；变量、命令、权限、参数解析、来源优先级、历史与结构化结果全部来自
-`cell_core`，不再维护另一套 Console 实现。
+终端提示符；变量、命令、权限、参数解析和来源优先级来自 `cell_core`，会话历史与输出
+展示来自正式 `cell_console`，不再维护另一套 Console 实现。
 
 ## 运行
 
 ```bash
-cargo run -p console
+cargo run -p console_demo
 ```
 
 可用输入示例：
@@ -36,8 +36,8 @@ app.exit
 | `console.echo` | 命令 | 验证可变数量的类型化参数 |
 | `app.exit` | 开发者命令 | 请求终端宿主退出 |
 
-`clear` 和 `history` 属于终端外壳行为，不注册为运行时系统命令。图形控制台可以直接
-使用 `ControlService::history` 和自己的输出清理交互。
+`clear` 和 `history` 属于终端外壳行为，不注册为运行时系统命令。图形控制台复用
+`cell_console::ConsoleSession`，并将同一展示模型绑定到 EUI。
 
 `save <name>` 把当前有效值提交到设置声明的 User 或 Project 内存层，使
 `export_settings` 可以把它交给存储适配器；当前终端示例本身不写文件，因此重启后不会
@@ -53,5 +53,5 @@ app.exit
 ## 验证
 
 ```bash
-cargo test -p console
+cargo test -p console_demo
 ```

@@ -13,6 +13,7 @@
 | `cell_permission` | `cell_id` |
 | `cell_storage` | 无 |
 | `cell_core` | `cell_id`、`cell_permission` |
+| `cell_console` | `cell_core` |
 | `math`、`blueprint`、`cell_perf` | `cell_core` |
 | `db` | `cell_core`、`cell_id`、`cell_permission`、`cell_storage` |
 | `eui` | `cell_core`、`animation`、`math` |

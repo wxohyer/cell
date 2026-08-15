@@ -14,6 +14,7 @@ members = [
     "eui_winit",
     "animation",
     "core",
+    "console",
     "app/cell_app",
     "app/cell_blueprint",
     "app/cell_ui_editor",
@@ -33,6 +34,7 @@ cell_id = { path = "id" }
 cell_permission = { path = "permission" }
 cell_storage = { path = "storage" }
 cell_core = { path = "core" }
+cell_console = { path = "console" }
 anyhow = "1.0.104"
 ahash = "0.8.12"
 bytemuck = { version = "1.25.2", features = ["derive"] }

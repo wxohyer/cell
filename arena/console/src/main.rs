@@ -1,10 +1,12 @@
 use std::io::{self, Write};
 
+use cell_console::ConsoleSession;
 use cell_core::control::{ControlStatus, Permission, Principal};
-use console::ConsoleDemo;
+use console_demo::ConsoleDemo;
 
 fn main() {
     let mut demo = ConsoleDemo::default();
+    let mut session = ConsoleSession::default();
     let principal = Principal::local("terminal", Permission::Admin);
     println!("Cell Runtime Control terminal adapter");
     println!("Type `help`, `describe <name>`, `save <name>`, or `app.exit`.");
@@ -38,8 +40,7 @@ fn main() {
                 }
 
                 let response =
-                    demo.control
-                        .execute_line(principal.clone(), "local", trimmed.to_owned());
+                    session.submit_local(&mut demo.control, principal.clone(), trimmed.to_owned());
                 if !response.message.is_empty() {
                     let label = match response.status {
                         ControlStatus::Succeeded => "OK",

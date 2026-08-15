@@ -44,6 +44,7 @@
 
 ## 模块文档
 
+- [Cell ID](../id/README.md)
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
 - [Database](../db/README.md)

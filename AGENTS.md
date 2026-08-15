@@ -14,7 +14,8 @@
 ## 架构边界
 
 - `math` 和 `core` 是基础 crates，不能依赖 UI、渲染或应用程序。
-- 已接受但尚未实现的 `cell_id` 是最低层 ID 基础 crate，不依赖其它 Cell crate。
+- `cell_id` 是最低层 ID 基础 crate，不依赖其它 Cell crate；持久化业务对象使用其
+  类型化 ID，运行时密集对象仍可使用紧凑 Handle。
 - 已接受但尚未实现的 `cell_permission` 是独立权限基础 crate，只允许依赖
   `cell_id`；`core`、`db` 和需要授权判定的领域模块可以依赖它。权限内核不得包含
   Blueprint、场景、文档存储、登录、网络或 UI 语义。

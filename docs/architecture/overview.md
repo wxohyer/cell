@@ -15,6 +15,7 @@ flowchart TD
     Blueprint["blueprint"]
     Document["db"]
     Math["math"]
+    Id["cell_id"]
     Core["cell_core<br/>ECS + Runtime Control"]
 
     Apps --> Editor
@@ -53,13 +54,14 @@ flowchart TD
 
 ## 主要分层
 
-1. **统一基础层**：`cell_core`，不依赖其它 Cell crate。
-2. **数学基础层**：`math`，依赖 `cell_core`。
-3. **领域层**：`blueprint`、`db`。
-4. **框架层**：`input`、`eui`、`render`、`animation`。
-5. **编辑层**：`editor`。
-6. **组合层**：`app/*`。
-7. **实验层**：`arena/*`。
+1. **身份基础层**：`cell_id`，当前尚无领域调用方。
+2. **统一基础层**：`cell_core`，当前不依赖其它 Cell crate。
+3. **数学基础层**：`math`，依赖 `cell_core`。
+4. **领域层**：`blueprint`、`db`。
+5. **框架层**：`input`、`eui`、`render`、`animation`。
+6. **编辑层**：`editor`。
+7. **组合层**：`app/*`。
+8. **实验层**：`arena/*`。
 
 分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
 manifest 和依赖策略共同决定。

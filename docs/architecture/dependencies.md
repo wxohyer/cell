@@ -9,7 +9,7 @@
 
 | crate | 直接内部依赖 |
 | --- | --- |
-| `cell_core` | 无 |
+| `cell_id`、`cell_core` | 无 |
 | `math`、`blueprint`、`db`、`cell_perf` | `cell_core` |
 | `eui` | `cell_core`、`animation`、`math` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
@@ -27,8 +27,8 @@ cargo metadata --no-deps --format-version 1
 
 ## 目标约束
 
-- `cell_id` 将成为不依赖其它 Cell crate 的最低层 ID 基础节点；实现完成前它不是当前
-  workspace 成员。
+- `cell_id` 是不依赖其它 Cell crate 的最低层 ID 基础节点；需要持久身份的领域模块
+  按迁移阶段直接依赖它。
 - `cell_permission` 只允许依赖 `cell_id`；实现完成前它不是当前 workspace 成员。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
 - `cell_core` 当前是依赖图根节点；迁移后只允许新增对 `cell_id` 和

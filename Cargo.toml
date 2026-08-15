@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "id",
     "perf",
     "input",
     "db",
@@ -26,6 +27,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_id = { path = "id" }
 cell_core = { path = "core" }
 anyhow = "1.0.104"
 ahash = "0.8.12"

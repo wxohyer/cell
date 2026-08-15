@@ -19,8 +19,8 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
-`SegmentedControl`、`Slider` 和 `Switch` 已接入这一协议，其他控件在迁移前继续使用各自的
-typed style。
+`SegmentedControl`、`Slider`、`Switch` 和 `TextInput` 已接入这一协议，其他控件在迁移前
+继续使用各自的 typed style。
 
 `Switch` 采用规范中的 36 × 20 px 尺寸，轨道和滑块都使用覆盖率抗锯齿网格。开关位置、
 hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；动画只产生 Paint 失效，
@@ -40,6 +40,10 @@ hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；�
 `SegmentedControl` 使用无间隙共享轨道，当前项是 Elevated 选中面而不是一组独立按钮。
 切换时选中面在不同宽度的分段之间平滑移动；hover、press 和仅键盘可见的 focus 环也复用
 共享 motion，并且持续帧只触发 Paint。
+
+`TextInput` 使用 Field 背景和覆盖率抗锯齿边缘，支持 enabled、readonly、disabled 与带说明
+文字的 error 状态。只有 Tab 导航产生可见 focus 外环；hover、选择拖拽和 focus 过渡只产生
+Paint 失效，错误说明的出现与消失则正确产生 Layout 失效。
 
 控件实现 `Widget::apply_theme` 时应只更新由主题拥有的字段，并准确返回 Paint 或 Layout
 失效。颜色变化通常是 Paint；控件高度、padding、字体尺寸和圆角参与几何生成时属于

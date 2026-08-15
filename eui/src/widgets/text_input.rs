@@ -5,8 +5,15 @@ use std::cell::Cell;
 use std::ops::Range;
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+};
+use crate::{
+    motion::{InteractionMotion, MotionTheme},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 单行文本输入控件，支持基础的插入、删除和光标移动。
 #[derive(Clone, Debug)]
@@ -16,14 +23,21 @@ pub struct TextInput {
     placeholder: Option<String>,
     style: TextInputStyle,
     bounds: Rect,
+    field_bounds: Rect,
     cursor: usize,
     selection_anchor: Option<usize>,
     pointer_selecting: bool,
     focused: bool,
     focus_visible: bool,
     hovered: bool,
+    enabled: bool,
+    read_only: bool,
+    error: Option<String>,
     multiline: bool,
+    motion: InteractionMotion,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
     caret_rect: Cell<Option<Rect>>,
 }
 
@@ -35,24 +49,35 @@ impl Default for TextInput {
 
 impl TextInput {
     pub fn new() -> Self {
-        Self::with_style(TextInputStyle::default())
+        Self::themed(TextInputStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: TextInputStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: TextInputStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             text: String::new(),
             placeholder: None,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cursor: 0,
             selection_anchor: None,
             pointer_selecting: false,
             focused: false,
             focus_visible: false,
             hovered: false,
+            enabled: true,
+            read_only: false,
+            error: None,
             multiline: false,
+            motion: InteractionMotion::default(),
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
             caret_rect: Cell::new(None),
         }
     }
@@ -94,6 +119,60 @@ impl TextInput {
         self.focus_visible
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if !enabled {
+            self.hovered = false;
+            self.focused = false;
+            self.focus_visible = false;
+            self.pointer_selecting = false;
+            self.selection_anchor = None;
+            self.motion.snap_to(false, false, false);
+        }
+        self.dirty = true;
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            if read_only {
+                self.pointer_selecting = false;
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn set_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if self.error.as_deref() != Some(message.as_str()) {
+            self.error = Some(message);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn clear_error(&mut self) {
+        if self.error.take().is_some() {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
     pub fn set_cursor(&mut self, cursor: usize) {
         self.set_cursor_internal(cursor);
         self.selection_anchor = None;
@@ -123,6 +202,7 @@ impl TextInput {
         if self.multiline != multiline {
             self.multiline = multiline;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -131,6 +211,9 @@ impl TextInput {
     }
 
     pub fn style_mut(&mut self) -> &mut TextInputStyle {
+        self.theme_managed = false;
+        self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -138,11 +221,42 @@ impl TextInput {
         self.caret_rect.get()
     }
 
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
+        if self.motion.update(
+            self.enabled && self.hovered,
+            self.enabled && self.pointer_selecting,
+            self.enabled && self.focus_visible,
+            delta_seconds,
+            theme,
+        ) {
+            self.dirty = true;
+        }
+    }
+
+    fn error_height(&self) -> f32 {
+        if self.error.is_some() {
+            self.style.error_gap + self.style.error_font_size * 1.2
+        } else {
+            0.0
+        }
+    }
+
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TextInputEvent {
         let mut event = TextInputEvent::default();
 
+        if !self.enabled {
+            if self.hovered || self.focused || self.focus_visible || self.pointer_selecting {
+                self.hovered = false;
+                self.focused = false;
+                self.focus_visible = false;
+                self.pointer_selecting = false;
+                self.dirty = true;
+            }
+            return event;
+        }
+
         if let Some(pointer) = interaction.pointer {
-            let inside = rect_contains(self.bounds, pointer.position);
+            let inside = rect_contains(self.field_bounds, pointer.position);
             if self.hovered != inside {
                 self.hovered = inside;
                 self.dirty = true;
@@ -185,6 +299,7 @@ impl TextInput {
         }
 
         if self.focused
+            && !self.read_only
             && let Some(edit) = interaction.text_edit
         {
             if edit.select_all {
@@ -273,7 +388,7 @@ impl TextInput {
 
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
         let padding_x = self.style.padding.x;
-        let local_x = (position.x - (self.bounds.min.x + padding_x)).max(0.0);
+        let local_x = (position.x - (self.field_bounds.min.x + padding_x)).max(0.0);
         let mut previous_width = 0.0;
         for (byte, ch) in self.text.char_indices() {
             let next = byte + ch.len_utf8();
@@ -296,17 +411,18 @@ impl TextInput {
         let font_size = self.style.font_size;
         let padding = self.style.padding;
         let base_layout = renderer.layout_text(text, font_size, Vec2::ZERO, Some(max_width));
-        let inner_height = (self.bounds.height() - padding.y * 2.0).max(0.0);
+        let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
         let text_height = if base_layout.glyphs.is_empty() {
             font_size * 1.2
         } else {
             (base_layout.bounds.max.y - base_layout.bounds.min.y).max(0.0)
         };
-        let origin_x = self.bounds.min.x + padding.x - base_layout.bounds.min.x;
+        let origin_x = self.field_bounds.min.x + padding.x - base_layout.bounds.min.x;
         let origin_y = if self.multiline {
-            self.bounds.min.y + padding.y - base_layout.bounds.min.y
+            self.field_bounds.min.y + padding.y - base_layout.bounds.min.y
         } else {
-            let top = self.bounds.min.y + padding.y + (inner_height - text_height).max(0.0) * 0.5;
+            let top =
+                self.field_bounds.min.y + padding.y + (inner_height - text_height).max(0.0) * 0.5;
             top - base_layout.bounds.min.y
         };
 
@@ -411,22 +527,32 @@ impl Widget for TextInput {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.min_size
+        Vec2::new(
+            self.style.min_size.x,
+            self.style.min_size.y + self.error_height(),
+        )
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.min_size.x.min(max_size.x),
-            self.style.min_size.y.min(max_size.y),
-        );
+        let preferred = self.preferred_size();
+        let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
         let new_bounds =
             Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
+            self.dirty = true;
+        }
+        let field_height = self.style.min_size.y.min(size.y);
+        let new_field_bounds = Rect::from_min_max(
+            origin,
+            Vec2::new(origin.x + size.x, origin.y + field_height),
+        );
+        if self.field_bounds != new_field_bounds {
+            self.field_bounds = new_field_bounds;
             self.dirty = true;
         }
         let clamped = self.cursor.min(self.text.len());
@@ -434,6 +560,7 @@ impl Widget for TextInput {
             self.cursor = clamped;
             self.dirty = true;
         }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -443,24 +570,82 @@ impl Widget for TextInput {
     fn render(&self, renderer: &mut Renderer) {
         self.caret_rect.set(None);
 
-        let (background, border_color) = if self.focus_visible {
-            (self.style.background_focus, self.style.border_focus)
-        } else if self.hovered {
-            (self.style.background_hover, self.style.border_color)
+        let (background, mut border_color, text_color, placeholder_color) = if !self.enabled {
+            (
+                self.style.background_disabled,
+                self.style.border_disabled,
+                self.style.text_disabled,
+                self.style.text_disabled,
+            )
+        } else if self.read_only {
+            (
+                self.style.background_read_only,
+                self.style.border_color,
+                self.style.text_read_only,
+                self.style.placeholder_color,
+            )
         } else {
-            (self.style.background, self.style.border_color)
+            let pointer_background = lerp_color(
+                lerp_color(
+                    self.style.background,
+                    self.style.background_hover,
+                    self.motion.hover(),
+                ),
+                self.style.background_focus,
+                self.motion.press(),
+            );
+            (
+                lerp_color(
+                    pointer_background,
+                    self.style.background_focus,
+                    self.motion.focus(),
+                ),
+                lerp_color(
+                    self.style.border_color,
+                    self.style.border_focus,
+                    self.motion.focus(),
+                ),
+                self.style.text_color,
+                self.style.placeholder_color,
+            )
         };
+        if self.error.is_some() && self.enabled {
+            border_color = self.style.border_error;
+        }
+
+        if self.motion.focus() > 0.0 {
+            let focus_extent = self.style.focus_ring_gap + self.style.focus_ring_width;
+            let focus_color = if self.error.is_some() {
+                self.style.border_error
+            } else {
+                self.style.border_focus
+            };
+            renderer.draw_rounded_rect_aa(
+                expand_rect(self.field_bounds, focus_extent),
+                expand_radii(self.style.corner_radii, focus_extent),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(focus_color, self.motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+            );
+        }
 
         // 背景铺满控件；描边向内缩半个线宽，避免贴着父级裁剪边界时
         // 左边或上边只剩半条线，从而出现四边粗细不一致。
-        renderer.draw_rounded_rect(self.bounds, self.style.corner_radii, Some(background), None);
+        renderer.draw_rounded_rect_aa(
+            self.field_bounds,
+            self.style.corner_radii,
+            Some(background),
+            None,
+        );
         if self.style.border_width > 0.0 {
             let half = self.style.border_width * 0.5;
             let border_bounds = Rect::from_min_max(
-                self.bounds.min + Vec2::splat(half),
-                self.bounds.max - Vec2::splat(half),
+                self.field_bounds.min + Vec2::splat(half),
+                self.field_bounds.max - Vec2::splat(half),
             );
-            renderer.draw_rounded_rect(
+            renderer.draw_rounded_rect_aa(
                 border_bounds,
                 self.style.corner_radii.shrink(half),
                 None,
@@ -469,14 +654,14 @@ impl Widget for TextInput {
         }
 
         let padding = self.style.padding;
-        let available_width = (self.bounds.width() - padding.x * 2.0).max(1.0);
+        let available_width = (self.field_bounds.width() - padding.x * 2.0).max(1.0);
 
         let mut text_layout = None;
 
         if self.text.is_empty() {
             if let Some(placeholder) = self.placeholder.as_deref() {
                 let layout = self.layout_text_at_field(renderer, placeholder, available_width);
-                renderer.draw_text_layout(&layout, self.style.placeholder_color);
+                renderer.draw_text_layout(&layout, placeholder_color);
             }
         } else {
             let layout = self.layout_text_at_field(renderer, &self.text, available_width);
@@ -495,20 +680,20 @@ impl Widget for TextInput {
                 );
                 let start_x = layout_end_x(&start_layout, layout.bounds.min.x);
                 let end_x = layout_end_x(&end_layout, layout.bounds.min.x);
-                let top = self.bounds.min.y + padding.y;
-                let bottom = self.bounds.max.y - padding.y;
-                renderer.draw_rounded_rect(
+                let top = self.field_bounds.min.y + padding.y;
+                let bottom = self.field_bounds.max.y - padding.y;
+                renderer.draw_rounded_rect_aa(
                     Rect::from_min_max(Vec2::new(start_x, top), Vec2::new(end_x, bottom)),
                     CornerRadii::same(2.0),
                     Some(self.style.selection_color),
                     None,
                 );
             }
-            renderer.draw_text_layout(&layout, self.style.text_color);
+            renderer.draw_text_layout(&layout, text_color);
             text_layout = Some(layout);
         }
 
-        if self.focused {
+        if self.enabled && self.focused && !self.read_only {
             let text_layout = text_layout.unwrap_or_else(|| {
                 self.layout_text_at_field(renderer, &self.text, available_width)
             });
@@ -542,6 +727,19 @@ impl Widget for TextInput {
             renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
             self.caret_rect.set(Some(caret_rect));
         }
+
+        if let Some(error) = self.error.as_deref() {
+            renderer.draw_text(
+                Vec2::new(
+                    self.field_bounds.min.x,
+                    self.field_bounds.max.y + self.style.error_gap,
+                ),
+                error,
+                self.style.error_color,
+                self.style.error_font_size,
+                Some(self.field_bounds.width()),
+            );
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -556,8 +754,31 @@ impl Widget for TextInput {
         self.dirty
     }
 
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.motion.is_active()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TextInputStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -570,37 +791,66 @@ pub struct TextInputStyle {
     pub background: Color32,
     pub background_hover: Color32,
     pub background_focus: Color32,
+    pub background_read_only: Color32,
+    pub background_disabled: Color32,
     pub border_color: Color32,
     pub border_focus: Color32,
+    pub border_disabled: Color32,
+    pub border_error: Color32,
     pub border_width: f32,
     /// 输入框四角半径；设置为零时等价于普通矩形。
     pub corner_radii: CornerRadii,
     pub text_color: Color32,
+    pub text_read_only: Color32,
+    pub text_disabled: Color32,
     pub placeholder_color: Color32,
     pub caret_color: Color32,
     pub caret_width: f32,
     pub selection_color: Color32,
+    pub error_color: Color32,
+    pub error_font_size: f32,
+    pub error_gap: f32,
+    pub focus_ring_width: f32,
+    pub focus_ring_gap: f32,
+}
+
+impl TextInputStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        Self {
+            font_size: 14.0,
+            padding: Vec2::new(10.0, 6.0),
+            min_size: Vec2::new(220.0, theme.metrics.control_height),
+            background: palette.field,
+            background_hover: lerp_color(palette.field, palette.elevated, 0.28),
+            background_focus: palette.field,
+            background_read_only: lerp_color(palette.field, palette.surface, 0.55),
+            background_disabled: multiply_alpha(palette.field, 0.65),
+            border_color: palette.border,
+            border_focus: palette.accent,
+            border_disabled: multiply_alpha(palette.border, 0.55),
+            border_error: palette.danger,
+            border_width: 1.0,
+            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
+            text_color: palette.text,
+            text_read_only: palette.muted,
+            text_disabled: multiply_alpha(palette.muted, 0.55),
+            placeholder_color: palette.muted,
+            caret_color: palette.accent,
+            caret_width: 1.5,
+            selection_color: multiply_alpha(palette.accent, 0.28),
+            error_color: palette.danger,
+            error_font_size: 12.0,
+            error_gap: 4.0,
+            focus_ring_width: theme.metrics.focus_ring_width,
+            focus_ring_gap: theme.metrics.focus_ring_gap,
+        }
+    }
 }
 
 impl Default for TextInputStyle {
     fn default() -> Self {
-        Self {
-            font_size: 15.0,
-            padding: Vec2::new(8.0, 5.0),
-            min_size: Vec2::new(220.0, 32.0),
-            background: Color32::from_rgb(36, 39, 46),
-            background_hover: Color32::from_rgb(43, 47, 55),
-            background_focus: Color32::from_rgb(38, 43, 53),
-            border_color: Color32::from_rgb(72, 72, 80),
-            border_focus: Color32::from_rgb(110, 160, 255),
-            border_width: 1.0,
-            corner_radii: CornerRadii::same(7.0),
-            text_color: Color32::white(),
-            placeholder_color: Color32::from_rgb(150, 150, 160),
-            caret_color: Color32::from_rgb(255, 255, 255),
-            caret_width: 2.0,
-            selection_color: Color32::from_rgba_unmultiplied(112, 86, 210, 170),
-        }
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -644,7 +894,10 @@ fn layout_end_x(layout: &crate::font::TextLayout, fallback: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{PointerState, TextEditState, WidgetInteraction};
+    use crate::{
+        font::FontAtlas,
+        widgets::{PointerState, TextEditState, WidgetInteraction},
+    };
 
     #[test]
     fn selected_text_is_replaced_by_insert() {
@@ -693,5 +946,71 @@ mod tests {
         });
 
         assert_eq!(input.selection_range(), Some(0..6));
+    }
+
+    #[test]
+    fn read_only_and_disabled_inputs_reject_edits() {
+        let mut input = TextInput::new();
+        input.set_text("stable");
+        input.set_read_only(true);
+        let event = input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            text_edit: Some(TextEditState {
+                insert: Some(" changed".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(!event.changed);
+        assert_eq!(input.text(), "stable");
+
+        input.set_enabled(false);
+        assert!(!input.is_focusable());
+        assert!(!input.is_focused());
+    }
+
+    #[test]
+    fn text_input_theme_motion_and_error_layout_are_distinct() {
+        let mut input = TextInput::new();
+        assert_eq!(input.style().background, Theme::dark().palette.field);
+        input.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
+        input.mark_clean();
+
+        input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..Default::default()
+        });
+        input.advance_motion(0.06, MotionTheme::default());
+        assert!(input.motion.focus() > 0.0);
+        assert!(input.needs_frame());
+        assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
+
+        input.set_error("请输入名称");
+        assert_eq!(input.invalidation(), WidgetInvalidation::Layout);
+        assert!(input.preferred_size().y > input.style().min_size.y);
+        input.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+    }
+
+    #[test]
+    fn managed_text_input_follows_runtime_theme() {
+        let mut managed = TextInput::new();
+        managed.apply_theme(&Theme::light());
+        assert_eq!(managed.style().background, Theme::light().palette.field);
+
+        let custom = TextInputStyle {
+            background: Color32::from_rgb(1, 2, 3),
+            ..TextInputStyle::default()
+        };
+        let mut explicit = TextInput::with_style(custom);
+        explicit.apply_theme(&Theme::light());
+        assert_eq!(explicit.style().background, custom.background);
     }
 }

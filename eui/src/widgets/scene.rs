@@ -738,6 +738,7 @@ fn update_widget_interactions(
         if event.focus_requested {
             *focus_request = Some(widget_id);
         }
+        text_input.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
         let dropdown_pointer = if frame.dropdown_overlay_owner.is_none()
             || frame.dropdown_overlay_owner == Some(widget_id)

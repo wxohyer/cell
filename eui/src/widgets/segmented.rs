@@ -4,7 +4,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    visual::{lerp_color, multiply_alpha},
+    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
 };
 use crate::{
@@ -721,22 +721,6 @@ fn lerp_vec2(from: Vec2, to: Vec2, amount: f32) -> Vec2 {
     Vec2::new(
         from.x + (to.x - from.x) * amount,
         from.y + (to.y - from.y) * amount,
-    )
-}
-
-fn expand_rect(rect: Rect, amount: f32) -> Rect {
-    Rect::from_min_max(
-        Vec2::new(rect.min.x - amount, rect.min.y - amount),
-        Vec2::new(rect.max.x + amount, rect.max.y + amount),
-    )
-}
-
-fn expand_radii(radii: CornerRadii, amount: f32) -> CornerRadii {
-    CornerRadii::new(
-        radii.top_left + amount,
-        radii.top_right + amount,
-        radii.bottom_right + amount,
-        radii.bottom_left + amount,
     )
 }
 

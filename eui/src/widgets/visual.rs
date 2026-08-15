@@ -1,6 +1,6 @@
 //! Internal visual interpolation helpers shared by interactive widgets.
 
-use math::{Color32, Rgba};
+use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 
 pub(crate) fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
     let from = Rgba::from(from).to_array();
@@ -16,6 +16,22 @@ pub(crate) fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
 
 pub(crate) fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
     Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
+}
+
+pub(crate) fn expand_rect(rect: Rect, amount: f32) -> Rect {
+    Rect::from_min_max(
+        Vec2::new(rect.min.x - amount, rect.min.y - amount),
+        Vec2::new(rect.max.x + amount, rect.max.y + amount),
+    )
+}
+
+pub(crate) fn expand_radii(radii: CornerRadii, amount: f32) -> CornerRadii {
+    CornerRadii::new(
+        radii.top_left + amount,
+        radii.top_right + amount,
+        radii.bottom_right + amount,
+        radii.bottom_left + amount,
+    )
 }
 
 #[cfg(test)]

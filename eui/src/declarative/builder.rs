@@ -836,6 +836,15 @@ impl Builder<'_> {
         if let Some(placeholder) = element.attribute("placeholder") {
             input.set_placeholder(placeholder);
         }
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+            input.set_read_only(true);
+        }
+        if let Some(error) = element.attribute("error") {
+            input.set_error(error);
+        }
         {
             let target = input.style_mut();
             if let Some(value) = size(element, style)? {
@@ -863,6 +872,10 @@ impl Builder<'_> {
             }
             if let Some(value) = color(element, style, "caret-color")?.flatten() {
                 target.caret_color = value;
+            }
+            if let Some(value) = color(element, style, "error-color")?.flatten() {
+                target.error_color = value;
+                target.border_error = value;
             }
             if let Some(value) = number(element, style, "font-size")? {
                 target.font_size = value;
@@ -1836,6 +1849,20 @@ mod tests {
             Color32::from_rgb(0, 21, 41)
         );
         assert_eq!(dropdown.style().popup_min_width, 188.0);
+    }
+
+    #[test]
+    fn builds_text_input_state_attributes() {
+        let mut output =
+            build(r#"<TextInput id="name" text="Cell" readonly="true" error="名称已存在"/>"#);
+        let root = output.take_root();
+        let input = root
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .expect("TextInput XML should build a TextInput widget");
+        assert!(input.is_read_only());
+        assert!(input.is_enabled());
+        assert_eq!(input.error(), Some("名称已存在"));
     }
 
     #[test]

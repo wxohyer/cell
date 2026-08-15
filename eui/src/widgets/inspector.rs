@@ -708,6 +708,7 @@ fn text_style(style: &InspectorStyle) -> TextInputStyle {
         caret_color: Color32::white(),
         caret_width: 1.5,
         selection_color: Color32::from_rgba_unmultiplied(46, 144, 205, 150),
+        ..TextInputStyle::default()
     }
 }
 

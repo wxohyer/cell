@@ -6,8 +6,8 @@ use super::policy::{ControlAuthorizer, ControlPolicy};
 use super::{
     BuildMode, CommandState, ControlError, ControlEvent, ControlEventKind, ControlOperation,
     ControlPayload, ControlRegistry, ControlRequest, ControlResponse, ControlValue, EntryKind,
-    EntrySnapshot, HistoryEntry, ParsedLine, Principal, RequestId, ValueSource, VariableSnapshot,
-    parse_line, split_args,
+    EntrySnapshot, HistoryEntry, ParsedLine, Persistence, Principal, PrincipalOrigin, RequestId,
+    SettingsImportReport, SettingsSnapshot, ValueSource, VariableSnapshot, parse_line, split_args,
 };
 
 #[derive(Clone, Debug)]
@@ -149,6 +149,48 @@ impl ControlService {
         Ok(snapshot)
     }
 
+    /// Applies a trusted host-provided value layer without going through a user request.
+    pub fn set_layer(
+        &mut self,
+        name: &str,
+        value: &str,
+        source: ValueSource,
+    ) -> Result<VariableSnapshot, ControlError> {
+        validate_host_source(source)?;
+        let (change, snapshot) = self.registry.set_variable(name, value, source)?;
+        self.push_event(ControlEventKind::VariableChanged(change));
+        Ok(snapshot)
+    }
+
+    /// Removes a trusted host-provided value layer.
+    pub fn reset_layer(
+        &mut self,
+        name: &str,
+        source: ValueSource,
+    ) -> Result<VariableSnapshot, ControlError> {
+        validate_host_source(source)?;
+        let (change, snapshot) = self.registry.reset_variable(name, source)?;
+        self.push_event(ControlEventKind::VariableChanged(change));
+        Ok(snapshot)
+    }
+
+    /// Exports a storage-neutral User or Project settings document.
+    pub fn export_settings(&self, scope: Persistence) -> Result<SettingsSnapshot, ControlError> {
+        self.registry.export_settings(scope)
+    }
+
+    /// Atomically validates and imports a storage-neutral settings document.
+    pub fn import_settings(
+        &mut self,
+        snapshot: &SettingsSnapshot,
+    ) -> Result<SettingsImportReport, ControlError> {
+        let report = self.registry.import_settings(snapshot)?;
+        for change in &report.changes {
+            self.push_event(ControlEventKind::VariableChanged(change.clone()));
+        }
+        Ok(report)
+    }
+
     pub fn report_task_progress(
         &mut self,
         task_id: u64,
@@ -197,6 +239,7 @@ impl ControlService {
             self.push_history(HistoryEntry {
                 sequence,
                 request_id: request.id,
+                principal_id: request.principal.id,
                 principal: request.principal.name.clone(),
                 target: request.target.clone(),
                 line,
@@ -238,6 +281,7 @@ impl ControlService {
                 value,
                 source,
             } => {
+                validate_request_source(&request.principal, source)?;
                 let snapshot = self.registry.variable(&name)?;
                 policy.check(
                     &request.principal,
@@ -255,6 +299,7 @@ impl ControlService {
                 Ok((ControlPayload::Variable(snapshot), message, false))
             }
             ControlOperation::Reset { name, source } => {
+                validate_request_source(&request.principal, source)?;
                 let snapshot = self.registry.variable(&name)?;
                 policy.check(
                     &request.principal,
@@ -268,6 +313,21 @@ impl ControlService {
                     name,
                     snapshot.value.display_text(),
                     snapshot.source
+                );
+                Ok((ControlPayload::Variable(snapshot), message, false))
+            }
+            ControlOperation::Save { name } => {
+                let snapshot = self.registry.variable(&name)?;
+                policy.check(
+                    &request.principal,
+                    snapshot.spec.write_permission,
+                    snapshot.spec.flags,
+                )?;
+                let (change, snapshot) = self.registry.save_variable(&name)?;
+                self.push_event(ControlEventKind::VariableChanged(change));
+                let message = format!(
+                    "{} committed to {:?} layer",
+                    name, snapshot.spec.persistence
                 );
                 Ok((ControlPayload::Variable(snapshot), message, false))
             }
@@ -306,6 +366,7 @@ impl ControlService {
                 let output = self.registry.invoke_command(
                     entry.name(),
                     request.id,
+                    request.principal.id,
                     request.principal.name.clone(),
                     request.target.clone(),
                     &arguments,
@@ -329,6 +390,7 @@ impl ControlService {
                 name,
                 source: ValueSource::Session,
             },
+            ParsedLine::Save { name } => ControlOperation::Save { name },
             ParsedLine::Describe { name } => ControlOperation::Describe { name },
             ParsedLine::List { prefix } => ControlOperation::List { prefix },
             ParsedLine::Dispatch { name, arguments } => match self.registry.kind(&name) {
@@ -379,7 +441,10 @@ impl ControlService {
         });
         let name = match tokens.as_slice() {
             [builtin, name, ..]
-                if matches!(builtin.as_str(), "get" | "set" | "reset" | "describe") =>
+                if matches!(
+                    builtin.as_str(),
+                    "get" | "set" | "reset" | "save" | "describe"
+                ) =>
             {
                 name.as_str()
             }
@@ -427,6 +492,27 @@ impl ControlService {
         self.next_sequence = self.next_sequence.saturating_add(1);
         sequence
     }
+}
+
+fn validate_request_source(principal: &Principal, source: ValueSource) -> Result<(), ControlError> {
+    if source == ValueSource::Session {
+        return Ok(());
+    }
+    if principal.origin != PrincipalOrigin::Internal {
+        return Err(ControlError::PermissionDenied(
+            "interactive control requests may only modify the Session layer".to_owned(),
+        ));
+    }
+    validate_host_source(source)
+}
+
+fn validate_host_source(source: ValueSource) -> Result<(), ControlError> {
+    if matches!(source, ValueSource::Default | ValueSource::CodeOverride) {
+        return Err(ControlError::InvalidPersistence(format!(
+            "the {source:?} layer is owned by registration or observed-state publishing"
+        )));
+    }
+    Ok(())
 }
 
 fn describe_entry(entry: &EntrySnapshot) -> String {
@@ -481,16 +567,9 @@ mod tests {
             )
             .unwrap();
 
-        let response = service.request(
-            developer(),
-            "local",
-            ControlOperation::Set {
-                name: "render.scale".to_owned(),
-                value: "1.5".to_owned(),
-                source: ValueSource::Project,
-            },
-        );
-        assert_eq!(response.status, ControlStatus::Succeeded);
+        service
+            .set_layer("render.scale", "1.5", ValueSource::Project)
+            .unwrap();
         service.execute_line(developer(), "local", "render.scale 2.0");
         assert_eq!(
             service.registry().variable("render.scale").unwrap().value,
@@ -637,5 +716,127 @@ mod tests {
                 .status,
             ControlStatus::Failed
         );
+    }
+
+    #[test]
+    fn interactive_requests_cannot_spoof_host_owned_layers() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_setting(VariableSpec::new("render.scale", 1.0_f64))
+            .unwrap();
+
+        let denied = service.request(
+            developer(),
+            "local",
+            ControlOperation::Set {
+                name: "render.scale".to_owned(),
+                value: "1.5".to_owned(),
+                source: ValueSource::Project,
+            },
+        );
+        assert_eq!(denied.status, ControlStatus::Failed);
+        assert_eq!(
+            service.registry().setting("render.scale").unwrap().source,
+            ValueSource::Default
+        );
+
+        let allowed = service.request(
+            Principal::internal("project-loader"),
+            "local",
+            ControlOperation::Set {
+                name: "render.scale".to_owned(),
+                value: "1.5".to_owned(),
+                source: ValueSource::Project,
+            },
+        );
+        assert_eq!(allowed.status, ControlStatus::Succeeded);
+    }
+
+    #[test]
+    fn persistent_settings_round_trip_through_a_storage_neutral_snapshot() {
+        let spec =
+            VariableSpec::new("render.quality", "high").with_persistence(Persistence::Project);
+        let mut source = ControlService::default();
+        source
+            .registry_mut()
+            .register_setting(spec.clone())
+            .unwrap();
+        assert_eq!(
+            source
+                .execute_line(developer(), "local", "render.quality medium")
+                .status,
+            ControlStatus::Succeeded
+        );
+        assert_eq!(
+            source
+                .execute_line(developer(), "local", "save render.quality")
+                .status,
+            ControlStatus::Succeeded
+        );
+
+        let snapshot = source.export_settings(Persistence::Project).unwrap();
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        let decoded: SettingsSnapshot = serde_json::from_str(&encoded).unwrap();
+
+        let mut destination = ControlService::default();
+        destination.registry_mut().register_setting(spec).unwrap();
+        let report = destination.import_settings(&decoded).unwrap();
+
+        assert_eq!(report.applied, 1);
+        let restored = destination.registry().setting("render.quality").unwrap();
+        assert_eq!(restored.value, ControlValue::Text("medium".to_owned()));
+        assert_eq!(restored.source, ValueSource::Project);
+    }
+
+    #[test]
+    fn settings_import_validates_the_whole_document_before_applying() {
+        let first =
+            VariableSpec::new("render.scale", 1.0_f64).with_persistence(Persistence::Project);
+        let second =
+            VariableSpec::new("render.quality", "high").with_persistence(Persistence::Project);
+        let snapshot = SettingsSnapshot::new(
+            Persistence::Project,
+            vec![
+                crate::control::PersistedSetting {
+                    id: first.id,
+                    name: first.name.clone(),
+                    value: ControlValue::Float(1.5),
+                },
+                crate::control::PersistedSetting {
+                    id: second.id,
+                    name: second.name.clone(),
+                    value: ControlValue::Integer(7),
+                },
+            ],
+        );
+        let mut service = ControlService::default();
+        service.registry_mut().register_setting(first).unwrap();
+        service.registry_mut().register_setting(second).unwrap();
+
+        assert!(service.import_settings(&snapshot).is_err());
+        assert_eq!(
+            service.registry().setting("render.scale").unwrap().source,
+            ValueSource::Default
+        );
+    }
+
+    #[test]
+    fn unknown_persisted_settings_are_reported_and_ignored() {
+        let unknown = VariableSpec::new("plugin.removed", true);
+        let snapshot = SettingsSnapshot::new(
+            Persistence::User,
+            vec![crate::control::PersistedSetting {
+                id: unknown.id,
+                name: unknown.name,
+                value: ControlValue::Bool(false),
+            }],
+        );
+        let mut service = ControlService::default();
+
+        let report = service.import_settings(&snapshot).unwrap();
+
+        assert_eq!(report.applied, 0);
+        assert_eq!(report.ignored_names, ["plugin.removed"]);
     }
 }

@@ -19,15 +19,16 @@
 
 ```rust
 use cell_core::control::{
-    CommandOutput, CommandSpec, ControlService, Permission, Principal, VariableSpec,
+    CommandOutput, CommandSpec, ControlService, Permission, Persistence, Principal, SettingSpec,
 };
 
 let mut control = ControlService::default();
 control
     .registry_mut()
-    .register_variable(
-        VariableSpec::new("render.vsync", true)
-            .with_description("Enable vertical synchronization"),
+    .register_setting(
+        SettingSpec::new("render.vsync", true)
+            .with_description("Enable vertical synchronization")
+            .with_persistence(Persistence::User),
     )?;
 control.registry_mut().register_command(
     CommandSpec::new("render.reload_shaders"),
@@ -40,12 +41,22 @@ let response = control.execute_line(
     "render.vsync false",
 );
 assert_eq!(response.message, "render.vsync = false (Session)");
+let saved = control.execute_line(
+    Principal::local("developer", Permission::Admin),
+    "local",
+    "save render.vsync",
+);
+assert_eq!(saved.message, "render.vsync committed to User layer");
 # Ok::<(), cell_core::control::ControlError>(())
 ```
 
 变量来源按 `Default < Project < Platform < User < CommandLine < Session < CodeOverride`
 排序。移除较高层后会自动恢复下一层的有效值。只读观测量由宿主通过
 `publish_observed` 更新；普通请求不能写入。
+
+每个设置和命令具有稳定的类型化 ID。普通交互请求只修改 Session 层；`save` 将值提交
+到设置声明的 User/Project 层，宿主再通过 `export_settings` / `import_settings` 与存储
+适配器交换版本化快照。`cell_core` 本身不执行文件 I/O。
 
 远程请求默认关闭。即使宿主启用远程请求，每个变量或命令仍需显式设置
 `EntryFlags::allow_remote()`，并继续接受调用者权限检查。

@@ -1,7 +1,8 @@
 # Cell Console 系统
 
-> 状态：目标架构已接受。当前已有 `cell_core::control` 和 `arena/console` 终端验证
-> 程序，正式 `cell_console`、EUI Console 和远程适配器尚未建立。
+> 状态：目标架构已接受。当前 `cell_core::control` 已提供稳定设置/命令 ID、来源层、
+> 版本化设置快照，`arena/console` 可验证 `save`；正式 `cell_console`、EUI Console 和
+> 远程适配器尚未建立。
 
 Console 是系统设置、观测状态和注册命令的交互前端，不拥有控制语义。根目录
 `console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接

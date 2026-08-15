@@ -8,3 +8,7 @@ readme = "README.md"
 [dependencies]
 cell_id = { workspace = true }
 cell_permission = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

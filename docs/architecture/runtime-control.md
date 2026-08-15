@@ -7,12 +7,13 @@ Cell Console 是其交互前端，不是控制语义的所有者。
 
 | 对象 | 示例 | 所有权 |
 | --- | --- | --- |
-| 可配置变量 | `render.vsync` | Core 保存分层值；领域系统在安全点应用变更 |
+| 系统设置（兼容名 Variable） | `render.vsync` | Core 保存分层值；领域系统在安全点应用变更 |
 | 只读观测量 | `app.fps` | 领域系统发布，控制调用者只能查询 |
 | 注册命令 | `blueprint.pause` | 领域适配器发送类型化动作或启动异步任务 |
 
-变量与命令共享小写点分命名空间，名称全局唯一。`get`、`set`、`reset`、`describe`、
-`list` 和 `help` 是保留的内置操作。
+设置与命令共享小写点分命名空间，名称全局唯一。定义分别具有稳定的 `SettingId` 和
+`CommandId`；默认 ID 由名称确定性派生，显式迁移时可保留旧 ID。`get`、`set`、
+`reset`、`save`、`describe`、`list` 和 `help` 是保留的内置操作。
 
 ## 数据流
 
@@ -49,6 +50,21 @@ Default < Project < Platform < User < CommandLine < Session < CodeOverride
 
 每层分别保留。`reset` 默认移除 Session 层，然后自动恢复下一层。普通调用不能移除
 Default，也不能写入只读观测量；宿主使用 `publish_observed` 发布观测状态。
+
+普通本地和远程请求只能修改 Session 层，不能伪造 Project、Platform、User、
+CommandLine 或 CodeOverride 来源。宿主通过 `set_layer` / `reset_layer` 加载受信来源；
+Default 只在注册时建立，CodeOverride 只由观测状态发布接口写入。
+
+## 持久化交接
+
+设置用 `Persistence::Transient/User/Project` 声明目标。`save <name>` 将当前有效值提交到
+对应的 User 或 Project 内存层；`export_settings` 生成带 schema 版本、`SettingId`、
+名称和值的 `SettingsSnapshot`，存储适配器负责将快照写入磁盘、浏览器或云端。
+`import_settings` 先验证整份文档再原子应用，未知的已卸载插件设置会报告并忽略，已知
+设置的 ID、类型、约束或作用域不匹配则拒绝整次导入。
+
+敏感值和只读观测量不能使用通用 User/Project 持久化；凭据应进入专用 Secret Store。
+Core 不执行文件 I/O，后续 `cell_storage/db` 只消费此快照边界。
 
 ## 权限与安全
 

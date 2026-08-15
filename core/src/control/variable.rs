@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 
+use super::id::setting_id;
 use super::{
-    ControlError, ControlValue, EntryFlags, Permission, Persistence, ValueConstraints, ValueKind,
-    ValueSource,
+    ControlError, ControlValue, EntryFlags, Permission, Persistence, SettingId, ValueConstraints,
+    ValueKind, ValueSource,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VariableSpec {
+    pub id: SettingId,
     pub name: String,
     pub description: String,
     pub default: ControlValue,
@@ -19,8 +21,10 @@ pub struct VariableSpec {
 
 impl VariableSpec {
     pub fn new(name: impl Into<String>, default: impl Into<ControlValue>) -> Self {
+        let name = name.into();
         Self {
-            name: name.into(),
+            id: setting_id(&name),
+            name,
             description: String::new(),
             default: default.into(),
             constraints: ValueConstraints::default(),
@@ -29,6 +33,11 @@ impl VariableSpec {
             flags: EntryFlags::default(),
             persistence: Persistence::Transient,
         }
+    }
+
+    pub fn with_id(mut self, id: SettingId) -> Self {
+        self.id = id;
+        self
     }
 
     pub fn observed(name: impl Into<String>, initial: impl Into<ControlValue>) -> Self {
@@ -157,6 +166,20 @@ impl VariableEntry {
             new_source,
             changed_source: source,
         })
+    }
+
+    pub fn validate_value(&self, value: &ControlValue) -> Result<(), ControlError> {
+        if value.kind() != self.spec.kind() {
+            return Err(ControlError::InvalidValue {
+                expected: self.spec.kind(),
+                value: value.display_text(),
+            });
+        }
+        self.spec.constraints.validate(value)
+    }
+
+    pub fn layer(&self, source: ValueSource) -> Option<&ControlValue> {
+        self.layers.get(&source)
     }
 
     pub fn set_raw(

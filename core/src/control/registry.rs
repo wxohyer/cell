@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::command::{CommandEntry, CommandHandler};
 use super::policy::ControlPolicy;
 use super::variable::VariableEntry;
 use super::{
-    CommandInvocation, CommandOutput, CommandSpec, ControlError, ControlValue, Principal,
-    RequestId, ValueSource, VariableChange, VariableSnapshot, VariableSpec,
+    CommandInvocation, CommandOutput, CommandSpec, ControlError, ControlValue, PersistedSetting,
+    Persistence, Principal, RequestId, SETTINGS_SCHEMA_VERSION, SettingsImportReport,
+    SettingsSnapshot, ValueSource, VariableChange, VariableSnapshot, VariableSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,11 +75,32 @@ impl ControlRegistry {
         if self.entries.contains_key(&spec.name) {
             return Err(ControlError::DuplicateName(spec.name));
         }
+        if self.entries.values().any(
+            |entry| matches!(entry, Entry::Variable(variable) if variable.spec().id == spec.id),
+        ) {
+            return Err(ControlError::DuplicateId(spec.id.to_string()));
+        }
+        if spec.persistence != Persistence::Transient && spec.flags.read_only {
+            return Err(ControlError::InvalidPersistence(format!(
+                "read-only setting {} cannot use {:?} persistence",
+                spec.name, spec.persistence
+            )));
+        }
+        if spec.persistence != Persistence::Transient && spec.flags.sensitive {
+            return Err(ControlError::InvalidPersistence(format!(
+                "sensitive setting {} must use a dedicated secret store",
+                spec.name
+            )));
+        }
         self.entries.insert(
             spec.name.clone(),
             Entry::Variable(VariableEntry::new(spec)?),
         );
         Ok(())
+    }
+
+    pub fn register_setting(&mut self, spec: VariableSpec) -> Result<(), ControlError> {
+        self.register_variable(spec)
     }
 
     pub fn register_command<F>(&mut self, spec: CommandSpec, handler: F) -> Result<(), ControlError>
@@ -88,6 +110,13 @@ impl ControlRegistry {
         validate_name(&spec.name)?;
         if self.entries.contains_key(&spec.name) {
             return Err(ControlError::DuplicateName(spec.name));
+        }
+        if self
+            .entries
+            .values()
+            .any(|entry| matches!(entry, Entry::Command(command) if command.spec().id == spec.id))
+        {
+            return Err(ControlError::DuplicateId(spec.id.to_string()));
         }
         let name = spec.name.clone();
         let handler: CommandHandler = Box::new(handler);
@@ -124,6 +153,10 @@ impl ControlRegistry {
             }),
             None => Err(ControlError::NotFound(name.to_owned())),
         }
+    }
+
+    pub fn setting(&self, name: &str) -> Result<VariableSnapshot, ControlError> {
+        self.variable(name)
     }
 
     pub fn entries(&self) -> Vec<EntrySnapshot> {
@@ -192,17 +225,34 @@ impl ControlRegistry {
         Ok((change, variable.snapshot()))
     }
 
+    pub(crate) fn save_variable(
+        &mut self,
+        name: &str,
+    ) -> Result<(VariableChange, VariableSnapshot), ControlError> {
+        let variable = self.variable_entry_mut(name)?;
+        let Some(source) = variable.spec().persistence.value_source() else {
+            return Err(ControlError::InvalidPersistence(format!(
+                "{} is transient and cannot be saved",
+                variable.spec().name
+            )));
+        };
+        let value = variable.snapshot().value;
+        let change = variable.set(value, source, false)?;
+        Ok((change, variable.snapshot()))
+    }
+
     pub(crate) fn invoke_command(
         &mut self,
         name: &str,
         request_id: RequestId,
+        principal_id: cell_permission::PrincipalId,
         principal: String,
         target: String,
         arguments: &[String],
     ) -> Result<CommandOutput, ControlError> {
         match self.entries.get_mut(name) {
             Some(Entry::Command(command)) => {
-                command.invoke(request_id, principal, target, arguments)
+                command.invoke(request_id, principal_id, principal, target, arguments)
             }
             Some(Entry::Variable(_)) => Err(ControlError::WrongEntryKind {
                 name: name.to_owned(),
@@ -220,6 +270,126 @@ impl ControlRegistry {
         }
     }
 
+    pub(crate) fn export_settings(
+        &self,
+        scope: Persistence,
+    ) -> Result<SettingsSnapshot, ControlError> {
+        let Some(source) = scope.value_source() else {
+            return Err(ControlError::InvalidPersistence(
+                "transient settings do not have a persistence document".to_owned(),
+            ));
+        };
+        let settings = self
+            .entries
+            .values()
+            .filter_map(|entry| match entry {
+                Entry::Variable(variable) if variable.spec().persistence == scope => {
+                    variable.layer(source).map(|value| PersistedSetting {
+                        id: variable.spec().id,
+                        name: variable.spec().name.clone(),
+                        value: value.clone(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        Ok(SettingsSnapshot::new(scope, settings))
+    }
+
+    pub(crate) fn import_settings(
+        &mut self,
+        snapshot: &SettingsSnapshot,
+    ) -> Result<SettingsImportReport, ControlError> {
+        if snapshot.schema_version != SETTINGS_SCHEMA_VERSION {
+            return Err(ControlError::UnsupportedSchema {
+                expected: SETTINGS_SCHEMA_VERSION,
+                actual: snapshot.schema_version,
+            });
+        }
+        let Some(source) = snapshot.scope.value_source() else {
+            return Err(ControlError::InvalidPersistence(
+                "transient settings cannot be imported".to_owned(),
+            ));
+        };
+
+        let mut names = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut accepted = Vec::new();
+        let mut ignored_names = Vec::new();
+
+        for setting in &snapshot.settings {
+            if !names.insert(setting.name.clone()) {
+                return Err(ControlError::InvalidPersistence(format!(
+                    "duplicate setting name {} in persistence document",
+                    setting.name
+                )));
+            }
+            if !ids.insert(setting.id) {
+                return Err(ControlError::InvalidPersistence(format!(
+                    "duplicate setting ID {} in persistence document",
+                    setting.id
+                )));
+            }
+            match self.entries.get(&setting.name) {
+                None => ignored_names.push(setting.name.clone()),
+                Some(Entry::Command(_)) => {
+                    return Err(ControlError::WrongEntryKind {
+                        name: setting.name.clone(),
+                        expected: EntryKind::Variable,
+                    });
+                }
+                Some(Entry::Variable(variable)) => {
+                    if variable.spec().id != setting.id {
+                        return Err(ControlError::InvalidPersistence(format!(
+                            "setting ID mismatch for {}",
+                            setting.name
+                        )));
+                    }
+                    if variable.spec().persistence != snapshot.scope {
+                        return Err(ControlError::InvalidPersistence(format!(
+                            "setting {} is not persisted in {:?}",
+                            setting.name, snapshot.scope
+                        )));
+                    }
+                    variable.validate_value(&setting.value)?;
+                    accepted.push((setting.name.clone(), setting.value.clone()));
+                }
+            }
+        }
+
+        let accepted_names: BTreeSet<_> = accepted.iter().map(|(name, _)| name.as_str()).collect();
+        let reset_names = self
+            .entries
+            .iter()
+            .filter_map(|(name, entry)| match entry {
+                Entry::Variable(variable)
+                    if variable.spec().persistence == snapshot.scope
+                        && variable.layer(source).is_some()
+                        && !accepted_names.contains(name.as_str()) =>
+                {
+                    Some(name.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        let mut changes = Vec::with_capacity(reset_names.len() + accepted.len());
+        for name in reset_names {
+            let variable = self.variable_entry_mut(&name)?;
+            changes.push(variable.reset(source)?);
+        }
+        for (name, value) in accepted {
+            let variable = self.variable_entry_mut(&name)?;
+            changes.push(variable.set(value, source, false)?);
+        }
+
+        Ok(SettingsImportReport {
+            applied: changes.len(),
+            ignored_names,
+            changes,
+        })
+    }
+
     fn variable_entry_mut(&mut self, name: &str) -> Result<&mut VariableEntry, ControlError> {
         match self.entries.get_mut(name) {
             Some(Entry::Variable(variable)) => Ok(variable),
@@ -233,7 +403,7 @@ impl ControlRegistry {
 }
 
 pub(crate) fn validate_name(name: &str) -> Result<(), ControlError> {
-    const BUILTINS: &[&str] = &["get", "set", "reset", "describe", "list", "help"];
+    const BUILTINS: &[&str] = &["get", "set", "reset", "save", "describe", "list", "help"];
     if name.is_empty() || name.len() > 128 {
         return Err(ControlError::InvalidName(name.to_owned()));
     }
@@ -278,6 +448,20 @@ mod tests {
                 Ok(CommandOutput::completed("unused"))
             }),
             Err(ControlError::DuplicateName(_))
+        ));
+    }
+
+    #[test]
+    fn ids_are_unique_within_each_definition_kind() {
+        let mut registry = ControlRegistry::new();
+        let original = VariableSpec::new("render.vsync", true);
+        let duplicate_id = original.id;
+        registry.register_setting(original).unwrap();
+
+        assert!(matches!(
+            registry
+                .register_setting(VariableSpec::new("render.present", true).with_id(duplicate_id)),
+            Err(ControlError::DuplicateId(_))
         ));
     }
 }

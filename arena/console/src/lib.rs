@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use cell_core::control::{
     ArgumentSpec, CommandOutput, CommandSpec, ControlError, ControlService, ControlValue,
-    EntryFlags, ValueConstraints, ValueKind, VariableSpec,
+    EntryFlags, Persistence, SettingSpec, ValueConstraints, ValueKind, VariableSpec,
 };
 
 /// Terminal-specific host state around the shared runtime control service.
@@ -17,16 +17,18 @@ impl ConsoleDemo {
         let mut control = ControlService::default();
         let exit_requested = Arc::new(AtomicBool::new(false));
 
-        control.registry_mut().register_variable(
-            VariableSpec::new("console.show_target", true)
-                .with_description("Show the selected target in the terminal prompt"),
+        control.registry_mut().register_setting(
+            SettingSpec::new("console.show_target", true)
+                .with_description("Show the selected target in the terminal prompt")
+                .with_persistence(Persistence::User),
         )?;
-        control.registry_mut().register_variable(
-            VariableSpec::new("console.log_level", "info")
+        control.registry_mut().register_setting(
+            SettingSpec::new("console.log_level", "info")
                 .with_description("Minimum terminal log level used by future log adapters")
                 .with_constraints(ValueConstraints::choices([
                     "trace", "debug", "info", "warn", "error",
-                ])),
+                ]))
+                .with_persistence(Persistence::User),
         )?;
         control.registry_mut().register_variable(
             VariableSpec::observed("app.build", env!("CARGO_PKG_VERSION"))
@@ -114,5 +116,21 @@ mod tests {
         let mut demo = ConsoleDemo::new().unwrap();
         demo.control.execute_line(developer(), "local", "app.exit");
         assert!(demo.exit_requested());
+    }
+
+    #[test]
+    fn user_settings_can_be_committed_for_a_storage_adapter() {
+        let mut demo = ConsoleDemo::new().unwrap();
+        demo.control
+            .execute_line(developer(), "local", "console.log_level debug");
+
+        let response = demo
+            .control
+            .execute_line(developer(), "local", "save console.log_level");
+        let snapshot = demo.control.export_settings(Persistence::User).unwrap();
+
+        assert_eq!(response.status, ControlStatus::Succeeded);
+        assert_eq!(snapshot.settings.len(), 1);
+        assert_eq!(snapshot.settings[0].name, "console.log_level");
     }
 }

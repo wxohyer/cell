@@ -18,6 +18,7 @@ describe console.show_target
 console.show_target
 console.show_target false
 set console.log_level debug
+save console.log_level
 reset console.log_level
 console.echo "hello Cell"
 history
@@ -29,14 +30,18 @@ app.exit
 
 | 名称 | 类型 | 作用 |
 | --- | --- | --- |
-| `console.show_target` | 可写 Bool | 控制终端提示符是否显示目标 |
-| `console.log_level` | 可写枚举字符串 | 验证选择约束，供后续日志适配器消费 |
+| `console.show_target` | 可写 User 设置 | 控制终端提示符是否显示目标 |
+| `console.log_level` | 可写 User 设置 | 验证选择约束，供后续日志适配器消费 |
 | `app.build` | 只读字符串 | 当前适配器版本 |
 | `console.echo` | 命令 | 验证可变数量的类型化参数 |
 | `app.exit` | 开发者命令 | 请求终端宿主退出 |
 
 `clear` 和 `history` 属于终端外壳行为，不注册为运行时系统命令。图形控制台可以直接
 使用 `ControlService::history` 和自己的输出清理交互。
+
+`save <name>` 把当前有效值提交到设置声明的 User 或 Project 内存层，使
+`export_settings` 可以把它交给存储适配器；当前终端示例本身不写文件，因此重启后不会
+自动恢复。
 
 ## 边界
 

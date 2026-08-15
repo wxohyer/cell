@@ -12,6 +12,9 @@ pub enum ParsedLine {
     Reset {
         name: String,
     },
+    Save {
+        name: String,
+    },
     Describe {
         name: String,
     },
@@ -109,6 +112,7 @@ pub fn parse_line(line: &str) -> Result<ParsedLine, ControlError> {
             })
         }
         "reset" => one_name("reset", tokens).map(|name| ParsedLine::Reset { name }),
+        "save" => one_name("save", tokens).map(|name| ParsedLine::Save { name }),
         "describe" => one_name("describe", tokens).map(|name| ParsedLine::Describe { name }),
         "list" => {
             if tokens.len() > 1 {

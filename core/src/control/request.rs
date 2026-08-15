@@ -2,6 +2,7 @@ use super::{
     CommandOutput, ControlError, EntrySnapshot, Principal, ValueSource, VariableChange,
     VariableSnapshot,
 };
+use cell_permission::PrincipalId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RequestId(pub u64);
@@ -20,6 +21,9 @@ pub enum ControlOperation {
     Reset {
         name: String,
         source: ValueSource,
+    },
+    Save {
+        name: String,
     },
     Describe {
         name: String,
@@ -131,6 +135,7 @@ pub enum ControlEventKind {
 pub struct HistoryEntry {
     pub sequence: u64,
     pub request_id: RequestId,
+    pub principal_id: PrincipalId,
     pub principal: String,
     pub target: String,
     pub line: String,

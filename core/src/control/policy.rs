@@ -3,6 +3,7 @@ use cell_permission::{
     AuthorizationRequest, CapabilityId, Effect, PolicyId, PolicyRule, PolicySet, PrincipalContext,
     PrincipalId, RoleId, ScopePath, SubjectSelector,
 };
+use serde::{Deserialize, Serialize};
 
 use super::ControlError;
 
@@ -113,7 +114,7 @@ impl EntryFlags {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Persistence {
     #[default]
     Transient,
@@ -121,8 +122,18 @@ pub enum Persistence {
     Project,
 }
 
+impl Persistence {
+    pub fn value_source(self) -> Option<ValueSource> {
+        match self {
+            Self::Transient => None,
+            Self::User => Some(ValueSource::User),
+            Self::Project => Some(ValueSource::Project),
+        }
+    }
+}
+
 /// Ordered from the weakest layer to the strongest layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ValueSource {
     #[default]
     Default,

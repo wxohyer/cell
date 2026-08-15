@@ -1,7 +1,7 @@
 # 统一 ID 系统
 
-> 状态：`cell_id` 基础 crate 已实现；具体领域对象仍按阶段从 UUID、字符串、`u64`
-> 和 `usize` 迁移。
+> 状态：`cell_id` 基础 crate 已实现；权限身份以及 Core 的 Setting/Command 定义已迁移，
+> 其它领域对象仍按阶段从 UUID、字符串、`u64` 和 `usize` 迁移。
 
 Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接保持稳定身份。统一 ID
 系统由根目录 `id/` 中的基础 crate `cell_id` 提供。它不依赖其它 Cell crate，

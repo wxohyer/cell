@@ -1,4 +1,7 @@
-use super::{ControlError, ControlValue, EntryFlags, Permission, RequestId, ValueKind};
+use cell_permission::PrincipalId;
+
+use super::id::command_id;
+use super::{CommandId, ControlError, ControlValue, EntryFlags, Permission, RequestId, ValueKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArgumentSpec {
@@ -39,6 +42,7 @@ impl ArgumentSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandSpec {
+    pub id: CommandId,
     pub name: String,
     pub description: String,
     pub arguments: Vec<ArgumentSpec>,
@@ -48,13 +52,20 @@ pub struct CommandSpec {
 
 impl CommandSpec {
     pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
         Self {
-            name: name.into(),
+            id: command_id(&name),
+            name,
             description: String::new(),
             arguments: Vec::new(),
             permission: Permission::Operate,
             flags: EntryFlags::default(),
         }
+    }
+
+    pub fn with_id(mut self, id: CommandId) -> Self {
+        self.id = id;
+        self
     }
 
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
@@ -102,6 +113,7 @@ impl CommandSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandInvocation {
     pub request_id: RequestId,
+    pub principal_id: PrincipalId,
     pub principal: String,
     pub target: String,
     pub arguments: Vec<ControlValue>,
@@ -156,6 +168,7 @@ impl CommandEntry {
     pub fn invoke(
         &mut self,
         request_id: RequestId,
+        principal_id: PrincipalId,
         principal: String,
         target: String,
         raw_arguments: &[String],
@@ -195,6 +208,7 @@ impl CommandEntry {
 
         (self.handler)(&CommandInvocation {
             request_id,
+            principal_id,
             principal,
             target,
             arguments: parsed,

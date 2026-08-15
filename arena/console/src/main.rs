@@ -7,7 +7,7 @@ fn main() {
     let mut demo = ConsoleDemo::default();
     let principal = Principal::local("terminal", Permission::Admin);
     println!("Cell Runtime Control terminal adapter");
-    println!("Type `help`, `describe <name>`, or `app.exit`.");
+    println!("Type `help`, `describe <name>`, `save <name>`, or `app.exit`.");
 
     loop {
         let prompt = if demo.show_target() {

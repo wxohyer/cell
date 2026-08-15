@@ -21,6 +21,7 @@
 - [系统概览](architecture/overview.md)
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
+- [运行时控制系统](architecture/runtime-control.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 
@@ -38,6 +39,7 @@
 
 ## 模块文档
 
+- [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
 - [Document](../doc/README.md)
 - [Editor](../editor/README.md)

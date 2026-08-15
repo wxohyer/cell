@@ -9,14 +9,15 @@
 
 | crate | 直接内部依赖 |
 | --- | --- |
-| `math`、`core`、`blueprint`、`doc`、`cell_perf` | 无 |
-| `eui` | `animation`、`math` |
-| `eui_winit` | `eui`、`input`、`math`、`render` |
-| `editor` | `blueprint`、`math` |
-| `input` | `math`；可选 `eui`、`core` |
-| `render` | `math`、`eui`、`input` |
-| `animation` | `math`；可选 glTF 资产导入不改变内部 crate 依赖 |
-| `app/*`、`arena/*` | 按应用目标装配上述模块 |
+| `cell_core` | 无 |
+| `math`、`blueprint`、`doc`、`cell_perf` | `cell_core` |
+| `eui` | `cell_core`、`animation`、`math` |
+| `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
+| `editor` | `cell_core`、`blueprint`、`math` |
+| `input` | `cell_core`、`math`；可选 `eui` |
+| `render` | `cell_core`、`math`、`eui`、`input` |
+| `animation` | `cell_core`、`math`；可选 glTF 资产导入不改变内部 crate 依赖 |
+| `app/*`、`arena/*`、`examples/*` | 直接依赖 `cell_core`，并按目标装配其它模块 |
 
 重新生成检查数据：
 
@@ -26,7 +27,9 @@ cargo metadata --no-deps --format-version 1
 
 ## 目标约束
 
-- 基础层不得依赖框架层、应用层或实验层。
+- `cell_core` 是依赖图根节点，不得依赖任何其它 Cell crate。
+- 所有工作区项目直接声明 `cell_core = { workspace = true }`。
+- 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
 - `editor` 不拥有窗口、surface 或平台主循环。
 - 正式 crate 不依赖 `app/*` 或 `arena/*`。
@@ -44,5 +47,5 @@ cargo metadata --no-deps --format-version 1
 
 ## 已知例外
 
-`input` 通过 feature 可选依赖 `eui` 和 `core`，用于提供集成适配器。当前保留此实现，
-但任何扩展都应先评估适配器是否应放到独立集成 crate 或应用组合层。
+`input` 通过 feature 可选依赖 `eui`，用于提供集成适配器。任何扩展都应先评估适配器
+是否应放到独立集成 crate 或应用组合层。

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cell_core = { workspace = true }
 math = { path = "../math" }
 wgpu = { workspace = true }
 winit = { workspace = true }

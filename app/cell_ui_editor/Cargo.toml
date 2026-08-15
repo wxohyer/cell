@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cell_core = { workspace = true }
 anyhow = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
@@ -16,4 +17,3 @@ eui = { path = "../../eui" }
 input = { path = "../../input", default-features = false, features = ["eui"] }
 math = { path = "../../math" }
 render = { path = "../../render" }
-

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cell_core = { workspace = true }
 animation = { path = "../animation", default-features = false }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "js"] }

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+cell_core = { workspace = true }
 anyhow = { workspace = true }
 env_logger = { workspace = true }
 eui = { path = "../eui" }

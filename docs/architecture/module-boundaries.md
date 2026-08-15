@@ -22,16 +22,23 @@
 
 | 模块 | 目标职责 | 不负责 |
 | --- | --- | --- |
+| `cell_id` | 持久 ID 格式、类型化包装、解析、序列化和生成器 | 领域对象目录、内容存储和运行时句柄分配 |
 | `cell_permission` | 身份上下文值类型、能力、作用域、策略、角色关系、权限判定与审计格式 | 登录、网络、持久化、加密和领域语义 |
-| `db` | 统一资源目录、内容对象、事务、历史、版本、依赖、恢复和存储后端契约 | 领域执行、渲染、认证和 UI |
+| `cell_storage` | 虚拟路径、字节读写、范围读取、原子替换和平台存储后端 | Asset、版本、权限和领域格式 |
+| `db` | 统一资源目录、内容对象、事务、历史、版本、依赖和恢复 | 领域执行、渲染、认证和 UI |
+| `cell_console` | Console 会话、输入历史、补全、输出和展示模型 | 设置/命令注册、权限、UI Widget 和网络传输 |
+| `cell_control_remote` | Control 协议、连接、认证适配、订阅、限流和传输 | 领域状态直接修改、TLS 托管和任意 Shell |
 
-- `cell_permission` 是新的独立基础节点，不依赖其它 Cell crate；
+- `cell_id` 是新的最低层基础节点，不依赖其它 Cell crate；
+- `cell_permission` 只依赖 `cell_id`；
+- `cell_storage` 不拥有资源或权限语义；
 - `cell_core::control` 在迁移后依赖 `cell_permission`，不再拥有通用权限算法；
 - `db` 持久化权限策略，但把判定委托给 `cell_permission`；
 - Blueprint、场景等模块声明自己的能力和资源适配，基础模块不硬编码领域词汇。
 
-详细设计见[统一权限系统](permission-system.md)和
-[文档与资源管理系统](document-resource-system.md)。
+详细设计见[统一 ID 系统](id-system.md)、[统一权限系统](permission-system.md)、
+[跨平台存储系统](storage-system.md)、[文档与资源管理系统](document-resource-system.md)
+和[Cell Console 系统](console-system.md)。
 
 ## 组合与实验
 

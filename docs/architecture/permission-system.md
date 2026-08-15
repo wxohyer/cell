@@ -5,7 +5,8 @@
 
 Cell 需要让 Console、工程资源、Blueprint、场景、课件和未来远程服务共享同一套权限
 判定规则。权限能力从 `cell_core` 中拆分为独立基础 crate：目录 `permission/`，Cargo
-包名和 Rust crate 名为 `cell_permission`。
+包名和 Rust crate 名为 `cell_permission`。它只依赖最低层的 `cell_id`，身份类 ID 使用
+统一的类型化 128 位表示。
 
 对应决策见
 [ADR-0005：独立权限基础模块](../adr/0005-shared-permission-foundation.md)。
@@ -45,6 +46,7 @@ Cell 需要让 Console、工程资源、Blueprint、场景、课件和未来远�
 
 ```mermaid
 flowchart TD
+    Id["cell_id<br/>统一类型化 ID"]
     Permission["cell_permission<br/>身份上下文 + 策略 + 判定器"]
     Core["cell_core::control"]
     DB["db"]
@@ -52,6 +54,7 @@ flowchart TD
     Render["render / scene"]
     Apps["app/*"]
 
+    Permission --> Id
     Core --> Permission
     DB --> Permission
     Blueprint --> Permission
@@ -61,7 +64,7 @@ flowchart TD
     Apps --> DB
 ```
 
-`cell_permission` 不依赖其它 Cell crate，因此不会因为共享权限形成循环依赖。不是每个
+`cell_permission` 除 `cell_id` 外不依赖其它 Cell crate，因此不会因为共享权限形成循环依赖。不是每个
 领域 crate 都必须直接依赖它：只需要在本模块内作出权限决策或声明领域能力的模块才
 直接依赖，纯数据或算法模块可以由应用层适配。
 

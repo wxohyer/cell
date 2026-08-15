@@ -1,0 +1,79 @@
+# Cell Console 系统
+
+> 状态：目标架构已接受。当前已有 `cell_core::control` 和 `arena/console` 终端验证
+> 程序，正式 `cell_console`、EUI Console 和远程适配器尚未建立。
+
+Console 是系统设置、观测状态和注册命令的交互前端，不拥有控制语义。根目录
+`console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接
+复用同一个结构化 Control API。
+
+对应决策见[ADR-0009：Console 作为 Control 前端](../adr/0009-console-control-frontend.md)。
+
+## 分层
+
+```mermaid
+flowchart LR
+    Terminal["终端前端"]
+    EUI["EUI Console"]
+    RemoteClient["远程客户端"]
+    Console["cell_console<br/>会话 + 历史 + 补全 + 展示模型"]
+    Client["ControlClient"]
+    Core["cell_core::control"]
+    Remote["cell_control_remote"]
+
+    Terminal --> Console
+    EUI --> Console
+    RemoteClient --> Console
+    Console --> Client
+    Client --> Core
+    Client --> Remote
+```
+
+`cell_console` 负责：
+
+- 输入历史、滚动输出、过滤、搜索和结构化结果格式化；
+- 命令和设置补全、帮助和描述；
+- 当前目标、会话、连接和异步任务展示状态；
+- 设置列表与编辑所需的前端状态；
+- 不依赖 EUI、终端或网络的可测试 View Model。
+
+它不负责：
+
+- 注册设置和命令；
+- 权限判定和领域状态修改；
+- 任意操作系统 Shell；
+- 网络认证、TLS 和传输；
+- EUI Widget 实现和平台事件循环。
+
+## 本地前端
+
+当前 `arena/console` 作为行为基线，正式化时迁移到可发布的终端适配器或示例。EUI
+Console 由应用使用 EUI 基础控件组合，提供 Overlay 和底部面板两种形态，包括输入、
+补全、历史、变量树、详情、任务进度、权限拒绝和连接状态。
+
+Blueprint Debug Console 保持具体 Blueprint 实例作用域；应用级 Cell Console 可以
+选择该实例为目标，但不能把调试器状态与全局设置注册表合并为另一套语义。
+
+## 远程连接
+
+`cell_control_remote` 位于网络适配层：
+
+- 完成协议版本握手、应用实例发现和请求关联；
+- 认证适配器创建 `PrincipalContext`；
+- 传输设置查询/修改、命令执行、任务进度和事件订阅；
+- 所有请求进入 `ControlHandle`，由应用在安全点执行；
+- 远程默认关闭，条目仍需显式允许远程；
+- 限制消息大小、频率、并发、订阅数量和会话寿命；
+- TLS 和凭据托管由宿主部署层负责。
+
+协议消息与具体传输分离，第一种网络传输目标为 WebSocket。远程接口不提供任意文件
+路径、Shell、管道、重定向或环境变量展开。
+
+## 验证要求
+
+- 终端、EUI 和测试客户端消费同一结构化响应；
+- 输入历史、补全、过滤、任务取消和目标切换单元测试；
+- EUI Console 实际运行和视觉/交互检查；
+- 远程回环、认证失败、权限拒绝、限流、断线重连和 Release 限制测试；
+- 敏感设置和参数在历史、日志和网络响应中脱敏；
+- 桌面、Web 和协议兼容性分别验证。

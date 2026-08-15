@@ -27,10 +27,12 @@ cargo metadata --no-deps --format-version 1
 
 ## 目标约束
 
-- `cell_permission` 将成为不依赖其它 Cell crate 的权限基础节点；实现完成前它不是当前
+- `cell_id` 将成为不依赖其它 Cell crate 的最低层 ID 基础节点；实现完成前它不是当前
   workspace 成员。
-- `cell_core` 当前是依赖图根节点；权限迁移后只允许新增对 `cell_permission` 的基础
-  依赖，不得依赖其它 Cell crate。
+- `cell_permission` 只允许依赖 `cell_id`；实现完成前它不是当前 workspace 成员。
+- `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
+- `cell_core` 当前是依赖图根节点；迁移后只允许新增对 `cell_id` 和
+  `cell_permission` 的基础依赖，不得依赖其它 Cell crate。
 - 所有工作区项目直接声明 `cell_core = { workspace = true }`。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
@@ -42,6 +44,9 @@ cargo metadata --no-deps --format-version 1
   强制增加该依赖。
 - `db` 可以依赖 `cell_permission` 并持久化其策略类型，`cell_permission` 不得反向
   依赖 `db`。
+- `db` 可以依赖 `cell_storage`，后者不得反向依赖 `db` 或资源领域类型。
+- `cell_console` 依赖 Control 的结构化客户端接口，不得拥有另一套设置或命令注册表；
+  远程传输位于独立适配层。
 - `animation` 的正式 API 保持 UI/窗口/GPU 无关，使 `eui` 可以复用缓动与补间而不
   形成循环依赖；相关集成示例使用 dev-dependencies。
 

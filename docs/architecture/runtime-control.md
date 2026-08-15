@@ -72,6 +72,8 @@ Default，也不能写入只读观测量；宿主使用 `publish_observed` 发�
   `ControlResponse`、`EntrySnapshot` 和 `ControlEvent`。
 - Blueprint Debug Console 保持蓝图实例作用域，不与应用级 Cell Console 混为一体。
 
+正式 Console 的会话、EUI 和远程边界见[Cell Console 系统](console-system.md)。
+
 ## 验证
 
 ```bash

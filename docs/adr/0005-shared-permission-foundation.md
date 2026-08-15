@@ -15,7 +15,7 @@
 ## 决策
 
 - 新建独立基础 crate：目录 `permission/`，包名和 crate 名 `cell_permission`；
-- `cell_permission` 不依赖其它 Cell crate；
+- `cell_permission` 只依赖最低层 `cell_id`，不依赖其它 Cell crate；
 - 它定义身份上下文值类型、能力标识、分层作用域、策略规则、角色关系、判定结果和
   审计事件格式；
 - 登录认证、网络会话、策略持久化、加密和具体领域能力由上层模块负责；
@@ -28,7 +28,8 @@
 
 ## 后果
 
-- `cell_core` 不再是唯一的内部依赖根；完成迁移后它会依赖 `cell_permission`；
+- `cell_id` 成为新的最低层依赖；`cell_permission` 和 `cell_core` 按需依赖它，完成权限
+  迁移后 `cell_core` 还会依赖 `cell_permission`；
 - 各领域可以声明自己的能力和作用域，而不复制策略判定代码；
 - `db` 可以持久化通用策略，但不会成为认证或授权算法的所有者；
 - 复制、导出、撤销、版本回退和发布必须经过同一授权入口；

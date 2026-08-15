@@ -14,9 +14,12 @@
 ## 架构边界
 
 - `math` 和 `core` 是基础 crates，不能依赖 UI、渲染或应用程序。
-- 已接受但尚未实现的 `cell_permission` 是独立权限基础 crate，不依赖其它 Cell crate；
-  `core`、`db` 和需要授权判定的领域模块可以依赖它。权限内核不得包含 Blueprint、
-  场景、文档存储、登录、网络或 UI 语义。
+- 已接受但尚未实现的 `cell_id` 是最低层 ID 基础 crate，不依赖其它 Cell crate。
+- 已接受但尚未实现的 `cell_permission` 是独立权限基础 crate，只允许依赖
+  `cell_id`；`core`、`db` 和需要授权判定的领域模块可以依赖它。权限内核不得包含
+  Blueprint、场景、文档存储、登录、网络或 UI 语义。
+- 已接受但尚未实现的 `cell_storage` 只负责跨平台字节存储与虚拟路径；资源、版本、
+  权限和领域格式属于 `db` 或更高层。
 - `eui` UI的基础库，所有的 ui 组件都封装在此，其他的项目ui 界面都已此为基础
 - `blueprint` 负责运行时图的语义；`editor` 可以依赖 `blueprint`，但绝不应反向依赖。
 - `app/*` 包是组合根。正式的 crates 不应依赖 `app/*` ，`arena/*`,`examples/*`。

@@ -34,3 +34,6 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0004：cell_core 作为统一基础层](0004-cell-core-foundation.md)
 - [ADR-0005：独立权限基础模块](0005-shared-permission-foundation.md)
 - [ADR-0006：统一文档与资源存储](0006-document-resource-storage.md)
+- [ADR-0007：统一类型化 ID](0007-unified-typed-id.md)
+- [ADR-0008：存储与资源语义分层](0008-storage-resource-separation.md)
+- [ADR-0009：Console 作为 Control 前端](0009-console-control-frontend.md)

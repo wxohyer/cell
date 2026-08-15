@@ -22,8 +22,11 @@
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
 - [运行时控制系统](architecture/runtime-control.md)
+- [统一 ID 系统](architecture/id-system.md)
 - [统一权限系统](architecture/permission-system.md)
+- [跨平台存储系统](architecture/storage-system.md)
 - [文档与资源管理系统](architecture/document-resource-system.md)
+- [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 

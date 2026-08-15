@@ -1,0 +1,638 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+
+use super::policy::ControlPolicy;
+use super::{
+    BuildMode, CommandState, ControlError, ControlEvent, ControlEventKind, ControlOperation,
+    ControlPayload, ControlRegistry, ControlRequest, ControlResponse, ControlValue, EntryKind,
+    EntrySnapshot, HistoryEntry, ParsedLine, Principal, RequestId, ValueSource, VariableSnapshot,
+    parse_line, split_args,
+};
+
+#[derive(Clone, Debug)]
+pub struct ControlConfig {
+    pub build_mode: BuildMode,
+    pub remote_enabled: bool,
+    pub max_history_entries: usize,
+    pub max_events: usize,
+}
+
+impl Default for ControlConfig {
+    fn default() -> Self {
+        Self {
+            build_mode: BuildMode::Development,
+            remote_enabled: false,
+            max_history_entries: 256,
+            max_events: 2_048,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ControlHandle {
+    sender: mpsc::Sender<ControlRequest>,
+    next_request_id: Arc<AtomicU64>,
+}
+
+impl ControlHandle {
+    pub fn submit(
+        &self,
+        principal: Principal,
+        target: impl Into<String>,
+        operation: ControlOperation,
+    ) -> Result<RequestId, ControlError> {
+        let id = RequestId(self.next_request_id.fetch_add(1, Ordering::Relaxed));
+        self.sender
+            .send(ControlRequest {
+                id,
+                principal,
+                target: target.into(),
+                operation,
+            })
+            .map_err(|_| ControlError::Disconnected)?;
+        Ok(id)
+    }
+}
+
+pub struct ControlService {
+    registry: ControlRegistry,
+    config: ControlConfig,
+    receiver: mpsc::Receiver<ControlRequest>,
+    handle: ControlHandle,
+    next_sequence: u64,
+    events: VecDeque<ControlEvent>,
+    history: VecDeque<HistoryEntry>,
+}
+
+impl Default for ControlService {
+    fn default() -> Self {
+        Self::new(ControlConfig::default())
+    }
+}
+
+impl ControlService {
+    pub fn new(config: ControlConfig) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let next_request_id = Arc::new(AtomicU64::new(1));
+        Self {
+            registry: ControlRegistry::new(),
+            config,
+            receiver,
+            handle: ControlHandle {
+                sender,
+                next_request_id,
+            },
+            next_sequence: 1,
+            events: VecDeque::new(),
+            history: VecDeque::new(),
+        }
+    }
+
+    pub fn registry(&self) -> &ControlRegistry {
+        &self.registry
+    }
+
+    pub fn registry_mut(&mut self) -> &mut ControlRegistry {
+        &mut self.registry
+    }
+
+    pub fn handle(&self) -> ControlHandle {
+        self.handle.clone()
+    }
+
+    pub fn execute_line(
+        &mut self,
+        principal: Principal,
+        target: impl Into<String>,
+        line: impl Into<String>,
+    ) -> ControlResponse {
+        self.request(
+            principal,
+            target,
+            ControlOperation::ExecuteLine(line.into()),
+        )
+    }
+
+    pub fn request(
+        &mut self,
+        principal: Principal,
+        target: impl Into<String>,
+        operation: ControlOperation,
+    ) -> ControlResponse {
+        let id = RequestId(self.handle.next_request_id.fetch_add(1, Ordering::Relaxed));
+        self.process_request(ControlRequest {
+            id,
+            principal,
+            target: target.into(),
+            operation,
+        })
+    }
+
+    pub fn process_pending(&mut self) -> Vec<ControlResponse> {
+        let requests: Vec<_> = self.receiver.try_iter().collect();
+        requests
+            .into_iter()
+            .map(|request| self.process_request(request))
+            .collect()
+    }
+
+    pub fn publish_observed(
+        &mut self,
+        name: &str,
+        value: impl Into<ControlValue>,
+    ) -> Result<VariableSnapshot, ControlError> {
+        let (change, snapshot) = self.registry.publish_variable(name, value.into())?;
+        self.push_event(ControlEventKind::VariableChanged(change));
+        Ok(snapshot)
+    }
+
+    pub fn report_task_progress(
+        &mut self,
+        task_id: u64,
+        progress: f32,
+        message: impl Into<String>,
+    ) {
+        self.push_event(ControlEventKind::TaskProgress {
+            task_id,
+            progress: progress.clamp(0.0, 1.0),
+            message: message.into(),
+        });
+    }
+
+    pub fn complete_task(&mut self, task_id: u64, result: Result<String, ControlError>) {
+        self.push_event(ControlEventKind::TaskCompleted { task_id, result });
+    }
+
+    pub fn drain_events(&mut self) -> impl Iterator<Item = ControlEvent> + '_ {
+        self.events.drain(..)
+    }
+
+    pub fn history(&self) -> impl Iterator<Item = &HistoryEntry> {
+        self.history.iter()
+    }
+
+    fn process_request(&mut self, request: ControlRequest) -> ControlResponse {
+        let history_line = match &request.operation {
+            ControlOperation::ExecuteLine(line) => Some(self.sanitize_history(line)),
+            _ => None,
+        };
+
+        let result = self.dispatch(&request);
+        let response = match result {
+            Ok((payload, message, accepted)) => {
+                if accepted {
+                    ControlResponse::accepted(request.id, message, payload)
+                } else {
+                    ControlResponse::success(request.id, message, payload)
+                }
+            }
+            Err(error) => ControlResponse::failure(request.id, error),
+        };
+
+        if let Some(line) = history_line {
+            let sequence = self.next_sequence();
+            self.push_history(HistoryEntry {
+                sequence,
+                request_id: request.id,
+                principal: request.principal.name.clone(),
+                target: request.target.clone(),
+                line,
+            });
+        }
+        self.push_event(ControlEventKind::Response(Box::new(response.clone())));
+        response
+    }
+
+    fn dispatch(
+        &mut self,
+        request: &ControlRequest,
+    ) -> Result<(ControlPayload, String, bool), ControlError> {
+        let operation = match &request.operation {
+            ControlOperation::ExecuteLine(line) => self.operation_from_line(parse_line(line)?)?,
+            operation => operation.clone(),
+        };
+        let policy = self.policy();
+
+        match operation {
+            ControlOperation::ExecuteLine(_) => unreachable!("lines are parsed before dispatch"),
+            ControlOperation::Get { name } => {
+                let snapshot = self.registry.variable(&name)?;
+                policy.check(
+                    &request.principal,
+                    snapshot.spec.read_permission,
+                    snapshot.spec.flags,
+                )?;
+                let message = format!(
+                    "{} = {} ({:?})",
+                    name,
+                    snapshot.value.display_text(),
+                    snapshot.source
+                );
+                Ok((ControlPayload::Variable(snapshot), message, false))
+            }
+            ControlOperation::Set {
+                name,
+                value,
+                source,
+            } => {
+                let snapshot = self.registry.variable(&name)?;
+                policy.check(
+                    &request.principal,
+                    snapshot.spec.write_permission,
+                    snapshot.spec.flags,
+                )?;
+                let (change, snapshot) = self.registry.set_variable(&name, &value, source)?;
+                self.push_event(ControlEventKind::VariableChanged(change));
+                let message = format!(
+                    "{} = {} ({:?})",
+                    name,
+                    snapshot.value.display_text(),
+                    snapshot.source
+                );
+                Ok((ControlPayload::Variable(snapshot), message, false))
+            }
+            ControlOperation::Reset { name, source } => {
+                let snapshot = self.registry.variable(&name)?;
+                policy.check(
+                    &request.principal,
+                    snapshot.spec.write_permission,
+                    snapshot.spec.flags,
+                )?;
+                let (change, snapshot) = self.registry.reset_variable(&name, source)?;
+                self.push_event(ControlEventKind::VariableChanged(change));
+                let message = format!(
+                    "{} = {} ({:?})",
+                    name,
+                    snapshot.value.display_text(),
+                    snapshot.source
+                );
+                Ok((ControlPayload::Variable(snapshot), message, false))
+            }
+            ControlOperation::Describe { name } => {
+                let entry = self
+                    .registry
+                    .entry(&name)
+                    .ok_or_else(|| ControlError::NotFound(name.clone()))?;
+                self.check_entry(&request.principal, &entry, policy)?;
+                let message = describe_entry(&entry);
+                Ok((ControlPayload::Entry(entry), message, false))
+            }
+            ControlOperation::List { prefix } => {
+                let entries = self
+                    .registry
+                    .visible_entries(&prefix, &request.principal, policy);
+                let message = entries
+                    .iter()
+                    .map(|entry| format!("{}\t{}", entry.name(), entry.kind()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok((ControlPayload::Entries(entries), message, false))
+            }
+            ControlOperation::Invoke { name, arguments } => {
+                let entry = self
+                    .registry
+                    .entry(&name)
+                    .ok_or_else(|| ControlError::NotFound(name.clone()))?;
+                self.check_entry(&request.principal, &entry, policy)?;
+                if entry.kind() != EntryKind::Command {
+                    return Err(ControlError::WrongEntryKind {
+                        name,
+                        expected: EntryKind::Command,
+                    });
+                }
+                let output = self.registry.invoke_command(
+                    entry.name(),
+                    request.id,
+                    request.principal.name.clone(),
+                    request.target.clone(),
+                    &arguments,
+                )?;
+                let accepted = matches!(output.state, CommandState::Accepted { .. });
+                let message = output.message.clone();
+                Ok((ControlPayload::Command(output), message, accepted))
+            }
+        }
+    }
+
+    fn operation_from_line(&self, parsed: ParsedLine) -> Result<ControlOperation, ControlError> {
+        Ok(match parsed {
+            ParsedLine::Get { name } => ControlOperation::Get { name },
+            ParsedLine::Set { name, value } => ControlOperation::Set {
+                name,
+                value,
+                source: ValueSource::Session,
+            },
+            ParsedLine::Reset { name } => ControlOperation::Reset {
+                name,
+                source: ValueSource::Session,
+            },
+            ParsedLine::Describe { name } => ControlOperation::Describe { name },
+            ParsedLine::List { prefix } => ControlOperation::List { prefix },
+            ParsedLine::Dispatch { name, arguments } => match self.registry.kind(&name) {
+                Some(EntryKind::Variable) if arguments.is_empty() => ControlOperation::Get { name },
+                Some(EntryKind::Variable) if arguments == ["?".to_owned()] => {
+                    ControlOperation::Describe { name }
+                }
+                Some(EntryKind::Variable) if arguments.len() == 1 => ControlOperation::Set {
+                    name,
+                    value: arguments[0].clone(),
+                    source: ValueSource::Session,
+                },
+                Some(EntryKind::Variable) => {
+                    return Err(ControlError::InvalidSyntax(
+                        "variable shorthand accepts at most one value; quote text containing spaces"
+                            .to_owned(),
+                    ));
+                }
+                Some(EntryKind::Command) => ControlOperation::Invoke { name, arguments },
+                None => return Err(ControlError::NotFound(name)),
+            },
+        })
+    }
+
+    fn check_entry(
+        &self,
+        principal: &Principal,
+        entry: &EntrySnapshot,
+        policy: ControlPolicy,
+    ) -> Result<(), ControlError> {
+        match entry {
+            EntrySnapshot::Variable(variable) => policy.check(
+                principal,
+                variable.spec.read_permission,
+                variable.spec.flags,
+            ),
+            EntrySnapshot::Command(command) => {
+                policy.check(principal, command.permission, command.flags)
+            }
+        }
+    }
+
+    fn sanitize_history(&self, line: &str) -> String {
+        let tokens = split_args(line).unwrap_or_else(|_| {
+            line.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        let name = match tokens.as_slice() {
+            [builtin, name, ..]
+                if matches!(builtin.as_str(), "get" | "set" | "reset" | "describe") =>
+            {
+                name.as_str()
+            }
+            [name, ..] => name.as_str(),
+            [] => return line.to_owned(),
+        };
+        if self.registry.is_sensitive(name) {
+            format!("{name} <redacted>")
+        } else {
+            line.to_owned()
+        }
+    }
+
+    fn policy(&self) -> ControlPolicy {
+        ControlPolicy {
+            build_mode: self.config.build_mode,
+            remote_enabled: self.config.remote_enabled,
+        }
+    }
+
+    fn push_event(&mut self, kind: ControlEventKind) {
+        if self.config.max_events == 0 {
+            return;
+        }
+        let sequence = self.next_sequence();
+        self.events.push_back(ControlEvent { sequence, kind });
+        while self.events.len() > self.config.max_events {
+            self.events.pop_front();
+        }
+    }
+
+    fn push_history(&mut self, entry: HistoryEntry) {
+        if self.config.max_history_entries == 0 {
+            return;
+        }
+        self.history.push_back(entry);
+        while self.history.len() > self.config.max_history_entries {
+            self.history.pop_front();
+        }
+    }
+
+    fn next_sequence(&mut self) -> u64 {
+        let sequence = self.next_sequence;
+        self.next_sequence = self.next_sequence.saturating_add(1);
+        sequence
+    }
+}
+
+fn describe_entry(entry: &EntrySnapshot) -> String {
+    match entry {
+        EntrySnapshot::Variable(variable) => format!(
+            "{} ({}) = {}\n{}",
+            variable.spec.name,
+            variable.spec.kind(),
+            variable.value.display_text(),
+            variable.spec.description
+        ),
+        EntrySnapshot::Command(command) => {
+            let arguments = command
+                .arguments
+                .iter()
+                .map(|argument| {
+                    if argument.required {
+                        format!("<{}:{}>", argument.name, argument.kind)
+                    } else {
+                        format!("[{}:{}]", argument.name, argument.kind)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{} {}\n{}", command.name, arguments, command.description)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::control::{
+        ArgumentSpec, CommandOutput, CommandSpec, ControlStatus, EntryFlags, Permission,
+        ValueConstraints, ValueKind, VariableSpec,
+    };
+
+    fn developer() -> Principal {
+        Principal::local("developer", Permission::Admin)
+    }
+
+    #[test]
+    fn variable_layers_restore_the_previous_effective_value() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("render.scale", 1.0_f64)
+                    .with_constraints(ValueConstraints::numeric_range(0.25, 2.0)),
+            )
+            .unwrap();
+
+        let response = service.request(
+            developer(),
+            "local",
+            ControlOperation::Set {
+                name: "render.scale".to_owned(),
+                value: "1.5".to_owned(),
+                source: ValueSource::Project,
+            },
+        );
+        assert_eq!(response.status, ControlStatus::Succeeded);
+        service.execute_line(developer(), "local", "render.scale 2.0");
+        assert_eq!(
+            service.registry().variable("render.scale").unwrap().value,
+            ControlValue::Float(2.0)
+        );
+        service.execute_line(developer(), "local", "reset render.scale");
+        let variable = service.registry().variable("render.scale").unwrap();
+        assert_eq!(variable.value, ControlValue::Float(1.5));
+        assert_eq!(variable.source, ValueSource::Project);
+    }
+
+    #[test]
+    fn observed_variables_are_read_only_but_publishable_by_the_host() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(VariableSpec::observed("app.fps", 0.0_f64))
+            .unwrap();
+        let denied = service.execute_line(developer(), "local", "app.fps 60");
+        assert_eq!(denied.status, ControlStatus::Failed);
+        service.publish_observed("app.fps", 59.5_f64).unwrap();
+        assert_eq!(
+            service.registry().variable("app.fps").unwrap().value,
+            ControlValue::Float(59.5)
+        );
+    }
+
+    #[test]
+    fn commands_receive_typed_arguments_and_target() {
+        let observed = Arc::new(Mutex::new(None));
+        let captured = observed.clone();
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_command(
+                CommandSpec::new("blueprint.pause")
+                    .with_argument(ArgumentSpec::required("delay", ValueKind::Float)),
+                move |invocation| {
+                    *captured.lock().unwrap() =
+                        Some((invocation.target.clone(), invocation.arguments.clone()));
+                    Ok(CommandOutput::completed("paused"))
+                },
+            )
+            .unwrap();
+
+        let response = service.execute_line(developer(), "world:7", "blueprint.pause 0.25");
+        assert_eq!(response.status, ControlStatus::Succeeded);
+        assert_eq!(
+            *observed.lock().unwrap(),
+            Some(("world:7".to_owned(), vec![ControlValue::Float(0.25)]))
+        );
+    }
+
+    #[test]
+    fn remote_access_is_disabled_and_then_requires_an_entry_allowlist() {
+        let mut service = ControlService::new(ControlConfig {
+            remote_enabled: true,
+            ..ControlConfig::default()
+        });
+        service
+            .registry_mut()
+            .register_variable(VariableSpec::new("app.local", true))
+            .unwrap();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("app.remote", true)
+                    .with_flags(EntryFlags::default().allow_remote()),
+            )
+            .unwrap();
+        let remote = Principal::remote("qa", Permission::Operate);
+        assert_eq!(
+            service
+                .execute_line(remote.clone(), "local", "app.local")
+                .status,
+            ControlStatus::Failed
+        );
+        assert_eq!(
+            service.execute_line(remote, "local", "app.remote").status,
+            ControlStatus::Succeeded
+        );
+    }
+
+    #[test]
+    fn queued_requests_are_processed_at_the_service_safe_point() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(VariableSpec::new("ui.scale", 1.0_f64))
+            .unwrap();
+        let handle = service.handle();
+        let id = handle
+            .submit(
+                developer(),
+                "local",
+                ControlOperation::ExecuteLine("ui.scale 1.25".to_owned()),
+            )
+            .unwrap();
+        assert_eq!(service.process_pending()[0].request_id, id);
+        assert_eq!(
+            service.registry().variable("ui.scale").unwrap().value,
+            ControlValue::Float(1.25)
+        );
+    }
+
+    #[test]
+    fn sensitive_values_are_redacted_from_history() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("remote.token", "").with_flags(EntryFlags::default().sensitive()),
+            )
+            .unwrap();
+        service.execute_line(developer(), "local", "set remote.token secret-value");
+        assert_eq!(
+            service.history().next().unwrap().line,
+            "remote.token <redacted>"
+        );
+        service.execute_line(developer(), "local", "remote.token \"unterminated");
+        assert_eq!(
+            service.history().last().unwrap().line,
+            "remote.token <redacted>"
+        );
+    }
+
+    #[test]
+    fn read_permission_does_not_grant_variable_writes() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(VariableSpec::new("app.enabled", true))
+            .unwrap();
+        let reader = Principal::local("observer", Permission::Read);
+        assert_eq!(
+            service
+                .execute_line(reader.clone(), "local", "app.enabled")
+                .status,
+            ControlStatus::Succeeded
+        );
+        assert_eq!(
+            service
+                .execute_line(reader, "local", "app.enabled false")
+                .status,
+            ControlStatus::Failed
+        );
+    }
+}

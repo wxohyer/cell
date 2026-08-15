@@ -4,6 +4,52 @@
 `World`、`Entity`、`Component`、`Resource`、`Plugin`、`Schedule` 和 `System`
 基础类型；运行时变量与命令由 `control` 模块提供。
 
+## 模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `ecs` | `App`、`World`、组件、资源、Plugin、Schedule 与 System |
+| `control` | 类型化系统变量、注册命令、权限、来源层、请求/响应、事件与历史 |
+
+## Runtime Control
+
+`ControlService` 是每个应用运行实例拥有的服务，不是全局单例。注册表和请求执行位于
+应用更新线程；其它线程或远程适配器通过 `ControlHandle` 提交请求，宿主在安全点调用
+`process_pending`。
+
+```rust
+use cell_core::control::{
+    CommandOutput, CommandSpec, ControlService, Permission, Principal, VariableSpec,
+};
+
+let mut control = ControlService::default();
+control
+    .registry_mut()
+    .register_variable(
+        VariableSpec::new("render.vsync", true)
+            .with_description("Enable vertical synchronization"),
+    )?;
+control.registry_mut().register_command(
+    CommandSpec::new("render.reload_shaders"),
+    |_invocation| Ok(CommandOutput::completed("reload queued")),
+)?;
+
+let response = control.execute_line(
+    Principal::local("developer", Permission::Admin),
+    "local",
+    "render.vsync false",
+);
+assert_eq!(response.message, "render.vsync = false (Session)");
+# Ok::<(), cell_core::control::ControlError>(())
+```
+
+变量来源按 `Default < Project < Platform < User < CommandLine < Session < CodeOverride`
+排序。移除较高层后会自动恢复下一层的有效值。只读观测量由宿主通过
+`publish_observed` 更新；普通请求不能写入。
+
+远程请求默认关闭。即使宿主启用远程请求，每个变量或命令仍需显式设置
+`EntryFlags::allow_remote()`，并继续接受调用者权限检查。
+
 ## 边界
 
 - 不依赖 UI、渲染、平台窗口或具体应用。
@@ -11,6 +57,7 @@
   `cell_core`。
 - `input` 可以通过可选 feature 提供 ECS 集成，`cell_core` 不反向依赖 input。
 - 用户界面、网络传输、文件持久化与具体领域命令由上层适配器实现。
+- 系统命令只执行已注册处理器；本模块不提供任意操作系统 Shell。
 
 ## 验证
 

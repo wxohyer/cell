@@ -5,6 +5,7 @@
 pub mod badge;
 pub mod button;
 pub mod checkbox;
+pub mod collapse;
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
@@ -51,6 +52,10 @@ pub use badge::{
 };
 pub use button::{Button, ButtonEvent, ButtonStyle, ButtonVisual};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
+pub use collapse::{
+    Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,
+    CollapseStyle, CollapseTrigger,
+};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;

@@ -13,6 +13,7 @@ use math::{GlyphQuad, Rect, UiMesh, UiMeshBuilder, Vec2};
 
 use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
+use super::collapse::{Collapse, CollapseEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
@@ -103,6 +104,7 @@ pub struct UiFrame {
     pub popconfirm_events: Vec<(WidgetId, PopconfirmEvent)>,
     pub message_events: Vec<(WidgetId, MessageEvent)>,
     pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
+    pub collapse_events: Vec<(WidgetId, CollapseEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub time_picker_events: Vec<(WidgetId, TimePickerEvent)>,
     pub date_picker_events: Vec<(WidgetId, DatePickerEvent)>,
@@ -124,6 +126,7 @@ pub struct UiFrame {
     pub ime_position: Option<Vec2>,
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,
+    post_interaction_layout: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -304,7 +307,7 @@ impl UiScene {
             prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
-        let layout_elapsed = layout_started.elapsed();
+        let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
 
         if let Some(focused) = self.focused
@@ -439,6 +442,16 @@ impl UiScene {
             self.focus_visible = false;
             self.dirty = true;
         }
+
+        // 交互或动画可能改变首选尺寸。必须在清除失效标记之前提交这次布局，
+        // 否则会出现视觉状态已结束、子树仍停留在上一帧矩形的情况。
+        let post_interaction_layout_started = Instant::now();
+        if frame.post_interaction_layout {
+            self.root.layout(Vec2::new(0.0, 0.0), size);
+            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            self.dirty = true;
+        }
+        layout_elapsed += post_interaction_layout_started.elapsed();
 
         frame.cursor_icon = cursor_icon;
         frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
@@ -694,7 +707,19 @@ fn update_widget_interactions(
     let is_focused = focused == Some(widget_id);
     let is_focus_visible = is_focused && focus_visible;
 
-    if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+    if let Some(collapse) = widget.as_any_mut().downcast_mut::<Collapse>() {
+        if let Some(event) = collapse.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            focus_visible: is_focus_visible,
+            activate: activate && is_focused,
+            text_edit: None,
+        }) {
+            frame.collapse_events.push((widget_id, event));
+        }
+        frame.post_interaction_layout |=
+            collapse.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
+    } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
         let event = button.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,

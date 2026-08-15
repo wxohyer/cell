@@ -50,6 +50,44 @@ info、success、warning、error 与 loading，定时自动关闭、悬停暂停
 `MessageConfig`，从而复用统一的屏幕反馈表现；自定义打印颜色可通过
 `MessageConfig::with_text_color` 保留。
 
+## Collapse
+
+`Collapse` 是容器型复合控件：它管理 Header 的展开状态、手风琴约束、触发区域与动画，
+每个 `CollapseItem` 的 Body 则持有一个任意 `WidgetRef`。收起时内容对象仍保留，因此输入值
+等内部状态不会丢失；只有展开中或已展开的 Body 才参与布局、渲染和事件遍历。
+
+```xml
+<Collapse id="settings" active-keys="general" accordion="false">
+  <CollapseItem key="general" label="基础设置" extra="已配置"
+                icon-path="M12 2 L22 12 L12 22 L2 12 Z">
+    <VBox><Label text="任意子控件内容"/></VBox>
+  </CollapseItem>
+  <CollapseItem key="advanced" label="高级设置" collapsible="icon">
+    <VBox><Label text="只有箭头触发展开"/></VBox>
+  </CollapseItem>
+</Collapse>
+```
+
+`collapsible` 支持 `header`、`icon` 和 `disabled`；`show-arrow` 控制箭头；`size` 支持
+small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。状态变化通过
+`UiFrame::collapse_events` 返回 `CollapseEvent`，其中包含本次 key、展开状态和完整
+`active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
+`icon-mode` 支持 `fill` 或 `stroke`。
+
+## Icon 与简单 SVG
+
+`Icon` 支持字体符号、图片以及预解析的 `SvgIcon`。声明式界面可直接提供 SVG 的 path
+数据，EUI 会在构建阶段解析一次，并在渲染阶段复用生成的几何：
+
+```xml
+<Icon svg-path="M4 3 H18 L21 6 V21 H3 V3 Z"
+      view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"
+      size="24" color="#58d88b" background="none"/>
+```
+
+这里的“简单 SVG”支持单个 `path d`、`viewBox`、fill/stroke 与线宽，不负责 CSS、滤镜、
+文本、外部图片或脚本。复杂 SVG 应在资源管线中预处理。
+
 ## Inspector / DetailsPanel
 
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，

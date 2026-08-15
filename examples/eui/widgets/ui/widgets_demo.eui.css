@@ -288,6 +288,31 @@
 .ribbon-title { color: #e2e9f5; font-size: 14; padding: 0; }
 .ribbon-purple { color: #722ed1; }
 
+.demo-collapse {
+  min-width: 620;
+  header-height: 42;
+  header-padding: 10 16;
+  body-padding: 12 16;
+  background: #17202d;
+  header-background: #1f2937;
+  header-hover-background: #28364a;
+  body-background: #141c27;
+  border-color: #3a4b63;
+  border-width: 1;
+  corner-radius: 8;
+  color: #e2e9f5;
+  disabled-color: #637086;
+  extra-color: #58d88b;
+  arrow-color: #91b9f2;
+  icon-color: #58d88b;
+  icon-size: 16;
+  icon-gap: 8;
+  focus-color: #6f9fe8;
+  font-size: 14;
+}
+.collapse-body { padding: 0; spacing: 5; background: #141c27; border-color: none; }
+.collapse-title { color: #dbe5f4; font-size: 13; padding: 0; }
+
 .message-row { padding: 10 0; spacing: 12; }
 .message-button {
   width: 116;

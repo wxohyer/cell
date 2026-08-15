@@ -216,6 +216,34 @@
             <Label class="field-caption">数字徽标绑定 InputNumber；修改“输入控件”页中的数量可实时更新。</Label>
           </VBox>
         </Tab>
+        <Tab title="容器 Collapse">
+          <VBox class="tab-page">
+            <Label class="section-title">折叠面板</Label>
+            <Label class="field-caption">内容是任意 EUI 控件；支持多项展开、禁用项、图标触发和 Extra。</Label>
+            <Collapse id="settings-collapse" class="demo-collapse" active-keys="general,advanced">
+              <CollapseItem key="general" label="基础设置" extra="已配置"
+                  icon-path="M12 2 L22 12 L12 22 L2 12 Z" icon-mode="fill">
+                <VBox class="collapse-body">
+                  <Label class="collapse-title">General Settings</Label>
+                  <Label class="field-caption">面板 Body 中可以继续组合 Label、Button、表单或其他容器。</Label>
+                </VBox>
+              </CollapseItem>
+              <CollapseItem key="advanced" label="高级设置" collapsible="icon"
+                  icon-path="M4 6 H20 M4 12 H20 M4 18 H20 M8 3 V9 M16 9 V15 M10 15 V21"
+                  icon-mode="stroke" icon-stroke-width="1.5">
+                <VBox class="collapse-body">
+                  <Label class="collapse-title">仅箭头可触发</Label>
+                  <Label class="field-caption">标题区域不会切换展开状态，适合 Header 中存在其他操作的场景。</Label>
+                </VBox>
+              </CollapseItem>
+              <CollapseItem key="disabled" label="不可用设置" disabled="true">
+                <VBox class="collapse-body">
+                  <Label class="field-caption">禁用面板不会响应指针或键盘激活。</Label>
+                </VBox>
+              </CollapseItem>
+            </Collapse>
+          </VBox>
+        </Tab>
         <Tab title="反馈 Message">
           <VBox class="tab-page">
             <Label class="section-title">轻量全局反馈</Label>

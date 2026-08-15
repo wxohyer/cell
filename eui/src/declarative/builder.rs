@@ -3,9 +3,12 @@
 //! 构建阶段同时登记字符串 id、模型绑定和命令名称，运行时可据此完成
 //! ViewModel 与控件之间的同步，而不需要把业务逻辑写进 XML。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
 
-use math::{Color32, CornerRadii, Stroke, Vec2};
+use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
     Frame, Margin,
@@ -15,13 +18,14 @@ use crate::{
     },
     widgets::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
-        BadgeStyle, Button, ButtonStyle, ButtonVisual, DatePicker, DateValue, Dropdown,
-        DropdownPlacement, DropdownTrigger, FrameContainer, InputNumber, InputNumberEvent,
-        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
-        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
-        NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
-        Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
-        TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
+        BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
+        CollapseSize, CollapseTrigger, DatePicker, DateValue, Dropdown, DropdownPlacement,
+        DropdownTrigger, FrameContainer, Icon, InputNumber, InputNumberEvent, Inspector,
+        InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
+        MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent, Slider, Switch,
+        SwitchEvent, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle,
+        UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -401,11 +405,13 @@ impl Builder<'_> {
             "Badge" => Box::new(self.build_badge(element, &style)?),
             "BadgeRibbon" => Box::new(self.build_badge_ribbon(element, &style)?),
             "Label" => Box::new(self.build_label(element, &style)?),
+            "Icon" => Box::new(self.build_icon(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
             "TimePicker" => Box::new(self.build_time_picker(element, &style)?),
             "DatePicker" => Box::new(self.build_date_picker(element, &style)?),
             "Message" => Box::new(self.build_message(element, &style)?),
+            "Collapse" => Box::new(self.build_collapse(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
             "ListView" => Box::new(self.build_list_view(element, &style)?),
@@ -740,6 +746,75 @@ impl Builder<'_> {
             ));
         }
         Ok(Label::with_style(element_text(element), target))
+    }
+
+    fn build_icon(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Icon, DeclarativeError> {
+        let svg_path = property(element, style, "svg-path");
+        let mut icon = if let Some(path) = svg_path {
+            Icon::from_svg(parse_simple_svg_icon(
+                element,
+                path,
+                property(element, style, "view-box").unwrap_or("0 0 24 24"),
+                property(element, style, "svg-mode").unwrap_or("fill"),
+                number(element, style, "stroke-width")?.unwrap_or(1.5),
+            )?)
+        } else {
+            Icon::new(
+                property(element, style, "symbol")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| element_text(element)),
+            )
+        };
+        {
+            let target = icon.style_mut();
+            if let Some(value) = number(element, style, "size")? {
+                target.size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.color = value;
+            }
+            if let Some(value) = color(element, style, "background")? {
+                target.background_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+        }
+        if svg_path.is_some() {
+            let mut options = SvgIconOptions::default();
+            match property(element, style, "svg-mode").unwrap_or("fill") {
+                "fill" => options.fill = Some(icon.style().color),
+                "stroke" => {
+                    options.stroke_color = Some(icon.style().color);
+                    options.stroke_width = Some(
+                        number(element, style, "stroke-width")?
+                            .unwrap_or(1.5)
+                            .max(0.1),
+                    );
+                }
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!("Icon 'svg-mode' must be fill or stroke, got '{value}'"),
+                    ));
+                }
+            }
+            icon.set_svg_options(options);
+        }
+        Ok(icon)
     }
 
     fn build_badge(
@@ -1789,6 +1864,191 @@ impl Builder<'_> {
         Ok(tabs)
     }
 
+    fn build_collapse(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Collapse, DeclarativeError> {
+        let mut collapse = Collapse::new();
+        collapse.set_accordion(bool_property(element, style, "accordion")?.unwrap_or(false));
+        collapse.set_bordered(bool_property(element, style, "bordered")?.unwrap_or(true));
+        collapse.set_ghost(bool_property(element, style, "ghost")?.unwrap_or(false));
+        collapse.set_size(match property(element, style, "size").unwrap_or("medium") {
+            "small" => CollapseSize::Small,
+            "medium" => CollapseSize::Medium,
+            "large" => CollapseSize::Large,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Collapse 'size' must be small, medium, or large, got '{value}'"),
+                ));
+            }
+        });
+
+        {
+            let target = collapse.style_mut();
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "header-height")? {
+                target.header_height = value.max(1.0);
+            }
+            if let Some(value) = vector(element, style, "header-padding")? {
+                target.header_padding = value;
+            }
+            if let Some(value) = vector(element, style, "body-padding")? {
+                target.body_padding = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "extra-font-size")? {
+                target.extra_font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "arrow-size")? {
+                target.arrow_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "arrow-gap")? {
+                target.arrow_gap = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "icon-size")? {
+                target.icon_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "icon-gap")? {
+                target.icon_gap = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "header-background")?.flatten() {
+                target.header_background = value;
+            }
+            if let Some(value) = color(element, style, "header-hover-background")?.flatten() {
+                target.header_hover_background = value;
+            }
+            if let Some(value) = color(element, style, "body-background")?.flatten() {
+                target.body_background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "extra-color")?.flatten() {
+                target.extra_text_color = value;
+            }
+            if let Some(value) = color(element, style, "arrow-color")?.flatten() {
+                target.arrow_color = value;
+            }
+            if let Some(value) = color(element, style, "icon-color")?.flatten() {
+                target.icon_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-color")?.flatten() {
+                target.focus_color = value;
+            }
+        }
+
+        for child in &element.children {
+            if child.tag != "CollapseItem" {
+                return Err(build_error(
+                    child,
+                    "Collapse children must be CollapseItem elements",
+                ));
+            }
+            let key = child
+                .attribute("key")
+                .ok_or_else(|| build_error(child, "CollapseItem requires a key"))?;
+            let label = child
+                .attribute("label")
+                .or_else(|| child.attribute("title"))
+                .ok_or_else(|| build_error(child, "CollapseItem requires a label"))?;
+            let content = self.build_element(only_child(child)?)?;
+            let mut item = CollapseItem::with_widget(key, label, content)
+                .with_expanded(bool_attribute(child, "expanded")?.unwrap_or(false));
+            if let Some(extra) = child.attribute("extra") {
+                item.set_extra(extra);
+            }
+            if let Some(path) = child.attribute("icon-path") {
+                let mode = match child.attribute("icon-mode").unwrap_or("fill") {
+                    "fill" => CollapseIconMode::Fill,
+                    "stroke" => CollapseIconMode::Stroke {
+                        width: child
+                            .attribute("icon-stroke-width")
+                            .map(|value| parse_number(value, child, "icon-stroke-width"))
+                            .transpose()?
+                            .unwrap_or(1.5),
+                    },
+                    value => {
+                        return Err(build_error(
+                            child,
+                            format!(
+                                "CollapseItem 'icon-mode' must be fill or stroke, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                item.set_svg_icon(Some(parse_simple_svg_icon(
+                    child,
+                    path,
+                    child.attribute("icon-view-box").unwrap_or("0 0 24 24"),
+                    child.attribute("icon-mode").unwrap_or("fill"),
+                    match mode {
+                        CollapseIconMode::Fill => 1.5,
+                        CollapseIconMode::Stroke { width } => width,
+                    },
+                )?));
+                item.set_icon_mode(mode);
+            }
+            let show_arrow = bool_attribute(child, "show-arrow")?.unwrap_or(true);
+            let trigger = if bool_attribute(child, "disabled")?.unwrap_or(false) {
+                CollapseTrigger::Disabled
+            } else {
+                match child.attribute("collapsible").unwrap_or("header") {
+                    "header" => CollapseTrigger::Header,
+                    "icon" => CollapseTrigger::Icon,
+                    "disabled" => CollapseTrigger::Disabled,
+                    value => {
+                        return Err(build_error(
+                            child,
+                            format!(
+                                "CollapseItem 'collapsible' must be header, icon, or disabled, got '{value}'"
+                            ),
+                        ));
+                    }
+                }
+            };
+            if !show_arrow && trigger == CollapseTrigger::Icon {
+                return Err(build_error(
+                    child,
+                    "CollapseItem cannot use collapsible='icon' when show-arrow='false'",
+                ));
+            }
+            item.set_trigger(trigger);
+            item.set_show_arrow(show_arrow);
+            collapse
+                .add_item(item)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+
+        if let Some(keys) = element
+            .attribute("active-keys")
+            .or_else(|| element.attribute("default-active-key"))
+        {
+            collapse.set_active_keys(keys.split(',').map(str::trim).filter(|key| !key.is_empty()));
+        }
+        Ok(collapse)
+    }
+
     fn build_menu(
         &self,
         element: &UiElement,
@@ -2662,6 +2922,42 @@ fn build_error(element: &UiElement, message: impl Into<String>) -> DeclarativeEr
     }
 }
 
+fn parse_simple_svg_icon(
+    element: &UiElement,
+    path: &str,
+    view_box: &str,
+    mode: &str,
+    stroke_width: f32,
+) -> Result<Arc<SvgIcon>, DeclarativeError> {
+    let path = escape_xml_attribute(path);
+    let view_box = escape_xml_attribute(view_box);
+    let paint = match mode {
+        "fill" => "fill=\"#000000\"".to_owned(),
+        "stroke" => format!(
+            "fill=\"none\" stroke=\"#000000\" stroke-width=\"{}\" stroke-linecap=\"round\"",
+            stroke_width.max(0.1)
+        ),
+        value => {
+            return Err(build_error(
+                element,
+                format!("SVG mode must be fill or stroke, got '{value}'"),
+            ));
+        }
+    };
+    let source = format!("<svg viewBox=\"{view_box}\"><path d=\"{path}\" {paint}/></svg>");
+    SvgIcon::parse(&source)
+        .map(Arc::new)
+        .map_err(|error| build_error(element, format!("invalid SVG icon: {error}")))
+}
+
+fn escape_xml_attribute(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3152,5 +3448,78 @@ mod tests {
             .err()
             .expect("zero Message max-count must fail");
         assert!(error.to_string().contains("max-count must be at least 1"));
+    }
+
+    #[test]
+    fn builds_collapse_with_arbitrary_widget_content() {
+        let mut output = build(
+            r#"
+            <Collapse id="sections" accordion="true" size="large" active-keys="general">
+              <CollapseItem key="general" label="General" extra="Ready"
+                  icon-path="M12 2 L22 12 L12 22 L2 12 Z">
+                <VBox><Label id="inside-collapse" text="Body"/></VBox>
+              </CollapseItem>
+              <CollapseItem key="advanced" label="Advanced" collapsible="icon">
+                <Button text="Action"/>
+              </CollapseItem>
+            </Collapse>
+            "#,
+        );
+        assert!(output.id("inside-collapse").is_some());
+        let id = output.id("sections").unwrap();
+        let scene = scene_from(&mut output);
+        let collapse = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
+            .unwrap();
+        assert!(collapse.accordion());
+        assert_eq!(collapse.size(), CollapseSize::Large);
+        assert_eq!(collapse.active_keys(), vec!["general"]);
+        assert!(collapse.item("general").unwrap().svg_icon().is_some());
+        assert_eq!(
+            collapse.item("advanced").unwrap().trigger(),
+            CollapseTrigger::Icon
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_collapse_item_keys() {
+        let document = UiDocument::parse(
+            r#"
+            <Collapse>
+              <CollapseItem key="same" label="One"><Label text="1"/></CollapseItem>
+              <CollapseItem key="same" label="Two"><Label text="2"/></CollapseItem>
+            </Collapse>
+            "#,
+        )
+        .unwrap();
+        let error = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .err()
+            .expect("duplicate CollapseItem keys must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("duplicate CollapseItem key 'same'")
+        );
+    }
+
+    #[test]
+    fn builds_simple_svg_icon_from_path_data() {
+        let mut output = build(
+            r##"<Icon id="save-icon" svg-path="M4 3 H18 L21 6 V21 H3 V3 Z"
+                view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"
+                size="24" color="#58d88b" background="none"/>"##,
+        );
+        let id = output.id("save-icon").unwrap();
+        let mut scene = scene_from(&mut output);
+        let icon = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Icon>())
+            .unwrap();
+        assert!(icon.svg_icon().is_some());
+        assert_eq!(icon.style().size, 24.0);
+        let mesh = scene.render(Vec2::new(80.0, 80.0));
+        assert!(!mesh.vertices.is_empty());
     }
 }

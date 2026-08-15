@@ -1,0 +1,1109 @@
+//! 可折叠内容容器，支持多面板、手风琴模式和展开动画。
+
+use std::{error::Error, fmt, sync::Arc};
+
+use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
+use uuid::Uuid;
+
+use crate::{
+    motion::{MotionTheme, SelectionMotion},
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
+
+use super::{
+    visual::lerp_color,
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, estimate_text_size,
+    },
+};
+
+/// 折叠面板的尺寸等级。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CollapseSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// 哪一部分可以触发展开或收起。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CollapseTrigger {
+    #[default]
+    Header,
+    Icon,
+    Disabled,
+}
+
+/// 标题 SVG 图标的绘制模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CollapseIconMode {
+    #[default]
+    Fill,
+    Stroke {
+        width: f32,
+    },
+}
+
+/// 单次面板切换产生的事件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollapseEvent {
+    pub key: String,
+    pub expanded: bool,
+    pub active_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollapseError {
+    EmptyKey,
+    DuplicateKey(String),
+}
+
+impl fmt::Display for CollapseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyKey => formatter.write_str("CollapseItem key cannot be empty"),
+            Self::DuplicateKey(key) => write!(formatter, "duplicate CollapseItem key '{key}'"),
+        }
+    }
+}
+
+impl Error for CollapseError {}
+
+/// 一个可折叠条目。内容控件在收起时仍被保留，以维持内部状态。
+pub struct CollapseItem {
+    key: String,
+    label: String,
+    extra: Option<String>,
+    icon: Option<Arc<SvgIcon>>,
+    icon_mode: CollapseIconMode,
+    content: WidgetRef,
+    trigger: CollapseTrigger,
+    show_arrow: bool,
+    expanded: bool,
+    motion: SelectionMotion,
+    header_bounds: Rect,
+    arrow_bounds: Rect,
+    extra_bounds: Option<Rect>,
+    icon_bounds: Option<Rect>,
+    body_bounds: Rect,
+    content_bounds: Rect,
+}
+
+impl CollapseItem {
+    pub fn new<W: Widget + 'static>(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        content: W,
+    ) -> Self {
+        Self::with_widget(key, label, Box::new(content))
+    }
+
+    pub fn with_widget(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        content: WidgetRef,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            extra: None,
+            icon: None,
+            icon_mode: CollapseIconMode::Fill,
+            content,
+            trigger: CollapseTrigger::Header,
+            show_arrow: true,
+            expanded: false,
+            motion: SelectionMotion::default(),
+            header_bounds: zero_rect(),
+            arrow_bounds: zero_rect(),
+            extra_bounds: None,
+            icon_bounds: None,
+            body_bounds: zero_rect(),
+            content_bounds: zero_rect(),
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = label.into();
+    }
+
+    pub fn extra(&self) -> Option<&str> {
+        self.extra.as_deref()
+    }
+
+    pub fn set_extra(&mut self, extra: impl Into<String>) {
+        self.extra = Some(extra.into());
+    }
+
+    pub fn clear_extra(&mut self) {
+        self.extra = None;
+    }
+
+    pub fn svg_icon(&self) -> Option<&Arc<SvgIcon>> {
+        self.icon.as_ref()
+    }
+
+    pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
+        self.icon = icon;
+    }
+
+    pub fn icon_mode(&self) -> CollapseIconMode {
+        self.icon_mode
+    }
+
+    pub fn set_icon_mode(&mut self, mode: CollapseIconMode) {
+        self.icon_mode = mode;
+    }
+
+    pub fn trigger(&self) -> CollapseTrigger {
+        self.trigger
+    }
+
+    pub fn set_trigger(&mut self, trigger: CollapseTrigger) {
+        self.trigger = trigger;
+    }
+
+    pub fn show_arrow(&self) -> bool {
+        self.show_arrow
+    }
+
+    pub fn set_show_arrow(&mut self, show_arrow: bool) {
+        self.show_arrow = show_arrow;
+        if !show_arrow && self.trigger == CollapseTrigger::Icon {
+            self.trigger = CollapseTrigger::Header;
+        }
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded
+    }
+
+    pub fn with_expanded(mut self, expanded: bool) -> Self {
+        self.snap_expanded(expanded);
+        self
+    }
+
+    pub fn content(&self) -> &dyn Widget {
+        self.content.as_ref()
+    }
+
+    pub fn content_mut(&mut self) -> &mut dyn Widget {
+        self.content.as_mut()
+    }
+
+    fn snap_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
+        self.motion.snap_to(expanded);
+    }
+
+    fn set_expanded(&mut self, expanded: bool) -> bool {
+        if self.expanded == expanded {
+            return false;
+        }
+        self.expanded = expanded;
+        // 先建立 transition target，确保本次切换立即请求后续动画帧。
+        self.motion.update(expanded, 0.0, MotionTheme::default());
+        true
+    }
+
+    fn can_toggle_at(&self, position: Vec2) -> bool {
+        if self.trigger == CollapseTrigger::Disabled
+            || self
+                .extra_bounds
+                .is_some_and(|bounds| contains(bounds, position))
+        {
+            return false;
+        }
+        match self.trigger {
+            CollapseTrigger::Header => contains(self.header_bounds, position),
+            CollapseTrigger::Icon => self.show_arrow && contains(self.arrow_bounds, position),
+            CollapseTrigger::Disabled => false,
+        }
+    }
+}
+
+/// Collapse 的视觉参数。
+#[derive(Clone, Copy, Debug)]
+pub struct CollapseStyle {
+    pub min_width: f32,
+    pub header_height: f32,
+    pub header_padding: Vec2,
+    pub body_padding: Vec2,
+    pub font_size: f32,
+    pub extra_font_size: f32,
+    pub arrow_size: f32,
+    pub arrow_gap: f32,
+    pub icon_size: f32,
+    pub icon_gap: f32,
+    pub border_width: f32,
+    pub corner_radii: CornerRadii,
+    pub background: Color32,
+    pub header_background: Color32,
+    pub header_hover_background: Color32,
+    pub body_background: Color32,
+    pub border_color: Color32,
+    pub text_color: Color32,
+    pub disabled_text_color: Color32,
+    pub extra_text_color: Color32,
+    pub arrow_color: Color32,
+    pub icon_color: Color32,
+    pub focus_color: Color32,
+}
+
+impl CollapseStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        Self {
+            min_width: 240.0,
+            header_height: theme.metrics.control_height_emphasized,
+            header_padding: Vec2::new(16.0, 10.0),
+            body_padding: Vec2::new(16.0, 16.0),
+            font_size: 14.0,
+            extra_font_size: 12.0,
+            arrow_size: 14.0,
+            arrow_gap: 8.0,
+            icon_size: 16.0,
+            icon_gap: 8.0,
+            border_width: 1.0,
+            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
+            background: palette.surface,
+            header_background: palette.elevated,
+            header_hover_background: palette.field,
+            body_background: palette.surface,
+            border_color: palette.border,
+            text_color: palette.text,
+            disabled_text_color: palette.muted,
+            extra_text_color: palette.muted,
+            arrow_color: palette.muted,
+            icon_color: palette.accent,
+            focus_color: palette.accent,
+        }
+    }
+}
+
+impl Default for CollapseStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+/// 管理一组可折叠内容的交互式容器控件。
+pub struct Collapse {
+    id: WidgetId,
+    items: Vec<CollapseItem>,
+    style: CollapseStyle,
+    size: CollapseSize,
+    accordion: bool,
+    bordered: bool,
+    ghost: bool,
+    bounds: Rect,
+    hovered: Option<usize>,
+    pressed: Option<usize>,
+    focus_visible: bool,
+    theme_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for Collapse {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Collapse {
+    pub fn new() -> Self {
+        Self::themed(CollapseStyle::from_theme(&Theme::default()), true)
+    }
+
+    pub fn with_style(style: CollapseStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: CollapseStyle, theme_managed: bool) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            items: Vec::new(),
+            style,
+            size: CollapseSize::Medium,
+            accordion: false,
+            bordered: true,
+            ghost: false,
+            bounds: zero_rect(),
+            hovered: None,
+            pressed: None,
+            focus_visible: false,
+            theme_managed,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn items(&self) -> &[CollapseItem] {
+        &self.items
+    }
+
+    pub fn items_mut(&mut self) -> &mut [CollapseItem] {
+        self.layout_dirty = true;
+        self.dirty = true;
+        &mut self.items
+    }
+
+    pub fn add_item(&mut self, mut item: CollapseItem) -> Result<(), CollapseError> {
+        if item.key.trim().is_empty() {
+            return Err(CollapseError::EmptyKey);
+        }
+        if self.items.iter().any(|existing| existing.key == item.key) {
+            return Err(CollapseError::DuplicateKey(item.key));
+        }
+        if self.accordion && item.expanded && self.items.iter().any(|item| item.expanded) {
+            item.snap_expanded(false);
+        }
+        self.items.push(item);
+        self.layout_dirty = true;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn clear_items(&mut self) {
+        self.items.clear();
+        self.hovered = None;
+        self.pressed = None;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn item(&self, key: &str) -> Option<&CollapseItem> {
+        self.items.iter().find(|item| item.key == key)
+    }
+
+    pub fn item_mut(&mut self, key: &str) -> Option<&mut CollapseItem> {
+        self.layout_dirty = true;
+        self.dirty = true;
+        self.items.iter_mut().find(|item| item.key == key)
+    }
+
+    pub fn active_keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| item.expanded)
+            .map(|item| item.key.as_str())
+            .collect()
+    }
+
+    pub fn set_active_keys<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
+        let mut requested: Vec<&str> = keys.into_iter().collect();
+        if self.accordion {
+            requested.truncate(1);
+        }
+        for item in &mut self.items {
+            let expanded = requested.contains(&item.key.as_str());
+            item.set_expanded(expanded);
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_expanded(&mut self, key: &str, expanded: bool) -> bool {
+        let Some(index) = self.items.iter().position(|item| item.key == key) else {
+            return false;
+        };
+        self.set_index_expanded(index, expanded)
+    }
+
+    pub fn accordion(&self) -> bool {
+        self.accordion
+    }
+
+    pub fn set_accordion(&mut self, accordion: bool) {
+        if self.accordion == accordion {
+            return;
+        }
+        self.accordion = accordion;
+        if accordion {
+            let mut found = false;
+            for item in &mut self.items {
+                if item.expanded && !found {
+                    found = true;
+                } else if item.expanded {
+                    item.set_expanded(false);
+                }
+            }
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn size(&self) -> CollapseSize {
+        self.size
+    }
+
+    pub fn set_size(&mut self, size: CollapseSize) {
+        if self.size != size {
+            self.size = size;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn bordered(&self) -> bool {
+        self.bordered
+    }
+
+    pub fn set_bordered(&mut self, bordered: bool) {
+        if self.bordered != bordered {
+            self.bordered = bordered;
+            self.dirty = true;
+        }
+    }
+
+    pub fn ghost(&self) -> bool {
+        self.ghost
+    }
+
+    pub fn set_ghost(&mut self, ghost: bool) {
+        if self.ghost != ghost {
+            self.ghost = ghost;
+            self.dirty = true;
+        }
+    }
+
+    pub fn style(&self) -> &CollapseStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut CollapseStyle {
+        self.theme_managed = false;
+        self.layout_dirty = true;
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Option<CollapseEvent> {
+        if self.focus_visible != interaction.focus_visible {
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
+
+        let new_hover = interaction.pointer.and_then(|pointer| {
+            self.items
+                .iter()
+                .position(|item| item.can_toggle_at(pointer.position))
+        });
+        if self.hovered != new_hover {
+            self.hovered = new_hover;
+            self.dirty = true;
+        }
+
+        if let Some(pointer) = interaction.pointer {
+            if pointer.pressed {
+                self.pressed = new_hover;
+                self.dirty = true;
+            }
+            if pointer.released {
+                let activated = self.pressed.filter(|pressed| Some(*pressed) == new_hover);
+                self.pressed = None;
+                self.dirty = true;
+                if let Some(index) = activated {
+                    return Some(self.toggle_index(index));
+                }
+            }
+        } else if self.pressed.take().is_some() {
+            self.dirty = true;
+        }
+
+        if interaction.activate && interaction.focus {
+            let index = self.hovered.or_else(|| {
+                self.items
+                    .iter()
+                    .position(|item| item.trigger != CollapseTrigger::Disabled)
+            });
+            if let Some(index) = index {
+                return Some(self.toggle_index(index));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let mut layout_changed = false;
+        for item in &mut self.items {
+            layout_changed |= item.motion.update(item.expanded, delta_seconds, theme);
+        }
+        if layout_changed {
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+        layout_changed
+    }
+
+    fn toggle_index(&mut self, index: usize) -> CollapseEvent {
+        let expanded = !self.items[index].expanded;
+        self.set_index_expanded(index, expanded);
+        CollapseEvent {
+            key: self.items[index].key.clone(),
+            expanded,
+            active_keys: self
+                .items
+                .iter()
+                .filter(|item| item.expanded)
+                .map(|item| item.key.clone())
+                .collect(),
+        }
+    }
+
+    fn set_index_expanded(&mut self, index: usize, expanded: bool) -> bool {
+        let mut changed = false;
+        if self.accordion && expanded {
+            for (candidate, item) in self.items.iter_mut().enumerate() {
+                changed |= item.set_expanded(candidate == index);
+            }
+        } else {
+            changed = self.items[index].set_expanded(expanded);
+        }
+        if changed {
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+        changed
+    }
+
+    fn header_height(&self) -> f32 {
+        let scale = match self.size {
+            CollapseSize::Small => 0.8,
+            CollapseSize::Medium => 1.0,
+            CollapseSize::Large => 1.2,
+        };
+        self.style.header_height * scale
+    }
+
+    fn body_padding(&self) -> Vec2 {
+        let scale = match self.size {
+            CollapseSize::Small => 0.75,
+            CollapseSize::Medium => 1.0,
+            CollapseSize::Large => 1.5,
+        };
+        self.style.body_padding * scale
+    }
+
+    fn preferred_width(&self) -> f32 {
+        let padding = self.style.header_padding.x * 2.0;
+        self.items.iter().fold(self.style.min_width, |width, item| {
+            let arrow = if item.show_arrow {
+                self.style.arrow_size + self.style.arrow_gap
+            } else {
+                0.0
+            };
+            let icon = if item.icon.is_some() {
+                self.style.icon_size + self.style.icon_gap
+            } else {
+                0.0
+            };
+            let label = estimate_text_size(&item.label, self.style.font_size).x;
+            let extra = item
+                .extra
+                .as_deref()
+                .map(|text| estimate_text_size(text, self.style.extra_font_size).x + 12.0)
+                .unwrap_or(0.0);
+            let body = item.content.preferred_size().x + self.body_padding().x * 2.0;
+            width.max((padding + arrow + icon + label + extra).max(body))
+        })
+    }
+
+    fn preferred_height(&self) -> f32 {
+        let header = self.header_height();
+        let padding = self.body_padding();
+        self.items.iter().fold(0.0, |height, item| {
+            let body = (item.content.preferred_size().y + padding.y * 2.0) * item.motion.value();
+            height + header + body
+        })
+    }
+}
+
+impl Widget for Collapse {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(self.preferred_width(), self.preferred_height())
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let width = self.preferred_width().min(max_size.x.max(0.0));
+        let header_height = self.header_height();
+        let body_padding = self.body_padding();
+        let mut cursor_y = origin.y;
+
+        for item in &mut self.items {
+            item.header_bounds = Rect::from_min_max(
+                Vec2::new(origin.x, cursor_y),
+                Vec2::new(origin.x + width, cursor_y + header_height),
+            );
+            let arrow_center = Vec2::new(
+                origin.x + self.style.header_padding.x + self.style.arrow_size * 0.5,
+                cursor_y + header_height * 0.5,
+            );
+            item.arrow_bounds = Rect::from_min_max(
+                arrow_center - Vec2::splat(self.style.arrow_size * 0.75),
+                arrow_center + Vec2::splat(self.style.arrow_size * 0.75),
+            );
+            item.extra_bounds = item.extra.as_deref().map(|text| {
+                let size = estimate_text_size(text, self.style.extra_font_size);
+                Rect::from_min_max(
+                    Vec2::new(
+                        item.header_bounds.max.x - self.style.header_padding.x - size.x,
+                        cursor_y + (header_height - size.y) * 0.5,
+                    ),
+                    Vec2::new(
+                        item.header_bounds.max.x - self.style.header_padding.x,
+                        cursor_y + (header_height + size.y) * 0.5,
+                    ),
+                )
+            });
+            let icon_x = origin.x
+                + self.style.header_padding.x
+                + self.style.arrow_size
+                + self.style.arrow_gap;
+            item.icon_bounds = item.icon.as_ref().map(|_| {
+                let min = Vec2::new(
+                    if item.show_arrow {
+                        icon_x
+                    } else {
+                        origin.x + self.style.header_padding.x
+                    },
+                    cursor_y + (header_height - self.style.icon_size) * 0.5,
+                );
+                Rect::from_min_max(min, min + Vec2::splat(self.style.icon_size))
+            });
+            cursor_y += header_height;
+
+            let full_body_height = item.content.preferred_size().y + body_padding.y * 2.0;
+            let visible_body_height = full_body_height * item.motion.value();
+            item.body_bounds = Rect::from_min_max(
+                Vec2::new(origin.x, cursor_y),
+                Vec2::new(origin.x + width, cursor_y + visible_body_height),
+            );
+            let content_height = (visible_body_height - body_padding.y * 2.0).max(0.0);
+            item.content_bounds = Rect::from_min_max(
+                item.body_bounds.min + body_padding,
+                Vec2::new(
+                    item.body_bounds.max.x - body_padding.x,
+                    item.body_bounds.min.y + body_padding.y + content_height,
+                ),
+            );
+            item.content.layout(
+                item.content_bounds.min,
+                Vec2::new(item.content_bounds.width().max(0.0), content_height),
+            );
+            cursor_y += visible_body_height;
+        }
+
+        let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, cursor_y));
+        if self.bounds != new_bounds {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if !self.ghost {
+            renderer.draw_rounded_rect(
+                self.bounds,
+                self.style.corner_radii,
+                Some(self.style.background),
+                self.bordered
+                    .then(|| StrokeStyle::new(self.style.border_color, self.style.border_width)),
+            );
+        }
+
+        for (index, item) in self.items.iter().enumerate() {
+            let hovered = self.hovered == Some(index);
+            let header_color = if self.ghost {
+                None
+            } else {
+                Some(if hovered {
+                    self.style.header_hover_background
+                } else {
+                    self.style.header_background
+                })
+            };
+            renderer.draw_rect(item.header_bounds, header_color, None);
+
+            let mut label_x = item.header_bounds.min.x + self.style.header_padding.x;
+            if item.show_arrow {
+                draw_arrow(
+                    renderer,
+                    item.arrow_bounds,
+                    item.motion.value(),
+                    if item.trigger == CollapseTrigger::Disabled {
+                        self.style.disabled_text_color
+                    } else {
+                        self.style.arrow_color
+                    },
+                );
+                label_x += self.style.arrow_size + self.style.arrow_gap;
+            }
+            if let (Some(icon), Some(bounds)) = (&item.icon, item.icon_bounds) {
+                let options = match item.icon_mode {
+                    CollapseIconMode::Fill => SvgIconOptions {
+                        fill: Some(self.style.icon_color),
+                        ..SvgIconOptions::default()
+                    },
+                    CollapseIconMode::Stroke { width } => SvgIconOptions {
+                        fill: None,
+                        stroke_color: Some(self.style.icon_color),
+                        stroke_width: Some(width.max(0.1)),
+                        ..SvgIconOptions::default()
+                    },
+                };
+                let _ = renderer.draw_svg_icon(icon, bounds, options);
+                label_x += self.style.icon_size + self.style.icon_gap;
+            }
+            let label_size = estimate_text_size(&item.label, self.style.font_size);
+            renderer.draw_text(
+                Vec2::new(
+                    label_x,
+                    item.header_bounds.min.y + (item.header_bounds.height() - label_size.y) * 0.5,
+                ),
+                &item.label,
+                if item.trigger == CollapseTrigger::Disabled {
+                    self.style.disabled_text_color
+                } else {
+                    self.style.text_color
+                },
+                self.style.font_size,
+                item.extra_bounds
+                    .map(|bounds| (bounds.min.x - label_x - 8.0).max(0.0)),
+            );
+            if let (Some(extra), Some(bounds)) = (&item.extra, item.extra_bounds) {
+                renderer.draw_text(
+                    bounds.min,
+                    extra,
+                    self.style.extra_text_color,
+                    self.style.extra_font_size,
+                    Some(bounds.width()),
+                );
+            }
+
+            if self.focus_visible && self.hovered.or(Some(0)) == Some(index) {
+                let inset = 2.0;
+                renderer.draw_rounded_rect(
+                    Rect::from_min_max(
+                        item.header_bounds.min + Vec2::splat(inset),
+                        item.header_bounds.max - Vec2::splat(inset),
+                    ),
+                    CornerRadii::same(3.0),
+                    None,
+                    Some(StrokeStyle::new(self.style.focus_color, 1.0)),
+                );
+            }
+
+            if item.body_bounds.height() > f32::EPSILON {
+                if !self.ghost {
+                    renderer.draw_rect(
+                        item.body_bounds,
+                        Some(lerp_color(
+                            self.style.header_background,
+                            self.style.body_background,
+                            item.motion.value(),
+                        )),
+                        None,
+                    );
+                }
+                renderer.push_clip(item.body_bounds);
+                item.content.render(renderer);
+                renderer.pop_clip();
+            }
+
+            if self.bordered && !self.ghost && index + 1 < self.items.len() {
+                let y = item.body_bounds.max.y.max(item.header_bounds.max.y);
+                renderer.draw_polyline(
+                    &[
+                        Vec2::new(self.bounds.min.x, y),
+                        Vec2::new(self.bounds.max.x, y),
+                    ],
+                    StrokeStyle::new(self.style.border_color, self.style.border_width),
+                    false,
+                );
+            }
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+            || self
+                .items
+                .iter()
+                .any(|item| item.motion.value() > 0.0 && item.content.is_dirty())
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        for item in &mut self.items {
+            if item.motion.value() > 0.0 {
+                item.content.mark_clean();
+            }
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for item in &self.items {
+            if item.motion.value() > 0.0 {
+                visitor(item.content.as_ref());
+            }
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for item in &mut self.items {
+            if item.motion.value() > 0.0 {
+                visitor(item.content.as_mut());
+            }
+        }
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.items.iter().any(|item| item.motion.is_active())
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.trigger != CollapseTrigger::Disabled)
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = CollapseStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn draw_arrow(renderer: &mut Renderer<'_>, bounds: Rect, progress: f32, color: Color32) {
+    let center = Vec2::new(
+        (bounds.min.x + bounds.max.x) * 0.5,
+        (bounds.min.y + bounds.max.y) * 0.5,
+    );
+    let angle = std::f32::consts::FRAC_PI_2 * progress.clamp(0.0, 1.0);
+    let direction = Vec2::new(angle.cos(), angle.sin());
+    let perpendicular = Vec2::new(-direction.y, direction.x);
+    let tip = center + direction * 3.0;
+    let tail = center - direction * 2.0;
+    renderer.draw_polyline_aa(
+        &[tail - perpendicular * 3.0, tip, tail + perpendicular * 3.0],
+        StrokeStyle::new(color, 1.5),
+    );
+}
+
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
+fn contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, Panel, PointerState, UiInput, UiScene};
+
+    fn item(key: &str, expanded: bool) -> CollapseItem {
+        let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));
+        item.snap_expanded(expanded);
+        item
+    }
+
+    #[test]
+    fn rejects_duplicate_keys() {
+        let mut collapse = Collapse::new();
+        collapse.add_item(item("one", false)).unwrap();
+        assert_eq!(
+            collapse.add_item(item("one", false)).unwrap_err(),
+            CollapseError::DuplicateKey("one".into())
+        );
+    }
+
+    #[test]
+    fn accordion_keeps_only_one_item_expanded() {
+        let mut collapse = Collapse::new();
+        collapse.set_accordion(true);
+        collapse.add_item(item("one", true)).unwrap();
+        collapse.add_item(item("two", true)).unwrap();
+        assert_eq!(collapse.active_keys(), vec!["one"]);
+        assert!(collapse.set_expanded("two", true));
+        assert_eq!(collapse.active_keys(), vec!["two"]);
+    }
+
+    #[test]
+    fn header_click_emits_active_keys_and_starts_animation() {
+        let mut collapse = Collapse::new();
+        collapse.add_item(item("one", false)).unwrap();
+        collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
+        let pointer = Vec2::new(60.0, 20.0);
+        collapse.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: pointer,
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+        let event = collapse
+            .update_interaction(WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: false,
+                    released: true,
+                }),
+                ..WidgetInteraction::default()
+            })
+            .unwrap();
+        assert_eq!(event.key, "one");
+        assert!(event.expanded);
+        assert_eq!(event.active_keys, vec!["one"]);
+        assert!(collapse.needs_frame());
+    }
+
+    #[test]
+    fn icon_trigger_ignores_header_text_clicks() {
+        let mut collapse = Collapse::new();
+        let mut first = item("one", false);
+        first.set_trigger(CollapseTrigger::Icon);
+        collapse.add_item(first).unwrap();
+        collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
+        let pointer = Vec2::new(120.0, 20.0);
+        collapse.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: pointer,
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert!(
+            collapse
+                .update_interaction(WidgetInteraction {
+                    pointer: Some(PointerState {
+                        position: pointer,
+                        pressed: false,
+                        released: true,
+                    }),
+                    ..WidgetInteraction::default()
+                })
+                .is_none()
+        );
+        assert!(collapse.active_keys().is_empty());
+    }
+
+    #[test]
+    fn scene_dispatches_collapse_event_on_release() {
+        let mut collapse = Collapse::new();
+        let collapse_id = collapse.id();
+        collapse.add_item(item("one", false)).unwrap();
+        let mut root = Panel::new();
+        root.push(collapse);
+        let mut scene = UiScene::new(root);
+        let pointer = Vec2::new(24.0, 24.0);
+        scene.update(
+            Vec2::new(400.0, 300.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            Vec2::new(400.0, 300.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: false,
+                    released: true,
+                }),
+                delta_seconds: 1.0,
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(frame.collapse_events.len(), 1);
+        assert_eq!(frame.collapse_events[0].0, collapse_id);
+        assert_eq!(frame.collapse_events[0].1.key, "one");
+        assert!(frame.collapse_events[0].1.expanded);
+        let collapse = scene
+            .widget(collapse_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
+            .unwrap();
+        assert!(collapse.bounds().height() > collapse.header_height());
+
+        scene.update(
+            Vec2::new(400.0, 300.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            Vec2::new(400.0, 300.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: false,
+                    released: true,
+                }),
+                delta_seconds: 1.0,
+                ..UiInput::default()
+            },
+        );
+        let collapse = scene
+            .widget(collapse_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
+            .unwrap();
+        assert!((collapse.bounds().height() - collapse.header_height()).abs() < 0.01);
+    }
+}

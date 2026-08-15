@@ -37,11 +37,13 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | `Button` | `<Button>` | 带 `on-click` 命令的按钮 |
 | `Badge` | `<Badge>` / `<BadgeRibbon>` | 数字、圆点、封顶、偏移、状态与缎带徽标 |
 | `Label` | `<Label>` | 静态或 `bind` 的文本 |
+| `Icon` | `<Icon>` | 字体符号或简单 SVG path 图标 |
 | `TextInput` | `<TextInput>` | 单行文本输入 |
 | `InputNumber` | `<InputNumber>` | 带上下步进的数字输入 |
 | `TimePicker` | `<TimePicker>` | 时分秒浮层、格式、步长、12 小时制与确认 |
 | `DatePicker` | `<DatePicker>` | 单日期日历浮层、月/年切换、日期范围、今天与清除 |
 | `Message` | `<Message>` | 顶部全局队列、类型、Loading、按 key 更新与自动关闭 |
+| `Collapse` | `<Collapse>` / `<CollapseItem>` | 任意内容、展开动画、多开、手风琴与触发区域 |
 | `Slider` | `<Slider>` | 区间滑块 |
 | `Switch` | `<Switch>` | 开关 |
 | `SegmentedControl` | `<SegmentedControl>` | 分段选择 |
@@ -108,6 +110,20 @@ examples/eui/widgets/
 <Switch bind="widgets.dark" checked="true"/>
 <Message id="messages" duration="3" max-count="5" top="24"/>
 
+<Collapse active-keys="general" accordion="false">
+  <CollapseItem key="general" label="基础设置" extra="已配置"
+                icon-path="M12 2 L22 12 L12 22 L2 12 Z">
+    <VBox><Label text="任意子控件内容"/></VBox>
+  </CollapseItem>
+  <CollapseItem key="advanced" label="高级设置" collapsible="icon">
+    <VBox><Label text="只有箭头触发展开"/></VBox>
+  </CollapseItem>
+</Collapse>
+
+<Icon svg-path="M4 3 H18 L21 6 V21 H3 V3 Z"
+      view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"
+      size="24" color="#58d88b" background="none"/>
+
 <Badge bind="widgets.count" count="42" overflow-count="99" offset="2 -1">
   <Button text="收件箱"/>
 </Badge>
@@ -162,7 +178,8 @@ examples/eui/widgets/
 `Menu` / `Dropdown` 的子节点只接受 `MenuItem`、`SubMenu`、`MenuGroup` 和
 `MenuDivider`；`TreeView` 的子节点只接受 `TreeNode`；`ListView` 的子节点只接受
 具有唯一 `key` 的 `ListItem`；`SegmentedControl` 的子节点
-只接受 `Item`；`TabView` 的子节点只接受 `Tab`。
+只接受 `Item`；`TabView` 的子节点只接受 `Tab`；`Collapse` 的子节点只接受具有唯一
+`key` 的 `CollapseItem`，每个 `CollapseItem` 必须包含一个 Body 子控件。
 
 ### 常用 CSS 属性
 
@@ -230,6 +247,7 @@ for (widget, event) in &frame.button_events {
 | `time_picker_events` | `TimePickerEvent` |
 | `date_picker_events` | `DatePickerEvent` |
 | `message_events` | `MessageEvent` |
+| `collapse_events` | `CollapseEvent` |
 | `segmented_events` | `SegmentedEvent` |
 | `dropdown_events` | `DropdownEvent` |
 | `menu_events` | `MenuEvent` |
@@ -252,7 +270,7 @@ for (widget, event) in &frame.button_events {
 | `ColorPicker` | `ColorPickerEvent` | Rust API |
 | `Modal` / `Popover` / `Popconfirm` | 对应事件 | Rust API |
 | `ContextMenu` | 对应事件 | Rust API |
-| `Divider` / `Icon` / `Image` | 静态或资源型 | Rust API |
+| `Divider` / `Image` | 静态或资源型 | Rust API |
 | `Window` / `ScrollView` / `RetainerPanel` | 容器/面板 | Rust API |
 
 以命令式方式添加控件时，可把控件 `push` 进 `Panel` / `VBox` / `HBox`：

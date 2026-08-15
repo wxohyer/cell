@@ -30,6 +30,7 @@ struct WidgetIds {
     event_list: WidgetId,
     dynamic_badge: WidgetId,
     promo_ribbon: WidgetId,
+    settings_collapse: WidgetId,
     feedback_message: WidgetId,
 }
 
@@ -296,6 +297,12 @@ impl EuiApplication for WidgetsDemo {
             }
         }
 
+        for (_widget, event) in &frame.collapse_events {
+            let state = if event.expanded { "展开" } else { "收起" };
+            self.set_status(format!("Collapse {}：{}", state, event.key));
+            changed = true;
+        }
+
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -349,6 +356,7 @@ impl WidgetIds {
             event_list: id("event-list")?,
             dynamic_badge: id("dynamic-badge")?,
             promo_ribbon: id("promo-ribbon")?,
+            settings_collapse: id("settings-collapse")?,
             feedback_message: id("feedback-message")?,
         })
     }
@@ -558,6 +566,51 @@ mod tests {
         let mesh = demo.declarative.runtime_mut().render(INITIAL_SIZE);
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn collapse_tab_builds_container_items_and_active_keys() {
+        let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
+        let collapse_tab = {
+            let tabs = demo
+                .declarative
+                .runtime()
+                .scene()
+                .widget(demo.ids.widget_tabs)
+                .and_then(|widget| widget.as_any().downcast_ref::<eui::TabView>())
+                .unwrap();
+            tabs.pages()[4].id()
+        };
+        demo.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(demo.ids.widget_tabs)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<eui::TabView>())
+            .unwrap()
+            .set_active(collapse_tab);
+
+        let collapse = demo
+            .declarative
+            .runtime()
+            .scene()
+            .widget(demo.ids.settings_collapse)
+            .and_then(|widget| widget.as_any().downcast_ref::<eui::Collapse>())
+            .unwrap();
+        assert_eq!(collapse.items().len(), 3);
+        assert_eq!(collapse.active_keys(), vec!["general", "advanced"]);
+        assert!(collapse.item("general").unwrap().svg_icon().is_some());
+        assert_eq!(
+            collapse.item("advanced").unwrap().icon_mode(),
+            eui::CollapseIconMode::Stroke { width: 1.5 }
+        );
+        assert_eq!(
+            collapse.item("advanced").unwrap().trigger(),
+            eui::CollapseTrigger::Icon
+        );
+        assert_eq!(
+            collapse.item("disabled").unwrap().trigger(),
+            eui::CollapseTrigger::Disabled
+        );
     }
 
     #[test]

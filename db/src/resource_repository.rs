@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use cell_id::{IdGenerator, IdGeneratorExt, SystemIdGenerator};
-use cell_permission::PrincipalId;
+use cell_permission::{PolicySet, PrincipalId};
 use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
 use chrono::Utc;
 
@@ -387,6 +387,14 @@ where
         self.commit_catalog(next, &OperationContext::default())
             .await?;
         Ok(id)
+    }
+
+    pub async fn replace_policies(&mut self, policies: PolicySet) -> Result<(), ResourceError> {
+        let mut next = self.catalog.clone();
+        next.policies = policies;
+        next.updated_at = Utc::now();
+        self.commit_catalog(next, &OperationContext::default())
+            .await
     }
 
     async fn commit_catalog(

@@ -4,6 +4,7 @@ pub mod legacy_import;
 pub mod model;
 pub mod operation_history;
 pub mod resource;
+pub mod resource_access;
 pub mod resource_error;
 pub mod resource_id;
 pub mod resource_repository;
@@ -25,6 +26,10 @@ pub use operation_history::{
 pub use resource::{
     AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference,
     CATALOG_SCHEMA_VERSION, DependencyEdge, ProjectCheckpoint, ResourceCatalog,
+};
+pub use resource_access::{
+    AuthorizedResourceRepository, ResourceAccessError, ResourceCapability, asset_scope,
+    project_scope,
 };
 pub use resource_error::ResourceError;
 pub use resource_id::{

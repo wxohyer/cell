@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use cell_permission::PrincipalId;
+use cell_permission::{PolicySet, PrincipalId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +123,8 @@ pub struct ResourceCatalog {
     pub dependencies: Vec<DependencyEdge>,
     #[serde(default)]
     pub checkpoints: BTreeMap<ProjectCheckpointId, ProjectCheckpoint>,
+    #[serde(default)]
+    pub policies: PolicySet,
 }
 
 impl ResourceCatalog {
@@ -138,6 +140,7 @@ impl ResourceCatalog {
             revisions: BTreeMap::new(),
             dependencies: Vec::new(),
             checkpoints: BTreeMap::new(),
+            policies: PolicySet::new(),
         }
     }
 

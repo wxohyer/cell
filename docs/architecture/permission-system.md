@@ -1,7 +1,8 @@
 # 统一权限系统
 
-> 状态：`cell_permission` 授权内核已实现；`cell_core::control` 的
-> `Read / Operate / Admin` 兼容 API 正在按阶段迁移。
+> 状态：`cell_permission` 授权内核已实现；`cell_core::control` 已通过兼容映射调用该
+> 内核，`db::AuthorizedResourceRepository` 已使用同一策略、作用域、判定和审计格式。
+> Blueprint 节点级权限和其它领域入口仍待接入。
 
 Cell 需要让 Console、工程资源、Blueprint、场景、课件和未来远程服务共享同一套权限
 判定规则。权限能力从 `cell_core` 中拆分为独立基础 crate：目录 `permission/`，Cargo
@@ -190,3 +191,7 @@ project/01/asset/blueprint-42/graph/main/node/branch-7/property/condition
 - 序列化策略的向前迁移和损坏拒绝测试；
 - Console、`db` 和 Blueprint 使用同一判定器的集成测试；
 - 复制、导出、撤销和版本回退不能绕过权限的回归测试。
+
+当前 `db` 已覆盖资源创建、正文提交、读取、资源版本回退、批量导入、工程检查点和权限
+策略替换；策略随资源目录序列化，重新打开后继续生效。Blueprint 节点级复制、导出和
+领域撤销接入仍需在对应领域适配器落地后补充验证。

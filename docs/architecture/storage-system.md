@@ -1,8 +1,9 @@
 # 跨平台存储系统
 
 > 状态：`cell_storage` v1 同步/异步契约、内存、桌面、只读包和 IndexedDB Web 后端
-> 已实现；变更观察、跨操作总配额和 OPFS/分块随机读取仍待实现。当前 `db` 尚未迁移，
-> 仍直接使用桌面 `std::fs` 写入目录。
+> 已实现；`db::ResourceRepository` 已建立在异步契约之上。变更观察、跨操作总配额和
+> OPFS/分块随机读取仍待实现；旧 `db::ProjectRepository` 兼容 API 仍直接使用桌面
+> `std::fs` 写入 RON 目录。
 
 根目录 `storage/` 中的 `cell_storage` 提供平台无关的字节存储、虚拟路径和原子文件
 操作。它不理解 Asset、Blueprint、版本、权限或 UI；`db` 在它之上实现文档与资源

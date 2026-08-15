@@ -30,6 +30,7 @@
 - `AssetRecord` / `AssetRevision` / `ProjectCheckpoint`
 - `ReversibleOperation` / `ChangeSet` / `OperationHistory`
 - `LegacyProjectImporter` / `DocumentSnapshot`
+- `AuthorizedResourceRepository` / `ResourceCapability`
 - `ProjectLoader` / `ProjectSaver`
 - `ProjectRepository` / `ProjectTransaction`
 - `History`
@@ -48,8 +49,10 @@ cargo test -p db
 当前实现已包含资源级不可变版本、内容去重、当前版本回退、工程检查点和通用操作式
 撤销/重做内核。旧的 RON `ProjectRepository` API 仍然保留，且仍使用快照式 `History`；
 尚未把它接入新目录和操作内核。`LegacyProjectImporter` 可以只读加载旧目录，并通过单次
-原子目录发布导入新仓库；源目录不会被改写。自动恢复日志、权限入口和发布包仍属于后续
-实施范围，不能视为现有 API。
+原子目录发布导入新仓库；源目录不会被改写。`AuthorizedResourceRepository` 为不可信
+用户请求统一执行资源权限判定和审计，策略随目录持久化；底层 `ResourceRepository`
+仅供可信宿主和内部迁移使用。自动恢复日志和发布包仍属于后续实施范围，不能视为现有
+API。
 
 已接受的资源、版本、加载和权限演进方案见
 [文档与资源管理系统](../docs/architecture/document-resource-system.md)。其中每项能力以本文和

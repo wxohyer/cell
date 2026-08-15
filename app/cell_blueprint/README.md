@@ -10,7 +10,8 @@
 - macOS 触控板双指平移与捏合缩放，并保留鼠标回退；
 - DetailsPanel 属性编辑；
 - 把当前 `BlueprintEditor` 图编译为 `blueprint::Graph`；
-- BeginPlay、Branch、Delay、PrintString 和基础数据节点执行；
+- BeginPlay、Branch、Delay、PrintString 和基础数据节点执行，PrintString 通过 EUI
+  `Message` 在画布顶部显示支持持续时间、颜色和 key 更新的非阻塞消息；
 - 桌面与 wasm 共用编辑状态、UI 和 Shape 绘制。
 
 ## 代码边界

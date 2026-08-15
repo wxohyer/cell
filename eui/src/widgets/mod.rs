@@ -8,6 +8,7 @@ pub mod checkbox;
 pub mod color_picker;
 pub mod context_menu;
 pub mod cursor;
+pub mod date_picker;
 pub mod divider;
 pub mod dropdown;
 pub mod frame_container;
@@ -53,6 +54,7 @@ pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
+pub use date_picker::{DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
@@ -74,7 +76,10 @@ pub use menu::{
     Menu, MenuEntry, MenuError, MenuEvent, MenuMode, MenuStyle, NavigationMenuGroup,
     NavigationMenuItem, NavigationSubMenu,
 };
-pub use message::{Message, MessageEvent, MessageKind, MessageStyle};
+pub use message::{
+    Message, MessageCloseReason, MessageConfig, MessageEvent, MessageId, MessageItem, MessageKind,
+    MessageStyle,
+};
 pub use modal::{Modal, ModalEvent, ModalStyle};
 pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
 pub use popover::{Popover, PopoverEvent, PopoverStyle};

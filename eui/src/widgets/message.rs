@@ -1,10 +1,15 @@
-//! 轻量消息提示控件及其显示状态。
+//! 屏幕级轻量消息提示：顶部居中队列、自动消失、按 key 更新与手动关闭。
+
+use std::collections::VecDeque;
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::{
+    frame::Shadow,
+    renderer::{Renderer, StrokeStyle},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageKind {
@@ -12,126 +17,610 @@ pub enum MessageKind {
     Success,
     Warning,
     Error,
+    Loading,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MessageId(u64);
+
+impl MessageId {
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageCloseReason {
+    Expired,
+    Dismissed,
+    Evicted,
+    Destroyed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum MessageEvent {
     #[default]
     None,
-    Closed,
+    Opened {
+        id: MessageId,
+        key: Option<String>,
+    },
+    Clicked {
+        id: MessageId,
+        key: Option<String>,
+    },
+    Closed {
+        id: MessageId,
+        key: Option<String>,
+        reason: MessageCloseReason,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessageConfig {
+    pub content: String,
+    pub kind: MessageKind,
+    /// `None` 表示持续显示，直到调用 `destroy` 或用户关闭。
+    pub duration: Option<f32>,
+    pub key: Option<String>,
+    pub closable: bool,
+    pub pause_on_hover: bool,
+    /// Blueprint PrintString 等调用方可覆盖消息文字颜色。
+    pub text_color: Option<Color32>,
+}
+
+impl MessageConfig {
+    pub fn new(content: impl Into<String>, kind: MessageKind) -> Self {
+        Self {
+            content: content.into(),
+            kind,
+            duration: Some(3.0),
+            key: None,
+            closable: false,
+            pause_on_hover: true,
+            text_color: None,
+        }
+    }
+
+    pub fn with_duration(mut self, seconds: f32) -> Self {
+        self.duration = (seconds > 0.0 && seconds.is_finite()).then_some(seconds);
+        self
+    }
+
+    pub fn persistent(mut self) -> Self {
+        self.duration = None;
+        self
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
+
+    pub fn pause_on_hover(mut self, pause: bool) -> Self {
+        self.pause_on_hover = pause;
+        self
+    }
+
+    pub fn with_text_color(mut self, color: Color32) -> Self {
+        self.text_color = Some(color);
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MessageItem {
+    id: MessageId,
+    content: String,
+    kind: MessageKind,
+    remaining: Option<f32>,
+    key: Option<String>,
+    closable: bool,
+    pause_on_hover: bool,
+    text_color: Option<Color32>,
+    bounds: Rect,
+    close_bounds: Rect,
+}
+
+impl MessageItem {
+    pub const fn id(&self) -> MessageId {
+        self.id
+    }
+
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    pub const fn kind(&self) -> MessageKind {
+        self.kind
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    pub const fn remaining(&self) -> Option<f32> {
+        self.remaining
+    }
+
+    fn apply_config(&mut self, config: MessageConfig) {
+        self.content = config.content;
+        self.kind = config.kind;
+        self.remaining = config.duration;
+        self.key = config.key;
+        self.closable = config.closable;
+        self.pause_on_hover = config.pause_on_hover;
+        self.text_color = config.text_color;
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Message {
     id: WidgetId,
-    bounds: Rect,
-    close_bounds: Rect,
+    viewport: Rect,
+    items: VecDeque<MessageItem>,
     style: MessageStyle,
-    text: String,
-    kind: MessageKind,
-    closable: bool,
-    visible: bool,
-    duration: Option<f32>,
-    elapsed: f32,
+    default_duration: f32,
+    max_count: usize,
+    top: f32,
+    next_id: u64,
+    hovered: Option<MessageId>,
+    pointer_down: Option<MessageId>,
+    spinner_phase: f32,
+    pending_events: Vec<MessageEvent>,
     dirty: bool,
 }
 
+impl Default for Message {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Message {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self::with_style(text, MessageKind::Info, MessageStyle::default())
+    pub fn new() -> Self {
+        Self::with_style(MessageStyle::default())
     }
 
-    pub fn with_style(text: impl Into<String>, kind: MessageKind, style: MessageStyle) -> Self {
+    pub fn with_style(style: MessageStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            close_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            items: VecDeque::new(),
             style,
-            text: text.into(),
-            kind,
-            closable: true,
-            visible: true,
-            duration: Some(3.0),
-            elapsed: 0.0,
+            default_duration: 3.0,
+            max_count: 5,
+            top: 24.0,
+            next_id: 1,
+            hovered: None,
+            pointer_down: None,
+            spinner_phase: 0.0,
+            pending_events: Vec::new(),
             dirty: true,
         }
     }
 
-    pub fn set_kind(&mut self, kind: MessageKind) {
-        if self.kind != kind {
-            self.kind = kind;
+    pub fn items(&self) -> &VecDeque<MessageItem> {
+        &self.items
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn set_default_duration(&mut self, seconds: f32) {
+        if seconds.is_finite() && seconds >= 0.0 {
+            self.default_duration = seconds;
+        }
+    }
+
+    pub fn default_duration(&self) -> f32 {
+        self.default_duration
+    }
+
+    pub fn set_max_count(&mut self, max_count: usize) {
+        self.max_count = max_count.max(1);
+        while self.items.len() > self.max_count {
+            self.remove_front(MessageCloseReason::Evicted);
+        }
+        self.relayout_items();
+    }
+
+    pub fn max_count(&self) -> usize {
+        self.max_count
+    }
+
+    pub fn set_top(&mut self, top: f32) {
+        if top.is_finite() && top >= 0.0 && (self.top - top).abs() > f32::EPSILON {
+            self.top = top;
+            self.relayout_items();
+        }
+    }
+
+    pub fn top(&self) -> f32 {
+        self.top
+    }
+
+    pub fn style(&self) -> &MessageStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut MessageStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn set_available_bounds(&mut self, viewport: Rect) {
+        if self.viewport != viewport {
+            self.viewport = viewport;
+            self.relayout_items();
+        }
+    }
+
+    pub fn open(&mut self, mut config: MessageConfig) -> MessageId {
+        if config.duration == Some(3.0) && (self.default_duration - 3.0).abs() > f32::EPSILON {
+            config.duration = (self.default_duration > 0.0).then_some(self.default_duration);
+        }
+        if let Some(key) = config.key.as_deref()
+            && let Some(item) = self.items.iter_mut().find(|item| item.key() == Some(key))
+        {
+            let id = item.id;
+            item.apply_config(config);
             self.dirty = true;
+            self.relayout_items();
+            return id;
         }
+
+        let id = MessageId(self.next_id);
+        self.next_id = self.next_id.saturating_add(1);
+        let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        self.items.push_back(MessageItem {
+            id,
+            content: config.content,
+            kind: config.kind,
+            remaining: config.duration,
+            key: config.key,
+            closable: config.closable,
+            pause_on_hover: config.pause_on_hover,
+            text_color: config.text_color,
+            bounds: zero,
+            close_bounds: zero,
+        });
+        let key = self.items.back().and_then(|item| item.key.clone());
+        self.pending_events.push(MessageEvent::Opened { id, key });
+        while self.items.len() > self.max_count {
+            self.remove_front(MessageCloseReason::Evicted);
+        }
+        self.relayout_items();
+        id
     }
 
-    pub fn set_text(&mut self, text: impl Into<String>) {
-        let text = text.into();
-        if self.text != text {
-            self.text = text;
-            self.dirty = true;
-        }
+    pub fn info(&mut self, content: impl Into<String>) -> MessageId {
+        self.open(MessageConfig::new(content, MessageKind::Info))
     }
 
-    pub fn set_closable(&mut self, closable: bool) {
-        if self.closable != closable {
-            self.closable = closable;
-            self.dirty = true;
-        }
+    pub fn success(&mut self, content: impl Into<String>) -> MessageId {
+        self.open(MessageConfig::new(content, MessageKind::Success))
     }
 
-    pub fn set_duration(&mut self, duration: Option<f32>) {
-        self.duration = duration;
-        self.elapsed = 0.0;
+    pub fn warning(&mut self, content: impl Into<String>) -> MessageId {
+        self.open(MessageConfig::new(content, MessageKind::Warning))
     }
 
-    pub fn tick(&mut self, delta_seconds: f32) -> Option<MessageEvent> {
-        if !self.visible {
-            return None;
-        }
-        if let Some(duration) = self.duration {
-            self.elapsed += delta_seconds;
-            if self.elapsed >= duration {
-                self.visible = false;
-                self.dirty = true;
-                return Some(MessageEvent::Closed);
+    pub fn error(&mut self, content: impl Into<String>) -> MessageId {
+        self.open(MessageConfig::new(content, MessageKind::Error))
+    }
+
+    pub fn loading(&mut self, content: impl Into<String>) -> MessageId {
+        self.open(MessageConfig::new(content, MessageKind::Loading).persistent())
+    }
+
+    pub fn close_id(&mut self, id: MessageId) -> bool {
+        self.remove_where(|item| item.id == id, MessageCloseReason::Dismissed)
+    }
+
+    pub fn destroy(&mut self, key: Option<&str>) -> usize {
+        let before = self.items.len();
+        if let Some(key) = key {
+            self.remove_where(
+                |item| item.key() == Some(key),
+                MessageCloseReason::Destroyed,
+            );
+        } else {
+            while !self.items.is_empty() {
+                self.remove_front(MessageCloseReason::Destroyed);
             }
         }
-        None
+        before - self.items.len()
     }
 
-    pub fn reopen(&mut self) {
-        self.visible = true;
-        self.elapsed = 0.0;
+    pub fn advance(&mut self, delta_seconds: f32) -> Vec<MessageEvent> {
+        let delta = if delta_seconds.is_finite() {
+            delta_seconds.max(0.0)
+        } else {
+            0.0
+        };
+        let mut expired = Vec::new();
+        for item in &mut self.items {
+            if item.pause_on_hover && self.hovered == Some(item.id) {
+                continue;
+            }
+            if let Some(remaining) = &mut item.remaining {
+                *remaining -= delta;
+                if *remaining <= 0.0 {
+                    expired.push(item.id);
+                }
+            }
+        }
+        for id in expired {
+            self.remove_where(|item| item.id == id, MessageCloseReason::Expired);
+        }
+        if self
+            .items
+            .iter()
+            .any(|item| item.kind == MessageKind::Loading)
+        {
+            self.spinner_phase = (self.spinner_phase + delta * 4.0) % std::f32::consts::TAU;
+            self.dirty = true;
+        }
+        self.take_events()
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Vec<MessageEvent> {
+        let Some(pointer) = interaction.pointer else {
+            self.hovered = None;
+            self.pointer_down = None;
+            return self.take_events();
+        };
+        let hit = self
+            .items
+            .iter()
+            .rev()
+            .find(|item| rect_contains(item.bounds, pointer.position))
+            .map(|item| item.id);
+        if self.hovered != hit {
+            self.hovered = hit;
+            self.dirty = true;
+        }
+        if pointer.pressed && self.pointer_down.is_none() {
+            self.pointer_down = hit;
+            if let Some(id) = hit
+                && self
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .is_some_and(|item| {
+                        item.closable && rect_contains(item.close_bounds, pointer.position)
+                    })
+            {
+                self.close_id(id);
+                self.pointer_down = None;
+            }
+        }
+        if pointer.released
+            && let Some(id) = self.pointer_down.take()
+            && hit == Some(id)
+            && let Some(item) = self.items.iter().find(|item| item.id == id)
+        {
+            self.pending_events.push(MessageEvent::Clicked {
+                id,
+                key: item.key.clone(),
+            });
+        }
+        self.take_events()
+    }
+
+    pub fn render_overlay(&self, renderer: &mut Renderer) {
+        for item in &self.items {
+            renderer.draw_rounded_rect_with_shadow(
+                item.bounds,
+                self.style.corner_radii,
+                Some(self.style.background),
+                Some(StrokeStyle::new(
+                    self.style.border_color,
+                    self.style.border_width,
+                )),
+                Some(self.style.shadow),
+            );
+            let icon_center = Vec2::new(
+                item.bounds.min.x + self.style.horizontal_padding + self.style.icon_size * 0.5,
+                item.bounds.min.y + item.bounds.height() * 0.5,
+            );
+            self.render_icon(renderer, item.kind, icon_center);
+            let text_color = item.text_color.unwrap_or(self.style.text_color);
+            let text_size = estimate_text_size(&item.content, self.style.font_size);
+            let controls = if item.closable {
+                self.style.close_size + self.style.close_gap
+            } else {
+                0.0
+            };
+            renderer.draw_text(
+                Vec2::new(
+                    icon_center.x + self.style.icon_size * 0.5 + self.style.icon_gap,
+                    item.bounds.min.y + (item.bounds.height() - text_size.y) * 0.5,
+                ),
+                &item.content,
+                text_color,
+                self.style.font_size,
+                Some(
+                    item.bounds.width()
+                        - self.style.horizontal_padding * 2.0
+                        - self.style.icon_size
+                        - self.style.icon_gap
+                        - controls,
+                ),
+            );
+            if item.closable {
+                self.render_close(renderer, item.close_bounds);
+            }
+        }
+    }
+
+    pub fn overlay_bounds(&self) -> Option<Rect> {
+        let first = self.items.front()?.bounds;
+        Some(self.items.iter().skip(1).fold(first, |bounds, item| {
+            Rect::from_min_max(
+                Vec2::new(
+                    bounds.min.x.min(item.bounds.min.x),
+                    bounds.min.y.min(item.bounds.min.y),
+                ),
+                Vec2::new(
+                    bounds.max.x.max(item.bounds.max.x),
+                    bounds.max.y.max(item.bounds.max.y),
+                ),
+            )
+        }))
+    }
+
+    pub fn hit_test(&self, position: Vec2) -> bool {
+        self.items
+            .iter()
+            .any(|item| rect_contains(item.bounds, position))
+    }
+
+    fn remove_front(&mut self, reason: MessageCloseReason) {
+        if let Some(item) = self.items.pop_front() {
+            self.closed_event(item, reason);
+        }
+    }
+
+    fn remove_where(
+        &mut self,
+        predicate: impl Fn(&MessageItem) -> bool,
+        reason: MessageCloseReason,
+    ) -> bool {
+        let Some(index) = self.items.iter().position(predicate) else {
+            return false;
+        };
+        let item = self.items.remove(index).expect("message index exists");
+        self.closed_event(item, reason);
+        self.relayout_items();
+        true
+    }
+
+    fn closed_event(&mut self, item: MessageItem, reason: MessageCloseReason) {
+        if self.hovered == Some(item.id) {
+            self.hovered = None;
+        }
+        if self.pointer_down == Some(item.id) {
+            self.pointer_down = None;
+        }
+        self.pending_events.push(MessageEvent::Closed {
+            id: item.id,
+            key: item.key,
+            reason,
+        });
         self.dirty = true;
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> MessageEvent {
-        if !self.visible {
-            return MessageEvent::None;
-        }
-        if !self.closable {
-            return MessageEvent::None;
-        }
-
-        if let Some(pointer) = interaction.pointer
-            && pointer.pressed
-            && rect_contains(self.close_bounds, pointer.position)
-        {
-            self.visible = false;
-            self.dirty = true;
-            return MessageEvent::Closed;
-        }
-
-        MessageEvent::None
+    fn take_events(&mut self) -> Vec<MessageEvent> {
+        std::mem::take(&mut self.pending_events)
     }
 
-    fn icon_color(&self) -> Color32 {
-        match self.kind {
-            MessageKind::Info => self.style.info_color,
+    fn relayout_items(&mut self) {
+        let available_width = self.viewport.width().max(0.0);
+        let mut y = self.viewport.min.y + self.top;
+        for item in &mut self.items {
+            let text_width = estimate_text_size(&item.content, self.style.font_size).x;
+            let controls = if item.closable {
+                self.style.close_size + self.style.close_gap
+            } else {
+                0.0
+            };
+            let desired_width = self.style.horizontal_padding * 2.0
+                + self.style.icon_size
+                + self.style.icon_gap
+                + text_width
+                + controls;
+            let min_width = self.style.min_width.min(available_width);
+            let max_width = self.style.max_width.min(available_width);
+            let width = if max_width >= min_width {
+                desired_width.clamp(min_width, max_width)
+            } else {
+                available_width
+            };
+            let x = self.viewport.min.x + (available_width - width) * 0.5;
+            item.bounds = Rect::from_min_max(
+                Vec2::new(x, y),
+                Vec2::new(x + width, y + self.style.item_height),
+            );
+            item.close_bounds = Rect::from_min_max(
+                Vec2::new(
+                    item.bounds.max.x - self.style.horizontal_padding - self.style.close_size,
+                    item.bounds.min.y + (item.bounds.height() - self.style.close_size) * 0.5,
+                ),
+                Vec2::new(
+                    item.bounds.max.x - self.style.horizontal_padding,
+                    item.bounds.min.y + (item.bounds.height() + self.style.close_size) * 0.5,
+                ),
+            );
+            y += self.style.item_height + self.style.gap;
+        }
+        self.dirty = true;
+    }
+
+    fn kind_color(&self, kind: MessageKind) -> Color32 {
+        match kind {
+            MessageKind::Info | MessageKind::Loading => self.style.info_color,
             MessageKind::Success => self.style.success_color,
             MessageKind::Warning => self.style.warning_color,
             MessageKind::Error => self.style.error_color,
         }
+    }
+
+    fn render_icon(&self, renderer: &mut Renderer, kind: MessageKind, center: Vec2) {
+        let color = self.kind_color(kind);
+        if kind == MessageKind::Loading {
+            let radius = self.style.icon_size * 0.42;
+            let mut points = Vec::with_capacity(7);
+            for index in 0..7 {
+                let angle = self.spinner_phase + index as f32 * std::f32::consts::TAU / 8.0;
+                points.push(center + Vec2::new(angle.cos(), angle.sin()) * radius);
+            }
+            renderer.draw_polyline(&points, StrokeStyle::new(color, 2.0), false);
+            return;
+        }
+        renderer.draw_circle(center, self.style.icon_size * 0.5, Some(color), None);
+        let glyph = match kind {
+            MessageKind::Info => "i",
+            MessageKind::Success => "✓",
+            MessageKind::Warning => "!",
+            MessageKind::Error => "×",
+            MessageKind::Loading => unreachable!(),
+        };
+        let glyph_size = estimate_text_size(glyph, self.style.icon_font_size);
+        renderer.draw_text(
+            center - glyph_size * 0.5,
+            glyph,
+            self.style.icon_text_color,
+            self.style.icon_font_size,
+            None,
+        );
+    }
+
+    fn render_close(&self, renderer: &mut Renderer, bounds: Rect) {
+        let inset = 4.0;
+        renderer.draw_polyline(
+            &[
+                bounds.min + Vec2::splat(inset),
+                bounds.max - Vec2::splat(inset),
+            ],
+            StrokeStyle::new(self.style.close_color, 1.3),
+            false,
+        );
+        renderer.draw_polyline(
+            &[
+                Vec2::new(bounds.max.x - inset, bounds.min.y + inset),
+                Vec2::new(bounds.min.x + inset, bounds.max.y - inset),
+            ],
+            StrokeStyle::new(self.style.close_color, 1.3),
+            false,
+        );
     }
 }
 
@@ -141,104 +630,30 @@ impl Widget for Message {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.size
+        Vec2::ZERO
     }
 
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let width = self.style.size.x.min(max_size.x);
-        let height = self.style.size.y.min(max_size.y);
-        let new_bounds = Rect::from_min_max(origin, origin + Vec2::new(width, height));
-        if self.bounds != new_bounds {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
-        let close_size = Vec2::splat(self.style.close_button_size);
-        let close_min = Vec2::new(
-            self.bounds.max.x - self.style.padding.x - close_size.x,
-            self.bounds.min.y + self.style.padding.y,
-        );
-        let close_rect = Rect::from_min_max(close_min, close_min + close_size);
-        if self.close_bounds != close_rect {
-            self.close_bounds = close_rect;
-            self.dirty = true;
-        }
-    }
+    fn layout(&mut self, _origin: Vec2, _max_size: Vec2) {}
 
     fn bounds(&self) -> Rect {
-        self.bounds
+        self.overlay_bounds()
+            .unwrap_or_else(|| Rect::from_min_max(self.viewport.min, self.viewport.min))
     }
 
-    fn render(&self, renderer: &mut Renderer) {
-        if !self.visible {
-            return;
-        }
+    fn render(&self, _renderer: &mut Renderer) {}
 
-        renderer.draw_rounded_rect_with_shadow(
-            self.bounds,
-            self.style.corner_radii,
-            Some(self.style.background_color),
-            self.style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
-            self.style.shadow,
-        );
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
 
-        let icon_center = Vec2::new(
-            self.bounds.min.x + self.style.padding.x + self.style.icon_size * 0.5,
-            self.bounds.min.y + self.bounds.height() * 0.5,
-        );
-        renderer.draw_circle(
-            icon_center,
-            self.style.icon_size * 0.5,
-            Some(self.icon_color()),
-            None,
-        );
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
 
-        let text_origin = Vec2::new(
-            icon_center.x + self.style.icon_spacing,
-            self.bounds.min.y + self.style.padding.y,
-        );
-        renderer.draw_text(
-            text_origin,
-            &self.text,
-            self.style.text_color,
-            self.style.font_size,
-            None,
-        );
-
-        if self.closable {
-            renderer.draw_rounded_rect(
-                self.close_bounds,
-                CornerRadii::same(self.style.close_button_size * 0.5),
-                Some(self.style.close_background),
-                Some(StrokeStyle::new(
-                    self.style.close_border_color,
-                    self.style.close_border_width,
-                )),
-            );
-            let line_color = self.style.close_icon_color;
-            let padding = 4.0;
-            let top_left = Vec2::new(
-                self.close_bounds.min.x + padding,
-                self.close_bounds.min.y + padding,
-            );
-            let bottom_right = Vec2::new(
-                self.close_bounds.max.x - padding,
-                self.close_bounds.max.y - padding,
-            );
-            let top_right = Vec2::new(bottom_right.x, top_left.y);
-            let bottom_left = Vec2::new(top_left.x, bottom_right.y);
-            renderer.draw_polyline(
-                &[top_left, bottom_right],
-                StrokeStyle::new(line_color, 1.5),
-                false,
-            );
-            renderer.draw_polyline(
-                &[top_right, bottom_left],
-                StrokeStyle::new(line_color, 1.5),
-                false,
-            );
-        }
+    fn needs_frame(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -248,72 +663,153 @@ impl Widget for Message {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-
-    fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct MessageStyle {
-    pub size: Vec2,
-    pub padding: Vec2,
-    pub background_color: Color32,
+    pub min_width: f32,
+    pub max_width: f32,
+    pub item_height: f32,
+    pub gap: f32,
+    pub horizontal_padding: f32,
+    pub background: Color32,
     pub text_color: Color32,
     pub font_size: f32,
-    pub border_color: Option<Color32>,
+    pub border_color: Color32,
     pub border_width: f32,
     pub corner_radii: CornerRadii,
-    pub shadow: Option<crate::frame::Shadow>,
+    pub shadow: Shadow,
     pub icon_size: f32,
-    pub icon_spacing: f32,
+    pub icon_font_size: f32,
+    pub icon_gap: f32,
+    pub icon_text_color: Color32,
     pub info_color: Color32,
     pub success_color: Color32,
     pub warning_color: Color32,
     pub error_color: Color32,
-    pub close_button_size: f32,
-    pub close_background: Color32,
-    pub close_border_color: Color32,
-    pub close_border_width: f32,
-    pub close_icon_color: Color32,
+    pub close_size: f32,
+    pub close_gap: f32,
+    pub close_color: Color32,
 }
 
 impl Default for MessageStyle {
     fn default() -> Self {
         Self {
-            size: Vec2::new(360.0, 64.0),
-            padding: Vec2::new(16.0, 12.0),
-            background_color: Color32::from_rgb(38, 40, 50),
-            text_color: Color32::from_rgb(230, 234, 243),
-            font_size: 16.0,
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 35)),
+            min_width: 180.0,
+            max_width: 480.0,
+            item_height: 44.0,
+            gap: 10.0,
+            horizontal_padding: 14.0,
+            background: Color32::from_rgb(37, 40, 48),
+            text_color: Color32::from_rgb(232, 236, 244),
+            font_size: 13.0,
+            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(10.0),
-            shadow: Some(crate::frame::Shadow {
-                offset: Vec2::new(0.0, 8.0),
+            corner_radii: CornerRadii::same(8.0),
+            shadow: Shadow {
+                offset: Vec2::new(0.0, 6.0),
                 spread: 0.0,
-                blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 130),
-            }),
-            icon_size: 20.0,
-            icon_spacing: 16.0,
-            info_color: Color32::from_rgb(70, 135, 255),
-            success_color: Color32::from_rgb(54, 201, 124),
-            warning_color: Color32::from_rgb(244, 174, 54),
-            error_color: Color32::from_rgb(242, 95, 95),
-            close_button_size: 24.0,
-            close_background: Color32::from_rgba_unmultiplied(0, 0, 0, 60),
-            close_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-            close_border_width: 1.0,
-            close_icon_color: Color32::from_rgb(230, 234, 243),
+                blur: 18.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+            },
+            icon_size: 18.0,
+            icon_font_size: 12.0,
+            icon_gap: 10.0,
+            icon_text_color: Color32::white(),
+            info_color: Color32::from_rgb(22, 119, 255),
+            success_color: Color32::from_rgb(82, 196, 26),
+            warning_color: Color32::from_rgb(250, 173, 20),
+            error_color: Color32::from_rgb(255, 77, 79),
+            close_size: 16.0,
+            close_gap: 8.0,
+            close_color: Color32::from_rgb(145, 153, 168),
         }
     }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::widget::PointerState;
+
+    fn host() -> Message {
+        let mut host = Message::new();
+        host.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 600.0)));
+        host
+    }
+
+    #[test]
+    fn key_updates_existing_message_and_resets_duration() {
+        let mut host = host();
+        let first = host.open(
+            MessageConfig::new("Loading", MessageKind::Loading)
+                .persistent()
+                .with_key("job"),
+        );
+        host.advance(2.0);
+        let updated = host.open(MessageConfig::new("Done", MessageKind::Success).with_key("job"));
+        assert_eq!(first, updated);
+        assert_eq!(host.items().len(), 1);
+        assert_eq!(host.items()[0].content(), "Done");
+        assert_eq!(host.items()[0].remaining(), Some(3.0));
+    }
+
+    #[test]
+    fn max_count_evicts_oldest_and_reports_reason() {
+        let mut host = host();
+        host.set_max_count(2);
+        host.info("one");
+        host.success("two");
+        host.warning("three");
+        let events = host.advance(0.0);
+        assert_eq!(host.items().len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            MessageEvent::Closed {
+                reason: MessageCloseReason::Evicted,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn timed_messages_expire_but_hover_can_pause() {
+        let mut host = host();
+        host.open(MessageConfig::new("hover", MessageKind::Info).with_duration(1.0));
+        let bounds = host.items()[0].bounds;
+        host.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: bounds.min + Vec2::splat(4.0),
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        host.advance(2.0);
+        assert_eq!(host.items().len(), 1);
+        host.update_interaction(WidgetInteraction::default());
+        let events = host.advance(1.0);
+        assert!(host.is_empty());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            MessageEvent::Closed {
+                reason: MessageCloseReason::Expired,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn destroy_by_key_only_removes_matching_message() {
+        let mut host = host();
+        host.open(MessageConfig::new("one", MessageKind::Info).with_key("one"));
+        host.open(MessageConfig::new("two", MessageKind::Info).with_key("two"));
+        assert_eq!(host.destroy(Some("one")), 1);
+        assert_eq!(host.items().len(), 1);
+        assert_eq!(host.items()[0].key(), Some("two"));
+    }
 }

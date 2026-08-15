@@ -7,8 +7,9 @@ use editor::{
 };
 use eui::{
     DetailsPanel, FontAtlas, InspectorCategory, InspectorEvent, InspectorProperty,
-    InspectorResponse, InspectorValue, PointerState, Renderer, SharedFontAtlas, SharedImageAtlas,
-    StrokeStyle, TextEditState, UiTextureAtlas, Widget, WidgetInteraction,
+    InspectorResponse, InspectorValue, Message, MessageConfig, MessageKind, PointerState, Renderer,
+    SharedFontAtlas, SharedImageAtlas, StrokeStyle, TextEditState, UiTextureAtlas, Widget,
+    WidgetInteraction,
 };
 use input::InputFrame;
 use math::{Color32, Rect, UiMesh, Vec2};
@@ -50,7 +51,7 @@ pub struct BlueprintUi {
     details_node: Option<NodeId>,
     details_pointer_down: bool,
     running: Option<RunningBlueprint>,
-    screen_messages: Vec<UiScreenMessage>,
+    screen_messages: Message,
 }
 
 struct RunningBlueprint {
@@ -59,19 +60,15 @@ struct RunningBlueprint {
     execution: FlowExecution,
 }
 
-struct UiScreenMessage {
-    text: String,
-    color: Color32,
-    remaining: f64,
-    key: Option<String>,
-}
-
 impl BlueprintUi {
     pub fn new() -> Self {
         let font = FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
         let mut details_panel = DetailsPanel::new("Details Panel");
         details_panel.set_subtitle("所选蓝图节点的属性");
         details_panel.set_empty_message("在画布中选择一个节点以查看属性");
+        let mut screen_messages = Message::new();
+        screen_messages.set_max_count(8);
+        screen_messages.set_top(18.0);
         Self {
             editor: BlueprintEditor::default(),
             font_atlas: Rc::new(RefCell::new(font)),
@@ -85,7 +82,7 @@ impl BlueprintUi {
             details_node: None,
             details_pointer_down: false,
             running: None,
-            screen_messages: Vec::new(),
+            screen_messages,
         }
     }
 
@@ -158,6 +155,15 @@ impl BlueprintUi {
     pub fn pointer_moved(&mut self, pointer: Vec2, size: Vec2) {
         self.pointer = Some(pointer);
         let layout = EditorLayout::new(size);
+        self.screen_messages.set_available_bounds(layout.canvas);
+        self.screen_messages.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: pointer,
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
         match self.drag {
             DragState::Node { id, pointer_offset } => {
                 let canvas_pointer = self
@@ -180,6 +186,8 @@ impl BlueprintUi {
 
     pub fn pointer_left(&mut self) {
         self.pointer = None;
+        self.screen_messages
+            .update_interaction(WidgetInteraction::default());
         self.update_details_panel(None, None);
     }
 
@@ -188,6 +196,18 @@ impl BlueprintUi {
             return;
         };
         let layout = EditorLayout::new(size);
+        self.screen_messages.set_available_bounds(layout.canvas);
+        if self.screen_messages.hit_test(pointer) {
+            self.screen_messages.update_interaction(WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            });
+            return;
+        }
 
         if !contains(layout.right_panel, pointer) {
             let response = self.details_panel.blur();
@@ -301,6 +321,18 @@ impl BlueprintUi {
             return;
         };
         let layout = EditorLayout::new(size);
+        self.screen_messages.set_available_bounds(layout.canvas);
+        if self.screen_messages.hit_test(pointer) {
+            self.screen_messages.update_interaction(WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: pointer,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            });
+            return;
+        }
         if self.details_pointer_down {
             self.details_pointer_down = false;
             self.update_details_panel(
@@ -403,11 +435,7 @@ impl BlueprintUi {
             return;
         }
         let elapsed_seconds = elapsed_seconds.max(0.0);
-        for message in &mut self.screen_messages {
-            message.remaining -= elapsed_seconds;
-        }
-        self.screen_messages
-            .retain(|message| message.remaining > 0.0);
+        self.screen_messages.advance(elapsed_seconds as f32);
         if !self.editor.run_state.is_running() {
             return;
         }
@@ -452,22 +480,11 @@ impl BlueprintUi {
             (message.color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
             (message.color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
         );
-        let message = UiScreenMessage {
-            text: message.text,
-            color,
-            remaining: message.duration.as_secs_f64(),
-            key: message.key,
-        };
-        if let Some(key) = message.key.as_deref()
-            && let Some(existing) = self
-                .screen_messages
-                .iter_mut()
-                .find(|existing| existing.key.as_deref() == Some(key))
-        {
-            *existing = message;
-        } else {
-            self.screen_messages.push(message);
-        }
+        let mut config = MessageConfig::new(message.text, MessageKind::Info)
+            .with_duration(message.duration.as_secs_f32())
+            .with_text_color(color);
+        config.key = message.key;
+        self.screen_messages.open(config);
     }
 
     pub fn stop_blueprint(&mut self) {
@@ -584,6 +601,7 @@ impl BlueprintUi {
     pub fn build_mesh(&mut self, size: Vec2) -> UiMesh {
         self.sync_details_panel();
         let layout = EditorLayout::new(size);
+        self.screen_messages.set_available_bounds(layout.canvas);
         self.details_panel
             .layout(layout.right_panel.min, layout.right_panel.size());
         let mut font = self.font_atlas.borrow_mut();
@@ -632,7 +650,7 @@ impl BlueprintUi {
         self.draw_library(&mut renderer, layout);
         self.details_panel.render(&mut renderer);
         self.draw_canvas_overlays(&mut renderer, layout);
-        self.draw_screen_messages(&mut renderer, layout);
+        self.draw_message_overlay(&mut renderer, layout);
         self.draw_status_bar(&mut renderer, layout);
         self.draw_drag_preview(&mut renderer);
 
@@ -1309,28 +1327,9 @@ impl BlueprintUi {
         );
     }
 
-    fn draw_screen_messages(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
-        for (index, message) in self.screen_messages.iter().rev().take(8).enumerate() {
-            let bounds = rect(
-                layout.canvas.min.x + 18.0,
-                layout.canvas.min.y + 54.0 + index as f32 * 28.0,
-                360.0,
-                24.0,
-            );
-            renderer.draw_rounded_rect(
-                bounds,
-                4.0,
-                Some(Color32::from_rgba_unmultiplied(8, 10, 14, 205)),
-                None,
-            );
-            renderer.draw_text(
-                bounds.min + Vec2::new(9.0, 5.0),
-                &message.text,
-                message.color,
-                12.0,
-                Some(bounds.width() - 18.0),
-            );
-        }
+    fn draw_message_overlay(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
+        let _ = layout;
+        self.screen_messages.render_overlay(renderer);
     }
 
     fn draw_status_bar(&self, renderer: &mut Renderer<'_>, layout: EditorLayout) {
@@ -1909,8 +1908,8 @@ mod tests {
             &ui.editor.run_state,
             RunState::Completed(message) if message.contains('3')
         ));
-        assert_eq!(ui.screen_messages.len(), 1);
-        assert_eq!(ui.screen_messages[0].text, "3");
+        assert_eq!(ui.screen_messages.items().len(), 1);
+        assert_eq!(ui.screen_messages.items()[0].content(), "3");
         ui.tick(2.1);
         assert!(ui.screen_messages.is_empty());
     }
@@ -1959,6 +1958,6 @@ mod tests {
         ui.apply_input(&manager.next_frame(), Vec2::new(1280.0, 760.0));
 
         assert!(matches!(ui.editor.run_state, RunState::Completed(_)));
-        assert_eq!(ui.screen_messages[0].text, "3");
+        assert_eq!(ui.screen_messages.items()[0].content(), "3");
     }
 }

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DeclarativeError, DeclarativeUi, FontAtlas, TimePickerEvent, UiFrame,
-    UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, ButtonEvent, DatePickerEvent, DeclarativeError, DeclarativeUi, FontAtlas, Message,
+    MessageConfig, MessageEvent, MessageKind, TimePickerEvent, UiFrame, UiRuntime, UiValue,
+    WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -20,6 +21,7 @@ struct WidgetIds {
     name_input: WidgetId,
     count_input: WidgetId,
     time_picker: WidgetId,
+    date_picker: WidgetId,
     mode_segmented: WidgetId,
     theme_dropdown: WidgetId,
     widget_tabs: WidgetId,
@@ -28,6 +30,7 @@ struct WidgetIds {
     event_list: WidgetId,
     dynamic_badge: WidgetId,
     promo_ribbon: WidgetId,
+    feedback_message: WidgetId,
 }
 
 pub struct WidgetsDemo {
@@ -65,6 +68,22 @@ impl WidgetsDemo {
             .insert("status.text".into(), UiValue::Text(message.into()));
     }
 
+    fn feedback_message_mut(&mut self) -> Option<&mut Message> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(self.ids.feedback_message)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Message>())
+    }
+
+    fn show_feedback_message(&mut self, message: impl Into<String>, kind: MessageKind) -> bool {
+        let Some(message_widget) = self.feedback_message_mut() else {
+            return false;
+        };
+        message_widget.open(MessageConfig::new(message, kind).closable(true));
+        true
+    }
+
     fn execute(&mut self, command: &str) -> bool {
         match command {
             "reset-widgets" => {
@@ -78,6 +97,75 @@ impl WidgetsDemo {
             }
             "button-secondary" => {
                 self.set_status("次要按钮已点击");
+                true
+            }
+            "message-info" => {
+                let changed = self.show_feedback_message(
+                    "这是一条 Info 消息 · 点击右上角可关闭",
+                    MessageKind::Info,
+                );
+                if changed {
+                    self.set_status("已触发 Info 消息");
+                }
+                changed
+            }
+            "message-success" => {
+                let changed = self.show_feedback_message(
+                    "这是一条 Success 消息 · 操作已完成",
+                    MessageKind::Success,
+                );
+                if changed {
+                    self.set_status("已触发 Success 消息");
+                }
+                changed
+            }
+            "message-warning" => {
+                let changed = self.show_feedback_message(
+                    "这是一条 Warning 消息 · 请注意风险",
+                    MessageKind::Warning,
+                );
+                if changed {
+                    self.set_status("已触发 Warning 消息");
+                }
+                changed
+            }
+            "message-error" => {
+                let changed = self
+                    .show_feedback_message("这是一条 Error 消息 · 请检查输入", MessageKind::Error);
+                if changed {
+                    self.set_status("已触发 Error 消息");
+                }
+                changed
+            }
+            "message-loading" => {
+                let Some(message) = self.feedback_message_mut() else {
+                    return false;
+                };
+                message.open(
+                    MessageConfig::new("蓝图资源编译中…", MessageKind::Loading)
+                        .persistent()
+                        .with_key("compile"),
+                );
+                self.set_status("已触发可更新的 Loading 消息");
+                true
+            }
+            "message-update" => {
+                let Some(message) = self.feedback_message_mut() else {
+                    return false;
+                };
+                message.open(
+                    MessageConfig::new("蓝图资源编译完成", MessageKind::Success)
+                        .with_key("compile"),
+                );
+                self.set_status("已按 key 更新 Loading → Success");
+                true
+            }
+            "message-destroy" => {
+                let Some(message) = self.feedback_message_mut() else {
+                    return false;
+                };
+                message.destroy(None);
+                self.set_status("已关闭全部 Message");
                 true
             }
             other => {
@@ -157,6 +245,29 @@ impl EuiApplication for WidgetsDemo {
             }
         }
 
+        for (_widget, event) in &frame.date_picker_events {
+            match event {
+                DatePickerEvent::Opened => {
+                    self.set_status("日期面板已打开");
+                    changed = true;
+                }
+                DatePickerEvent::Changed(value) => {
+                    self.set_status(format!(
+                        "日期选择：{:04}-{:02}-{:02}",
+                        value.year(),
+                        value.month(),
+                        value.day()
+                    ));
+                    changed = true;
+                }
+                DatePickerEvent::Cleared => {
+                    self.set_status("日期已清除");
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+
         for (_widget, event) in &frame.tree_events {
             if event.selected.is_some() || event.toggled.is_some() {
                 self.set_status("树形节点已更新");
@@ -168,6 +279,20 @@ impl EuiApplication for WidgetsDemo {
             if event.selection_changed {
                 self.set_status("列表选择已更新");
                 changed = true;
+            }
+        }
+
+        for (_widget, event) in &frame.message_events {
+            match event {
+                MessageEvent::Closed { reason, .. } => {
+                    self.set_status(format!("Message 已关闭 · {reason:?}"));
+                    changed = true;
+                }
+                MessageEvent::Clicked { .. } => {
+                    self.set_status("Message 已点击");
+                    changed = true;
+                }
+                MessageEvent::None | MessageEvent::Opened { .. } => {}
             }
         }
 
@@ -190,6 +315,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("widgets.name".into(), UiValue::Text("EUI".into())),
         ("widgets.count".into(), UiValue::Number(42.0)),
         ("widgets.time".into(), UiValue::Text("13:30:56".into())),
+        ("widgets.date".into(), UiValue::Text("2026-08-15".into())),
         ("widgets.dropdown".into(), UiValue::Text("尚未选择".into())),
         (
             "status.text".into(),
@@ -214,6 +340,7 @@ impl WidgetIds {
             name_input: id("name-input")?,
             count_input: id("count-input")?,
             time_picker: id("time-picker")?,
+            date_picker: id("date-picker")?,
             mode_segmented: id("mode-segmented")?,
             theme_dropdown: id("theme-dropdown")?,
             widget_tabs: id("widget-tabs")?,
@@ -222,6 +349,7 @@ impl WidgetIds {
             event_list: id("event-list")?,
             dynamic_badge: id("dynamic-badge")?,
             promo_ribbon: id("promo-ribbon")?,
+            feedback_message: id("feedback-message")?,
         })
     }
 }
@@ -282,6 +410,14 @@ mod tests {
                 .unwrap()
                 .as_any()
                 .downcast_ref::<eui::TimePicker>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.date_picker)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::DatePicker>()
                 .is_some()
         );
         assert!(
@@ -348,6 +484,14 @@ mod tests {
                 .downcast_ref::<eui::BadgeRibbon>()
                 .is_some()
         );
+        assert!(
+            scene
+                .widget(demo.ids.feedback_message)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::Message>()
+                .is_some()
+        );
     }
 
     #[test]
@@ -370,6 +514,21 @@ mod tests {
             .scene()
             .widget(demo.ids.time_picker)
             .and_then(|widget| widget.as_any().downcast_ref::<eui::TimePicker>())
+            .unwrap();
+        assert!(picker.bounds().width() > 0.0);
+        assert!(picker.bounds().height() > 0.0);
+    }
+
+    #[test]
+    fn date_picker_layout_is_inside_input_row() {
+        let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let picker = demo
+            .declarative
+            .runtime()
+            .scene()
+            .widget(demo.ids.date_picker)
+            .and_then(|widget| widget.as_any().downcast_ref::<eui::DatePicker>())
             .unwrap();
         assert!(picker.bounds().width() > 0.0);
         assert!(picker.bounds().height() > 0.0);
@@ -420,5 +579,23 @@ mod tests {
             demo.declarative.view_model().get("widgets.dark"),
             Some(&UiValue::Bool(true))
         );
+    }
+
+    #[test]
+    fn keyed_loading_message_updates_in_place() {
+        let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        assert!(demo.execute("message-loading"));
+        assert!(demo.execute("message-update"));
+        let message = demo
+            .declarative
+            .runtime()
+            .scene()
+            .widget(demo.ids.feedback_message)
+            .and_then(|widget| widget.as_any().downcast_ref::<eui::Message>())
+            .unwrap();
+        assert_eq!(message.items().len(), 1);
+        assert_eq!(message.items()[0].kind(), MessageKind::Success);
+        assert_eq!(message.items()[0].content(), "蓝图资源编译完成");
     }
 }

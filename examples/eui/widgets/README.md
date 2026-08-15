@@ -40,6 +40,8 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | `TextInput` | `<TextInput>` | 单行文本输入 |
 | `InputNumber` | `<InputNumber>` | 带上下步进的数字输入 |
 | `TimePicker` | `<TimePicker>` | 时分秒浮层、格式、步长、12 小时制与确认 |
+| `DatePicker` | `<DatePicker>` | 单日期日历浮层、月/年切换、日期范围、今天与清除 |
+| `Message` | `<Message>` | 顶部全局队列、类型、Loading、按 key 更新与自动关闭 |
 | `Slider` | `<Slider>` | 区间滑块 |
 | `Switch` | `<Switch>` | 开关 |
 | `SegmentedControl` | `<SegmentedControl>` | 分段选择 |
@@ -83,7 +85,7 @@ examples/eui/widgets/
 
 | 标签 | 默认绑定属性 | 可绑定值 |
 | --- | --- | --- |
-| `Label` / `Button` / `TextInput` / `TimePicker` | `text` | `UiValue::Text` |
+| `Label` / `Button` / `TextInput` / `TimePicker` / `DatePicker` | `text` | `UiValue::Text` |
 | `InputNumber` / `Slider` | `value` | `UiValue::Number` |
 | `Badge` | `count`（内部使用 `value` 绑定） | `UiValue::Number`（负数按 0 处理） |
 | `Switch` | `checked` | `UiValue::Bool` |
@@ -100,8 +102,11 @@ examples/eui/widgets/
 <TextInput bind="widgets.name" text="EUI" placeholder="输入名称"/>
 <InputNumber bind="widgets.count" min="1" max="999" step="1" value="42"/>
 <TimePicker bind="widgets.time" value="13:30:56" format="HH:mm:ss" show-now="true"/>
+<DatePicker bind="widgets.date" value="2026-08-15" format="YYYY-MM-DD"
+            min-date="2026-01-01" max-date="2026-12-31" show-today="true"/>
 <Slider bind="widgets.volume" min="0" max="100" value="50"/>
 <Switch bind="widgets.dark" checked="true"/>
+<Message id="messages" duration="3" max-count="5" top="24"/>
 
 <Badge bind="widgets.count" count="42" overflow-count="99" offset="2 -1">
   <Button text="收件箱"/>
@@ -223,6 +228,8 @@ for (widget, event) in &frame.button_events {
 | `input_number_events` | `InputNumberEvent` |
 | `text_input_events` | `TextInputEvent` |
 | `time_picker_events` | `TimePickerEvent` |
+| `date_picker_events` | `DatePickerEvent` |
+| `message_events` | `MessageEvent` |
 | `segmented_events` | `SegmentedEvent` |
 | `dropdown_events` | `DropdownEvent` |
 | `menu_events` | `MenuEvent` |
@@ -243,7 +250,7 @@ for (widget, event) in &frame.button_events {
 | `Select` | `SelectEvent::Changed(index)` | `Select::new(options)` |
 | `ProgressBar` | `set_value` / `set_range` | `ProgressBar::new(min, max)` |
 | `ColorPicker` | `ColorPickerEvent` | Rust API |
-| `Message` / `Modal` / `Popover` / `Popconfirm` | 对应事件 | Rust API |
+| `Modal` / `Popover` / `Popconfirm` | 对应事件 | Rust API |
 | `ContextMenu` | 对应事件 | Rust API |
 | `Divider` / `Icon` / `Image` | 静态或资源型 | Rust API |
 | `Window` / `ScrollView` / `RetainerPanel` | 容器/面板 | Rust API |
@@ -255,6 +262,24 @@ let mut panel = Panel::new();
 panel.push(Checkbox::new("自动保存"));
 panel.push(ProgressBar::new(0.0, 100.0));
 ```
+
+`Message` 是一个屏幕级宿主。声明式标签负责配置和注册宿主，业务层通过稳定 id 获取后
+调用 `info`、`success`、`warning`、`error`、`loading` 或 `open(MessageConfig)`：
+
+```rust
+let messages = scene.widget_mut(message_id)
+    .and_then(|widget| widget.as_any_mut().downcast_mut::<Message>())
+    .unwrap();
+messages.error("蓝图编译失败");
+messages.open(
+    MessageConfig::new("Print String", MessageKind::Info)
+        .with_key("print-node-12")
+        .with_duration(2.0),
+);
+```
+
+相同 `key` 会原位更新并重置计时；`duration="0"` 或 `persistent()` 表示不自动关闭。
+超过 `max-count` 时最早消息被移除，关闭原因通过 `MessageEvent::Closed` 返回。
 
 ## 扩展自定义控件
 

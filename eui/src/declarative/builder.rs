@@ -15,13 +15,13 @@ use crate::{
     },
     widgets::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
-        BadgeStyle, Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement,
-        DropdownTrigger, FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle,
-        Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode,
-        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
-        SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput,
-        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId,
-        WidgetRef,
+        BadgeStyle, Button, ButtonStyle, ButtonVisual, DatePicker, DateValue, Dropdown,
+        DropdownPlacement, DropdownTrigger, FrameContainer, InputNumber, InputNumberEvent,
+        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
+        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
+        NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
+        Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
+        TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -188,6 +188,11 @@ impl BuildOutput {
                     {
                         picker.set_value(TimeValue::parse(&text));
                         changed = true;
+                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<DatePicker>()
+                        && picker.value() != DateValue::parse(&text)
+                    {
+                        picker.set_value(DateValue::parse(&text));
+                        changed = true;
                     }
                 }
                 BindingProperty::Value => {
@@ -305,6 +310,22 @@ impl BuildOutput {
                 .unwrap_or_default();
             changed |= self.store_value(*widget, UiValue::Text(text), values);
         }
+        for (widget, event) in &frame.date_picker_events {
+            let value = match event {
+                crate::widgets::DatePickerEvent::Changed(value) => Some(value),
+                crate::widgets::DatePickerEvent::Cleared => None,
+                _ => continue,
+            };
+            let text = value
+                .and_then(|value| {
+                    scene
+                        .widget(*widget)
+                        .and_then(|widget| widget.as_any().downcast_ref::<DatePicker>())
+                        .map(|picker| picker.format_value_for_binding(*value))
+                })
+                .unwrap_or_default();
+            changed |= self.store_value(*widget, UiValue::Text(text), values);
+        }
         changed
     }
 
@@ -383,6 +404,8 @@ impl Builder<'_> {
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
             "TimePicker" => Box::new(self.build_time_picker(element, &style)?),
+            "DatePicker" => Box::new(self.build_date_picker(element, &style)?),
+            "Message" => Box::new(self.build_message(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
             "ListView" => Box::new(self.build_list_view(element, &style)?),
@@ -1462,6 +1485,229 @@ impl Builder<'_> {
         Ok(picker)
     }
 
+    fn build_date_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<DatePicker, DeclarativeError> {
+        let mut picker = DatePicker::new();
+        if let Some(value) = element.attribute("value") {
+            picker.set_value(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker value '{value}'"))
+            })?));
+        }
+        if let Some(value) = property(element, style, "format") {
+            picker.set_format(value);
+        }
+        if let Some(value) = property(element, style, "placeholder") {
+            picker.set_placeholder(value);
+        }
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
+        picker.set_show_today(bool_property(element, style, "show-today")?.unwrap_or(true));
+        if let Some(value) = property(element, style, "min-date") {
+            picker.set_min_date(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker min-date '{value}'"))
+            })?));
+        }
+        if let Some(value) = property(element, style, "max-date") {
+            picker.set_max_date(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker max-date '{value}'"))
+            })?));
+        }
+        if picker
+            .min_date()
+            .zip(picker.max_date())
+            .is_some_and(|(min, max)| min > max)
+        {
+            return Err(build_error(element, "min-date must not be after max-date"));
+        }
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder-color",
+                "muted-color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "popup-width",
+                "selected-background",
+                "hover-background",
+                "accent-color",
+                "cell-height",
+            ],
+        ) {
+            let target = picker.style_mut();
+            if let Some(size) = size(element, style)? {
+                target.size = size;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+                target.placeholder_color = value;
+            }
+            if let Some(value) = color(element, style, "muted-color")?.flatten() {
+                target.muted_text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.focus_border_color = value;
+            }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+                target.popup_border_color = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.selected_background = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "accent-color")?.flatten() {
+                target.accent_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(0.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = number(element, style, "popup-width")? {
+                target.popup_width = value.max(196.0);
+            }
+            if let Some(value) = number(element, style, "cell-height")? {
+                target.cell_height = value.max(20.0);
+            }
+        }
+        Ok(picker)
+    }
+
+    fn build_message(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Message, DeclarativeError> {
+        let mut message = Message::new();
+        if let Some(value) = number(element, style, "duration")? {
+            message.set_default_duration(value.max(0.0));
+        }
+        if let Some(value) = u64_property(element, style, "max-count")? {
+            if value == 0 {
+                return Err(build_error(element, "max-count must be at least 1"));
+            }
+            message.set_max_count(value as usize);
+        }
+        if let Some(value) = number(element, style, "top")? {
+            message.set_top(value.max(0.0));
+        }
+        {
+            let target = message.style_mut();
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "max-width")? {
+                target.max_width = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "height")? {
+                target.item_height = value.max(20.0);
+            }
+            if let Some(value) = number(element, style, "gap")? {
+                target.gap = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "padding")? {
+                target.horizontal_padding = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = color(element, style, "info-color")?.flatten() {
+                target.info_color = value;
+            }
+            if let Some(value) = color(element, style, "success-color")?.flatten() {
+                target.success_color = value;
+            }
+            if let Some(value) = color(element, style, "warning-color")?.flatten() {
+                target.warning_color = value;
+            }
+            if let Some(value) = color(element, style, "error-color")?.flatten() {
+                target.error_color = value;
+            }
+        }
+
+        let content = property(element, style, "content")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()));
+        if let Some(content) = content {
+            let kind = match property(element, style, "kind").unwrap_or("info") {
+                "info" => MessageKind::Info,
+                "success" => MessageKind::Success,
+                "warning" => MessageKind::Warning,
+                "error" => MessageKind::Error,
+                "loading" => MessageKind::Loading,
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!("unknown Message kind '{value}'"),
+                    ));
+                }
+            };
+            let mut config = MessageConfig::new(content, kind);
+            let duration = message.default_duration();
+            config.duration = (duration > 0.0).then_some(duration);
+            config.key = property(element, style, "key").map(str::to_owned);
+            config.closable = bool_property(element, style, "closable")?.unwrap_or(false);
+            config.pause_on_hover =
+                bool_property(element, style, "pause-on-hover")?.unwrap_or(true);
+            message.open(config);
+        }
+        Ok(message)
+    }
+
     fn build_tab_view(
         &mut self,
         element: &UiElement,
@@ -2013,7 +2259,9 @@ fn apply_button_style(
 
 fn default_binding_property(tag: &str) -> Option<BindingProperty> {
     match tag {
-        "Label" | "Button" | "TextInput" | "TimePicker" => Some(BindingProperty::Text),
+        "Label" | "Button" | "TextInput" | "TimePicker" | "DatePicker" => {
+            Some(BindingProperty::Text)
+        }
         "InputNumber" | "Slider" | "Badge" => Some(BindingProperty::Value),
         "Switch" => Some(BindingProperty::Checked),
         "SegmentedControl" => Some(BindingProperty::Selected),
@@ -2800,5 +3048,109 @@ mod tests {
         ));
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(values["schedule.start"], UiValue::Text("09:10:00".into()));
+    }
+
+    #[test]
+    fn builds_and_binds_date_picker() {
+        let mut output = build(
+            r#"<DatePicker id="birthday" bind="profile.birthday" value="2026-08-15"
+                format="YYYY/MM/DD" min-date="2000-01-01" max-date="2030-12-31"
+                show-today="false"/>"#,
+        );
+        let picker_id = output.id("birthday").unwrap();
+        let mut scene = scene_from(&mut output);
+        let picker = scene
+            .widget(picker_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::DatePicker>())
+            .unwrap();
+        assert_eq!(
+            picker.value(),
+            crate::widgets::DateValue::parse("2026-08-15")
+        );
+        assert_eq!(
+            picker.min_date(),
+            crate::widgets::DateValue::parse("2000-01-01")
+        );
+        assert_eq!(
+            picker.max_date(),
+            crate::widgets::DateValue::parse("2030-12-31")
+        );
+        assert!(!picker.show_today());
+
+        let mut values = BTreeMap::from([(
+            "profile.birthday".into(),
+            UiValue::Text("2025/07/04".into()),
+        )]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let picker = scene
+            .widget(picker_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::DatePicker>())
+            .unwrap();
+        assert_eq!(
+            picker.value(),
+            crate::widgets::DateValue::parse("2025-07-04")
+        );
+
+        let mut frame = UiFrame::default();
+        frame.date_picker_events.push((
+            picker_id,
+            crate::widgets::DatePickerEvent::Changed(
+                crate::widgets::DateValue::from_ymd(2024, 2, 29).unwrap(),
+            ),
+        ));
+        assert!(output.capture_bindings(&scene, &frame, &mut values));
+        assert_eq!(
+            values["profile.birthday"],
+            UiValue::Text("2024/02/29".into())
+        );
+    }
+
+    #[test]
+    fn rejects_reversed_date_picker_range() {
+        let document =
+            UiDocument::parse(r#"<DatePicker min-date="2026-12-31" max-date="2026-01-01"/>"#)
+                .unwrap();
+        let error = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .err()
+            .expect("reversed DatePicker range must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("min-date must not be after max-date")
+        );
+    }
+
+    #[test]
+    fn builds_message_host_with_initial_keyed_item() {
+        let mut output = build(
+            r#"<Message id="messages" content="Compiling" kind="loading" duration="0"
+                key="compile" max-count="3" top="32"/>"#,
+        );
+        let id = output.id("messages").unwrap();
+        let scene = scene_from(&mut output);
+        let message = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::Message>())
+            .unwrap();
+        assert_eq!(message.max_count(), 3);
+        assert_eq!(message.top(), 32.0);
+        assert_eq!(message.items().len(), 1);
+        assert_eq!(
+            message.items()[0].kind(),
+            crate::widgets::MessageKind::Loading
+        );
+        assert_eq!(message.items()[0].key(), Some("compile"));
+        assert_eq!(message.items()[0].remaining(), None);
+    }
+
+    #[test]
+    fn rejects_zero_message_max_count() {
+        let document = UiDocument::parse(r#"<Message max-count="0"/>"#).unwrap();
+        let error = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .err()
+            .expect("zero Message max-count must fail");
+        assert!(error.to_string().contains("max-count must be at least 1"));
     }
 }

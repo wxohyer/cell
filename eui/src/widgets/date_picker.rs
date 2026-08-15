@@ -1,0 +1,1042 @@
+//! 日期选择框：输入框与单月日历浮层。
+
+use chrono::{Datelike, Local};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use crate::renderer::{Renderer, StrokeStyle};
+
+/// 不带时区的公历日期。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DateValue {
+    year: u16,
+    month: u8,
+    day: u8,
+}
+
+impl DateValue {
+    pub fn from_ymd(year: u16, month: u8, day: u8) -> Option<Self> {
+        (year > 0 && month > 0 && month <= 12 && day > 0 && day <= days_in_month(year, month))
+            .then_some(Self { year, month, day })
+    }
+
+    pub const fn year(self) -> u16 {
+        self.year
+    }
+
+    pub const fn month(self) -> u8 {
+        self.month
+    }
+
+    pub const fn day(self) -> u8 {
+        self.day
+    }
+
+    /// 解析 `YYYY-MM-DD`、`YYYY/MM/DD` 或 `YYYY.MM.DD` 一类的数字日期。
+    pub fn parse(value: &str) -> Option<Self> {
+        let numbers = value
+            .trim()
+            .split(|character: char| !character.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        if numbers.len() != 3 {
+            return None;
+        }
+        Self::from_ymd(
+            numbers[0].parse().ok()?,
+            numbers[1].parse().ok()?,
+            numbers[2].parse().ok()?,
+        )
+    }
+
+    fn today() -> Self {
+        let today = Local::now().date_naive();
+        Self::from_ymd(today.year() as u16, today.month() as u8, today.day() as u8)
+            .expect("chrono returned a valid local calendar date")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DatePickerEvent {
+    #[default]
+    None,
+    Opened,
+    Closed,
+    Changed(DateValue),
+    Cleared,
+    PanelChanged {
+        year: u16,
+        month: u8,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct DatePicker {
+    id: WidgetId,
+    field_bounds: Rect,
+    popup_bounds: Rect,
+    clear_bounds: Rect,
+    previous_year_bounds: Rect,
+    previous_month_bounds: Rect,
+    next_month_bounds: Rect,
+    next_year_bounds: Rect,
+    today_bounds: Rect,
+    style: DatePickerStyle,
+    value: Option<DateValue>,
+    panel_year: u16,
+    panel_month: u8,
+    min_date: Option<DateValue>,
+    max_date: Option<DateValue>,
+    format: String,
+    placeholder: String,
+    allow_clear: bool,
+    show_today: bool,
+    enabled: bool,
+    open: bool,
+    hovered: Option<DateValue>,
+    pointer_down: bool,
+    dirty: bool,
+}
+
+impl Default for DatePicker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DatePicker {
+    pub fn new() -> Self {
+        Self::with_style(DatePickerStyle::default())
+    }
+
+    pub fn with_style(style: DatePickerStyle) -> Self {
+        let today = DateValue::today();
+        let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        Self {
+            id: Uuid::new_v4(),
+            field_bounds: zero,
+            popup_bounds: zero,
+            clear_bounds: zero,
+            previous_year_bounds: zero,
+            previous_month_bounds: zero,
+            next_month_bounds: zero,
+            next_year_bounds: zero,
+            today_bounds: zero,
+            style,
+            value: None,
+            panel_year: today.year,
+            panel_month: today.month,
+            min_date: None,
+            max_date: None,
+            format: "YYYY-MM-DD".to_string(),
+            placeholder: "请选择日期".to_string(),
+            allow_clear: true,
+            show_today: true,
+            enabled: true,
+            open: false,
+            hovered: None,
+            pointer_down: false,
+            dirty: true,
+        }
+    }
+
+    pub fn value(&self) -> Option<DateValue> {
+        self.value
+    }
+
+    pub fn set_value(&mut self, value: Option<DateValue>) {
+        if self.value != value {
+            self.value = value;
+            if let Some(value) = value {
+                self.panel_year = value.year;
+                self.panel_month = value.month;
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_format(&mut self, format: impl Into<String>) {
+        let format = format.into();
+        if !format.trim().is_empty() && self.format != format {
+            self.format = format;
+            self.dirty = true;
+        }
+    }
+
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            self.dirty = true;
+        }
+    }
+
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
+    pub fn set_allow_clear(&mut self, allow_clear: bool) {
+        if self.allow_clear != allow_clear {
+            self.allow_clear = allow_clear;
+            self.dirty = true;
+        }
+    }
+
+    pub fn allow_clear(&self) -> bool {
+        self.allow_clear
+    }
+
+    pub fn set_show_today(&mut self, show_today: bool) {
+        if self.show_today != show_today {
+            self.show_today = show_today;
+            self.update_popup_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn show_today(&self) -> bool {
+        self.show_today
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            if !enabled {
+                self.open = false;
+                self.hovered = None;
+            }
+            self.update_popup_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_min_date(&mut self, value: Option<DateValue>) {
+        if self.min_date != value {
+            self.min_date = value;
+            self.dirty = true;
+        }
+    }
+
+    pub fn min_date(&self) -> Option<DateValue> {
+        self.min_date
+    }
+
+    pub fn set_max_date(&mut self, value: Option<DateValue>) {
+        if self.max_date != value {
+            self.max_date = value;
+            self.dirty = true;
+        }
+    }
+
+    pub fn max_date(&self) -> Option<DateValue> {
+        self.max_date
+    }
+
+    pub fn set_open(&mut self, open: bool) {
+        let open = open && self.enabled;
+        if self.open != open {
+            self.open = open;
+            if open && let Some(value) = self.value {
+                self.panel_year = value.year;
+                self.panel_month = value.month;
+            }
+            self.update_popup_bounds();
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn panel_date(&self) -> (u16, u8) {
+        (self.panel_year, self.panel_month)
+    }
+
+    pub fn style(&self) -> &DatePickerStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut DatePickerStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    pub fn popup_bounds(&self) -> Option<Rect> {
+        self.open.then_some(self.popup_bounds)
+    }
+
+    fn date_is_enabled(&self, value: DateValue) -> bool {
+        self.min_date.is_none_or(|min| value >= min) && self.max_date.is_none_or(|max| value <= max)
+    }
+
+    fn update_popup_bounds(&mut self) {
+        if !self.open {
+            self.popup_bounds = Rect::from_min_max(self.field_bounds.max, self.field_bounds.max);
+            return;
+        }
+        let width = self.style.popup_width.max(self.field_bounds.width());
+        let height = self.style.popup_padding.y * 2.0
+            + self.style.header_height
+            + self.style.weekday_height
+            + self.style.cell_height * 6.0
+            + if self.show_today {
+                self.style.footer_height
+            } else {
+                0.0
+            };
+        self.popup_bounds = Rect::from_min_max(
+            Vec2::new(
+                self.field_bounds.min.x,
+                self.field_bounds.max.y + self.style.popup_gap,
+            ),
+            Vec2::new(
+                self.field_bounds.min.x + width,
+                self.field_bounds.max.y + self.style.popup_gap + height,
+            ),
+        );
+        let header = self.header_bounds();
+        let button_width = 28.0;
+        self.previous_year_bounds = Rect::from_min_max(
+            header.min,
+            Vec2::new(header.min.x + button_width, header.max.y),
+        );
+        self.previous_month_bounds = Rect::from_min_max(
+            Vec2::new(header.min.x + button_width, header.min.y),
+            Vec2::new(header.min.x + button_width * 2.0, header.max.y),
+        );
+        self.next_year_bounds = Rect::from_min_max(
+            Vec2::new(header.max.x - button_width, header.min.y),
+            header.max,
+        );
+        self.next_month_bounds = Rect::from_min_max(
+            Vec2::new(header.max.x - button_width * 2.0, header.min.y),
+            Vec2::new(header.max.x - button_width, header.max.y),
+        );
+        self.today_bounds = Rect::from_min_max(
+            Vec2::new(
+                self.popup_bounds.min.x + self.style.popup_padding.x,
+                self.popup_bounds.max.y - self.style.footer_height,
+            ),
+            Vec2::new(
+                self.popup_bounds.max.x - self.style.popup_padding.x,
+                self.popup_bounds.max.y,
+            ),
+        );
+    }
+
+    fn header_bounds(&self) -> Rect {
+        Rect::from_min_max(
+            self.popup_bounds.min + self.style.popup_padding,
+            Vec2::new(
+                self.popup_bounds.max.x - self.style.popup_padding.x,
+                self.popup_bounds.min.y + self.style.popup_padding.y + self.style.header_height,
+            ),
+        )
+    }
+
+    fn grid_bounds(&self) -> Rect {
+        let min = Vec2::new(
+            self.popup_bounds.min.x + self.style.popup_padding.x,
+            self.popup_bounds.min.y
+                + self.style.popup_padding.y
+                + self.style.header_height
+                + self.style.weekday_height,
+        );
+        Rect::from_min_max(
+            min,
+            Vec2::new(
+                self.popup_bounds.max.x - self.style.popup_padding.x,
+                min.y + self.style.cell_height * 6.0,
+            ),
+        )
+    }
+
+    fn cell_width(&self) -> f32 {
+        self.grid_bounds().width() / 7.0
+    }
+
+    fn date_for_cell(&self, index: usize) -> DateValue {
+        let first = DateValue::from_ymd(self.panel_year, self.panel_month, 1).unwrap();
+        let offset = weekday_monday_zero(first) as i32;
+        add_days(first, index as i32 - offset).unwrap_or(first)
+    }
+
+    fn hit_test_date(&self, position: Vec2) -> Option<DateValue> {
+        let grid = self.grid_bounds();
+        if !rect_contains(grid, position) {
+            return None;
+        }
+        let column = ((position.x - grid.min.x) / self.cell_width()).floor() as usize;
+        let row = ((position.y - grid.min.y) / self.style.cell_height).floor() as usize;
+        let date = self.date_for_cell(row * 7 + column.min(6));
+        self.date_is_enabled(date).then_some(date)
+    }
+
+    fn navigate_months(&mut self, delta: i32) {
+        let total = ((self.panel_year as i32 - 1) * 12 + self.panel_month as i32 - 1 + delta)
+            .clamp(0, u16::MAX as i32 * 12 - 1);
+        self.panel_year = (total.div_euclid(12) + 1) as u16;
+        self.panel_month = (total.rem_euclid(12) + 1) as u8;
+        self.hovered = None;
+        self.dirty = true;
+    }
+
+    fn format_value(&self, value: DateValue) -> String {
+        format_date(value, &self.format)
+    }
+
+    pub(crate) fn format_value_for_binding(&self, value: DateValue) -> String {
+        self.format_value(value)
+    }
+
+    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> DatePickerEvent {
+        if !self.enabled {
+            return DatePickerEvent::None;
+        }
+        if interaction.activate && interaction.focus && !self.open {
+            self.set_open(true);
+            return DatePickerEvent::Opened;
+        }
+        let Some(pointer) = interaction.pointer else {
+            self.pointer_down = false;
+            self.hovered = None;
+            return DatePickerEvent::None;
+        };
+        let just_pressed = pointer.pressed && !self.pointer_down;
+        let just_released = pointer.released;
+        self.pointer_down = pointer.pressed;
+        let in_field = rect_contains(self.field_bounds, pointer.position);
+        let in_clear = self.allow_clear
+            && self.value.is_some()
+            && rect_contains(self.clear_bounds, pointer.position);
+
+        if just_pressed {
+            if in_field {
+                if in_clear {
+                    self.value = None;
+                    self.set_open(false);
+                    self.dirty = true;
+                    return DatePickerEvent::Cleared;
+                }
+                self.set_open(!self.open);
+                return if self.open {
+                    DatePickerEvent::Opened
+                } else {
+                    DatePickerEvent::Closed
+                };
+            }
+            if self.open {
+                let delta = if rect_contains(self.previous_year_bounds, pointer.position) {
+                    Some(-12)
+                } else if rect_contains(self.previous_month_bounds, pointer.position) {
+                    Some(-1)
+                } else if rect_contains(self.next_month_bounds, pointer.position) {
+                    Some(1)
+                } else if rect_contains(self.next_year_bounds, pointer.position) {
+                    Some(12)
+                } else {
+                    None
+                };
+                if let Some(delta) = delta {
+                    self.navigate_months(delta);
+                    return DatePickerEvent::PanelChanged {
+                        year: self.panel_year,
+                        month: self.panel_month,
+                    };
+                }
+                if self.show_today && rect_contains(self.today_bounds, pointer.position) {
+                    let today = DateValue::today();
+                    if self.date_is_enabled(today) {
+                        self.value = Some(today);
+                        self.panel_year = today.year;
+                        self.panel_month = today.month;
+                        self.set_open(false);
+                        self.dirty = true;
+                        return DatePickerEvent::Changed(today);
+                    }
+                } else if !rect_contains(self.popup_bounds, pointer.position) {
+                    self.set_open(false);
+                    self.hovered = None;
+                    return DatePickerEvent::Closed;
+                }
+            }
+        }
+
+        if self.open {
+            self.hovered = self.hit_test_date(pointer.position);
+            if just_released && let Some(value) = self.hovered {
+                self.value = Some(value);
+                self.panel_year = value.year;
+                self.panel_month = value.month;
+                self.set_open(false);
+                self.hovered = None;
+                self.dirty = true;
+                return DatePickerEvent::Changed(value);
+            }
+        }
+        DatePickerEvent::None
+    }
+}
+
+impl Widget for DatePicker {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn is_focusable(&self) -> bool {
+        true
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.style.size
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = Vec2::new(
+            self.style.size.x.min(max_size.x),
+            self.style.size.y.min(max_size.y),
+        );
+        self.field_bounds = Rect::from_min_max(origin, origin + size);
+        self.clear_bounds = Rect::from_min_max(
+            Vec2::new(self.field_bounds.max.x - 52.0, self.field_bounds.min.y),
+            Vec2::new(self.field_bounds.max.x - 26.0, self.field_bounds.max.y),
+        );
+        self.update_popup_bounds();
+    }
+
+    fn bounds(&self) -> Rect {
+        if self.open {
+            Rect::from_min_max(self.field_bounds.min, self.popup_bounds.max)
+        } else {
+            self.field_bounds
+        }
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rounded_rect(
+            self.field_bounds,
+            self.style.corner_radii,
+            Some(if self.enabled {
+                self.style.background
+            } else {
+                self.style.disabled_background
+            }),
+            Some(StrokeStyle::new(
+                if self.open {
+                    self.style.focus_border_color
+                } else {
+                    self.style.border_color
+                },
+                self.style.border_width,
+            )),
+        );
+        let text = self
+            .value
+            .map(|value| self.format_value(value))
+            .unwrap_or_else(|| self.placeholder.clone());
+        let text_color = if self.value.is_some() {
+            self.style.text_color
+        } else {
+            self.style.placeholder_color
+        };
+        draw_centered_y(
+            renderer,
+            Vec2::new(
+                self.field_bounds.min.x + self.style.padding.x,
+                self.field_bounds.min.y,
+            ),
+            self.field_bounds.height(),
+            &text,
+            text_color,
+            self.style.font_size,
+        );
+        if self.allow_clear && self.value.is_some() {
+            draw_centered(
+                renderer,
+                self.clear_bounds,
+                "×",
+                self.style.clear_color,
+                self.style.font_size,
+            );
+        }
+        let icon_bounds = Rect::from_min_max(
+            Vec2::new(self.field_bounds.max.x - 26.0, self.field_bounds.min.y),
+            self.field_bounds.max,
+        );
+        let icon_size = Vec2::new(14.0, 14.0);
+        let icon_min = Vec2::new(
+            icon_bounds.min.x + (icon_bounds.width() - icon_size.x) * 0.5,
+            icon_bounds.min.y + (icon_bounds.height() - icon_size.y) * 0.5,
+        );
+        let icon = Rect::from_min_max(icon_min, icon_min + icon_size);
+        renderer.draw_rounded_rect(
+            icon,
+            CornerRadii::same(2.0),
+            None,
+            Some(StrokeStyle::new(self.style.icon_color, 1.0)),
+        );
+        renderer.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(icon.min.x + 1.0, icon.min.y + 4.0),
+                Vec2::new(icon.max.x - 1.0, icon.min.y + 5.0),
+            ),
+            Some(self.style.icon_color),
+            None,
+        );
+        for x in [icon.min.x + 4.0, icon.max.x - 4.0] {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x - 0.5, icon.min.y - 1.0),
+                    Vec2::new(x + 0.5, icon.min.y + 3.0),
+                ),
+                Some(self.style.icon_color),
+                None,
+            );
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+}
+
+pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Renderer) {
+    if !picker.open {
+        return;
+    }
+    renderer.draw_rounded_rect(
+        picker.popup_bounds,
+        picker.style.popup_corner_radii,
+        Some(picker.style.popup_background),
+        Some(StrokeStyle::new(
+            picker.style.popup_border_color,
+            picker.style.border_width,
+        )),
+    );
+    draw_centered(
+        renderer,
+        picker.previous_year_bounds,
+        "«",
+        picker.style.icon_color,
+        picker.style.font_size,
+    );
+    draw_centered(
+        renderer,
+        picker.previous_month_bounds,
+        "‹",
+        picker.style.icon_color,
+        picker.style.font_size,
+    );
+    draw_centered(
+        renderer,
+        picker.next_month_bounds,
+        "›",
+        picker.style.icon_color,
+        picker.style.font_size,
+    );
+    draw_centered(
+        renderer,
+        picker.next_year_bounds,
+        "»",
+        picker.style.icon_color,
+        picker.style.font_size,
+    );
+    let header = picker.header_bounds();
+    draw_centered(
+        renderer,
+        header,
+        &format!("{}年{}月", picker.panel_year, picker.panel_month),
+        picker.style.text_color,
+        picker.style.header_font_size,
+    );
+
+    let grid = picker.grid_bounds();
+    let weekday_y = grid.min.y - picker.style.weekday_height;
+    for (column, label) in ["一", "二", "三", "四", "五", "六", "日"]
+        .iter()
+        .enumerate()
+    {
+        let rect = Rect::from_min_max(
+            Vec2::new(grid.min.x + column as f32 * picker.cell_width(), weekday_y),
+            Vec2::new(
+                grid.min.x + (column + 1) as f32 * picker.cell_width(),
+                grid.min.y,
+            ),
+        );
+        draw_centered(
+            renderer,
+            rect,
+            label,
+            picker.style.muted_text_color,
+            picker.style.weekday_font_size,
+        );
+    }
+    let today = DateValue::today();
+    for index in 0..42 {
+        let row = index / 7;
+        let column = index % 7;
+        let value = picker.date_for_cell(index);
+        let rect = Rect::from_min_max(
+            Vec2::new(
+                grid.min.x + column as f32 * picker.cell_width(),
+                grid.min.y + row as f32 * picker.style.cell_height,
+            ),
+            Vec2::new(
+                grid.min.x + (column + 1) as f32 * picker.cell_width(),
+                grid.min.y + (row + 1) as f32 * picker.style.cell_height,
+            ),
+        );
+        let selected = picker.value == Some(value);
+        let enabled = picker.date_is_enabled(value);
+        if selected {
+            let inset = 4.0;
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(
+                    rect.min + Vec2::new(inset, inset),
+                    rect.max - Vec2::new(inset, inset),
+                ),
+                CornerRadii::same((picker.style.cell_height - inset * 2.0) * 0.5),
+                Some(picker.style.selected_background),
+                None,
+            );
+        } else if picker.hovered == Some(value) {
+            renderer.draw_rounded_rect(
+                rect,
+                CornerRadii::same(4.0),
+                Some(picker.style.hover_background),
+                None,
+            );
+        }
+        let color = if selected {
+            picker.style.selected_text_color
+        } else if !enabled {
+            picker.style.disabled_text_color
+        } else if value.month != picker.panel_month {
+            picker.style.muted_text_color
+        } else if value == today {
+            picker.style.accent_color
+        } else {
+            picker.style.text_color
+        };
+        draw_centered(
+            renderer,
+            rect,
+            &value.day.to_string(),
+            color,
+            picker.style.font_size,
+        );
+    }
+    if picker.show_today {
+        draw_centered(
+            renderer,
+            picker.today_bounds,
+            "今天",
+            picker.style.accent_color,
+            picker.style.footer_font_size,
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DatePickerStyle {
+    pub size: Vec2,
+    pub padding: Vec2,
+    pub font_size: f32,
+    pub header_font_size: f32,
+    pub weekday_font_size: f32,
+    pub footer_font_size: f32,
+    pub text_color: Color32,
+    pub placeholder_color: Color32,
+    pub muted_text_color: Color32,
+    pub disabled_text_color: Color32,
+    pub selected_text_color: Color32,
+    pub background: Color32,
+    pub disabled_background: Color32,
+    pub border_color: Color32,
+    pub focus_border_color: Color32,
+    pub border_width: f32,
+    pub corner_radii: CornerRadii,
+    pub icon_color: Color32,
+    pub clear_color: Color32,
+    pub popup_background: Color32,
+    pub popup_border_color: Color32,
+    pub popup_corner_radii: CornerRadii,
+    pub popup_padding: Vec2,
+    pub popup_gap: f32,
+    pub popup_width: f32,
+    pub header_height: f32,
+    pub weekday_height: f32,
+    pub cell_height: f32,
+    pub footer_height: f32,
+    pub hover_background: Color32,
+    pub selected_background: Color32,
+    pub accent_color: Color32,
+}
+
+impl Default for DatePickerStyle {
+    fn default() -> Self {
+        Self {
+            size: Vec2::new(190.0, 36.0),
+            padding: Vec2::new(12.0, 0.0),
+            font_size: 14.0,
+            header_font_size: 14.0,
+            weekday_font_size: 12.0,
+            footer_font_size: 13.0,
+            text_color: Color32::from_rgb(220, 224, 235),
+            placeholder_color: Color32::from_rgb(139, 146, 161),
+            muted_text_color: Color32::from_rgb(125, 132, 148),
+            disabled_text_color: Color32::from_rgb(82, 87, 99),
+            selected_text_color: Color32::white(),
+            background: Color32::from_rgb(36, 38, 48),
+            disabled_background: Color32::from_rgb(48, 50, 59),
+            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+            focus_border_color: Color32::from_rgb(64, 150, 255),
+            border_width: 1.0,
+            corner_radii: CornerRadii::same(7.0),
+            icon_color: Color32::from_rgb(164, 172, 190),
+            clear_color: Color32::from_rgb(164, 172, 190),
+            popup_background: Color32::from_rgb(40, 42, 52),
+            popup_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+            popup_corner_radii: CornerRadii::same(7.0),
+            popup_padding: Vec2::new(8.0, 8.0),
+            popup_gap: 6.0,
+            popup_width: 280.0,
+            header_height: 38.0,
+            weekday_height: 28.0,
+            cell_height: 32.0,
+            footer_height: 36.0,
+            hover_background: Color32::from_rgb(58, 60, 72),
+            selected_background: Color32::from_rgb(22, 119, 255),
+            accent_color: Color32::from_rgb(64, 150, 255),
+        }
+    }
+}
+
+fn is_leap_year(year: u16) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn days_from_civil(date: DateValue) -> i64 {
+    let mut year = date.year as i64;
+    let month = date.month as i64;
+    year -= i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year =
+        (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + date.day as i64 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn civil_from_days(days: i64) -> Option<DateValue> {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    DateValue::from_ymd(year.try_into().ok()?, month as u8, day as u8)
+}
+
+fn add_days(value: DateValue, delta: i32) -> Option<DateValue> {
+    civil_from_days(days_from_civil(value) + delta as i64)
+}
+
+fn weekday_monday_zero(value: DateValue) -> u8 {
+    (days_from_civil(value) + 3).rem_euclid(7) as u8
+}
+
+fn format_date(value: DateValue, format: &str) -> String {
+    let chars = format.chars().collect::<Vec<_>>();
+    let mut output = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let remaining = &chars[index..];
+        if remaining.starts_with(&['Y', 'Y', 'Y', 'Y']) {
+            output.push_str(&format!("{:04}", value.year));
+            index += 4;
+        } else if remaining.starts_with(&['M', 'M']) {
+            output.push_str(&format!("{:02}", value.month));
+            index += 2;
+        } else if remaining[0] == 'M' {
+            output.push_str(&value.month.to_string());
+            index += 1;
+        } else if remaining.starts_with(&['D', 'D']) {
+            output.push_str(&format!("{:02}", value.day));
+            index += 2;
+        } else if remaining[0] == 'D' {
+            output.push_str(&value.day.to_string());
+            index += 1;
+        } else {
+            output.push(remaining[0]);
+            index += 1;
+        }
+    }
+    output
+}
+
+fn draw_centered(renderer: &mut Renderer, rect: Rect, text: &str, color: Color32, font_size: f32) {
+    let size = estimate_text_size(text, font_size);
+    renderer.draw_text(
+        Vec2::new(
+            rect.min.x + (rect.width() - size.x) * 0.5,
+            rect.min.y + (rect.height() - size.y) * 0.5,
+        ),
+        text,
+        color,
+        font_size,
+        None,
+    );
+}
+
+fn draw_centered_y(
+    renderer: &mut Renderer,
+    origin: Vec2,
+    height: f32,
+    text: &str,
+    color: Color32,
+    font_size: f32,
+) {
+    let size = estimate_text_size(text, font_size);
+    renderer.draw_text(
+        Vec2::new(origin.x, origin.y + (height - size.y) * 0.5),
+        text,
+        color,
+        font_size,
+        None,
+    );
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::{Panel, UiInput, UiScene};
+
+    #[test]
+    fn validates_parses_and_formats_dates() {
+        let leap_day = DateValue::from_ymd(2024, 2, 29).unwrap();
+        assert_eq!(DateValue::parse("2024/02/29"), Some(leap_day));
+        assert_eq!(DateValue::from_ymd(2023, 2, 29), None);
+        assert_eq!(format_date(leap_day, "YYYY年M月D日"), "2024年2月29日");
+    }
+
+    #[test]
+    fn calendar_starts_on_monday_and_crosses_month_boundaries() {
+        let mut picker = DatePicker::new();
+        picker.panel_year = 2026;
+        picker.panel_month = 8;
+        assert_eq!(
+            picker.date_for_cell(0),
+            DateValue::from_ymd(2026, 7, 27).unwrap()
+        );
+        assert_eq!(
+            picker.date_for_cell(41),
+            DateValue::from_ymd(2026, 9, 6).unwrap()
+        );
+    }
+
+    #[test]
+    fn selecting_a_day_emits_changed_and_closes() {
+        let mut picker = DatePicker::new();
+        picker.set_value(Some(DateValue::from_ymd(2026, 8, 15).unwrap()));
+        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
+        assert_eq!(
+            picker.update_interaction(WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: Vec2::new(10.0, 10.0),
+                    pressed: true,
+                    released: false
+                }),
+                ..Default::default()
+            }),
+            DatePickerEvent::Opened
+        );
+        let grid = picker.grid_bounds();
+        let release = WidgetInteraction {
+            pointer: Some(PointerState {
+                position: grid.min
+                    + Vec2::new(picker.cell_width() * 5.5, picker.style.cell_height * 2.5),
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(
+            picker.update_interaction(release),
+            DatePickerEvent::Changed(_)
+        ));
+        assert!(!picker.is_open());
+    }
+
+    #[test]
+    fn min_and_max_dates_disable_out_of_range_cells() {
+        let mut picker = DatePicker::new();
+        picker.set_min_date(DateValue::from_ymd(2026, 8, 10));
+        picker.set_max_date(DateValue::from_ymd(2026, 8, 20));
+        assert!(!picker.date_is_enabled(DateValue::from_ymd(2026, 8, 9).unwrap()));
+        assert!(picker.date_is_enabled(DateValue::from_ymd(2026, 8, 15).unwrap()));
+        assert!(!picker.date_is_enabled(DateValue::from_ymd(2026, 8, 21).unwrap()));
+    }
+
+    #[test]
+    fn scene_dispatches_pointer_to_date_picker() {
+        let picker = DatePicker::new();
+        let picker_id = picker.id();
+        let mut root = Panel::new();
+        root.push(picker);
+        let mut scene = UiScene::new(root);
+        let frame = scene.update(
+            Vec2::new(400.0, 400.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            frame.date_picker_events,
+            vec![(picker_id, DatePickerEvent::Opened)]
+        );
+    }
+}

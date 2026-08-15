@@ -36,6 +36,20 @@ success、processing、default、error 与 warning。声明式 `bind` 默认把�
             format="HH:mm:ss" minute-step="5" show-now="true"/>
 ```
 
+## Message
+
+`Message` 是脱离普通容器裁剪的屏幕级消息宿主，默认在可用视口顶部居中显示。它支持
+info、success、warning、error 与 loading，定时自动关闭、悬停暂停、`max-count` 队列、
+按 `key` 原位更新、手动 `destroy`，以及 `Opened`、`Clicked`、`Closed` 事件。
+
+```xml
+<Message id="messages" duration="3" max-count="5" top="24"/>
+```
+
+宿主本身不包含业务状态。Blueprint `PrintString` 等调用方把领域事件转换成
+`MessageConfig`，从而复用统一的屏幕反馈表现；自定义打印颜色可通过
+`MessageConfig::with_text_color` 保留。
+
 ## Inspector / DetailsPanel
 
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，

@@ -155,6 +155,27 @@
   font-size: 13;
   corner-radius: 7;
 }
+.date-picker {
+  width: 190;
+  height: 34;
+  padding: 6 10;
+  background: #1f2937;
+  color: #e2e9f5;
+  placeholder-color: #6f8099;
+  muted-color: #6f8099;
+  disabled-color: #445168;
+  border-color: #3a4b63;
+  focus-border-color: #6f9fe8;
+  popup-background: #1f2937;
+  popup-border-color: #3a4b63;
+  selected-background: #2f6f9f;
+  hover-background: #2b3a55;
+  accent-color: #6f9fe8;
+  popup-width: 280;
+  cell-height: 32;
+  font-size: 13;
+  corner-radius: 7;
+}
 
 .demo-switch { width: 38; height: 22; on-color: #3fb2ff; off-color: #303946; knob-size: 16; knob-margin: 3; }
 .demo-slider { width: 320; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }
@@ -266,3 +287,36 @@
 .ribbon-content { padding: 22 16; spacing: 4; background: #1f2937; border-color: none; }
 .ribbon-title { color: #e2e9f5; font-size: 14; padding: 0; }
 .ribbon-purple { color: #722ed1; }
+
+.message-row { padding: 10 0; spacing: 12; }
+.message-button {
+  width: 116;
+  height: 34;
+  padding: 6 12;
+  background: #334155;
+  hover-background: #41536d;
+  color: #ffffff;
+  border-color: none;
+  corner-radius: 7;
+  font-size: 13;
+}
+.message-button.info { background: #1677ff; }
+.message-button.success { background: #52c41a; }
+.message-button.warning { background: #d89614; }
+.message-button.error { background: #ff4d4f; }
+.message-host {
+  min-width: 180;
+  max-width: 480;
+  height: 44;
+  gap: 10;
+  padding: 14;
+  background: #252830;
+  color: #e8ecf4;
+  border-color: #ffffff1e;
+  border-width: 1;
+  corner-radius: 8;
+  info-color: #1677ff;
+  success-color: #52c41a;
+  warning-color: #faad14;
+  error-color: #ff4d4f;
+}

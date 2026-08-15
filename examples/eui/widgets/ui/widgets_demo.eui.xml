@@ -54,7 +54,8 @@
       </Frame>
     </Left>
     <Center>
-      <TabView id="widget-tabs" class="widget-tabs" selected="0">
+      <Panel>
+        <TabView id="widget-tabs" class="widget-tabs" selected="0">
         <Tab title="输入控件">
           <VBox class="tab-page">
             <Label class="section-title">按钮 / 文本 / 数字</Label>
@@ -74,6 +75,10 @@
               <VBox class="field">
                 <Label class="field-label">TimePicker</Label>
                 <TimePicker id="time-picker" class="time-picker" bind="widgets.time" value="13:30:56" format="HH:mm:ss" show-now="true"/>
+              </VBox>
+              <VBox class="field">
+                <Label class="field-label">DatePicker</Label>
+                <DatePicker id="date-picker" class="date-picker" bind="widgets.date" value="2026-08-15" format="YYYY-MM-DD" show-today="true"/>
               </VBox>
             </HBox>
             <Label class="field-caption" bind="widgets.name"/>
@@ -211,6 +216,25 @@
             <Label class="field-caption">数字徽标绑定 InputNumber；修改“输入控件”页中的数量可实时更新。</Label>
           </VBox>
         </Tab>
+        <Tab title="反馈 Message">
+          <VBox class="tab-page">
+            <Label class="section-title">轻量全局反馈</Label>
+            <Label class="field-caption">顶部居中显示，不打断当前操作；支持队列、自动关闭、Loading 与 key 更新。</Label>
+            <HBox class="row message-row">
+              <Button class="message-button info" text="Info" on-click="message-info"/>
+              <Button class="message-button success" text="Success" on-click="message-success"/>
+              <Button class="message-button warning" text="Warning" on-click="message-warning"/>
+              <Button class="message-button error" text="Error" on-click="message-error"/>
+            </HBox>
+            <Label class="section-title compact-title">Loading 与按 key 更新</Label>
+            <HBox class="row message-row">
+              <Button class="message-button" text="开始 Loading" on-click="message-loading"/>
+              <Button class="message-button" text="更新为成功" on-click="message-update"/>
+              <Button class="message-button" text="关闭全部" on-click="message-destroy"/>
+            </HBox>
+            <Label class="field-caption">连续点击不同类型可验证 max-count 队列；鼠标悬停会暂停自动关闭。</Label>
+          </VBox>
+        </Tab>
         <Tab title="只读展示">
           <VBox class="tab-page">
             <Label class="section-title">当前状态</Label>
@@ -232,7 +256,9 @@
             <Label class="field-caption">状态由 bind 双向同步，修改上方控件即可看到变化。</Label>
           </VBox>
         </Tab>
-      </TabView>
+        </TabView>
+        <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
+      </Panel>
     </Center>
   </DockPanel>
 </SizeBox>

@@ -16,6 +16,7 @@ use super::checkbox::{Checkbox, CheckboxEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
+use super::date_picker::{DatePicker, DatePickerEvent, render_date_picker_popup};
 use super::dropdown::{Dropdown, DropdownEvent};
 use super::frame_container::FrameContainer;
 use super::input_number::{InputNumber, InputNumberEvent};
@@ -104,10 +105,13 @@ pub struct UiFrame {
     pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
     pub time_picker_events: Vec<(WidgetId, TimePickerEvent)>,
+    pub date_picker_events: Vec<(WidgetId, DatePickerEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
     /// 当前指针所在的最上层 Dropdown，仅供场景内部阻止事件穿透。
     dropdown_overlay_owner: Option<WidgetId>,
+    /// 当前指针所在的 Message 浮层，仅供场景内部阻止事件穿透。
+    message_overlay_owner: Option<WidgetId>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
@@ -311,14 +315,24 @@ impl UiScene {
             self.dirty = true;
         }
 
+        let message_overlay_owner = input
+            .pointer
+            .and_then(|pointer| message_overlay_at(self.root(), pointer.position));
+
         if input.pointer_pressed {
-            if let Some(pointer) = input.pointer {
-                self.focused = hit_test_focusable_widget(self.root(), pointer.position);
-            } else {
+            if message_overlay_owner.is_some() {
                 self.focused = None;
+                self.focus_visible = false;
+                self.dirty = true;
+            } else {
+                if let Some(pointer) = input.pointer {
+                    self.focused = hit_test_focusable_widget(self.root(), pointer.position);
+                } else {
+                    self.focused = None;
+                }
+                self.focus_visible = false;
+                self.dirty = true;
             }
-            self.focus_visible = false;
-            self.dirty = true;
         }
 
         if self.pending_focus_traversal != 0 {
@@ -335,6 +349,7 @@ impl UiScene {
             dropdown_overlay_owner: input
                 .pointer
                 .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position)),
+            message_overlay_owner,
             motion_delta_seconds: input.delta_seconds,
             motion_theme: self.theme.motion,
             ..UiFrame::default()
@@ -459,6 +474,8 @@ impl UiScene {
         let mut overlay_bounds = Vec::new();
         render_dropdown_overlays(&self.root, &mut renderer, &mut overlay_bounds);
         render_time_picker_overlays(&self.root, &mut renderer, &mut overlay_bounds);
+        render_date_picker_overlays(&self.root, &mut renderer, &mut overlay_bounds);
+        render_message_overlays(&self.root, &mut renderer, &mut overlay_bounds);
         let overlay_mesh = renderer.end_capture(overlay_capture);
         let mut base_mesh = renderer.into_mesh();
         // UiMeshRenderer 会把字形统一追加到普通几何之后。若不先剔除被浮层覆盖的
@@ -496,6 +513,10 @@ fn prepare_dropdown_overlays(widget: &mut dyn Widget, viewport: Rect) {
         dropdown.set_available_bounds(viewport);
         return;
     }
+    if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
+        message.set_available_bounds(viewport);
+        return;
+    }
 
     widget.visit_children_mut(&mut |child| prepare_dropdown_overlays(child, viewport));
 }
@@ -528,6 +549,34 @@ fn render_time_picker_overlays(
     });
 }
 
+/// DatePicker 的浮层需要脱离行容器的裁剪，避免日历面板被输入行截断。
+fn render_date_picker_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_date_pickers(widget, &mut |picker| {
+        if let Some(bounds) = picker.popup_bounds() {
+            overlay_bounds.push(bounds);
+            render_date_picker_popup(picker, renderer);
+        }
+    });
+}
+
+/// Message 宿主最后绘制为屏幕级顶部浮层，不参与普通容器裁剪。
+fn render_message_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_messages(widget, &mut |message| {
+        if let Some(bounds) = message.overlay_bounds() {
+            overlay_bounds.push(bounds);
+            message.render_overlay(renderer);
+        }
+    });
+}
+
 fn dropdown_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
     let mut owner = None;
     // 遍历顺序与 Overlay 绘制顺序一致；后遇到的浮层位于更上方。
@@ -537,6 +586,16 @@ fn dropdown_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> 
             .is_some_and(|bounds| rect_contains(bounds, position))
         {
             owner = Some(dropdown.id());
+        }
+    });
+    owner
+}
+
+fn message_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
+    let mut owner = None;
+    visit_messages(widget, &mut |message| {
+        if message.hit_test(position) {
+            owner = Some(message.id());
         }
     });
     owner
@@ -558,6 +617,24 @@ fn visit_time_pickers(widget: &dyn Widget, visitor: &mut dyn FnMut(&TimePicker))
     }
 
     widget.visit_children(&mut |child| visit_time_pickers(child, visitor));
+}
+
+fn visit_date_pickers(widget: &dyn Widget, visitor: &mut dyn FnMut(&DatePicker)) {
+    if let Some(picker) = widget.as_any().downcast_ref::<DatePicker>() {
+        visitor(picker);
+        return;
+    }
+
+    widget.visit_children(&mut |child| visit_date_pickers(child, visitor));
+}
+
+fn visit_messages(widget: &dyn Widget, visitor: &mut dyn FnMut(&Message)) {
+    if let Some(message) = widget.as_any().downcast_ref::<Message>() {
+        visitor(message);
+        return;
+    }
+
+    widget.visit_children(&mut |child| visit_messages(child, visitor));
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
@@ -606,6 +683,14 @@ fn update_widget_interactions(
     cursor_icon: &mut Option<CursorIcon>,
 ) {
     let widget_id = widget.id();
+    let tree_pointer = pointer;
+    let pointer = if frame.message_overlay_owner.is_none()
+        || frame.message_overlay_owner == Some(widget_id)
+    {
+        pointer
+    } else {
+        None
+    };
     let is_focused = focused == Some(widget_id);
     let is_focus_visible = is_focused && focus_visible;
 
@@ -727,15 +812,21 @@ fn update_widget_interactions(
             frame.popconfirm_events.push((widget_id, event));
         }
     } else if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
-        let event = message.update_interaction(WidgetInteraction {
+        for event in message.advance(frame.motion_delta_seconds) {
+            if event != MessageEvent::None {
+                frame.message_events.push((widget_id, event));
+            }
+        }
+        for event in message.update_interaction(WidgetInteraction {
             pointer,
             focus: is_focused,
             focus_visible: is_focus_visible,
             activate: activate && is_focused,
             text_edit: None,
-        });
-        if !matches!(event, MessageEvent::None) {
-            frame.message_events.push((widget_id, event));
+        }) {
+            if event != MessageEvent::None {
+                frame.message_events.push((widget_id, event));
+            }
         }
     } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
         let event = window.update_interaction(WidgetInteraction {
@@ -776,6 +867,17 @@ fn update_widget_interactions(
         });
         if event != TimePickerEvent::None {
             frame.time_picker_events.push((widget_id, event));
+        }
+    } else if let Some(date_picker) = widget.as_any_mut().downcast_mut::<DatePicker>() {
+        let event = date_picker.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            focus_visible: is_focus_visible,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != DatePickerEvent::None {
+            frame.date_picker_events.push((widget_id, event));
         }
     } else if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
         let dropdown_pointer = if frame.dropdown_overlay_owner.is_none()
@@ -896,7 +998,7 @@ fn update_widget_interactions(
     widget.visit_children_mut(&mut |child| {
         update_widget_interactions(
             child,
-            pointer,
+            tree_pointer,
             focused,
             focus_visible,
             activate,

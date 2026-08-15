@@ -1,0 +1,12 @@
+[package]
+name = "cell_permission"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cell_id = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

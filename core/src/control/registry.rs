@@ -142,7 +142,7 @@ impl ControlRegistry {
         &self,
         prefix: &str,
         principal: &Principal,
-        policy: ControlPolicy,
+        policy: ControlPolicy<'_>,
     ) -> Vec<EntrySnapshot> {
         self.completions(prefix)
             .into_iter()

@@ -9,7 +9,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | `ecs` | `App`、`World`、组件、资源、Plugin、Schedule 与 System |
-| `control` | 类型化系统变量、注册命令、权限、来源层、请求/响应、事件与历史 |
+| `control` | 类型化系统变量、注册命令、来源层、请求/响应、事件与历史；权限判定委托给 `cell_permission` |
 
 ## Runtime Control
 
@@ -52,9 +52,9 @@ assert_eq!(response.message, "render.vsync = false (Session)");
 
 ## 权限演进
 
-当前 `Permission` 和 `Principal` 仍属于 `cell_core::control`，以上示例是现有 API。
-已接受的目标架构会把通用身份上下文、能力、策略和判定器迁移到独立
-`cell_permission` crate，Control 只保留控制领域能力和兼容适配。迁移边界见
+当前 `Permission` 和 `Principal` 仍属于 `cell_core::control`，以上示例是兼容 API。
+`Principal` 已具有统一 `PrincipalId`，三级权限通过 `cell_permission` 的角色、能力、
+作用域和策略判定器执行。后续阶段会让 Control 条目直接声明领域能力。迁移边界见
 [统一权限系统](../docs/architecture/permission-system.md)。
 
 ## 边界

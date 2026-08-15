@@ -16,6 +16,7 @@ flowchart TD
     Document["db"]
     Math["math"]
     Id["cell_id"]
+    Permission["cell_permission"]
     Core["cell_core<br/>ECS + Runtime Control"]
 
     Apps --> Editor
@@ -46,6 +47,9 @@ flowchart TD
     Blueprint --> Core
     Document --> Core
     Math --> Core
+    Permission --> Id
+    Core --> Id
+    Core --> Permission
 ```
 
 箭头表示主要的编译期依赖方向，省略了第三方依赖和部分可选 feature。`db` 当前是
@@ -54,22 +58,23 @@ flowchart TD
 
 ## 主要分层
 
-1. **身份基础层**：`cell_id`，当前尚无领域调用方。
-2. **统一基础层**：`cell_core`，当前不依赖其它 Cell crate。
-3. **数学基础层**：`math`，依赖 `cell_core`。
-4. **领域层**：`blueprint`、`db`。
-5. **框架层**：`input`、`eui`、`render`、`animation`。
-6. **编辑层**：`editor`。
-7. **组合层**：`app/*`。
-8. **实验层**：`arena/*`。
+1. **身份基础层**：`cell_id`。
+2. **权限基础层**：`cell_permission`，只依赖 `cell_id`。
+3. **统一基础层**：`cell_core`，依赖 ID 与权限基础层。
+4. **数学基础层**：`math`，依赖 `cell_core`。
+5. **领域层**：`blueprint`、`db`。
+6. **框架层**：`input`、`eui`、`render`、`animation`。
+7. **编辑层**：`editor`。
+8. **组合层**：`app/*`。
+9. **实验层**：`arena/*`。
 
 分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
 manifest 和依赖策略共同决定。
 
 ## 已接受的目标演进
 
-文档与资源管理系统以及独立权限模块已经完成架构决策，但尚未反映在 Cargo workspace
-和公共 API 中：
+ID 与权限基础层已经实现；存储、资源适配、正式 Console 和远程控制仍属于已接受的
+目标演进：
 
 ```mermaid
 flowchart TD

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
-use super::policy::ControlPolicy;
+use super::policy::{ControlAuthorizer, ControlPolicy};
 use super::{
     BuildMode, CommandState, ControlError, ControlEvent, ControlEventKind, ControlOperation,
     ControlPayload, ControlRegistry, ControlRequest, ControlResponse, ControlValue, EntryKind,
@@ -57,6 +57,7 @@ impl ControlHandle {
 
 pub struct ControlService {
     registry: ControlRegistry,
+    authorizer: ControlAuthorizer,
     config: ControlConfig,
     receiver: mpsc::Receiver<ControlRequest>,
     handle: ControlHandle,
@@ -77,6 +78,7 @@ impl ControlService {
         let next_request_id = Arc::new(AtomicU64::new(1));
         Self {
             registry: ControlRegistry::new(),
+            authorizer: ControlAuthorizer::new(),
             config,
             receiver,
             handle: ControlHandle {
@@ -391,10 +393,11 @@ impl ControlService {
         }
     }
 
-    fn policy(&self) -> ControlPolicy {
+    fn policy(&self) -> ControlPolicy<'_> {
         ControlPolicy {
             build_mode: self.config.build_mode,
             remote_enabled: self.config.remote_enabled,
+            authorizer: &self.authorizer,
         }
     }
 

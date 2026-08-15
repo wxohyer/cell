@@ -9,7 +9,9 @@
 
 | crate | 直接内部依赖 |
 | --- | --- |
-| `cell_id`、`cell_core` | 无 |
+| `cell_id` | 无 |
+| `cell_permission` | `cell_id` |
+| `cell_core` | `cell_id`、`cell_permission` |
 | `math`、`blueprint`、`db`、`cell_perf` | `cell_core` |
 | `eui` | `cell_core`、`animation`、`math` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
@@ -29,10 +31,9 @@ cargo metadata --no-deps --format-version 1
 
 - `cell_id` 是不依赖其它 Cell crate 的最低层 ID 基础节点；需要持久身份的领域模块
   按迁移阶段直接依赖它。
-- `cell_permission` 只允许依赖 `cell_id`；实现完成前它不是当前 workspace 成员。
+- `cell_permission` 只允许依赖 `cell_id`。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
-- `cell_core` 当前是依赖图根节点；迁移后只允许新增对 `cell_id` 和
-  `cell_permission` 的基础依赖，不得依赖其它 Cell crate。
+- `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。
 - 所有工作区项目直接声明 `cell_core = { workspace = true }`。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。

@@ -61,9 +61,9 @@ Default，也不能写入只读观测量；宿主使用 `publish_observed` 发�
 
 网络认证、TLS、限流和协议序列化属于未来远程适配器，但不能绕过 Core 权限检查。
 
-以上是当前 `cell_core::control` API。已接受的目标架构会将通用身份上下文、能力、
-作用域、策略和判定器迁移到独立 `cell_permission` crate；Control 改为声明控制领域能力
-并调用共享判定器。兼容方案和资源权限边界见[统一权限系统](permission-system.md)。
+以上是当前 `cell_core::control` 兼容 API。三级权限已经通过独立 `cell_permission`
+的角色、能力、作用域和策略判定器执行；后续阶段会让每个 Control 条目直接声明领域
+能力。兼容方案和资源权限边界见[统一权限系统](permission-system.md)。
 
 ## 前端边界
 

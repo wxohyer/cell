@@ -6,3 +6,5 @@ description = "Platform-neutral foundation services and ECS primitives for Cell"
 readme = "README.md"
 
 [dependencies]
+cell_id = { workspace = true }
+cell_permission = { workspace = true }

@@ -1,7 +1,7 @@
 # 统一权限系统
 
-> 状态：目标架构已接受，尚未完成工程实现。当前代码仍使用
-> `cell_core::control::Permission` 的 `Read / Operate / Admin` 三级权限。
+> 状态：`cell_permission` 授权内核已实现；`cell_core::control` 的
+> `Read / Operate / Admin` 兼容 API 正在按阶段迁移。
 
 Cell 需要让 Console、工程资源、Blueprint、场景、课件和未来远程服务共享同一套权限
 判定规则。权限能力从 `cell_core` 中拆分为独立基础 crate：目录 `permission/`，Cargo
@@ -178,8 +178,9 @@ project/01/asset/blueprint-42/graph/main/node/branch-7/property/condition
 | `Operate` | `Read` 能力，加写变量和执行普通命令 |
 | `Admin` | 当前 Control 领域内的全部管理能力 |
 
-完成调用方迁移后，`cell_core::control` 改为向 `cell_permission` 提交授权请求，旧枚举仅
-作为兼容输入保留一个迁移周期，再决定是否删除。资源权限不得直接复用这三级映射。
+`cell_core::control` 已经把三级权限映射为角色和能力，并向 `cell_permission` 提交授权
+请求；旧枚举暂时作为兼容输入保留。后续调用方完成迁移后，再决定是否删除旧枚举。
+资源权限不得直接复用这三级映射。
 
 ## 验证要求
 

@@ -71,6 +71,10 @@
                 <Label class="field-label">InputNumber</Label>
                 <InputNumber id="count-input" class="input-number" bind="widgets.count" min="1" max="999" step="1" value="42"/>
               </VBox>
+              <VBox class="field">
+                <Label class="field-label">TimePicker</Label>
+                <TimePicker id="time-picker" class="time-picker" bind="widgets.time" value="13:30:56" format="HH:mm:ss" show-now="true"/>
+              </VBox>
             </HBox>
             <Label class="field-caption" bind="widgets.name"/>
           </VBox>
@@ -222,6 +226,8 @@
             <Label class="readout" bind="widgets.mode"/>
             <Label class="field-label">下拉选择</Label>
             <Label class="readout" bind="widgets.dropdown"/>
+            <Label class="field-label">时间</Label>
+            <Label class="readout" bind="widgets.time"/>
             <Label class="section-title compact-title">说明</Label>
             <Label class="field-caption">状态由 bind 双向同步，修改上方控件即可看到变化。</Label>
           </VBox>

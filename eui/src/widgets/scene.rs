@@ -35,6 +35,7 @@ use super::slider::{Slider, SliderResponse};
 use super::switch::{Switch, SwitchEvent};
 use super::tab::{TabEvent, TabView};
 use super::text_input::{TextInput, TextInputEvent};
+use super::time_picker::{TimePicker, TimePickerEvent, render_time_picker_popup};
 use super::tree::{TreeView, TreeViewEvent};
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
@@ -102,6 +103,7 @@ pub struct UiFrame {
     pub message_events: Vec<(WidgetId, MessageEvent)>,
     pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
     pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
+    pub time_picker_events: Vec<(WidgetId, TimePickerEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
     /// 当前指针所在的最上层 Dropdown，仅供场景内部阻止事件穿透。
@@ -456,6 +458,7 @@ impl UiScene {
         let overlay_capture = renderer.begin_capture();
         let mut overlay_bounds = Vec::new();
         render_dropdown_overlays(&self.root, &mut renderer, &mut overlay_bounds);
+        render_time_picker_overlays(&self.root, &mut renderer, &mut overlay_bounds);
         let overlay_mesh = renderer.end_capture(overlay_capture);
         let mut base_mesh = renderer.into_mesh();
         // UiMeshRenderer 会把字形统一追加到普通几何之后。若不先剔除被浮层覆盖的
@@ -511,6 +514,20 @@ fn render_dropdown_overlays(
     });
 }
 
+/// TimePicker 的浮层需要脱离行容器的裁剪，避免弹出面板被输入行截断。
+fn render_time_picker_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_time_pickers(widget, &mut |picker| {
+        if let Some(bounds) = picker.popup_bounds() {
+            overlay_bounds.push(bounds);
+            render_time_picker_popup(picker, renderer);
+        }
+    });
+}
+
 fn dropdown_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
     let mut owner = None;
     // 遍历顺序与 Overlay 绘制顺序一致；后遇到的浮层位于更上方。
@@ -532,6 +549,15 @@ fn visit_dropdowns(widget: &dyn Widget, visitor: &mut dyn FnMut(&Dropdown)) {
     }
 
     widget.visit_children(&mut |child| visit_dropdowns(child, visitor));
+}
+
+fn visit_time_pickers(widget: &dyn Widget, visitor: &mut dyn FnMut(&TimePicker)) {
+    if let Some(picker) = widget.as_any().downcast_ref::<TimePicker>() {
+        visitor(picker);
+        return;
+    }
+
+    widget.visit_children(&mut |child| visit_time_pickers(child, visitor));
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
@@ -740,6 +766,17 @@ fn update_widget_interactions(
             *focus_request = Some(widget_id);
         }
         text_input.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
+    } else if let Some(time_picker) = widget.as_any_mut().downcast_mut::<TimePicker>() {
+        let event = time_picker.update_interaction(WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            focus_visible: is_focus_visible,
+            activate: activate && is_focused,
+            text_edit: None,
+        });
+        if event != TimePickerEvent::None {
+            frame.time_picker_events.push((widget_id, event));
+        }
     } else if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
         let dropdown_pointer = if frame.dropdown_overlay_owner.is_none()
             || frame.dropdown_overlay_owner == Some(widget_id)

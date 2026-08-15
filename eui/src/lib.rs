@@ -79,9 +79,10 @@ pub use widgets::{
     SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedStyle, Select,
     SelectEvent, SelectStyle, SizeBox, Slider, SliderResponse, SliderStyle, Switch, SwitchEvent,
     SwitchStyle, TabEvent, TabId, TabPage, TabStyle, TabView, Text, TextEditState, TextInput,
-    TextInputEvent, TextInputStyle, TextStyle, TreeNode, TreeNodeId, TreeView, TreeViewEvent,
-    TreeViewStyle, UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget, WidgetId,
-    WidgetInteraction, WidgetInvalidation, WidgetRef, Window, WindowEvent, WindowStyle, WrapBox,
+    TextInputEvent, TextInputStyle, TextStyle, TimePicker, TimePickerEvent, TimePickerStyle,
+    TimeValue, TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle, UiFrame, UiInput,
+    UiScene, UniformGridPanel, VBox, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+    WidgetRef, Window, WindowEvent, WindowStyle, WrapBox,
 };
 
 #[cfg(test)]

@@ -20,7 +20,8 @@ use crate::{
         Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode,
         NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
         SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput,
-        TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
+        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId,
+        WidgetRef,
     },
 };
 
@@ -182,6 +183,11 @@ impl BuildOutput {
                     {
                         input.set_text(text);
                         changed = true;
+                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<TimePicker>()
+                        && picker.value() != TimeValue::parse(&text)
+                    {
+                        picker.set_value(TimeValue::parse(&text));
+                        changed = true;
                     }
                 }
                 BindingProperty::Value => {
@@ -283,6 +289,22 @@ impl BuildOutput {
             };
             changed |= self.store_value(*widget, UiValue::Text(input.text().to_string()), values);
         }
+        for (widget, event) in &frame.time_picker_events {
+            let value = match event {
+                crate::widgets::TimePickerEvent::Changed(value) => Some(value),
+                crate::widgets::TimePickerEvent::Cleared => None,
+                _ => continue,
+            };
+            let text = value
+                .and_then(|value| {
+                    scene
+                        .widget(*widget)
+                        .and_then(|widget| widget.as_any().downcast_ref::<TimePicker>())
+                        .map(|picker| picker.format_value_for_binding(*value))
+                })
+                .unwrap_or_default();
+            changed |= self.store_value(*widget, UiValue::Text(text), values);
+        }
         changed
     }
 
@@ -360,6 +382,7 @@ impl Builder<'_> {
             "Label" => Box::new(self.build_label(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
+            "TimePicker" => Box::new(self.build_time_picker(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
             "Menu" => Box::new(self.build_menu(element, &style)?),
             "ListView" => Box::new(self.build_list_view(element, &style)?),
@@ -1311,6 +1334,134 @@ impl Builder<'_> {
         Ok(input)
     }
 
+    fn build_time_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TimePicker, DeclarativeError> {
+        let mut picker = TimePicker::new();
+        if let Some(value) = element.attribute("value") {
+            picker.set_value(Some(TimeValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid TimePicker value '{value}'"))
+            })?));
+        }
+        let explicit_format = property(element, style, "format");
+        if let Some(value) = explicit_format {
+            picker.set_format(value);
+        }
+        if let Some(value) = property(element, style, "placeholder") {
+            picker.set_placeholder(value);
+        }
+        if let Some(value) = u64_property(element, style, "hour-step")? {
+            if !(1..=24).contains(&value) {
+                return Err(build_error(element, "hour-step must be between 1 and 24"));
+            }
+            picker.set_hour_step(value as u8);
+        }
+        if let Some(value) = u64_property(element, style, "minute-step")? {
+            if !(1..=60).contains(&value) {
+                return Err(build_error(element, "minute-step must be between 1 and 60"));
+            }
+            picker.set_minute_step(value as u8);
+        }
+        if let Some(value) = u64_property(element, style, "second-step")? {
+            if !(1..=60).contains(&value) {
+                return Err(build_error(element, "second-step must be between 1 and 60"));
+            }
+            picker.set_second_step(value as u8);
+        }
+        let use12_hours = bool_property(element, style, "use-12-hours")?.unwrap_or(false);
+        if use12_hours && explicit_format.is_none() {
+            picker.set_format("h:mm:ss a");
+        }
+        picker.set_use12_hours(use12_hours);
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
+        picker.set_show_now(bool_property(element, style, "show-now")?.unwrap_or(false));
+        picker.set_need_confirm(bool_property(element, style, "need-confirm")?.unwrap_or(false));
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "selected-background",
+                "hover-background",
+                "column-width",
+                "row-height",
+                "visible-rows",
+            ],
+        ) {
+            let target = picker.style_mut();
+            if let Some(size) = size(element, style)? {
+                target.size = size;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+                target.placeholder_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.focus_border_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(0.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+                target.popup_border_color = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.item_selected_background = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.item_hover_background = value;
+            }
+            if let Some(value) = number(element, style, "column-width")? {
+                target.column_width = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "row-height")? {
+                target.row_height = value.max(1.0);
+            }
+            if let Some(value) = u64_property(element, style, "visible-rows")? {
+                target.visible_rows = value.clamp(3, 15) as usize;
+            }
+        }
+        Ok(picker)
+    }
+
     fn build_tab_view(
         &mut self,
         element: &UiElement,
@@ -1862,7 +2013,7 @@ fn apply_button_style(
 
 fn default_binding_property(tag: &str) -> Option<BindingProperty> {
     match tag {
-        "Label" | "Button" | "TextInput" => Some(BindingProperty::Text),
+        "Label" | "Button" | "TextInput" | "TimePicker" => Some(BindingProperty::Text),
         "InputNumber" | "Slider" | "Badge" => Some(BindingProperty::Value),
         "Switch" => Some(BindingProperty::Checked),
         "SegmentedControl" => Some(BindingProperty::Selected),
@@ -2613,5 +2764,41 @@ mod tests {
             .push((input_id, InputNumberEvent::Changed(3000.0)));
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(values["floor.height"], UiValue::Number(3000.0));
+    }
+
+    #[test]
+    fn builds_and_binds_time_picker() {
+        let mut output = build(
+            r#"<TimePicker id="start" bind="schedule.start" value="13:30:00"
+                format="HH:mm:ss" minute-step="5" show-now="true"/>"#,
+        );
+        let picker_id = output.id("start").unwrap();
+        let mut scene = scene_from(&mut output);
+        let picker = scene
+            .widget(picker_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::TimePicker>())
+            .unwrap();
+        assert_eq!(picker.value(), crate::widgets::TimeValue::parse("13:30:00"));
+        assert_eq!(picker.minute_step(), 5);
+        assert!(picker.show_now());
+
+        let mut values =
+            BTreeMap::from([("schedule.start".into(), UiValue::Text("08:05:00".into()))]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let picker = scene
+            .widget(picker_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::TimePicker>())
+            .unwrap();
+        assert_eq!(picker.value(), crate::widgets::TimeValue::parse("08:05:00"));
+
+        let mut frame = UiFrame::default();
+        frame.time_picker_events.push((
+            picker_id,
+            crate::widgets::TimePickerEvent::Changed(
+                crate::widgets::TimeValue::from_hms(9, 10, 0).unwrap(),
+            ),
+        ));
+        assert!(output.capture_bindings(&scene, &frame, &mut values));
+        assert_eq!(values["schedule.start"], UiValue::Text("09:10:00".into()));
     }
 }

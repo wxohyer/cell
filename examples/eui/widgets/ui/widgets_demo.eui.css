@@ -136,6 +136,25 @@
   font-size: 13;
   corner-radius: 7;
 }
+.time-picker {
+  width: 190;
+  height: 34;
+  padding: 6 10;
+  background: #1f2937;
+  color: #e2e9f5;
+  placeholder-color: #6f8099;
+  border-color: #3a4b63;
+  focus-border-color: #6f9fe8;
+  popup-background: #1f2937;
+  popup-border-color: #3a4b63;
+  selected-background: #2f6f9f;
+  hover-background: #2b3a55;
+  column-width: 52;
+  row-height: 28;
+  visible-rows: 7;
+  font-size: 13;
+  corner-radius: 7;
+}
 
 .demo-switch { width: 38; height: 22; on-color: #3fb2ff; off-color: #303946; knob-size: 16; knob-margin: 3; }
 .demo-slider { width: 320; height: 30; track-color: #33425a; fill-color: #6f9fe8; handle-color: #eef4ff; }

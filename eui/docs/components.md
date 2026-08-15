@@ -23,6 +23,19 @@ success、processing、default、error 与 warning。声明式 `bind` 默认把�
 `BadgeRibbon` 对应缎带变体，必须包裹一个内容控件，支持 `start` / `end` 位置和自定义
 颜色；缎带带有越过内容边缘的折角，但不改变被包裹内容的布局尺寸。
 
+## TimePicker
+
+`TimePicker` 是输入框加时分秒浮层面板的单值时间控件，使用 `TimeValue` 保存小时、分钟
+和秒。默认格式为 `HH:mm:ss`，支持 `format`、`hour-step`、`minute-step`、`second-step`、
+`use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从
+`UiFrame::time_picker_events` 返回 `TimePickerEvent::Changed` 或 `Cleared`；声明式 `bind`
+默认使用 `UiValue::Text`，值格式由 `format` 决定。
+
+```xml
+<TimePicker id="start-time" bind="schedule.start" value="09:30:00"
+            format="HH:mm:ss" minute-step="5" show-now="true"/>
+```
+
 ## Inspector / DetailsPanel
 
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，

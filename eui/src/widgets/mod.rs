@@ -34,6 +34,7 @@ pub mod switch;
 pub mod tab;
 pub mod text;
 pub mod text_input;
+pub mod time_picker;
 pub mod tree;
 mod visual;
 pub mod widget;
@@ -92,6 +93,7 @@ pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
+pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
 pub use widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,

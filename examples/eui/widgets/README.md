@@ -39,6 +39,7 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | `Label` | `<Label>` | 静态或 `bind` 的文本 |
 | `TextInput` | `<TextInput>` | 单行文本输入 |
 | `InputNumber` | `<InputNumber>` | 带上下步进的数字输入 |
+| `TimePicker` | `<TimePicker>` | 时分秒浮层、格式、步长、12 小时制与确认 |
 | `Slider` | `<Slider>` | 区间滑块 |
 | `Switch` | `<Switch>` | 开关 |
 | `SegmentedControl` | `<SegmentedControl>` | 分段选择 |
@@ -82,7 +83,7 @@ examples/eui/widgets/
 
 | 标签 | 默认绑定属性 | 可绑定值 |
 | --- | --- | --- |
-| `Label` / `Button` / `TextInput` | `text` | `UiValue::Text` |
+| `Label` / `Button` / `TextInput` / `TimePicker` | `text` | `UiValue::Text` |
 | `InputNumber` / `Slider` | `value` | `UiValue::Number` |
 | `Badge` | `count`（内部使用 `value` 绑定） | `UiValue::Number`（负数按 0 处理） |
 | `Switch` | `checked` | `UiValue::Bool` |
@@ -98,6 +99,7 @@ examples/eui/widgets/
 <Label bind="status.text"/>
 <TextInput bind="widgets.name" text="EUI" placeholder="输入名称"/>
 <InputNumber bind="widgets.count" min="1" max="999" step="1" value="42"/>
+<TimePicker bind="widgets.time" value="13:30:56" format="HH:mm:ss" show-now="true"/>
 <Slider bind="widgets.volume" min="0" max="100" value="50"/>
 <Switch bind="widgets.dark" checked="true"/>
 
@@ -220,6 +222,7 @@ for (widget, event) in &frame.button_events {
 | `switch_events` | `SwitchEvent` |
 | `input_number_events` | `InputNumberEvent` |
 | `text_input_events` | `TextInputEvent` |
+| `time_picker_events` | `TimePickerEvent` |
 | `segmented_events` | `SegmentedEvent` |
 | `dropdown_events` | `DropdownEvent` |
 | `menu_events` | `MenuEvent` |

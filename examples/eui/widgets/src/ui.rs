@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DeclarativeError, DeclarativeUi, FontAtlas, UiFrame, UiRuntime,
-    UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, ButtonEvent, DeclarativeError, DeclarativeUi, FontAtlas, TimePickerEvent, UiFrame,
+    UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -19,6 +19,7 @@ struct WidgetIds {
     dark_switch: WidgetId,
     name_input: WidgetId,
     count_input: WidgetId,
+    time_picker: WidgetId,
     mode_segmented: WidgetId,
     theme_dropdown: WidgetId,
     widget_tabs: WidgetId,
@@ -133,6 +134,29 @@ impl EuiApplication for WidgetsDemo {
             }
         }
 
+        for (_widget, event) in &frame.time_picker_events {
+            match event {
+                TimePickerEvent::Opened => {
+                    self.set_status("时间面板已打开");
+                    changed = true;
+                }
+                TimePickerEvent::Changed(value) => {
+                    self.set_status(format!(
+                        "时间选择：{:02}:{:02}:{:02}",
+                        value.hour(),
+                        value.minute(),
+                        value.second()
+                    ));
+                    changed = true;
+                }
+                TimePickerEvent::Cleared => {
+                    self.set_status("时间已清除");
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+
         for (_widget, event) in &frame.tree_events {
             if event.selected.is_some() || event.toggled.is_some() {
                 self.set_status("树形节点已更新");
@@ -165,6 +189,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("widgets.mode".into(), UiValue::Number(0.0)),
         ("widgets.name".into(), UiValue::Text("EUI".into())),
         ("widgets.count".into(), UiValue::Number(42.0)),
+        ("widgets.time".into(), UiValue::Text("13:30:56".into())),
         ("widgets.dropdown".into(), UiValue::Text("尚未选择".into())),
         (
             "status.text".into(),
@@ -188,6 +213,7 @@ impl WidgetIds {
             dark_switch: id("dark-switch")?,
             name_input: id("name-input")?,
             count_input: id("count-input")?,
+            time_picker: id("time-picker")?,
             mode_segmented: id("mode-segmented")?,
             theme_dropdown: id("theme-dropdown")?,
             widget_tabs: id("widget-tabs")?,
@@ -203,6 +229,7 @@ impl WidgetIds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::Widget;
 
     #[test]
     fn declarative_widgets_build_all_supported_controls() {
@@ -247,6 +274,14 @@ mod tests {
                 .unwrap()
                 .as_any()
                 .downcast_ref::<eui::InputNumber>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.time_picker)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::TimePicker>()
                 .is_some()
         );
         assert!(
@@ -323,6 +358,21 @@ mod tests {
             !mesh.vertices.is_empty() || !mesh.glyphs.is_empty(),
             "declarative widgets example must render a visible first frame"
         );
+    }
+
+    #[test]
+    fn time_picker_layout_is_inside_input_row() {
+        let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let picker = demo
+            .declarative
+            .runtime()
+            .scene()
+            .widget(demo.ids.time_picker)
+            .and_then(|widget| widget.as_any().downcast_ref::<eui::TimePicker>())
+            .unwrap();
+        assert!(picker.bounds().width() > 0.0);
+        assert!(picker.bounds().height() > 0.0);
     }
 
     #[test]

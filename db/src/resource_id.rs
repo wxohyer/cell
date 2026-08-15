@@ -8,6 +8,7 @@ cell_id::define_id!(pub struct ProjectId("project"));
 cell_id::define_id!(pub struct AssetId("asset"));
 cell_id::define_id!(pub struct AssetRevisionId("revision"));
 cell_id::define_id!(pub struct ProjectCheckpointId("checkpoint"));
+cell_id::define_id!(pub struct ChangeSetId("changeset"));
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlobId([u8; 32]);

@@ -1,9 +1,12 @@
 //! 二态开关控件，负责显示开关状态并产生切换事件。
 
-use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation};
+use super::{
+    visual::lerp_color,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+};
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
@@ -388,18 +391,6 @@ impl Default for SwitchStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
-    let from = Rgba::from(from).to_array();
-    let to = Rgba::from(to).to_array();
-    let amount = amount.clamp(0.0, 1.0);
-    Color32::from(Rgba::from([
-        from[0] + (to[0] - from[0]) * amount,
-        from[1] + (to[1] - from[1]) * amount,
-        from[2] + (to[2] - from[2]) * amount,
-        from[3] + (to[3] - from[3]) * amount,
-    ]))
 }
 
 #[cfg(test)]

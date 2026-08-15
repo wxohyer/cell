@@ -34,6 +34,7 @@ pub mod tab;
 pub mod text;
 pub mod text_input;
 pub mod tree;
+mod visual;
 pub mod widget;
 pub mod window;
 

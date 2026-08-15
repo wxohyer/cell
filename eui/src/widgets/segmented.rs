@@ -1,9 +1,12 @@
 //! 分段选择控件，用于在少量互斥选项之间切换。
 
-use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
+use super::{
+    visual::{lerp_color, multiply_alpha},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+};
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
     renderer::{Renderer, StrokeStyle},
@@ -719,22 +722,6 @@ fn lerp_vec2(from: Vec2, to: Vec2, amount: f32) -> Vec2 {
         from.x + (to.x - from.x) * amount,
         from.y + (to.y - from.y) * amount,
     )
-}
-
-fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
-    let from = Rgba::from(from).to_array();
-    let to = Rgba::from(to).to_array();
-    let amount = amount.clamp(0.0, 1.0);
-    Color32::from(Rgba::from([
-        from[0] + (to[0] - from[0]) * amount,
-        from[1] + (to[1] - from[1]) * amount,
-        from[2] + (to[2] - from[2]) * amount,
-        from[3] + (to[3] - from[3]) * amount,
-    ]))
-}
-
-fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
-    Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
 }
 
 fn expand_rect(rect: Rect, amount: f32) -> Rect {

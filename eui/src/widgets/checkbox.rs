@@ -1,9 +1,12 @@
 //! 复选框控件，表示可独立切换的布尔值。
 
-use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
+use super::{
+    visual::{lerp_color, multiply_alpha},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+};
 use crate::{
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
@@ -549,22 +552,6 @@ impl Default for CheckboxStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
-    let from = Rgba::from(from).to_array();
-    let to = Rgba::from(to).to_array();
-    let amount = amount.clamp(0.0, 1.0);
-    Color32::from(Rgba::from([
-        from[0] + (to[0] - from[0]) * amount,
-        from[1] + (to[1] - from[1]) * amount,
-        from[2] + (to[2] - from[2]) * amount,
-        from[3] + (to[3] - from[3]) * amount,
-    ]))
-}
-
-fn multiply_alpha(color: Color32, amount: f32) -> Color32 {
-    Color32::from(Rgba::from(color).multiply(amount.clamp(0.0, 1.0)))
 }
 
 #[cfg(test)]

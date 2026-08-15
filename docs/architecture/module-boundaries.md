@@ -7,7 +7,7 @@
 | `math` | 数学类型、几何、算法、网格数据与格式转换 | 窗口、GPU 生命周期、编辑器状态 |
 | `cell_core` | ECS、运行时变量、注册命令、权限、请求/响应与控制事件 | UI、渲染、网络、文件持久化或领域命令 |
 | `blueprint` | 运行时图、节点语义、执行、调试接口 | 画布交互和节点绘制 |
-| `doc` | 工程模型、事务、历史与持久化 | Blueprint 执行或渲染 |
+| `db` | 工程模型、事务、历史与持久化 | Blueprint 执行或渲染 |
 | `input` | 输入采集、Context、Action、Trigger 和帧快照 | 业务命令和窗口布局 |
 | `eui` | Widget、布局、事件传播、样式和 UI 绘制描述 | 应用业务状态和 Blueprint 执行 |
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
@@ -15,6 +15,23 @@
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |
 | `cell_perf` | 性能样本、统计摘要和报告格式 | UI、GPU、场景与应用生命周期 |
+
+## 已接受的目标模块
+
+以下模块或职责迁移尚未反映在当前 Cargo workspace 中，不能作为现有 API 使用：
+
+| 模块 | 目标职责 | 不负责 |
+| --- | --- | --- |
+| `cell_permission` | 身份上下文值类型、能力、作用域、策略、角色关系、权限判定与审计格式 | 登录、网络、持久化、加密和领域语义 |
+| `db` | 统一资源目录、内容对象、事务、历史、版本、依赖、恢复和存储后端契约 | 领域执行、渲染、认证和 UI |
+
+- `cell_permission` 是新的独立基础节点，不依赖其它 Cell crate；
+- `cell_core::control` 在迁移后依赖 `cell_permission`，不再拥有通用权限算法；
+- `db` 持久化权限策略，但把判定委托给 `cell_permission`；
+- Blueprint、场景等模块声明自己的能力和资源适配，基础模块不硬编码领域词汇。
+
+详细设计见[统一权限系统](permission-system.md)和
+[文档与资源管理系统](document-resource-system.md)。
 
 ## 组合与实验
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DESIGN_ROOT = (ROOT / "docs" / "design").resolve()
+DESIGN_ROOT = (ROOT / "design").resolve()
 STATUSES = ("draft", "review", "approved", "implemented", "verified")
 STATUS_RE = re.compile(
     r"^(?P<prefix>-[ \t]+状态：\s*`)(?P<status>"
@@ -21,7 +21,7 @@ STATUS_RE = re.compile(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("document", type=Path, help="Markdown file under docs/design")
+    parser.add_argument("document", type=Path, help="Markdown file under design")
     parser.add_argument("status", choices=STATUSES)
     return parser.parse_args()
 

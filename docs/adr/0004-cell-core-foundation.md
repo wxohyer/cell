@@ -3,6 +3,10 @@
 - 状态：Accepted
 - 日期：2026-08-15
 
+> 后续决策：权限基础机制已由
+> [ADR-0005：独立权限基础模块](0005-shared-permission-foundation.md) 拆分到目标 crate
+> `cell_permission`。本 ADR 的其它决策保持有效；当前源码仍处于迁移前状态。
+
 ## 背景
 
 Cell 的 ECS 基础能力原位于 Cargo 包 `core`。工作区还需要一套被渲染、Blueprint、

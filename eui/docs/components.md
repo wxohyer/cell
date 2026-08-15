@@ -12,6 +12,17 @@
 `Dropdown` 把命令收纳到临时浮层，支持 click、hover 和 manual 触发。它复用菜单
 条目，但与用于选择值的 `Select` 保持不同语义。
 
+## Badge
+
+`Badge` 在内容右上角覆盖数字或圆点，也可独立显示状态点。数字默认为 0 时隐藏，支持
+`show-zero`、`overflow-count`、medium / small 尺寸、位置偏移和自定义颜色；状态语义为
+success、processing、default、error 与 warning。声明式 `bind` 默认把数值写入
+`count`，因此可直接与 `InputNumber` 等共享 ViewModel 路径。状态模式不包裹子控件，
+数字或圆点模式最多包裹一个子控件。
+
+`BadgeRibbon` 对应缎带变体，必须包裹一个内容控件，支持 `start` / `end` 位置和自定义
+颜色；缎带带有越过内容边缘的折角，但不改变被包裹内容的布局尺寸。
+
 ## Inspector / DetailsPanel
 
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，

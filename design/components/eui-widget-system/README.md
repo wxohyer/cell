@@ -6,7 +6,7 @@
 - 最后更新：2026-08-13
 - 目标平台：macOS / Web
 - 实现来源：`eui/src/widgets/mod.rs`
-- 关联规范：[`../../../product/ui/design-system.md`](../../../product/ui/design-system.md)
+- 关联规范：[`../../../docs/product/ui/design-system.md`](../../../docs/product/ui/design-system.md)
 - 验证入口：`app/eui_test`
 
 这套稿件以当前源码导出为清单，定义统一的深色编辑器视觉语言。它是待评审提案，不表示

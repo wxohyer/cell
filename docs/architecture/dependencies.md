@@ -10,7 +10,7 @@
 | crate | 直接内部依赖 |
 | --- | --- |
 | `cell_core` | 无 |
-| `math`、`blueprint`、`doc`、`cell_perf` | `cell_core` |
+| `math`、`blueprint`、`db`、`cell_perf` | `cell_core` |
 | `eui` | `cell_core`、`animation`、`math` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
 | `editor` | `cell_core`、`blueprint`、`math` |
@@ -27,7 +27,10 @@ cargo metadata --no-deps --format-version 1
 
 ## 目标约束
 
-- `cell_core` 是依赖图根节点，不得依赖任何其它 Cell crate。
+- `cell_permission` 将成为不依赖其它 Cell crate 的权限基础节点；实现完成前它不是当前
+  workspace 成员。
+- `cell_core` 当前是依赖图根节点；权限迁移后只允许新增对 `cell_permission` 的基础
+  依赖，不得依赖其它 Cell crate。
 - 所有工作区项目直接声明 `cell_core = { workspace = true }`。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
@@ -35,6 +38,10 @@ cargo metadata --no-deps --format-version 1
 - 正式 crate 不依赖 `app/*` 或 `arena/*`。
 - 应用层负责选择 feature 和具体适配器。
 - 新增跨 crate 边时，必须在本页说明责任归属和替代方案。
+- 需要权限判定的模块依赖 `cell_permission`；纯算法或纯数据模块不为满足形式统一而
+  强制增加该依赖。
+- `db` 可以依赖 `cell_permission` 并持久化其策略类型，`cell_permission` 不得反向
+  依赖 `db`。
 - `animation` 的正式 API 保持 UI/窗口/GPU 无关，使 `eui` 可以复用缓动与补间而不
   形成循环依赖；相关集成示例使用 dev-dependencies。
 

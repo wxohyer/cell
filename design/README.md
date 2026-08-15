@@ -1,7 +1,7 @@
 # 视觉设计工作区
 
 这里保存 Cell 的视觉探索、流程图、组件稿和评审快照。内容用于设计沟通，不自动代表
-已经实现的产品行为；已确认的规则应整理到 [`../product/ui/`](../product/ui/README.md)。
+已经实现的产品行为；已确认的规则应整理到 [`../docs/product/ui/`](../docs/product/ui/README.md)。
 
 ## 目录
 
@@ -29,10 +29,10 @@
 也可以在终端使用同一工具：
 
 ```bash
-python3 scripts/set_design_status.py docs/design/path/to/document.md approved
+python3 scripts/set_design_status.py design/path/to/document.md approved
 ```
 
-工具只允许修改 `docs/design/` 下的 Markdown，并拒绝缺少状态或包含多个状态字段的文件，
+工具只允许修改 `design/` 下的 Markdown，并拒绝缺少状态或包含多个状态字段的文件，
 避免误改正文中的业务状态说明。
 
 ## 文件规则
@@ -49,7 +49,7 @@ python3 scripts/set_design_status.py docs/design/path/to/document.md approved
 
 ```mermaid
 flowchart LR
-    Draft["docs/design 视觉稿"] --> Review["设计与开发评审"]
+    Draft["design 视觉稿"] --> Review["设计与开发评审"]
     Review --> Spec["docs/product/ui 已确认规范"]
     Spec --> EUI["eui 令牌与通用组件"]
     EUI --> App["app/* 页面组合"]

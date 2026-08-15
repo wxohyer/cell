@@ -1,6 +1,6 @@
-# doc
+# db
 
-`doc` 是 Cell 工程数据的持久化 crate。注意：项目级 Markdown 文档位于仓库根目录的
+`db` 是 Cell 工程数据的持久化 crate。注意：项目级 Markdown 文档位于仓库根目录的
 `docs/`，本目录名称表示领域中的 Document，不是通用文档目录。
 
 ## 职责
@@ -27,8 +27,12 @@
 ## 验证
 
 ```bash
-cargo test -p doc
+cargo test -p db
 ```
 
 当前实现、格式和错误契约以源码与测试为准；版本控制和实时协作属于未来能力，不能
 视为现有 API。
+
+已接受的资源、版本、加载和权限演进方案见
+[文档与资源管理系统](../docs/architecture/document-resource-system.md)。该文档描述目标架构，
+在相应 API 和测试落地前不代表当前实现。

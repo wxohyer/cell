@@ -35,6 +35,7 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | 控件 | 声明标签 | 说明 |
 | --- | --- | --- |
 | `Button` | `<Button>` | 带 `on-click` 命令的按钮 |
+| `Badge` | `<Badge>` / `<BadgeRibbon>` | 数字、圆点、封顶、偏移、状态与缎带徽标 |
 | `Label` | `<Label>` | 静态或 `bind` 的文本 |
 | `TextInput` | `<TextInput>` | 单行文本输入 |
 | `InputNumber` | `<InputNumber>` | 带上下步进的数字输入 |
@@ -83,6 +84,7 @@ examples/eui/widgets/
 | --- | --- | --- |
 | `Label` / `Button` / `TextInput` | `text` | `UiValue::Text` |
 | `InputNumber` / `Slider` | `value` | `UiValue::Number` |
+| `Badge` | `count`（内部使用 `value` 绑定） | `UiValue::Number`（负数按 0 处理） |
 | `Switch` | `checked` | `UiValue::Bool` |
 | `SegmentedControl` | `selected` | `UiValue::Number`（下标） |
 
@@ -98,6 +100,15 @@ examples/eui/widgets/
 <InputNumber bind="widgets.count" min="1" max="999" step="1" value="42"/>
 <Slider bind="widgets.volume" min="0" max="100" value="50"/>
 <Switch bind="widgets.dark" checked="true"/>
+
+<Badge bind="widgets.count" count="42" overflow-count="99" offset="2 -1">
+  <Button text="收件箱"/>
+</Badge>
+<Badge dot="true"><Button text="通知"/></Badge>
+<Badge status="success" text="Ready"/>
+<BadgeRibbon text="NEW" placement="end">
+  <Frame><Label text="新功能"/></Frame>
+</BadgeRibbon>
 
 <SegmentedControl bind="widgets.mode" selected="0">
   <Item text="编辑"/>
@@ -139,6 +150,8 @@ examples/eui/widgets/
 </TabView>
 ```
 
+`Badge` 的数字或圆点模式最多接受一个普通控件子节点，状态模式不接受子节点；
+`BadgeRibbon` 必须接受一个子节点，`placement` 支持 `start` 和 `end`；
 `Menu` / `Dropdown` 的子节点只接受 `MenuItem`、`SubMenu`、`MenuGroup` 和
 `MenuDivider`；`TreeView` 的子节点只接受 `TreeNode`；`ListView` 的子节点只接受
 具有唯一 `key` 的 `ListItem`；`SegmentedControl` 的子节点

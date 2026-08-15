@@ -2,6 +2,7 @@
 //!
 //! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
+pub mod badge;
 pub mod button;
 pub mod checkbox;
 pub mod color_picker;
@@ -41,6 +42,10 @@ pub mod window;
 pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
+};
+pub use badge::{
+    Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
+    BadgeStatus, BadgeStyle,
 };
 pub use button::{Button, ButtonEvent, ButtonStyle, ButtonVisual};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};

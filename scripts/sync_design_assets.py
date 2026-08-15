@@ -10,12 +10,12 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "docs/design/products/cell-blueprint/branding/app-icon-v1.svg"
+SOURCE = ROOT / "design/products/cell-blueprint/branding/app-icon-v1.svg"
 TARGETS = (
-    ROOT / "docs/design/products/cell-blueprint/branding/app-icon-preview-v1.svg",
-    ROOT / "docs/design/products/cell-blueprint/screens/editor-workspace-v1.svg",
-    ROOT / "docs/design/products/cell-blueprint/screens/debug-workspace-v1.svg",
-    ROOT / "docs/design/products/cell-blueprint/screens/agent-workspace-v1.svg",
+    ROOT / "design/products/cell-blueprint/branding/app-icon-preview-v1.svg",
+    ROOT / "design/products/cell-blueprint/screens/editor-workspace-v1.svg",
+    ROOT / "design/products/cell-blueprint/screens/debug-workspace-v1.svg",
+    ROOT / "design/products/cell-blueprint/screens/agent-workspace-v1.svg",
 )
 BEGIN = "<!-- CELL_APP_ICON_SYMBOL_BEGIN -->"
 END = "<!-- CELL_APP_ICON_SYMBOL_END -->"

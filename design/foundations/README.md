@@ -9,7 +9,7 @@
 - 焦点、选择、警告、错误和禁用状态。
 
 已批准的数值和语义名称应同步到
-[`../../product/ui/design-system.md`](../../product/ui/design-system.md)，再由 `eui` 的
+[`../../docs/product/ui/design-system.md`](../../docs/product/ui/design-system.md)，再由 `eui` 的
 样式系统实现。这里不维护第二份代码常量清单。
 
 新增视觉资源时，在本页记录文件、状态、目标主题和关联评审。

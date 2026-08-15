@@ -13,7 +13,7 @@ components/
     └── button-density-v1.png
 ```
 
-组件说明应链接到 [`../../product/ui/design-system.md`](../../product/ui/design-system.md)
+组件说明应链接到 [`../../docs/product/ui/design-system.md`](../../docs/product/ui/design-system.md)
 以及对应的 `eui/src/widgets/` 实现。只属于某个应用的业务组件应放在该应用的产品视觉
 稿目录，不应在这里伪装成通用组件。
 

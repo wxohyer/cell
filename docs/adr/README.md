@@ -32,3 +32,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0002：编辑器图与运行时图分离](0002-editor-runtime-separation.md)
 - [ADR-0003：桌面与 Web 共享核心逻辑](0003-cross-platform-ui.md)
 - [ADR-0004：cell_core 作为统一基础层](0004-cell-core-foundation.md)
+- [ADR-0005：独立权限基础模块](0005-shared-permission-foundation.md)
+- [ADR-0006：统一文档与资源存储](0006-document-resource-storage.md)

@@ -50,6 +50,13 @@ assert_eq!(response.message, "render.vsync = false (Session)");
 远程请求默认关闭。即使宿主启用远程请求，每个变量或命令仍需显式设置
 `EntryFlags::allow_remote()`，并继续接受调用者权限检查。
 
+## 权限演进
+
+当前 `Permission` 和 `Principal` 仍属于 `cell_core::control`，以上示例是现有 API。
+已接受的目标架构会把通用身份上下文、能力、策略和判定器迁移到独立
+`cell_permission` crate，Control 只保留控制领域能力和兼容适配。迁移边界见
+[统一权限系统](../docs/architecture/permission-system.md)。
+
 ## 边界
 
 - 不依赖 UI、渲染、平台窗口或具体应用。

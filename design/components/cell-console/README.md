@@ -6,7 +6,7 @@
 - 最后更新：2026-08-15
 - 目标平台：macOS / Web
 - 视觉令牌来源：[EUI 控件视觉系统 v1](../eui-widget-system/README.md)（共享令牌表，不新建配色）
-- 关联规范：[设计系统](../../../product/ui/design-system.md)、[交互规范](../../../product/ui/interaction-guidelines.md)
+- 关联规范：[设计系统](../../../docs/product/ui/design-system.md)、[交互规范](../../../docs/product/ui/interaction-guidelines.md)
 - 后端实现：`cell_core::control`
 - 建议前端位置：应用组合层；复用达到两个产品后提升为独立 EUI 适配层
 - 建议验证入口：`examples/eui/widgets` 新增一屏，或独立 `app/cell_console_demo`
@@ -57,7 +57,7 @@ EUI 覆盖层尚未实现。
   有建议浮层时移动选中项。
 - 点击建议行等价于补全该项；点击变量面板中的历史输出行可将该命令重新填入输入框
   （对应“重新执行”场景，视觉细节见后续版本）。
-- 符合 [交互规范](../../../product/ui/interaction-guidelines.md) 的通用要求：
+- 符合 [交互规范](../../../docs/product/ui/interaction-guidelines.md) 的通用要求：
   悬停、聚焦、选择、按下必须可区分；不仅依赖颜色表达错误或选中状态（建议行选中态
   额外用左侧强调条 + 加粗，错误字段额外附文字说明）。
 

@@ -24,4 +24,4 @@
 
 视觉稿至少覆盖空画布、节点悬停、节点选择、拖动、合法连接预览、非法连接、运行、停止
 和编译错误。对应资源目录见
-[`../../design/products/cell-blueprint/`](../../design/products/cell-blueprint/README.md)。
+[`../../../design/products/cell-blueprint/`](../../../design/products/cell-blueprint/README.md)。

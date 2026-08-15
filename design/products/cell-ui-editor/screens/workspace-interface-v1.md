@@ -8,7 +8,7 @@
 - 设计画布：1440 × 900
 - 关联实现：`app/cell_ui_editor/ui/cell_ui_editor.eui.xml`、`cell_ui_editor.eui.css`
 - 关联视觉系统：[Cell Blueprint 视觉设计](../../cell-blueprint/README.md)（颜色、字体、面板/字段/芯片令牌一致复用）
-- 关联产品说明：[`../../../../../app/cell_ui_editor/README.md`](../../../../../app/cell_ui_editor/README.md)
+- 关联产品说明：[`../../../../app/cell_ui_editor/README.md`](../../../../app/cell_ui_editor/README.md)
 
 ## 设计主张
 
@@ -65,7 +65,7 @@ Blueprint 的编辑/调试/Agent 三态原则一致。
 - Inspector 新增「绑定」分组，直接呈现 `bind-property`、`on-click` 等 V3 元数据，
   而不是把绑定信息隐藏在弹层里；「状态预览」分组把设计系统要求的默认/悬停/按下/禁用
   四态并排展示，对应
-  [`docs/product/ui/design-system.md`](../../../../product/ui/design-system.md)
+  [`docs/product/ui/design-system.md`](../../../../docs/product/ui/design-system.md)
   中“通用组件至少定义默认、悬停、按下、键盘聚焦和禁用状态”的规则。
 - 底部源码面板保留 XML/CSS 双标签，`bind-property`、`on-click` 属性名使用强调色
   高亮，让绑定语法在纯文本预览中也能被快速定位。
@@ -99,7 +99,7 @@ Blueprint 的编辑/调试/Agent 三态原则一致。
   的 `ExecutionContext`，不反向读取蓝图执行状态；绑定活动面板只读展示已转发事件，
   不新增第二份事件语义。
 - 活动栏、绑定与预览工作台在未获批准前不得实现；实现前需先补充交互细节到
-  [`docs/product/ui/`](../../../../product/ui/design-system.md)。
+  [`docs/product/ui/`](../../../../docs/product/ui/design-system.md)。
 
 ## 评审重点
 

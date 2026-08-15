@@ -1,7 +1,7 @@
 # Cell Blueprint 编辑器视觉稿
 
 本目录保存 `cell_blueprint` 的页面和业务状态设计。当前实现能力与边界以
-[`../../../../app/cell_blueprint/README.md`](../../../../app/cell_blueprint/README.md)
+[`../../../app/cell_blueprint/README.md`](../../../app/cell_blueprint/README.md)
 为准，视觉稿不得把提案描述为已实现功能。
 
 ## 资源分区
@@ -28,4 +28,4 @@
 | 通用控件和设计令牌 | `eui/src/` |
 
 设计时应同时覆盖 macOS 触控板与鼠标交互，并检查桌面和 Web 布局。产品级行为规范见
-[`../../../product/ui/blueprint-editor.md`](../../../product/ui/blueprint-editor.md)。
+[`../../../docs/product/ui/blueprint-editor.md`](../../../docs/product/ui/blueprint-editor.md)。

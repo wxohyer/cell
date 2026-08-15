@@ -25,6 +25,8 @@ struct WidgetIds {
     sidebar_menu: WidgetId,
     project_tree: WidgetId,
     event_list: WidgetId,
+    dynamic_badge: WidgetId,
+    promo_ribbon: WidgetId,
 }
 
 pub struct WidgetsDemo {
@@ -192,6 +194,8 @@ impl WidgetIds {
             sidebar_menu: id("sidebar-menu")?,
             project_tree: id("project-tree")?,
             event_list: id("event-list")?,
+            dynamic_badge: id("dynamic-badge")?,
+            promo_ribbon: id("promo-ribbon")?,
         })
     }
 }
@@ -293,6 +297,22 @@ mod tests {
                 .downcast_ref::<eui::ListView>()
                 .is_some()
         );
+        assert!(
+            scene
+                .widget(demo.ids.dynamic_badge)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::Badge>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.promo_ribbon)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::BadgeRibbon>()
+                .is_some()
+        );
     }
 
     #[test]
@@ -303,6 +323,32 @@ mod tests {
             !mesh.vertices.is_empty() || !mesh.glyphs.is_empty(),
             "declarative widgets example must render a visible first frame"
         );
+    }
+
+    #[test]
+    fn badge_tab_with_ribbons_produces_visible_geometry() {
+        let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
+        let badge_tab = {
+            let tabs = demo
+                .declarative
+                .runtime()
+                .scene()
+                .widget(demo.ids.widget_tabs)
+                .and_then(|widget| widget.as_any().downcast_ref::<eui::TabView>())
+                .unwrap();
+            tabs.pages()[3].id()
+        };
+        demo.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(demo.ids.widget_tabs)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<eui::TabView>())
+            .unwrap()
+            .set_active(badge_tab);
+
+        let mesh = demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        assert!(!mesh.vertices.is_empty());
+        assert!(!mesh.glyphs.is_empty());
     }
 
     #[test]

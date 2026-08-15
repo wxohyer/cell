@@ -11,10 +11,10 @@
 
 ## 视觉设计
 
-- [视觉设计工作区](design/README.md)
-- [视觉基础](design/foundations/README.md)
-- [组件视觉稿](design/components/README.md)
-- [Blueprint 编辑器视觉稿](design/products/cell-blueprint/README.md)
+- [视觉设计工作区](../design/README.md)
+- [视觉基础](../design/foundations/README.md)
+- [组件视觉稿](../design/components/README.md)
+- [Blueprint 编辑器视觉稿](../design/products/cell-blueprint/README.md)
 
 ## 架构
 
@@ -22,6 +22,8 @@
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
 - [运行时控制系统](architecture/runtime-control.md)
+- [统一权限系统](architecture/permission-system.md)
+- [文档与资源管理系统](architecture/document-resource-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 
@@ -41,7 +43,7 @@
 
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
-- [Document](../doc/README.md)
+- [Database](../db/README.md)
 - [Editor](../editor/README.md)
 - [Input](../input/README.md)
 - [EUI](../eui/README.md)

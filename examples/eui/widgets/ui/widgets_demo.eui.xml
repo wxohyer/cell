@@ -144,6 +144,69 @@
             </ListView>
           </VBox>
         </Tab>
+        <Tab title="徽标 Badge">
+          <VBox class="tab-page">
+            <Label class="section-title">数字、封顶与圆点</Label>
+            <HBox class="row badge-row">
+              <Badge id="dynamic-badge" count="42" bind="widgets.count" overflow-count="99">
+                <Button class="badge-target" text="动态数量"/>
+              </Badge>
+              <Badge count="100" overflow-count="99">
+                <Button class="badge-target" text="99+ 封顶"/>
+              </Badge>
+              <Badge dot="true" offset="2 -1">
+                <Button class="badge-target" text="提醒圆点"/>
+              </Badge>
+            </HBox>
+            <Label class="section-title compact-title">独立使用与尺寸</Label>
+            <HBox class="row badge-standalone-row">
+              <Badge count="5"/>
+              <Badge count="25"/>
+              <Badge count="999" overflow-count="99"/>
+              <Badge count="5" size="small"/>
+              <Badge count="0" show-zero="true"/>
+              <Badge dot="true"/>
+            </HBox>
+            <Label class="section-title compact-title">状态点</Label>
+            <HBox class="row badge-status-row">
+              <Badge status="success" text="Success"/>
+              <Badge status="processing" text="Processing"/>
+              <Badge status="default" text="Default"/>
+              <Badge status="error" text="Error"/>
+              <Badge status="warning" text="Warning"/>
+            </HBox>
+            <Label class="section-title compact-title">自定义颜色</Label>
+            <HBox class="row badge-status-row">
+              <Badge class="badge-cyan" text="Cyan"/>
+              <Badge class="badge-purple" text="Purple"/>
+              <Badge class="badge-orange" text="Orange"/>
+            </HBox>
+            <Label class="section-title compact-title">缎带</Label>
+            <HBox class="row ribbon-row">
+              <BadgeRibbon id="promo-ribbon" text="NEW" placement="end">
+                <Frame class="ribbon-card">
+                  <SizeBox width="220" height="78">
+                    <VBox class="ribbon-content">
+                      <Label class="ribbon-title">Badge.Ribbon</Label>
+                      <Label class="field-caption">右侧缎带与折角</Label>
+                    </VBox>
+                  </SizeBox>
+                </Frame>
+              </BadgeRibbon>
+              <BadgeRibbon class="ribbon-purple" text="START" placement="start">
+                <Frame class="ribbon-card">
+                  <SizeBox width="220" height="78">
+                    <VBox class="ribbon-content">
+                      <Label class="ribbon-title">Custom Ribbon</Label>
+                      <Label class="field-caption">起始侧与自定义颜色</Label>
+                    </VBox>
+                  </SizeBox>
+                </Frame>
+              </BadgeRibbon>
+            </HBox>
+            <Label class="field-caption">数字徽标绑定 InputNumber；修改“输入控件”页中的数量可实时更新。</Label>
+          </VBox>
+        </Tab>
         <Tab title="只读展示">
           <VBox class="tab-page">
             <Label class="section-title">当前状态</Label>

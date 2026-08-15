@@ -33,7 +33,7 @@ cargo test --workspace --all-targets
 | `core/` | 全工作区共享的 ECS、运行时变量、命令、权限与控制事件 |
 | `math/` | 数学、几何、算法和网格基础类型 |
 | `blueprint/` | 运行时图、节点语义、执行与调试 |
-| `doc/` | Cell 工程文档模型、事务、历史与持久化 |
+| `db/` | Cell 工程文档模型、事务、历史与持久化 |
 | `input/` | 平台事件到语义 Action 的转换 |
 | `eui/` | 保留式 UI、布局、控件和事件传播 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
@@ -44,18 +44,20 @@ cargo test --workspace --all-targets
 | `app/` | 可执行应用与组合根 |
 | `arena/` | 实验、原型和回归验证程序 |
 
-`doc/` 是正式的持久化 crate；项目级文档统一位于 `docs/`。
+`db/` 是正式的持久化 crate；项目级文档统一位于 `docs/`。
 
 ## 文档导航
 
 - [文档中心](docs/README.md)
 - [产品愿景](docs/product/vision.md)
-- [视觉设计工作区](docs/design/README.md)
+- [视觉设计工作区](design/README.md)
 - [UI 产品规范](docs/product/ui/README.md)
 - [系统架构](docs/architecture/overview.md)
 - [模块边界](docs/architecture/module-boundaries.md)
 - [依赖规则](docs/architecture/dependencies.md)
 - [运行时控制系统](docs/architecture/runtime-control.md)
+- [统一权限系统](docs/architecture/permission-system.md)
+- [文档与资源管理系统](docs/architecture/document-resource-system.md)
 - [构建与测试](docs/development/build-and-test.md)
 - [性能基准测试](docs/development/performance-benchmarking.md)
 - [架构决策记录](docs/adr/README.md)

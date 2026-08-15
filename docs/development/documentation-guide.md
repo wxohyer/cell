@@ -3,7 +3,7 @@
 ## 信息归属
 
 - 项目入口：根 `README.md`。
-- 视觉探索、页面稿和评审导出：`docs/design/`。
+- 视觉探索、页面稿和评审导出：`design/`。
 - 已确认的 UI 行为和设计规则：`docs/product/ui/`。
 - 跨 crate 架构：`docs/architecture/`。
 - 单 crate 设计和使用：crate 的 `README.md` 与 `docs/`。

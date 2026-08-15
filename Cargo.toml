@@ -2,7 +2,7 @@
 members = [
     "perf",
     "input",
-    "doc",
+    "db",
     "math",
     "render",
     "blueprint",

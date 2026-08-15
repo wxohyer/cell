@@ -4,7 +4,7 @@
 停止、编译错误及不可用状态。
 
 状态稿应同时说明视觉差异和触发条件；触发条件确认后写入
-[`../../../../product/ui/blueprint-editor.md`](../../../../product/ui/blueprint-editor.md)。
+[`../../../../docs/product/ui/blueprint-editor.md`](../../../../docs/product/ui/blueprint-editor.md)。
 
 ## 稿件
 

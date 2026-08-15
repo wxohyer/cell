@@ -217,3 +217,33 @@
   selected-background: #3fb2ff1f;
   selection-indicator-color: #3fb2ff;
 }
+
+.badge-row { padding: 10 0; spacing: 28; }
+.badge-standalone-row { padding: 6 0; spacing: 20; }
+.badge-status-row { padding: 6 0; spacing: 24; }
+.badge-target {
+  width: 112;
+  height: 40;
+  padding: 8 14;
+  background: #1f2937;
+  hover-background: #2a3749;
+  color: #dbe5f4;
+  border-color: #3a4b63;
+  border-width: 1;
+  corner-radius: 7;
+  font-size: 13;
+}
+.badge-cyan { color: #13c2c2; }
+.badge-purple { color: #722ed1; }
+.badge-orange { color: #fa8c16; }
+.ribbon-row { padding: 8 10; spacing: 28; }
+.ribbon-card {
+  background: #1f2937;
+  border-color: #3a4b63;
+  border-width: 1;
+  corner-radius: 8;
+  padding: 0;
+}
+.ribbon-content { padding: 22 16; spacing: 4; background: #1f2937; border-color: none; }
+.ribbon-title { color: #e2e9f5; font-size: 14; padding: 0; }
+.ribbon-purple { color: #722ed1; }

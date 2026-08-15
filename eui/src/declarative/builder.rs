@@ -14,9 +14,10 @@ use crate::{
         VBox,
     },
     widgets::{
-        Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement, DropdownTrigger,
-        FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle, Label,
-        LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode,
+        Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
+        BadgeStyle, Button, ButtonStyle, ButtonVisual, Dropdown, DropdownPlacement,
+        DropdownTrigger, FrameContainer, InputNumber, InputNumberEvent, Inspector, InspectorStyle,
+        Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode,
         NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
         SegmentedControl, SegmentedEvent, Slider, Switch, SwitchEvent, TabView, TextInput,
         TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
@@ -198,6 +199,12 @@ impl BuildOutput {
                             slider.set_value(number);
                             changed = true;
                         }
+                    } else if let Some(badge) = widget.as_any_mut().downcast_mut::<Badge>() {
+                        let count = number.max(0.0).round() as u64;
+                        if badge.count() != Some(count) {
+                            badge.set_count(count);
+                            changed = true;
+                        }
                     }
                 }
                 BindingProperty::Checked => {
@@ -348,6 +355,8 @@ impl Builder<'_> {
             "Retainer" | "RetainerPanel" => Box::new(self.build_retainer(element)?),
             "Canvas" => Box::new(self.build_canvas(element, &style)?),
             "Button" => Box::new(self.build_button(element, &style)?),
+            "Badge" => Box::new(self.build_badge(element, &style)?),
+            "BadgeRibbon" => Box::new(self.build_badge_ribbon(element, &style)?),
             "Label" => Box::new(self.build_label(element, &style)?),
             "InputNumber" => Box::new(self.build_input_number(element, &style)?),
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
@@ -685,6 +694,222 @@ impl Builder<'_> {
             ));
         }
         Ok(Label::with_style(element_text(element), target))
+    }
+
+    fn build_badge(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Badge, DeclarativeError> {
+        let status = property(element, style, "status")
+            .map(|value| parse_badge_status(value, element))
+            .transpose()?;
+        let dot = bool_property(element, style, "dot")?.unwrap_or(false);
+        let count = u64_property(element, style, "count")?;
+        if status.is_some() && (dot || count.is_some()) {
+            return Err(build_error(
+                element,
+                "status cannot be combined with count or dot",
+            ));
+        }
+
+        let text = element_text(element);
+        let mut badge = if let Some(status) = status {
+            Badge::status(status, text)
+        } else if dot {
+            Badge::dot()
+        } else if count.is_none() && !text.trim().is_empty() {
+            Badge::status(BadgeStatus::Default, text)
+        } else {
+            Badge::new(count.unwrap_or(0))
+        };
+
+        if matches!(badge.indicator(), crate::widgets::BadgeIndicator::Status(_))
+            && !element.children.is_empty()
+        {
+            return Err(build_error(
+                element,
+                "status Badge cannot contain a child widget",
+            ));
+        }
+        if element.children.len() > 1 {
+            return Err(build_error(
+                element,
+                format!(
+                    "Badge accepts at most one child, got {}",
+                    element.children.len()
+                ),
+            ));
+        }
+        if let Some(child) = element.children.first() {
+            badge.set_content(self.build_element(child)?);
+        }
+
+        badge.set_show_zero(bool_property(element, style, "show-zero")?.unwrap_or(false));
+        if let Some(value) = u64_property(element, style, "overflow-count")? {
+            badge.set_overflow_count(value);
+        }
+        if let Some(value) = property(element, style, "size") {
+            badge.set_size(parse_badge_size(value, element)?);
+        }
+        if let Some(value) = optional_vector(element, style, "offset")? {
+            badge.set_offset(value);
+        }
+        if let Some(value) = color(element, style, "color")? {
+            badge.set_color(value);
+        } else if let Some(value) = color(element, style, "background")? {
+            badge.set_color(value);
+        }
+
+        let visual_properties = [
+            "text-color",
+            "border-color",
+            "border-width",
+            "success-color",
+            "processing-color",
+            "default-color",
+            "error-color",
+            "warning-color",
+            "status-text-color",
+            "indicator-height",
+            "small-indicator-height",
+            "horizontal-padding",
+            "dot-size",
+            "status-size",
+            "status-text-gap",
+            "font-size",
+            "small-font-size",
+            "status-font-size",
+            "processing-ring-width",
+        ];
+        if has_any_property(element, style, &visual_properties) {
+            let mut target = BadgeStyle::default();
+            if let Some(Some(value)) = color(element, style, "text-color")? {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(Some(value)) = color(element, style, "success-color")? {
+                target.success_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "processing-color")? {
+                target.processing_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "default-color")? {
+                target.default_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "error-color")? {
+                target.error_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "warning-color")? {
+                target.warning_color = value;
+            }
+            if let Some(Some(value)) = color(element, style, "status-text-color")? {
+                target.status_text_color = value;
+            }
+            if let Some(value) = number(element, style, "indicator-height")? {
+                target.indicator_height = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "small-indicator-height")? {
+                target.small_indicator_height = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "horizontal-padding")? {
+                target.horizontal_padding = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "dot-size")? {
+                target.dot_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "status-size")? {
+                target.status_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "status-text-gap")? {
+                target.status_text_gap = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "small-font-size")? {
+                target.small_font_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "status-font-size")? {
+                target.status_font_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "processing-ring-width")? {
+                target.processing_ring_width = value.max(0.0);
+            }
+            *badge.style_mut() = target;
+        }
+
+        Ok(badge)
+    }
+
+    fn build_badge_ribbon(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<BadgeRibbon, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut ribbon = BadgeRibbon::new(element_text(element), content);
+        if let Some(value) = property(element, style, "placement") {
+            ribbon.set_placement(parse_badge_ribbon_placement(value, element)?);
+        }
+        if let Some(value) = color(element, style, "color")? {
+            ribbon.set_color(value);
+        } else if let Some(value) = color(element, style, "background")? {
+            ribbon.set_color(value);
+        }
+
+        let visual_properties = [
+            "text-color",
+            "height",
+            "min-width",
+            "horizontal-padding",
+            "font-size",
+            "inset",
+            "overhang",
+            "fold-size",
+            "fold-darkening",
+            "corner-radius",
+        ];
+        if has_any_property(element, style, &visual_properties) {
+            let mut target = BadgeRibbonStyle::default();
+            if let Some(Some(value)) = color(element, style, "text-color")? {
+                target.text_color = value;
+            }
+            if let Some(value) = number(element, style, "height")? {
+                target.height = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "horizontal-padding")? {
+                target.horizontal_padding = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "inset")? {
+                target.inset = value;
+            }
+            if let Some(value) = number(element, style, "overhang")? {
+                target.overhang = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "fold-size")? {
+                target.fold_size = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "fold-darkening")? {
+                target.fold_darkening = value.clamp(0.0, 1.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radius = value.max(0.0);
+            }
+            *ribbon.style_mut() = target;
+        }
+        Ok(ribbon)
     }
 
     fn build_tree_view(
@@ -1638,7 +1863,7 @@ fn apply_button_style(
 fn default_binding_property(tag: &str) -> Option<BindingProperty> {
     match tag {
         "Label" | "Button" | "TextInput" => Some(BindingProperty::Text),
-        "InputNumber" | "Slider" => Some(BindingProperty::Value),
+        "InputNumber" | "Slider" | "Badge" => Some(BindingProperty::Value),
         "Switch" => Some(BindingProperty::Checked),
         "SegmentedControl" => Some(BindingProperty::Selected),
         _ => None,
@@ -1859,6 +2084,62 @@ fn bool_property(
         .transpose()
 }
 
+fn u64_property(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<u64>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| {
+            value.trim().parse::<u64>().map_err(|_| {
+                build_error(
+                    element,
+                    format!("'{name}' must be a non-negative integer, got '{value}'"),
+                )
+            })
+        })
+        .transpose()
+}
+
+fn parse_badge_size(value: &str, element: &UiElement) -> Result<BadgeSize, DeclarativeError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "medium" | "default" => Ok(BadgeSize::Medium),
+        "small" => Ok(BadgeSize::Small),
+        _ => Err(build_error(
+            element,
+            format!("unsupported Badge size '{value}'"),
+        )),
+    }
+}
+
+fn parse_badge_status(value: &str, element: &UiElement) -> Result<BadgeStatus, DeclarativeError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "success" => Ok(BadgeStatus::Success),
+        "processing" => Ok(BadgeStatus::Processing),
+        "default" => Ok(BadgeStatus::Default),
+        "error" => Ok(BadgeStatus::Error),
+        "warning" => Ok(BadgeStatus::Warning),
+        _ => Err(build_error(
+            element,
+            format!("unsupported Badge status '{value}'"),
+        )),
+    }
+}
+
+fn parse_badge_ribbon_placement(
+    value: &str,
+    element: &UiElement,
+) -> Result<BadgeRibbonPlacement, DeclarativeError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "start" => Ok(BadgeRibbonPlacement::Start),
+        "end" => Ok(BadgeRibbonPlacement::End),
+        _ => Err(build_error(
+            element,
+            format!("unsupported BadgeRibbon placement '{value}'"),
+        )),
+    }
+}
+
 fn float_attribute(element: &UiElement, name: &str) -> Result<Option<f32>, DeclarativeError> {
     element
         .attribute(name)
@@ -2040,6 +2321,78 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<RetainerPanel>())
             .expect("retainer exists");
         assert!(retainer.clip_content());
+    }
+
+    #[test]
+    fn builds_badge_count_status_and_wrapped_content() {
+        let styles =
+            StyleSheet::parse(".inbox-badge { color: #eb5d64; text-color: #ffffff; dot-size: 8; }")
+                .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <HBox>
+              <Badge id="inbox" class="inbox-badge" count="128" overflow-count="99"
+                     size="small" offset="4 -2">
+                <Button id="inbox-button" text="Inbox"/>
+              </Badge>
+              <Badge id="health" status="success" text="Ready"/>
+              <BadgeRibbon id="promo" text="NEW" placement="start">
+                <Button id="promo-content" text="Feature"/>
+              </BadgeRibbon>
+            </HBox>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        let inbox_id = output.id("inbox").unwrap();
+        let health_id = output.id("health").unwrap();
+        let promo_id = output.id("promo").unwrap();
+        assert!(output.id("inbox-button").is_some());
+        assert!(output.id("promo-content").is_some());
+        let scene = scene_from(&mut output);
+        let inbox = scene
+            .widget(inbox_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+            .expect("count Badge exists");
+        assert_eq!(inbox.display_text().as_deref(), Some("99+"));
+        assert_eq!(inbox.size(), BadgeSize::Small);
+        assert_eq!(inbox.offset(), Vec2::new(4.0, -2.0));
+        assert!(inbox.content().is_some());
+
+        let health = scene
+            .widget(health_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+            .expect("status Badge exists");
+        assert_eq!(
+            health.indicator(),
+            crate::widgets::BadgeIndicator::Status(BadgeStatus::Success)
+        );
+        assert_eq!(health.status_text(), "Ready");
+
+        let promo = scene
+            .widget(promo_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<BadgeRibbon>())
+            .expect("BadgeRibbon exists");
+        assert_eq!(promo.text(), "NEW");
+        assert_eq!(promo.placement(), BadgeRibbonPlacement::Start);
+    }
+
+    #[test]
+    fn badge_default_binding_updates_count() {
+        let mut output = build(r#"<Badge id="count" count="1" bind="inbox.unread"/>"#);
+        let badge_id = output.id("count").unwrap();
+        let mut scene = scene_from(&mut output);
+        let values = BTreeMap::from([("inbox.unread".into(), UiValue::Number(23.0))]);
+
+        assert!(output.apply_bindings(&mut scene, &values));
+        let badge = scene
+            .widget(badge_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+            .unwrap();
+        assert_eq!(badge.count(), Some(23));
+        assert_eq!(badge.display_text().as_deref(), Some("23"));
     }
 
     #[test]

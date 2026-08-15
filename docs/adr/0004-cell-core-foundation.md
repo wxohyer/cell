@@ -3,9 +3,10 @@
 - 状态：Accepted
 - 日期：2026-08-15
 
-> 后续决策：权限基础机制已由
-> [ADR-0005：独立权限基础模块](0005-shared-permission-foundation.md) 拆分到目标 crate
-> `cell_permission`。本 ADR 的其它决策保持有效；当前源码仍处于迁移前状态。
+> 后续决策：权限、ID 和存储基础机制分别由 [ADR-0005](0005-shared-permission-foundation.md)、
+> [ADR-0007](0007-unified-typed-id.md) 和 [ADR-0008](0008-storage-resource-separation.md)
+> 拆分为独立基础 crate。因此下文“所有项目直接依赖 Core”和“Core 不依赖其它 Cell
+> crate”已被这些后续决策收窄，其余控制系统决策保持有效。
 
 ## 背景
 

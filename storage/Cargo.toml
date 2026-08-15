@@ -1,0 +1,12 @@
+[package]
+name = "cell_storage"
+version = "0.1.0"
+edition = "2024"
+description = "Platform-neutral byte storage and virtual paths for Cell"
+readme = "README.md"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,7 +1,9 @@
 # 系统架构概览
 
 Cell 将统一基础服务、数学与领域语义、交互与渲染、编辑器状态和最终应用分层组织。
-`cell_core` 是所有项目共享的依赖根；应用是组合根，正式 crate 不依赖应用或实验目录。
+`cell_core` 是运行时与领域项目共享的基础层；`cell_id`、`cell_permission` 和
+`cell_storage` 是更低或并列的独立基础节点。应用是组合根，正式 crate 不依赖应用或
+实验目录。
 
 ```mermaid
 flowchart TD
@@ -17,6 +19,7 @@ flowchart TD
     Math["math"]
     Id["cell_id"]
     Permission["cell_permission"]
+    Storage["cell_storage"]
     Core["cell_core<br/>ECS + Runtime Control"]
 
     Apps --> Editor
@@ -60,21 +63,23 @@ flowchart TD
 
 1. **身份基础层**：`cell_id`。
 2. **权限基础层**：`cell_permission`，只依赖 `cell_id`。
-3. **统一基础层**：`cell_core`，依赖 ID 与权限基础层。
-4. **数学基础层**：`math`，依赖 `cell_core`。
-5. **领域层**：`blueprint`、`db`。
-6. **框架层**：`input`、`eui`、`render`、`animation`。
-7. **编辑层**：`editor`。
-8. **组合层**：`app/*`。
-9. **实验层**：`arena/*`。
+3. **存储基础层**：`cell_storage`，不依赖其它 Cell crate。
+4. **统一基础层**：`cell_core`，依赖 ID 与权限基础层。
+5. **数学基础层**：`math`，依赖 `cell_core`。
+6. **领域层**：`blueprint`、`db`。
+7. **框架层**：`input`、`eui`、`render`、`animation`。
+8. **编辑层**：`editor`。
+9. **组合层**：`app/*`。
+10. **实验层**：`arena/*`。
 
 分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
 manifest 和依赖策略共同决定。
 
 ## 已接受的目标演进
 
-ID 与权限基础层已经实现；Core 设置/命令已经具有稳定 ID、受控来源层和版本化快照
-交接。实际文件存储、资源适配、正式 Console 和远程控制仍属于已接受的目标演进：
+ID、权限以及 Storage 的桌面/内存/包基础层已经实现；Core 设置/命令已经具有稳定 ID、
+受控来源层和版本化快照交接。Web 持久化、资源适配、正式 Console 和远程控制仍属于
+已接受的目标演进：
 
 ```mermaid
 flowchart TD

@@ -11,6 +11,7 @@
 | --- | --- |
 | `cell_id` | 无 |
 | `cell_permission` | `cell_id` |
+| `cell_storage` | 无 |
 | `cell_core` | `cell_id`、`cell_permission` |
 | `math`、`blueprint`、`db`、`cell_perf` | `cell_core` |
 | `eui` | `cell_core`、`animation`、`math` |
@@ -34,7 +35,8 @@ cargo metadata --no-deps --format-version 1
 - `cell_permission` 只允许依赖 `cell_id`。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
 - `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。
-- 所有工作区项目直接声明 `cell_core = { workspace = true }`。
+- 除 `cell_id`、`cell_permission`、`cell_storage` 等独立基础节点外，运行时、领域、框架和
+  应用项目直接声明 `cell_core = { workspace = true }`。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
 - `editor` 不拥有窗口、surface 或平台主循环。

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">Cell EUI Console 工作台</title>
+  <desc id="desc">深色独立控制台窗口，包含会话与命名空间导航、结构化输出、命令补全、任务进度和变量详情。</desc>
+  <defs>
+    <linearGradient id="app-icon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#71D7FF"/><stop offset="1" stop-color="#1689D0"/></linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity=".48"/></filter>
+    <style>
+      text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.mono{font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+      .title{fill:#F4F7FB;font-size:14px;font-weight:700}.section{fill:#C7D0DC;font-size:10.5px;font-weight:700;letter-spacing:.8px}
+      .main{fill:#E7EDF5;font-size:12px}.muted{fill:#93A0B2;font-size:11px}.small{fill:#93A0B2;font-size:10px}.faint{fill:#5C6779;font-size:10px}
+      .line{stroke:#303A46}.field{fill:#10151B;stroke:#374250}.chip{fill:#202832;stroke:#3A4654}.icon{fill:none;stroke:#AAB5C4;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="1440" height="900" rx="14" fill="#0C1015"/>
+
+  <!-- title bar -->
+  <rect width="1440" height="58" fill="#171C23"/><path d="M0 58h1440" class="line"/>
+  <circle cx="19" cy="20" r="5" fill="#EC6A5F"/><circle cx="35" cy="20" r="5" fill="#F3BF4F"/><circle cx="51" cy="20" r="5" fill="#61C554"/>
+  <rect x="72" y="13" width="32" height="32" rx="8" fill="url(#app-icon)"/><text x="81" y="35" fill="#061019" font-size="18" font-weight="800">›_</text>
+  <text class="title" x="116" y="31">Cell EUI Console</text><text class="muted" x="252" y="31">Runtime Control</text>
+  <rect x="520" y="13" width="310" height="32" rx="8" class="field"/><circle cx="540" cy="29" r="4" fill="#58D88B"/><text class="main" x="552" y="33">cell_app · local</text><text class="small" x="796" y="33">⌄</text>
+  <rect x="1064" y="13" width="112" height="32" rx="8" fill="#16261D" stroke="#3C7652"/><circle cx="1080" cy="29" r="4" fill="#58D88B"/><text x="1092" y="33" fill="#B9EDCE" font-size="10.5" font-weight="700">已连接</text>
+  <rect x="1186" y="13" width="92" height="32" rx="7" class="chip"/><path d="M1202 22h12M1205 22v-3h6v3M1204 22l1 12h8l1-12" class="icon"/><text class="small" x="1222" y="33">清空</text>
+  <rect x="1288" y="13" width="136" height="32" rx="7" class="chip"/><circle cx="1306" cy="29" r="6" class="icon"/><path d="M1306 20v3M1306 35v3M1297 29h3M1312 29h3" class="icon"/><text class="small" x="1320" y="33">Console 设置</text>
+
+  <!-- left navigation -->
+  <rect x="0" y="58" width="236" height="812" fill="#11161C"/><path d="M236 58v812" class="line"/>
+  <text class="section" x="16" y="86">会话</text><rect x="194" y="71" width="26" height="22" rx="6" class="chip"/><text x="207" y="86" text-anchor="middle" fill="#BFE8FF" font-size="14">+</text>
+  <rect x="8" y="102" width="220" height="38" rx="7" fill="#1B2A38"/><rect x="8" y="102" width="3" height="38" rx="1.5" fill="#3FB2FF"/><circle cx="24" cy="121" r="4" fill="#58D88B"/><text class="main" x="36" y="118" font-weight="700">cell_app</text><text class="faint" x="36" y="132">local · active</text>
+  <circle cx="24" cy="158" r="4" fill="#5C6779"/><text class="muted" x="36" y="162">cell_blueprint</text><rect x="190" y="149" width="28" height="18" rx="9" fill="#2A323C"/><text class="small" x="204" y="162" text-anchor="middle">3</text>
+
+  <path d="M16 184h204" class="line"/><text class="section" x="16" y="210">浏览</text>
+  <rect x="8" y="222" width="220" height="32" rx="6" fill="#202832"/><path d="M20 233h12M20 239h12M20 245h12" class="icon"/><text class="main" x="42" y="243">全部输出</text><text class="small" x="202" y="243" text-anchor="end">128</text>
+  <path d="M20 269h12M20 275h8" stroke="#F2B84B" stroke-width="1.5" stroke-linecap="round"/><text class="muted" x="42" y="277">警告</text><rect x="190" y="261" width="28" height="18" rx="9" fill="#3A3020"/><text x="204" y="274" text-anchor="middle" fill="#F2B84B" font-size="10">2</text>
+  <circle cx="26" cy="302" r="7" fill="#3A2024"/><path d="M23 299l6 6M29 299l-6 6" stroke="#EB5D64" stroke-width="1.4"/><text class="muted" x="42" y="306">错误</text><rect x="190" y="293" width="28" height="18" rx="9" fill="#3A2024"/><text x="204" y="306" text-anchor="middle" fill="#EB5D64" font-size="10">1</text>
+  <circle cx="26" cy="334" r="7" fill="#1D3040"/><path d="M26 330v5l3 2" stroke="#3FB2FF" fill="none" stroke-width="1.4"/><text class="muted" x="42" y="338">任务</text><rect x="190" y="325" width="28" height="18" rx="9" fill="#1D3040"/><text x="204" y="338" text-anchor="middle" fill="#8FD6FF" font-size="10">1</text>
+
+  <path d="M16 362h204" class="line"/><text class="section" x="16" y="388">命名空间</text>
+  <g class="muted"><text x="18" y="416">⌄</text><text x="36" y="416">render</text><text class="small" x="206" y="416" text-anchor="end">14</text><text x="18" y="446">›</text><text x="36" y="446">app</text><text class="small" x="206" y="446" text-anchor="end">8</text><text x="18" y="476">›</text><text x="36" y="476">blueprint</text><text class="small" x="206" y="476" text-anchor="end">11</text><text x="18" y="506">›</text><text x="36" y="506">ui</text><text class="small" x="206" y="506" text-anchor="end">6</text></g>
+  <rect x="16" y="812" width="204" height="36" rx="7" class="field"/><path d="M28 824a5 5 0 1 1-1 7l6 6" class="icon"/><text class="muted" x="46" y="834">筛选命名空间</text>
+
+  <!-- center toolbar and output -->
+  <rect x="236" y="58" width="864" height="48" fill="#151A21"/><path d="M236 106h864" class="line"/>
+  <text class="title" x="254" y="87">全部输出</text><text class="muted" x="330" y="87">128 条</text>
+  <rect x="610" y="68" width="250" height="28" rx="6" class="field"/><path d="M624 77a5 5 0 1 1-1 7l6 6" class="icon"/><text class="muted" x="642" y="87">过滤输出</text><text class="faint" x="828" y="87">⌘K</text>
+  <rect x="870" y="68" width="96" height="28" rx="6" class="chip"/><text class="small" x="884" y="86">级别：全部</text><text class="small" x="948" y="86">⌄</text>
+  <rect x="976" y="68" width="108" height="28" rx="6" class="chip"/><text class="small" x="990" y="86">自动滚动</text><circle cx="1064" cy="82" r="5" fill="#58D88B"/>
+
+  <rect x="236" y="106" width="864" height="580" fill="#0F141A"/>
+  <g class="mono">
+    <text x="254" y="134"><tspan class="faint">12:04:18.021</tspan><tspan fill="#93A0B2" dx="14">INFO</tspan><tspan fill="#93A0B2" dx="14">Console 已连接 · cell_app (local)</tspan></text>
+    <text x="254" y="164"><tspan class="faint">12:04:19.402</tspan><tspan fill="#3FB2FF" dx="14">CMD </tspan><tspan fill="#E7EDF5" dx="14">render.vsync</tspan></text>
+    <rect x="246" y="174" width="838" height="34" rx="5" fill="#15221B"/><text x="254" y="196"><tspan class="faint">12:04:19.404</tspan><tspan fill="#58D88B" dx="14">OK  </tspan><tspan fill="#B9EDCE" dx="14">render.vsync = true</tspan><tspan fill="#5C6779" dx="12">(bool · Project)</tspan></text>
+    <text x="254" y="236"><tspan class="faint">12:04:22.118</tspan><tspan fill="#3FB2FF" dx="14">CMD </tspan><tspan fill="#E7EDF5" dx="14">render.reload_shaders</tspan></text>
+    <rect x="246" y="248" width="838" height="76" rx="6" fill="#131D27" stroke="#29455A"/>
+    <text x="254" y="272"><tspan class="faint">12:04:22.120</tspan><tspan fill="#8FD6FF" dx="14">TASK</tspan><tspan fill="#C6E9FA" dx="14">正在编译 32 个着色器</tspan></text>
+    <rect x="380" y="290" width="520" height="6" rx="3" fill="#26313D"/><rect x="380" y="290" width="354" height="6" rx="3" fill="#3FB2FF"/><text class="small" x="910" y="297">68%</text><rect x="1000" y="280" width="66" height="26" rx="6" class="chip"/><text class="small" x="1033" y="297" text-anchor="middle">取消</text>
+    <rect x="246" y="338" width="838" height="34" rx="5" fill="#2B2416"/><text x="254" y="360"><tspan class="faint">12:04:25.202</tspan><tspan fill="#F2B84B" dx="14">WARN</tspan><tspan fill="#F7D894" dx="14">blueprint.pause 需要目标处于 Running 状态</tspan></text>
+    <text x="254" y="402"><tspan class="faint">12:04:31.004</tspan><tspan fill="#3FB2FF" dx="14">CMD </tspan><tspan fill="#E7EDF5" dx="14">app.fps_limit abc</tspan></text>
+    <rect x="246" y="414" width="838" height="48" rx="5" fill="#2B191D"/><text x="254" y="436"><tspan class="faint">12:04:31.006</tspan><tspan fill="#EB5D64" dx="14">ERR </tspan><tspan fill="#FFB9BD" dx="14">无法解析 “abc”：app.fps_limit 需要 uint</tspan></text><text class="faint" x="380" y="453">输入 describe app.fps_limit 查看范围和默认值</text>
+    <text x="254" y="494"><tspan class="faint">12:04:37.881</tspan><tspan fill="#3FB2FF" dx="14">CMD </tspan><tspan fill="#E7EDF5" dx="14">render.fov 75</tspan></text>
+    <rect x="246" y="506" width="838" height="34" rx="5" fill="#15221B"/><text x="254" y="528"><tspan class="faint">12:04:37.883</tspan><tspan fill="#58D88B" dx="14">OK  </tspan><tspan fill="#B9EDCE" dx="14">render.fov 60 → 75</tspan></text>
+    <text x="254" y="570"><tspan class="faint">12:04:43.129</tspan><tspan fill="#3FB2FF" dx="14">CMD </tspan><tspan fill="#E7EDF5" dx="14">render.fo</tspan></text>
+  </g>
+  <rect x="1088" y="118" width="5" height="212" rx="2.5" fill="#2C3542"/>
+
+  <!-- autocomplete -->
+  <g filter="url(#shadow)"><rect x="254" y="574" width="620" height="126" rx="9" fill="#222B35" stroke="#3A4553"/></g>
+  <text class="small" x="270" y="596">3 项匹配 · Tab 补全 · ↑↓ 选择</text><path d="M254 606h620" class="line"/>
+  <rect x="260" y="612" width="608" height="26" rx="5" fill="#3FB2FF" fill-opacity=".14"/><rect x="260" y="612" width="3" height="26" rx="1.5" fill="#3FB2FF"/><circle cx="278" cy="625" r="3" fill="#3FB2FF"/><text class="mono main" x="290" y="629">render.fov</text><text class="small" x="438" y="629">相机水平视野角度</text><text class="mono muted" x="838" y="629" text-anchor="end">75</text>
+  <circle cx="278" cy="654" r="3" fill="#93A0B2"/><text class="mono main" x="290" y="658">render.fov_min</text><text class="small" x="438" y="658">FOV 动态调整下限</text><text class="mono muted" x="838" y="658" text-anchor="end">40</text>
+  <path d="M275 678l6 4-6 4" fill="none" stroke="#3FB2FF" stroke-width="1.5"/><text class="mono main" x="290" y="687">render.force_wireframe</text><text class="small" x="520" y="687">强制线框渲染</text><text class="mono muted" x="838" y="687" text-anchor="end">false</text>
+
+  <!-- input composer -->
+  <rect x="236" y="686" width="864" height="184" fill="#151A21"/><path d="M236 686h864" class="line"/>
+  <rect x="252" y="714" width="832" height="70" rx="8" fill="#10151B" stroke="#3FB2FF" stroke-width="1.5"/>
+  <text class="mono" x="270" y="744" fill="#3FB2FF" font-size="15" font-weight="700">›</text><text class="mono main" x="290" y="744">render.fo</text><text class="mono" x="356" y="744" fill="#5C6779" font-size="12">v</text><rect x="355" y="731" width="1.5" height="17" fill="#3FB2FF"/>
+  <text class="small" x="270" y="770">输入命令或变量名称</text><rect x="1008" y="728" width="58" height="36" rx="7" fill="#123244" stroke="#3FB2FF"/><text x="1037" y="750" text-anchor="middle" fill="#BFE8FF" font-size="11" font-weight="700">执行</text>
+  <g class="small"><rect x="252" y="800" width="32" height="18" rx="4" class="field"/><text x="268" y="813" text-anchor="middle">Tab</text><text x="290" y="813" fill="#5C6779">补全</text><rect x="350" y="800" width="38" height="18" rx="4" class="field"/><text x="369" y="813" text-anchor="middle">Enter</text><text x="394" y="813" fill="#5C6779">执行</text><rect x="454" y="800" width="32" height="18" rx="4" class="field"/><text x="470" y="813" text-anchor="middle">Esc</text><text x="492" y="813" fill="#5C6779">收起建议</text></g>
+
+  <!-- right inspector -->
+  <rect x="1100" y="58" width="340" height="812" fill="#151A21"/><path d="M1100 58v812" class="line"/>
+  <text class="section" x="1118" y="86">变量详情</text><text class="small" x="1422" y="86" text-anchor="end">•••</text><path d="M1118 102h304" class="line"/>
+  <text class="mono title" x="1118" y="132">render.fov</text><rect x="1328" y="114" width="94" height="24" rx="12" fill="#172C39" stroke="#2E5C74"/><circle cx="1342" cy="126" r="3" fill="#3FB2FF"/><text x="1352" y="130" fill="#8FD6FF" font-size="10">可写 · Float</text>
+  <text class="muted" x="1118" y="156">相机水平视野角度</text>
+  <text class="section" x="1118" y="196">有效值</text><rect x="1118" y="208" width="304" height="38" rx="7" class="field"/><text class="mono main" x="1132" y="232">75.0</text><text class="small" x="1408" y="232" text-anchor="end">deg</text>
+  <rect x="1118" y="256" width="212" height="5" rx="2.5" fill="#2A3541"/><rect x="1118" y="256" width="124" height="5" rx="2.5" fill="#3FB2FF"/><circle cx="1242" cy="258.5" r="6" fill="#8FD6FF" stroke="#0F141A" stroke-width="2"/><text class="small" x="1118" y="282">40</text><text class="small" x="1330" y="282" text-anchor="end">120</text><rect x="1342" y="252" width="80" height="32" rx="7" fill="#123244" stroke="#3FB2FF"/><text x="1382" y="272" text-anchor="middle" fill="#BFE8FF" font-size="10.5" font-weight="700">应用</text>
+  <path d="M1118 304h304" class="line"/><text class="section" x="1118" y="332">元数据</text>
+  <text class="muted" x="1118" y="360">类型</text><text class="mono main" x="1310" y="360">float</text><text class="muted" x="1118" y="390">范围</text><text class="mono main" x="1310" y="390">40 … 120</text><text class="muted" x="1118" y="420">默认值</text><text class="mono main" x="1310" y="420">60</text><text class="muted" x="1118" y="450">来源层</text><rect x="1302" y="434" width="120" height="24" rx="6" class="chip"/><text class="small" x="1314" y="450">Project</text><text class="small" x="1408" y="450">⌄</text><text class="muted" x="1118" y="480">权限</text><text class="main" x="1310" y="480">Operate</text>
+  <path d="M1118 504h304" class="line"/><text class="section" x="1118" y="532">说明</text><text class="muted" x="1118" y="558">控制活动相机的水平视野角。</text><text class="muted" x="1118" y="578">修改在下一安全帧边界生效。</text>
+  <rect x="1118" y="604" width="304" height="70" rx="8" fill="#111A22" stroke="#29455A"/><text class="small" x="1132" y="628" fill="#8FD6FF">当前来源</text><text class="mono main" x="1132" y="650">project.settings</text><text class="small" x="1408" y="650" text-anchor="end">已保存</text>
+  <path d="M1118 700h304" class="line"/><text class="section" x="1118" y="728">最近命令</text><text class="mono small" x="1118" y="756">render.fov</text><text class="mono small" x="1408" y="756" text-anchor="end">60</text><text class="mono small" x="1118" y="784">render.fov 75</text><text class="mono" x="1408" y="784" text-anchor="end" fill="#58D88B" font-size="10">OK</text>
+
+  <!-- status bar -->
+  <rect x="0" y="870" width="1440" height="30" fill="#171C23"/><path d="M0 870h1440" class="line"/><circle cx="16" cy="885" r="4" fill="#58D88B"/><text class="small" x="28" y="889">local 已连接</text><text class="small" x="132" y="889">128 条输出</text><text class="small" x="232" y="889">过滤：全部</text><text class="small" x="1180" y="889">macOS · 100%</text><text class="small" x="1310" y="889">` 聚焦控制台</text>
+</svg>

@@ -11,4 +11,5 @@
 当前产品：
 
 - [Cell Blueprint 编辑器](cell-blueprint/README.md)
+- [Cell EUI Console](cell-eui-console/README.md)
 - [Cell UI Editor](cell-ui-editor/README.md)

@@ -1,3 +1,3 @@
-fn main() {
-    cell_blueprint_lib::run().unwrap();
+fn main() -> anyhow::Result<()> {
+    cell_blueprint_lib::run()
 }

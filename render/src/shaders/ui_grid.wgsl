@@ -37,15 +37,15 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     return out;
 }
 
-fn grid_line(coord: vec2<f32>, deriv: vec2<f32>, core_width: f32, total_width: f32) -> f32 {
+fn grid_line(coord: vec2<f32>, deriv: vec2<f32>, requested_core_width: f32, requested_total_width: f32) -> f32 {
     let derivative = max(deriv, vec2<f32>(1e-4));
     let base = fract(coord);
     let boundary_distance = vec2<f32>(
         0.5 - abs(base.x - 0.5),
         0.5 - abs(base.y - 0.5),
     );
-    let core_width = max(core_width, 0.001);
-    let total_width = max(total_width, core_width);
+    let core_width = max(requested_core_width, 0.001);
+    let total_width = max(requested_total_width, core_width);
     let core = max(
         1.0 - smoothstep(derivative.x * core_width * 0.55, derivative.x * core_width, boundary_distance.x),
         1.0 - smoothstep(derivative.y * core_width * 0.55, derivative.y * core_width, boundary_distance.y),

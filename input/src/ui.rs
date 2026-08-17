@@ -31,6 +31,7 @@ pub struct UiInputFrame {
     move_to_start: bool,
     move_to_end: bool,
     select_all: bool,
+    copy: bool,
 }
 
 impl UiInputFrame {
@@ -161,6 +162,11 @@ impl UiInputFrame {
     pub fn select_all_requested(&self) -> bool {
         self.select_all
     }
+
+    /// Whether the platform copy shortcut was pressed during this frame.
+    pub fn copy_requested(&self) -> bool {
+        self.copy
+    }
 }
 
 // Collector that accumulates input events for the UI system.
@@ -183,6 +189,7 @@ pub struct UiInputCollector {
     move_to_start: bool,
     move_to_end: bool,
     select_all: bool,
+    copy: bool,
     modifiers: ModifiersState,
 }
 
@@ -222,6 +229,12 @@ impl UiInputCollector {
             && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("a"))
         {
             self.select_all = true;
+            return;
+        }
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("c"))
+        {
+            self.copy = true;
             return;
         }
         if let Some(text) = &event.text {
@@ -320,6 +333,7 @@ impl UiInputCollector {
             move_to_start: self.move_to_start,
             move_to_end: self.move_to_end,
             select_all: self.select_all,
+            copy: self.copy,
         };
         self.pointer_left = false;
         self.pointer_pressed = false;
@@ -334,6 +348,7 @@ impl UiInputCollector {
         self.move_to_start = false;
         self.move_to_end = false;
         self.select_all = false;
+        self.copy = false;
         frame
     }
 
@@ -415,5 +430,16 @@ mod tests {
             collector.next_frame(None).focus_navigation(),
             [UiFocusNavigation::Previous]
         );
+    }
+
+    #[test]
+    fn copy_request_is_emitted_once() {
+        let mut collector = UiInputCollector {
+            copy: true,
+            ..UiInputCollector::default()
+        };
+
+        assert!(collector.next_frame(None).copy_requested());
+        assert!(!collector.next_frame(None).copy_requested());
     }
 }

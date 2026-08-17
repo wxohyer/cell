@@ -1,0 +1,17 @@
+[package]
+name = "cell_eui_console"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop EUI validation frontend for Cell Console"
+readme = "README.md"
+
+[dependencies]
+anyhow = { workspace = true }
+cell_console = { workspace = true }
+cell_core = { workspace = true }
+eui = { path = "../../eui" }
+eui_winit = { workspace = true }
+input = { path = "../../input", default-features = false, features = ["eui"] }
+math = { path = "../../math" }
+uuid = { workspace = true, features = ["v4"] }
+

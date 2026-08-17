@@ -166,6 +166,18 @@ impl ScrollView {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
     }
 
+    /// Scroll by logical pixels, returning whether either axis changed.
+    pub fn scroll_by(&mut self, delta: Vec2) -> bool {
+        let before = self.scroll_offset();
+        self.set_scroll_offset(before + delta);
+        (self.scroll_offset() - before).length_squared() > f32::EPSILON
+    }
+
+    /// Returns the vertical scroll range in logical pixels.
+    pub fn vertical_scroll_range(&self) -> f32 {
+        self.vertical.max_scroll
+    }
+
     /// 设置滚动偏移量（逻辑像素）。
     pub fn set_scroll_offset(&mut self, offset: Vec2) {
         self.set_scroll_offset_axis(ScrollAxis::Horizontal, offset.x);

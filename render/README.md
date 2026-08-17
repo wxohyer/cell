@@ -23,6 +23,8 @@
 4. 输入系统通过 `input` crate 提供，直接 `use input::{InputManager, InputFrame}` 即可获取输入状态。
 5. 2D 编辑器网格通过 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、
    主次网格颜色与透明度、主网格间隔和坐标轴强度；不覆盖样式时保持默认主题。
+6. `UiMeshRenderer::current_frame_stats` 在一次成功提交后返回当前 Debug 模式真正执行的
+   UI Draw Call、Mesh 规模和提交三角形数；这是提交计数，不是 GPU 时间或可见性结果。
 
 ## 示例
 

@@ -126,6 +126,11 @@ impl UiRuntime {
         self.scene.request_focus_previous();
     }
 
+    /// Focuses one stable widget on the next update.
+    pub fn focus_widget(&mut self, widget: crate::WidgetId) {
+        self.scene.request_focus(widget);
+    }
+
     /// 提交当前文本输入内容。
     pub fn submit_text(&mut self) {
         self.text_edit_state.submit = true;
@@ -233,7 +238,7 @@ impl UiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{Panel, Text, TextStyle};
+    use crate::widgets::{Panel, Text, TextInput, TextStyle};
 
     #[test]
     fn update_resets_transient_flags() {
@@ -291,5 +296,19 @@ mod tests {
         let _ = runtime.update(Vec2::new(64.0, 64.0));
         let second = runtime.render(Vec2::new(64.0, 64.0));
         assert!(!second.vertices.is_empty() || !second.glyphs.is_empty());
+    }
+
+    #[test]
+    fn stable_widget_focus_request_targets_text_input() {
+        let mut panel = Panel::new();
+        let first = panel.push(TextInput::new());
+        let second = panel.push(TextInput::new());
+        let mut runtime = UiRuntime::new(UiScene::new(panel));
+
+        runtime.focus_widget(second);
+        runtime.update(Vec2::new(480.0, 160.0));
+
+        assert_eq!(runtime.scene().focused_widget(), Some(second));
+        assert_ne!(runtime.scene().focused_widget(), Some(first));
     }
 }

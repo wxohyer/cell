@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use cell_core::control::{
-    ControlOperation, ControlPayload, ControlResponse, ControlService, ControlStatus,
-    EntrySnapshot, Principal,
+    CommandState, ControlEvent, ControlEventKind, ControlOperation, ControlPayload,
+    ControlResponse, ControlService, ControlStatus, EntrySnapshot, Principal, RequestId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,11 +14,14 @@ pub enum ConsoleLineKind {
     Event,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConsoleLine {
     pub sequence: u64,
     pub kind: ConsoleLineKind,
     pub text: String,
+    pub request_id: Option<RequestId>,
+    pub task_id: Option<u64>,
+    pub progress: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub struct ConsoleSession {
     input_history: VecDeque<String>,
     history_cursor: Option<usize>,
     output: VecDeque<ConsoleLine>,
+    seen_responses: VecDeque<RequestId>,
     next_sequence: u64,
 }
 
@@ -59,6 +63,7 @@ impl ConsoleSession {
             input_history: VecDeque::new(),
             history_cursor: None,
             output: VecDeque::new(),
+            seen_responses: VecDeque::new(),
             next_sequence: 1,
         }
     }
@@ -82,6 +87,7 @@ impl ConsoleSession {
 
     pub fn clear_output(&mut self) {
         self.output.clear();
+        self.seen_responses.clear();
     }
 
     pub fn previous_input(&mut self) -> Option<String> {
@@ -133,10 +139,36 @@ impl ConsoleSession {
             .map(|entry| entry.line.clone())
         {
             self.push_input(sanitized.clone());
-            self.push_line(ConsoleLineKind::Input, sanitized);
+            self.push_line(
+                ConsoleLineKind::Input,
+                sanitized,
+                Some(response.request_id),
+                None,
+            );
         }
         self.ingest_response(&response);
         response
+    }
+
+    /// Records a command implemented by the current frontend rather than Core.
+    ///
+    /// Frontend commands must remain presentation-only, such as clearing a
+    /// terminal or toggling a session-local statistics overlay.
+    pub fn record_frontend_command(
+        &mut self,
+        line: impl Into<String>,
+        outcome: Result<String, String>,
+    ) {
+        let line = line.into();
+        self.push_input(line.clone());
+        self.push_line(ConsoleLineKind::Input, line, None, None);
+        let (kind, message) = match outcome {
+            Ok(message) => (ConsoleLineKind::Success, message),
+            Err(message) => (ConsoleLineKind::Error, message),
+        };
+        if !message.is_empty() {
+            self.push_line(kind, message, None, None);
+        }
     }
 
     pub fn complete_local(
@@ -161,19 +193,107 @@ impl ConsoleSession {
         }
     }
 
-    pub fn ingest_response(&mut self, response: &ControlResponse) {
+    pub fn ingest_response(&mut self, response: &ControlResponse) -> bool {
+        if self.seen_responses.contains(&response.request_id) {
+            return false;
+        }
+        self.seen_responses.push_back(response.request_id);
+        while self.seen_responses.len() > self.config.max_output_lines.max(1) {
+            self.seen_responses.pop_front();
+        }
+
         let kind = match response.status {
             ControlStatus::Succeeded => ConsoleLineKind::Success,
             ControlStatus::Accepted => ConsoleLineKind::Pending,
             ControlStatus::Failed => ConsoleLineKind::Error,
         };
+        let task_id = match &response.payload {
+            ControlPayload::Command(output) => match output.state {
+                CommandState::Accepted { task_id } => Some(task_id),
+                CommandState::Completed => None,
+            },
+            _ => None,
+        };
         if !response.message.is_empty() {
-            self.push_line(kind, response.message.clone());
+            self.push_line(
+                kind,
+                response.message.clone(),
+                Some(response.request_id),
+                task_id,
+            );
+        }
+        true
+    }
+
+    /// Projects one Core event into the stable Console presentation model.
+    /// Response events are deduplicated against synchronous `submit_local` calls.
+    pub fn ingest_event(&mut self, event: &ControlEvent) -> bool {
+        match &event.kind {
+            ControlEventKind::Response(response) => self.ingest_response(response),
+            ControlEventKind::VariableChanged(change) => {
+                self.push_line(
+                    ConsoleLineKind::Event,
+                    format!(
+                        "{} {} → {}",
+                        change.name,
+                        change.old_value.display_text(),
+                        change.new_value.display_text()
+                    ),
+                    None,
+                    None,
+                );
+                true
+            }
+            ControlEventKind::TaskProgress {
+                task_id,
+                progress,
+                message,
+            } => {
+                let progress = progress.clamp(0.0, 1.0);
+                if let Some(line) = self
+                    .output
+                    .iter_mut()
+                    .rev()
+                    .find(|line| line.task_id == Some(*task_id))
+                {
+                    line.kind = ConsoleLineKind::Pending;
+                    line.text = message.clone();
+                    line.progress = Some(progress);
+                } else {
+                    self.push_line_with_progress(
+                        ConsoleLineKind::Pending,
+                        message.clone(),
+                        None,
+                        Some(*task_id),
+                        Some(progress),
+                    );
+                }
+                true
+            }
+            ControlEventKind::TaskCompleted { task_id, result } => {
+                let (kind, text, progress) = match result {
+                    Ok(message) => (ConsoleLineKind::Success, message.clone(), Some(1.0)),
+                    Err(error) => (ConsoleLineKind::Error, error.to_string(), None),
+                };
+                if let Some(line) = self
+                    .output
+                    .iter_mut()
+                    .rev()
+                    .find(|line| line.task_id == Some(*task_id))
+                {
+                    line.kind = kind;
+                    line.text = text;
+                    line.progress = progress;
+                } else {
+                    self.push_line_with_progress(kind, text, None, Some(*task_id), progress);
+                }
+                true
+            }
         }
     }
 
     pub fn push_event(&mut self, text: impl Into<String>) {
-        self.push_line(ConsoleLineKind::Event, text.into());
+        self.push_line(ConsoleLineKind::Event, text.into(), None, None);
     }
 
     fn push_input(&mut self, line: String) {
@@ -189,7 +309,24 @@ impl ConsoleSession {
         }
     }
 
-    fn push_line(&mut self, kind: ConsoleLineKind, text: String) {
+    fn push_line(
+        &mut self,
+        kind: ConsoleLineKind,
+        text: String,
+        request_id: Option<RequestId>,
+        task_id: Option<u64>,
+    ) {
+        self.push_line_with_progress(kind, text, request_id, task_id, None);
+    }
+
+    fn push_line_with_progress(
+        &mut self,
+        kind: ConsoleLineKind,
+        text: String,
+        request_id: Option<RequestId>,
+        task_id: Option<u64>,
+        progress: Option<f32>,
+    ) {
         if self.config.max_output_lines == 0 {
             return;
         }
@@ -199,6 +336,9 @@ impl ConsoleSession {
             sequence,
             kind,
             text,
+            request_id,
+            task_id,
+            progress,
         });
         while self.output.len() > self.config.max_output_lines {
             self.output.pop_front();
@@ -208,7 +348,9 @@ impl ConsoleSession {
 
 #[cfg(test)]
 mod tests {
-    use cell_core::control::{ControlService, EntryFlags, Permission, Principal, VariableSpec};
+    use cell_core::control::{
+        CommandOutput, CommandSpec, ControlService, EntryFlags, Permission, Principal, VariableSpec,
+    };
 
     use super::*;
 
@@ -267,5 +409,46 @@ mod tests {
         assert_eq!(session.next_input().as_deref(), Some("describe missing"));
         assert!(session.output().count() <= 3);
         assert!(session.search("unknown", &[ConsoleLineKind::Error]).count() <= 1);
+    }
+
+    #[test]
+    fn core_events_update_tasks_without_duplicating_responses() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_command(CommandSpec::new("render.reload_shaders"), |_| {
+                Ok(CommandOutput::accepted(7, "shader compilation queued"))
+            })
+            .unwrap();
+        let mut session = ConsoleSession::default();
+
+        session.submit_local(&mut service, developer(), "render.reload_shaders");
+        service.report_task_progress(7, 0.68, "compiling shaders");
+        service.complete_task(7, Ok("shader compilation complete".to_owned()));
+        for event in service.drain_events() {
+            session.ingest_event(&event);
+        }
+
+        let task_lines = session
+            .output()
+            .filter(|line| line.task_id == Some(7))
+            .collect::<Vec<_>>();
+        assert_eq!(task_lines.len(), 1);
+        assert_eq!(task_lines[0].kind, ConsoleLineKind::Success);
+        assert_eq!(task_lines[0].progress, Some(1.0));
+        assert_eq!(task_lines[0].text, "shader compilation complete");
+    }
+
+    #[test]
+    fn frontend_commands_participate_in_history_and_output() {
+        let mut session = ConsoleSession::default();
+
+        session.record_frontend_command("stat fps", Ok("STAT FPS enabled".to_owned()));
+
+        assert_eq!(session.previous_input().as_deref(), Some("stat fps"));
+        let lines = session.output().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].kind, ConsoleLineKind::Input);
+        assert_eq!(lines[1].kind, ConsoleLineKind::Success);
     }
 }

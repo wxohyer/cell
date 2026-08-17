@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #d2d2d2 }
+    .small { font-size: 11px; fill: #8d8d8d }
+    .tab { font-size: 12px }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px }
+    .line { stroke: #343434; stroke-width: 1 }
+  </style>
+  <rect width="1440" height="900" fill="#121212"/>
+  <rect width="1440" height="24" fill="#151515"/>
+  <text x="12" y="16" class="small">File　 Edit　 Window　 Tools　 Help</text>
+  <text x="1360" y="16" class="small">Cell</text>
+  <rect y="24" width="1440" height="38" fill="#202020" class="line"/>
+  <rect x="10" y="32" width="22" height="22" rx="2" fill="#168bd2"/>
+  <text x="14" y="47" font-size="11" fill="#101010">&gt;_</text>
+  <text x="42" y="47" font-size="13">Cell EUI Console</text>
+  <circle cx="260" cy="43" r="3" fill="#62b47a"/>
+  <text x="270" y="47" class="small">cell_app · local</text>
+  <rect x="1348" y="31" width="78" height="24" rx="2" fill="#2b2b2b" stroke="#454545"/>
+  <text x="1375" y="47" class="small">Clear</text>
+
+  <rect x="0" y="62" width="232" height="816" fill="#1b1b1b" class="line"/>
+  <rect x="232" y="62" width="888" height="816" fill="#141414" class="line"/>
+  <rect x="1120" y="62" width="320" height="816" fill="#1b1b1b" class="line"/>
+  <rect x="0" y="62" width="232" height="28" fill="#202020" class="line"/>
+  <rect x="232" y="62" width="888" height="28" fill="#202020" class="line"/>
+  <rect x="1120" y="62" width="320" height="28" fill="#202020" class="line"/>
+  <rect x="0" y="89" width="135" height="1" fill="#168bd2"/>
+  <rect x="232" y="89" width="92" height="1" fill="#168bd2"/>
+  <rect x="1120" y="89" width="66" height="1" fill="#168bd2"/>
+  <text x="10" y="80" class="tab">Console Variables</text>
+  <text x="242" y="80" class="tab">Output Log</text>
+  <text x="1130" y="80" class="tab">Details</text>
+
+  <text x="10" y="108" class="small">SESSION</text>
+  <rect x="8" y="116" width="216" height="30" fill="#303030"/>
+  <rect x="8" y="116" width="2" height="30" fill="#168bd2"/>
+  <circle cx="20" cy="131" r="3" fill="#62b47a"/>
+  <text x="29" y="134" class="small">cell_app · local</text>
+  <text x="10" y="164" class="small">NAMESPACES</text>
+  <rect x="8" y="174" width="216" height="26" rx="2" fill="#111111" stroke="#3b3b3b"/>
+  <text x="18" y="191" class="small">Search variables</text>
+  <text x="18" y="224" class="small">⌄ render</text>
+  <text x="36" y="249" class="small">fov</text>
+  <text x="36" y="274" class="small">force_wireframe</text>
+  <text x="36" y="299" class="small">reload_shaders</text>
+
+  <rect x="870" y="65" width="238" height="22" rx="2" fill="#111111" stroke="#3b3b3b"/>
+  <text x="881" y="80" class="small">Filter output</text>
+  <g class="mono">
+    <text x="244" y="116" fill="#777">#0001</text><text x="306" y="116" fill="#168bd2">CMD</text><text x="352" y="116">render.force_wireframe true</text>
+    <text x="244" y="140" fill="#777">#0002</text><text x="306" y="140" fill="#6fcf97">OK</text><text x="352" y="140">render.force_wireframe = true</text>
+    <text x="244" y="164" fill="#777">#0003</text><text x="306" y="164" fill="#8d8d8d">INFO</text><text x="352" y="164">UI debug mesh mode enabled</text>
+    <text x="244" y="188" fill="#777">#0004</text><text x="306" y="188" fill="#168bd2">CMD</text><text x="352" y="188">render.fov 75</text>
+    <text x="244" y="212" fill="#777">#0005</text><text x="306" y="212" fill="#6fcf97">OK</text><text x="352" y="212">render.fov = 75</text>
+  </g>
+
+  <rect x="232" y="778" width="888" height="100" fill="#1b1b1b" class="line"/>
+  <rect x="240" y="786" width="872" height="44" fill="#181818" stroke="#303030"/>
+  <text x="250" y="803" class="small">render.force_wireframe true</text>
+  <text x="250" y="822" class="small">render.force_wireframe false</text>
+  <rect x="240" y="838" width="782" height="28" rx="2" fill="#111111" stroke="#168bd2"/>
+  <text x="251" y="856" class="mono">render.force_wireframe true</text>
+  <rect x="1030" y="838" width="82" height="28" rx="2" fill="#24485e" stroke="#168bd2"/>
+  <text x="1058" y="856" class="small">Execute</text>
+
+  <rect x="1120" y="90" width="320" height="58" fill="#202020" class="line"/>
+  <text x="1134" y="113">render.force_wireframe</text>
+  <text x="1134" y="134" class="small">检查并编辑当前选择</text>
+  <rect x="1120" y="148" width="320" height="28" fill="#282828" class="line"/>
+  <text x="1134" y="166" class="small">VALUE</text>
+  <text x="1134" y="198" class="small">Effective value</text>
+  <rect x="1300" y="181" width="122" height="24" rx="2" fill="#111111" stroke="#3b3b3b"/>
+  <text x="1353" y="198" class="small">true</text>
+
+  <rect x="0" y="62" width="1440" height="816" fill="#000000" opacity="0.62"/>
+  <rect x="290" y="250" width="860" height="190" rx="2" fill="#202020" stroke="#464646"/>
+  <rect x="290" y="250" width="860" height="2" fill="#168bd2"/>
+  <text x="304" y="278" class="tab">Console Command</text>
+  <text x="1040" y="278" class="small">~ / Esc 关闭</text>
+  <rect x="304" y="294" width="744" height="32" rx="2" fill="#111111" stroke="#168bd2"/>
+  <text x="316" y="315" class="mono">render.fo</text>
+  <rect x="1058" y="296" width="78" height="28" rx="2" fill="#24485e" stroke="#168bd2"/>
+  <text x="1085" y="315" class="small">Execute</text>
+  <rect x="304" y="336" width="832" height="78" fill="#181818"/>
+  <rect x="304" y="336" width="832" height="26" fill="#303030"/>
+  <rect x="304" y="336" width="2" height="26" fill="#168bd2"/>
+  <text x="316" y="353" class="small">render.force_wireframe</text>
+  <text x="966" y="353" class="small">bool · 强制使用线框方式绘制场景</text>
+  <text x="316" y="379" class="small">render.fov</text>
+  <text x="1002" y="379" class="small">float · 活动相机水平视野</text>
+
+  <rect y="878" width="1440" height="22" fill="#202020" class="line"/>
+  <circle cx="12" cy="889" r="3" fill="#62b47a"/>
+  <text x="21" y="893" class="small">local connected　 max output 2048　 filter: all</text>
+  <text x="1275" y="893" class="small">macOS　 ` focus console</text>
+</svg>

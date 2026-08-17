@@ -2,14 +2,14 @@
 
 ## 元数据
 
-- 状态：`draft`
+- 状态：`implemented`
 - 最后更新：2026-08-16
-- 目标平台：macOS / Web
+- 目标平台：macOS（首版）；Web 保留兼容方向但不在本次验收范围
 - 目标尺寸：1440 × 900
 - 视觉令牌来源：[EUI 控件视觉系统 v1](../../../components/eui-widget-system/README.md)
 - 关联组件：[Cell 控制台 v1](../../../components/cell-console/README.md)
 - 关联架构：[Cell Console 系统](../../../../docs/architecture/console-system.md)
-- 关联实现：拟新增 `arena/cell_eui_console`
+- 关联实现：`arena/cell_eui_console`
 
 ## 目标
 
@@ -71,12 +71,12 @@
 | 日期 | 结论 | 说明 |
 | --- | --- | --- |
 | 2026-08-16 | draft | 独立 EUI Console 工作台初稿，等待布局与范围评审。 |
+| 2026-08-16 | implemented | 用户确认首版范围后完成 macOS 单会话实现，并进行桌面窗口视觉检查。 |
 
 ## 验证
 
-- [ ] 视觉稿已批准
-- [ ] 已同步产品规范
-- [ ] 已映射到 EUI 令牌或组件
-- [ ] 已完成桌面运行时检查
+- [x] 视觉稿已批准
+- [x] 已同步产品规范
+- [x] 已映射到 EUI 令牌或组件
+- [x] 已完成桌面运行时检查
 - [ ] 已完成 Web 运行时检查
-

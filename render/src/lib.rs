@@ -37,5 +37,5 @@ pub use input::{
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
 pub use ui::grid::{UiGridRenderer, UiGridState, UiGridStyle};
-pub use ui::mesh_renderer::{UiDebugMode, UiMeshRenderer};
+pub use ui::mesh_renderer::{UiDebugMode, UiMeshRenderer, UiRenderStats};
 pub use ui::surface::UiSurface;

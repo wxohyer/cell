@@ -2,7 +2,8 @@
 
 > 状态：`cell_core::control` 已提供稳定设置/命令 ID、来源层和版本化设置快照；正式
 > `cell_console` 已实现会话目标、Core 脱敏输入历史、导航、容量限制、输出、搜索、过滤
-> 和本地补全适配，`arena/console` 已接入。EUI Console 和远程适配器尚未建立。
+> 和本地补全适配，`arena/console` 已接入。`arena/cell_eui_console` 已建立桌面 EUI
+> 验证入口；正式可复用的 EUI 适配器和远程适配器尚未建立。
 
 Console 是系统设置、观测状态和注册命令的交互前端，不拥有控制语义。根目录
 `console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接
@@ -51,6 +52,11 @@ flowchart LR
 当前 `arena/console` 是消费正式 `cell_console` 的终端适配器和运行验证入口。EUI Console
 由应用使用 EUI 基础控件组合，提供 Overlay 和底部面板两种形态，包括输入、补全、历史、
 变量树、详情、任务进度、权限拒绝和连接状态。
+
+`arena/cell_eui_console` 还验证 `stat fps` 和 `stat drawcalls` 会话命令。统计值来自 Host
+和 Renderer 的真实帧快照，并以 Core 只读 observed 变量暴露；`stat` 只切换当前会话
+浮层，不成为修改应用领域状态的 Core 命令。没有场景资源 Provider 时，`stat scene`
+明确报告 unavailable，不生成模拟资源数据。
 
 Blueprint Debug Console 保持具体 Blueprint 实例作用域；应用级 Cell Console 可以
 选择该实例为目标，但不能把调试器状态与全局设置注册表合并为另一套语义。

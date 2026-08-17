@@ -9,8 +9,9 @@ use std::sync::Arc;
 use eui::{CursorIcon, UiFrame, UiRuntime};
 use input::{InputConfig, InputFrame, InputManager};
 use math::{UiMesh, Vec2};
+pub use render::UiDebugMode;
 use render::{
-    ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer,
+    ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
     core::bootstrap::{RenderBootstrap, initialize, resize_surface},
     frame_time_seconds, surface_error_action,
 };
@@ -63,6 +64,18 @@ pub struct FrameOutput {
     pub mesh_changed: bool,
 }
 
+/// A completed desktop frame as observed by the shared EUI host.
+///
+/// The application receives this after presentation, so the render counters
+/// describe work that was actually submitted. GPU execution time is outside
+/// the scope of this snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HostFrameStats {
+    pub frame_interval_ms: f64,
+    pub cpu_frame_ms: f64,
+    pub ui: UiRenderStats,
+}
+
 impl FrameOutput {
     pub fn new(mesh: UiMesh, mesh_changed: bool) -> Self {
         Self { mesh, mesh_changed }
@@ -89,10 +102,26 @@ pub trait EuiApplication: 'static {
 
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
 
+    /// Observes the most recently presented host frame.
+    fn observe_host_frame(&mut self, _stats: HostFrameStats) {}
+
     /// Applications with continuous work outside EUI transitions can opt into
     /// paced redraws. Pure EUI applications remain event-driven while idle.
     fn needs_continuous_redraw(&self) -> bool {
         false
+    }
+
+    /// Selects the UI renderer's diagnostic presentation mode.
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        UiDebugMode::Normal
+    }
+
+    /// Returns text that should replace the platform clipboard contents.
+    ///
+    /// Applications keep ownership of selection semantics; the desktop host
+    /// owns the platform clipboard integration.
+    fn take_clipboard_text(&mut self) -> Option<String> {
+        None
     }
 
     fn update(&mut self, size: Vec2) -> UiFrame {
@@ -141,7 +170,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     }
                     if scheduler.is_active() {
                         match state.render() {
-                            Ok(()) => {
+                            Ok(_) => {
                                 scheduler.set_continuous_redraw(state.animations_active);
                             }
                             Err(error) => match surface_error_action(&error) {
@@ -188,8 +217,11 @@ struct HostState<'a, U: EuiApplication> {
     input: InputManager,
     clear_color: Color,
     last_frame_seconds: f64,
+    current_frame_interval_ms: f64,
     has_uploaded_mesh: bool,
     animations_active: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    clipboard: Option<arboard::Clipboard>,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
@@ -227,8 +259,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             input,
             clear_color,
             last_frame_seconds: frame_time_seconds(),
+            current_frame_interval_ms: 0.0,
             has_uploaded_mesh: false,
             animations_active: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            clipboard: arboard::Clipboard::new().ok(),
         };
         state.update_ui(&InputFrame::default());
         Ok(state)
@@ -246,6 +281,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let now = frame_time_seconds();
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
+        self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
         let input = self.input.next_frame_with_delta(delta);
         self.update_ui(&input);
     }
@@ -253,12 +289,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     fn update_ui(&mut self, input: &InputFrame) {
         input.ui().apply(self.app.runtime_mut());
         self.app.process_input(input, self.logical_size);
+        if let Some(text) = self.app.take_clipboard_text() {
+            self.write_clipboard(text);
+        }
 
         let frame = self.app.update(self.logical_size);
         let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
-        self.animations_active = frame.animations_active || self.app.needs_continuous_redraw();
+        let animations_active = frame.animations_active;
         let output = self.app.process_frame(frame, self.logical_size);
+        self.animations_active = animations_active || self.app.needs_continuous_redraw();
+        self.renderer.set_debug_mode(self.app.ui_debug_mode());
 
         self.renderer
             .update_font_atlas(&self.bootstrap.context, &self.app.runtime().font_atlas());
@@ -271,6 +312,18 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.apply_cursor(cursor);
         self.apply_ime(ime);
+    }
+
+    fn write_clipboard(&mut self, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(clipboard) = &mut self.clipboard
+            && let Err(error) = clipboard.set_text(text)
+        {
+            log::warn!("failed to write clipboard text: {error}");
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let _ = text;
     }
 
     fn apply_cursor(&mut self, cursor: Option<CursorIcon>) {
@@ -314,9 +367,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.resize(self.physical_size);
     }
 
-    fn render(&self) -> Result<(), CurrentSurfaceTexture> {
+    fn render(&mut self) -> Result<HostFrameStats, CurrentSurfaceTexture> {
         self.renderer
-            .render_to_surface(&self.bootstrap.context, self.clear_color)
+            .render_to_surface(&self.bootstrap.context, self.clear_color)?;
+        let stats = HostFrameStats {
+            frame_interval_ms: self.current_frame_interval_ms,
+            cpu_frame_ms: (frame_time_seconds() - self.last_frame_seconds).max(0.0) * 1_000.0,
+            ui: self.renderer.current_frame_stats(false),
+        };
+        self.app.observe_host_frame(stats);
+        Ok(stats)
     }
 }
 

@@ -8,6 +8,10 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
 声明并从 `InputFrame` 查询。
 
+每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
+`HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
+计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
+
 ## 边界
 
 - `eui` 继续只负责 Widget、布局、事件传播和绘制描述；

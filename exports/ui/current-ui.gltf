@@ -643,7 +643,7 @@
     {
       "bufferView": 90,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "max": [
         920.5,
         -837.5,
@@ -659,49 +659,49 @@
     {
       "bufferView": 91,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC2"
     },
     {
       "bufferView": 92,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC2"
     },
     {
       "bufferView": 93,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC4"
     },
     {
       "bufferView": 94,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "SCALAR"
     },
     {
       "bufferView": 95,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC4"
     },
     {
       "bufferView": 96,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC2"
     },
     {
       "bufferView": 97,
       "componentType": 5126,
-      "count": 383,
+      "count": 379,
       "type": "VEC2"
     },
     {
       "bufferView": 98,
       "componentType": 5125,
-      "count": 1377,
+      "count": 1371,
       "type": "SCALAR"
     },
     {
@@ -1572,332 +1572,332 @@
     },
     {
       "buffer": 0,
-      "byteLength": 4596,
+      "byteLength": 4548,
       "byteOffset": 497336,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 3064,
-      "byteOffset": 501932,
+      "byteLength": 3032,
+      "byteOffset": 501884,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 3064,
-      "byteOffset": 504996,
+      "byteLength": 3032,
+      "byteOffset": 504916,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 6128,
-      "byteOffset": 508060,
+      "byteLength": 6064,
+      "byteOffset": 507948,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 1532,
-      "byteOffset": 514188,
+      "byteLength": 1516,
+      "byteOffset": 514012,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 6128,
-      "byteOffset": 515720,
+      "byteLength": 6064,
+      "byteOffset": 515528,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 3064,
-      "byteOffset": 521848,
+      "byteLength": 3032,
+      "byteOffset": 521592,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 3064,
-      "byteOffset": 524912,
+      "byteLength": 3032,
+      "byteOffset": 524624,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteLength": 5508,
-      "byteOffset": 527976,
+      "byteLength": 5484,
+      "byteOffset": 527656,
       "target": 34963
     },
     {
       "buffer": 0,
       "byteLength": 3036,
-      "byteOffset": 533484,
+      "byteOffset": 533140,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 536520,
+      "byteOffset": 536176,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 538544,
+      "byteOffset": 538200,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4048,
-      "byteOffset": 540568,
+      "byteOffset": 540224,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 1012,
-      "byteOffset": 544616,
+      "byteOffset": 544272,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4048,
-      "byteOffset": 545628,
+      "byteOffset": 545284,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 549676,
+      "byteOffset": 549332,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 551700,
+      "byteOffset": 551356,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4140,
-      "byteOffset": 553724,
+      "byteOffset": 553380,
       "target": 34963
     },
     {
       "buffer": 0,
       "byteLength": 5040,
-      "byteOffset": 557864,
+      "byteOffset": 557520,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3360,
-      "byteOffset": 562904,
+      "byteOffset": 562560,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3360,
-      "byteOffset": 566264,
+      "byteOffset": 565920,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 6720,
-      "byteOffset": 569624,
+      "byteOffset": 569280,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 1680,
-      "byteOffset": 576344,
+      "byteOffset": 576000,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 6720,
-      "byteOffset": 578024,
+      "byteOffset": 577680,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3360,
-      "byteOffset": 584744,
+      "byteOffset": 584400,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3360,
-      "byteOffset": 588104,
+      "byteOffset": 587760,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4056,
-      "byteOffset": 591464,
+      "byteOffset": 591120,
       "target": 34963
     },
     {
       "buffer": 0,
       "byteLength": 5688,
-      "byteOffset": 595520,
+      "byteOffset": 595176,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3792,
-      "byteOffset": 601208,
+      "byteOffset": 600864,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3792,
-      "byteOffset": 605000,
+      "byteOffset": 604656,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 7584,
-      "byteOffset": 608792,
+      "byteOffset": 608448,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 1896,
-      "byteOffset": 616376,
+      "byteOffset": 616032,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 7584,
-      "byteOffset": 618272,
+      "byteOffset": 617928,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3792,
-      "byteOffset": 625856,
+      "byteOffset": 625512,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 3792,
-      "byteOffset": 629648,
+      "byteOffset": 629304,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 6672,
-      "byteOffset": 633440,
+      "byteOffset": 633096,
       "target": 34963
     },
     {
       "buffer": 0,
       "byteLength": 3036,
-      "byteOffset": 640112,
+      "byteOffset": 639768,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 643148,
+      "byteOffset": 642804,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 645172,
+      "byteOffset": 644828,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4048,
-      "byteOffset": 647196,
+      "byteOffset": 646852,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 1012,
-      "byteOffset": 651244,
+      "byteOffset": 650900,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4048,
-      "byteOffset": 652256,
+      "byteOffset": 651912,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 656304,
+      "byteOffset": 655960,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2024,
-      "byteOffset": 658328,
+      "byteOffset": 657984,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 4140,
-      "byteOffset": 660352,
+      "byteOffset": 660008,
       "target": 34963
     },
     {
       "buffer": 0,
       "byteLength": 4404,
-      "byteOffset": 664492,
+      "byteOffset": 664148,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2936,
-      "byteOffset": 668896,
+      "byteOffset": 668552,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2936,
-      "byteOffset": 671832,
+      "byteOffset": 671488,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 5872,
-      "byteOffset": 674768,
+      "byteOffset": 674424,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 1468,
-      "byteOffset": 680640,
+      "byteOffset": 680296,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 5872,
-      "byteOffset": 682108,
+      "byteOffset": 681764,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2936,
-      "byteOffset": 687980,
+      "byteOffset": 687636,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 2936,
-      "byteOffset": 690916,
+      "byteOffset": 690572,
       "target": 34962
     },
     {
       "buffer": 0,
       "byteLength": 5412,
-      "byteOffset": 693852,
+      "byteOffset": 693508,
       "target": 34963
     }
   ],
   "buffers": [
     {
-      "byteLength": 699264,
+      "byteLength": 698920,
       "uri": "current-ui.bin"
     }
   ],
@@ -1947,7 +1947,7 @@
   ],
   "meshes": [
     {
-      "name": "Panel_95783f3e-5fe3-4eca-a814-ca54a849b30f",
+      "name": "Panel_d9dfd50c-36ae-4200-83fc-6ff1d4d46a3d",
       "primitives": [
         {
           "attributes": {
@@ -1967,7 +1967,7 @@
       ]
     },
     {
-      "name": "EditorWorkspaceShell_9144634b-33f3-48d3-915e-231c1b0643da",
+      "name": "EditorWorkspaceShell_637d5e77-4e05-48a3-8f67-d7ec14e44202",
       "primitives": [
         {
           "attributes": {
@@ -1987,7 +1987,7 @@
       ]
     },
     {
-      "name": "ConsoleLeftPane_7c6fb281-118a-49f3-9dc1-a93276e3377d",
+      "name": "ConsoleLeftPane_e8c0d3b3-21d7-40eb-8179-1a31a51e9764",
       "primitives": [
         {
           "attributes": {
@@ -2007,7 +2007,7 @@
       ]
     },
     {
-      "name": "ListView_30bbef0b-6193-4738-a1f2-87732b29bfe6",
+      "name": "ListView_5dbb332a-8eda-4c31-a9b3-d280e6026965",
       "primitives": [
         {
           "attributes": {
@@ -2027,7 +2027,7 @@
       ]
     },
     {
-      "name": "TextInput_e7cc7e21-dd61-4ddb-a1ea-365fa4e8a8eb",
+      "name": "TextInput_4dec701f-7f98-470b-b749-bcc3ba9b7aee",
       "primitives": [
         {
           "attributes": {
@@ -2047,7 +2047,7 @@
       ]
     },
     {
-      "name": "TreeView_b6e48c49-4e32-4b14-9d62-e4d40437124b",
+      "name": "TreeView_da61e0fe-6e77-45b1-8138-93f0f24869eb",
       "primitives": [
         {
           "attributes": {
@@ -2067,7 +2067,7 @@
       ]
     },
     {
-      "name": "ConsoleCenterPane_cb291574-e129-4750-8bc2-e094d2360222",
+      "name": "ConsoleCenterPane_9a019c38-e4a1-4b5d-9221-6db59386874c",
       "primitives": [
         {
           "attributes": {
@@ -2087,7 +2087,7 @@
       ]
     },
     {
-      "name": "ScrollView_4f922aab-df80-46d9-ad21-affefabd47ff",
+      "name": "ScrollView_b9c66056-2fa7-47c8-9373-b44b3e0b8fcc",
       "primitives": [
         {
           "attributes": {
@@ -2107,7 +2107,7 @@
       ]
     },
     {
-      "name": "LogView_dcf9ec1a-3776-4fd8-bc49-a3d3ff0317ab",
+      "name": "LogView_20d3fb04-fe72-47a2-9da7-ac2d089d2626",
       "primitives": [
         {
           "attributes": {
@@ -2127,7 +2127,7 @@
       ]
     },
     {
-      "name": "ListView_4d3096dd-172f-47e0-b79d-7c60092dcc7b",
+      "name": "ListView_c3c86a7f-4293-48a8-8123-5332ee368b9f",
       "primitives": [
         {
           "attributes": {
@@ -2147,7 +2147,7 @@
       ]
     },
     {
-      "name": "TextInput_d7af0e47-2532-415a-8fdc-bc76f8859a84",
+      "name": "TextInput_e8f4a934-a0a1-4003-aa16-3f7dc97294d1",
       "primitives": [
         {
           "attributes": {
@@ -2167,7 +2167,7 @@
       ]
     },
     {
-      "name": "Button_6639bc5a-4210-491c-88f1-8cf510f79b15",
+      "name": "Button_ec74ea9d-1910-4792-ac8f-266f16be2811",
       "primitives": [
         {
           "attributes": {
@@ -2187,7 +2187,7 @@
       ]
     },
     {
-      "name": "Inspector_d100af09-5a1e-4984-aad9-721d3fa89d47",
+      "name": "Inspector_57468052-0a0a-492e-89f5-9ff8cf7c41b5",
       "primitives": [
         {
           "attributes": {
@@ -2207,7 +2207,7 @@
       ]
     },
     {
-      "name": "InputNumber_f9802906-7dec-48fc-80be-c5e0b24f7245",
+      "name": "InputNumber_b753d92e-1d93-481b-9c6e-ed07b421cd48",
       "primitives": [
         {
           "attributes": {
@@ -2227,7 +2227,7 @@
       ]
     },
     {
-      "name": "Button_35dea1ea-125e-4fdb-aab2-db437b062806",
+      "name": "Button_7cacd2e9-b6d5-4622-87f1-66996736b8bc",
       "primitives": [
         {
           "attributes": {
@@ -2247,7 +2247,7 @@
       ]
     },
     {
-      "name": "TextInput_5c95f41e-08ae-4399-b4f7-4c2900b93c65",
+      "name": "TextInput_a241ec42-8431-43c8-ba67-8627f41a7e63",
       "primitives": [
         {
           "attributes": {
@@ -2274,12 +2274,12 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "95783f3e-5fe3-4eca-a814-ca54a849b30f",
+        "eui_id": "d9dfd50c-36ae-4200-83fc-6ff1d4d46a3d",
         "eui_paint_order": 0,
         "eui_type": "Panel"
       },
       "mesh": 0,
-      "name": "Panel_95783f3e-5fe3-4eca-a814-ca54a849b30f"
+      "name": "Panel_d9dfd50c-36ae-4200-83fc-6ff1d4d46a3d"
     },
     {
       "children": [
@@ -2287,11 +2287,11 @@
       ],
       "extras": {
         "eui_has_mesh": false,
-        "eui_id": "df83c00d-3756-442f-bb6a-98fac4e4351d",
+        "eui_id": "8a8cf9fd-98db-428b-a82e-b15013a452b9",
         "eui_paint_order": 1,
         "eui_type": "SizeBox"
       },
-      "name": "SizeBox_df83c00d-3756-442f-bb6a-98fac4e4351d"
+      "name": "SizeBox_8a8cf9fd-98db-428b-a82e-b15013a452b9"
     },
     {
       "children": [
@@ -2305,12 +2305,12 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "9144634b-33f3-48d3-915e-231c1b0643da",
+        "eui_id": "637d5e77-4e05-48a3-8f67-d7ec14e44202",
         "eui_paint_order": 2,
         "eui_type": "EditorWorkspaceShell"
       },
       "mesh": 1,
-      "name": "EditorWorkspaceShell_9144634b-33f3-48d3-915e-231c1b0643da"
+      "name": "EditorWorkspaceShell_637d5e77-4e05-48a3-8f67-d7ec14e44202"
     },
     {
       "children": [
@@ -2320,42 +2320,42 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "7c6fb281-118a-49f3-9dc1-a93276e3377d",
+        "eui_id": "e8c0d3b3-21d7-40eb-8179-1a31a51e9764",
         "eui_paint_order": 3,
         "eui_type": "ConsoleLeftPane"
       },
       "mesh": 2,
-      "name": "ConsoleLeftPane_7c6fb281-118a-49f3-9dc1-a93276e3377d"
+      "name": "ConsoleLeftPane_e8c0d3b3-21d7-40eb-8179-1a31a51e9764"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "30bbef0b-6193-4738-a1f2-87732b29bfe6",
+        "eui_id": "5dbb332a-8eda-4c31-a9b3-d280e6026965",
         "eui_paint_order": 4,
         "eui_type": "ListView"
       },
       "mesh": 3,
-      "name": "ListView_30bbef0b-6193-4738-a1f2-87732b29bfe6"
+      "name": "ListView_5dbb332a-8eda-4c31-a9b3-d280e6026965"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "e7cc7e21-dd61-4ddb-a1ea-365fa4e8a8eb",
+        "eui_id": "4dec701f-7f98-470b-b749-bcc3ba9b7aee",
         "eui_paint_order": 5,
         "eui_type": "TextInput"
       },
       "mesh": 4,
-      "name": "TextInput_e7cc7e21-dd61-4ddb-a1ea-365fa4e8a8eb"
+      "name": "TextInput_4dec701f-7f98-470b-b749-bcc3ba9b7aee"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "b6e48c49-4e32-4b14-9d62-e4d40437124b",
+        "eui_id": "da61e0fe-6e77-45b1-8138-93f0f24869eb",
         "eui_paint_order": 6,
         "eui_type": "TreeView"
       },
       "mesh": 5,
-      "name": "TreeView_b6e48c49-4e32-4b14-9d62-e4d40437124b"
+      "name": "TreeView_da61e0fe-6e77-45b1-8138-93f0f24869eb"
     },
     {
       "children": [
@@ -2366,12 +2366,12 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "cb291574-e129-4750-8bc2-e094d2360222",
+        "eui_id": "9a019c38-e4a1-4b5d-9221-6db59386874c",
         "eui_paint_order": 7,
         "eui_type": "ConsoleCenterPane"
       },
       "mesh": 6,
-      "name": "ConsoleCenterPane_cb291574-e129-4750-8bc2-e094d2360222"
+      "name": "ConsoleCenterPane_9a019c38-e4a1-4b5d-9221-6db59386874c"
     },
     {
       "children": [
@@ -2379,52 +2379,52 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "4f922aab-df80-46d9-ad21-affefabd47ff",
+        "eui_id": "b9c66056-2fa7-47c8-9373-b44b3e0b8fcc",
         "eui_paint_order": 8,
         "eui_type": "ScrollView"
       },
       "mesh": 7,
-      "name": "ScrollView_4f922aab-df80-46d9-ad21-affefabd47ff"
+      "name": "ScrollView_b9c66056-2fa7-47c8-9373-b44b3e0b8fcc"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "dcf9ec1a-3776-4fd8-bc49-a3d3ff0317ab",
+        "eui_id": "20d3fb04-fe72-47a2-9da7-ac2d089d2626",
         "eui_paint_order": 9,
         "eui_type": "LogView"
       },
       "mesh": 8,
-      "name": "LogView_dcf9ec1a-3776-4fd8-bc49-a3d3ff0317ab"
+      "name": "LogView_20d3fb04-fe72-47a2-9da7-ac2d089d2626"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "4d3096dd-172f-47e0-b79d-7c60092dcc7b",
+        "eui_id": "c3c86a7f-4293-48a8-8123-5332ee368b9f",
         "eui_paint_order": 10,
         "eui_type": "ListView"
       },
       "mesh": 9,
-      "name": "ListView_4d3096dd-172f-47e0-b79d-7c60092dcc7b"
+      "name": "ListView_c3c86a7f-4293-48a8-8123-5332ee368b9f"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "d7af0e47-2532-415a-8fdc-bc76f8859a84",
+        "eui_id": "e8f4a934-a0a1-4003-aa16-3f7dc97294d1",
         "eui_paint_order": 11,
         "eui_type": "TextInput"
       },
       "mesh": 10,
-      "name": "TextInput_d7af0e47-2532-415a-8fdc-bc76f8859a84"
+      "name": "TextInput_e8f4a934-a0a1-4003-aa16-3f7dc97294d1"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "6639bc5a-4210-491c-88f1-8cf510f79b15",
+        "eui_id": "ec74ea9d-1910-4792-ac8f-266f16be2811",
         "eui_paint_order": 12,
         "eui_type": "Button"
       },
       "mesh": 11,
-      "name": "Button_6639bc5a-4210-491c-88f1-8cf510f79b15"
+      "name": "Button_ec74ea9d-1910-4792-ac8f-266f16be2811"
     },
     {
       "children": [
@@ -2432,60 +2432,60 @@
       ],
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "d100af09-5a1e-4984-aad9-721d3fa89d47",
+        "eui_id": "57468052-0a0a-492e-89f5-9ff8cf7c41b5",
         "eui_paint_order": 13,
         "eui_type": "Inspector"
       },
       "mesh": 12,
-      "name": "Inspector_d100af09-5a1e-4984-aad9-721d3fa89d47"
+      "name": "Inspector_57468052-0a0a-492e-89f5-9ff8cf7c41b5"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "f9802906-7dec-48fc-80be-c5e0b24f7245",
+        "eui_id": "b753d92e-1d93-481b-9c6e-ed07b421cd48",
         "eui_paint_order": 14,
         "eui_type": "InputNumber"
       },
       "mesh": 13,
-      "name": "InputNumber_f9802906-7dec-48fc-80be-c5e0b24f7245"
+      "name": "InputNumber_b753d92e-1d93-481b-9c6e-ed07b421cd48"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "35dea1ea-125e-4fdb-aab2-db437b062806",
+        "eui_id": "7cacd2e9-b6d5-4622-87f1-66996736b8bc",
         "eui_paint_order": 15,
         "eui_type": "Button"
       },
       "mesh": 14,
-      "name": "Button_35dea1ea-125e-4fdb-aab2-db437b062806"
+      "name": "Button_7cacd2e9-b6d5-4622-87f1-66996736b8bc"
     },
     {
       "extras": {
         "eui_has_mesh": true,
-        "eui_id": "5c95f41e-08ae-4399-b4f7-4c2900b93c65",
+        "eui_id": "a241ec42-8431-43c8-ba67-8627f41a7e63",
         "eui_paint_order": 16,
         "eui_type": "TextInput"
       },
       "mesh": 15,
-      "name": "TextInput_5c95f41e-08ae-4399-b4f7-4c2900b93c65"
+      "name": "TextInput_a241ec42-8431-43c8-ba67-8627f41a7e63"
     },
     {
       "extras": {
         "eui_has_mesh": false,
-        "eui_id": "bcc47de1-b567-46ed-b934-6001b13b7475",
+        "eui_id": "d7b14400-96a7-43d3-98ca-fe3ccac79e44",
         "eui_paint_order": 17,
         "eui_type": "StatOverlay"
       },
-      "name": "StatOverlay_bcc47de1-b567-46ed-b934-6001b13b7475"
+      "name": "StatOverlay_d7b14400-96a7-43d3-98ca-fe3ccac79e44"
     },
     {
       "extras": {
         "eui_has_mesh": false,
-        "eui_id": "5a45fb24-64ee-45f3-920a-e21b5a9ddf31",
+        "eui_id": "67c2c24c-c884-4f84-a4f5-25f15c9ba098",
         "eui_paint_order": 18,
         "eui_type": "Modal"
       },
-      "name": "Modal_5a45fb24-64ee-45f3-920a-e21b5a9ddf31"
+      "name": "Modal_67c2c24c-c884-4f84-a4f5-25f15c9ba098"
     }
   ],
   "samplers": [

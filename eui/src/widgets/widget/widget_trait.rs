@@ -30,6 +30,10 @@ impl WidgetInvalidation {
 
 /// 所有 UI 控件必须实现的基础接口。
 pub trait Widget: Any {
+    /// Returns the concrete Rust type used to name diagnostics and exported nodes.
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
     /// 控件唯一标识。
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。

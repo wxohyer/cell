@@ -6,6 +6,9 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
     SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
 };
+use uuid::Uuid;
+
+use crate::widgets::Widget;
 
 use crate::frame::Shadow;
 
@@ -34,6 +37,35 @@ pub struct Renderer<'a> {
     font: &'a mut FontAtlas,
     images: Option<&'a UiTextureAtlas>,
     clip_stack: Vec<Rect>,
+    widget_capture: Option<WidgetCapture>,
+}
+
+#[derive(Clone, Debug)]
+struct WidgetCaptureSpan {
+    id: Uuid,
+    widget_type: &'static str,
+    parent: Option<usize>,
+    index_start: usize,
+    index_end: usize,
+    glyph_start: usize,
+    glyph_end: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct WidgetCapture {
+    spans: Vec<WidgetCaptureSpan>,
+    active: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CapturedWidgetSpan {
+    pub id: Uuid,
+    pub widget_type: &'static str,
+    pub parent: Option<usize>,
+    pub index_start: usize,
+    pub index_end: usize,
+    pub glyph_start: usize,
+    pub glyph_end: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +82,57 @@ impl<'a> Renderer<'a> {
             font,
             images,
             clip_stack: Vec::new(),
+            widget_capture: None,
         }
+    }
+
+    pub(crate) fn new_with_widget_capture(
+        font: &'a mut FontAtlas,
+        images: Option<&'a UiTextureAtlas>,
+    ) -> Self {
+        let mut renderer = Self::new(font, images);
+        renderer.widget_capture = Some(WidgetCapture::default());
+        renderer
+    }
+
+    /// Paints one widget while recording which generated geometry belongs to it.
+    pub fn render_widget(&mut self, widget: &dyn Widget) {
+        self.render_widget_part(widget, |renderer| widget.render(renderer));
+    }
+
+    pub(crate) fn render_widget_part(
+        &mut self,
+        widget: &dyn Widget,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let Some(capture) = self.widget_capture.as_mut() else {
+            paint(self);
+            return;
+        };
+        let span_index = capture.spans.len();
+        let parent = capture.active.last().copied();
+        capture.spans.push(WidgetCaptureSpan {
+            id: widget.id(),
+            widget_type: widget.type_name(),
+            parent,
+            index_start: self.builder.index_count(),
+            index_end: 0,
+            glyph_start: self.builder.glyph_count(),
+            glyph_end: 0,
+        });
+        capture.active.push(span_index);
+
+        paint(self);
+
+        let capture = self.widget_capture.as_mut().expect("capture stays enabled");
+        debug_assert_eq!(capture.active.pop(), Some(span_index));
+        let span = &mut capture.spans[span_index];
+        span.index_end = self.builder.index_count();
+        span.glyph_end = self.builder.glyph_count();
+    }
+
+    pub(crate) fn is_recording_widgets(&self) -> bool {
+        self.widget_capture.is_some()
     }
 
     pub fn begin_capture(&self) -> RenderCapture {
@@ -408,6 +490,25 @@ impl<'a> Renderer<'a> {
 
     pub fn into_mesh(self) -> UiMesh {
         self.builder.finish()
+    }
+
+    pub(crate) fn into_mesh_and_widget_spans(self) -> (UiMesh, Vec<CapturedWidgetSpan>) {
+        let spans = self
+            .widget_capture
+            .unwrap_or_default()
+            .spans
+            .into_iter()
+            .map(|span| CapturedWidgetSpan {
+                id: span.id,
+                widget_type: span.widget_type,
+                parent: span.parent,
+                index_start: span.index_start,
+                index_end: span.index_end,
+                glyph_start: span.glyph_start,
+                glyph_end: span.glyph_end,
+            })
+            .collect();
+        (self.builder.finish(), spans)
     }
 
     pub fn push_clip(&mut self, rect: Rect) {

@@ -1,0 +1,79 @@
+# UI 分层与组合控件边界
+
+Cell 将 UI 基础机制、可复用产品组件和最终应用装配分成三个层级，避免底层 EUI 被具体
+产品语义污染，也避免每个应用重复实现日志、工作区和调试面板。
+
+```mermaid
+flowchart LR
+    EUI["eui<br/>基础 Widget 与布局"]
+    Components["eui_components<br/>应用级组合控件"]
+    Apps["app/* 与 arena/*<br/>业务状态与组合根"]
+
+    Apps --> Components
+    Components --> EUI
+```
+
+箭头表示编译期依赖方向。
+
+## eui
+
+`eui` 是通用保留式 UI 基础库，负责：
+
+- Widget Tree、布局、焦点、命中测试和事件传播；
+- 通用输入控件、容器、文本、主题和绘制描述；
+- 不带 Cell 产品含义的低层 View 状态。
+
+`eui` 不包含 Console、日志级别、编辑器工作区栏目、统计命令或任何应用服务。
+
+## eui_components
+
+`eui_components` 是正式的应用级组合控件库，负责：
+
+- 用多个 EUI Widget 组成可复用的产品界面结构；
+- 提供只包含展示数据的 ViewModel；
+- 统一 Cell 应用之间共享的工具型交互和默认视觉结构。
+
+当前公开组件为 `LogView`、`StatOverlay` 和 `EditorWorkspaceShell`。它们可以包含
+“日志”“统计”“工作区”等产品级展示概念，但不得直接持有领域服务或执行操作。
+
+允许依赖：
+
+- `eui`；
+- `math`；
+- 仅用于组件内部稳定标识等基础用途的第三方库。
+
+禁止依赖：
+
+- `app/*`、`arena/*`；
+- `eui_winit`、winit、wgpu 或平台剪贴板；
+- `ControlService`、数据库、网络、认证和具体领域执行器。
+
+如果组件需要业务数据，应定义最小 ViewModel，由调用方完成适配。例如
+`cell_console::ConsoleLine` 在应用层转换为 `eui_components::LogEntry`，而不是让
+`LogView` 依赖 `cell_console`。
+
+## app 与 arena
+
+应用和实验组合根负责：
+
+- 持有业务状态和服务；
+- 把领域模型转换为组件 ViewModel；
+- 消费选择、点击、提交等 UI 输出并执行命令；
+- 接入 `eui_winit`、系统剪贴板、渲染器和平台生命周期。
+
+`arena/cell_eui_console` 因此保留 `StatController`、Console 会话、Control 请求和
+`ConsoleLine -> LogEntry` 适配；工作区壳、日志视图和统计展示已经迁入
+`eui_components`。
+
+## 组件进入本层的判定
+
+满足以下条件的组合控件适合进入 `eui_components`：
+
+1. 由多个基础 Widget 或一段非平凡交互组成；
+2. 不依赖某个应用的服务对象或生命周期；
+3. 输入可以表达为小型属性或 ViewModel；
+4. 具有独立测试，并能被应用按 Widget 方式组合；
+5. 默认视觉可配置，不要求调用方复制内部绘制代码。
+
+只在单个应用出现、仍快速变化或必须直接操作领域服务的界面继续保留在应用或 Arena，
+待契约稳定后再迁移。

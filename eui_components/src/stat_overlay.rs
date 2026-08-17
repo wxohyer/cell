@@ -1,0 +1,274 @@
+use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+use crate::theme::{srgb, srgb_alpha};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StatSnapshot {
+    pub fps: f64,
+    pub frame_interval_ms: f64,
+    pub cpu_frame_ms: f64,
+    pub ui_draw_calls: u64,
+    pub ui_vertices: u64,
+    pub ui_indices: u64,
+    pub ui_primitive_ranges: u64,
+    pub ui_submitted_triangles: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ActiveStatGroups {
+    pub fps: bool,
+    pub drawcalls: bool,
+}
+
+impl ActiveStatGroups {
+    pub fn any(self) -> bool {
+        self.fps || self.drawcalls
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatOverlayStyle {
+    pub width: f32,
+    pub panel_gap: f32,
+    pub background: Color32,
+    pub border: Color32,
+    pub title: Color32,
+    pub label: Color32,
+    pub value: Color32,
+}
+
+impl Default for StatOverlayStyle {
+    fn default() -> Self {
+        Self {
+            width: 252.0,
+            panel_gap: 8.0,
+            background: srgb_alpha(10, 14, 18, 226),
+            border: srgb(68, 82, 94),
+            title: srgb(84, 178, 230),
+            label: srgb(156, 165, 173),
+            value: srgb(232, 238, 242),
+        }
+    }
+}
+
+pub struct StatOverlay {
+    id: WidgetId,
+    bounds: Rect,
+    active: ActiveStatGroups,
+    snapshot: StatSnapshot,
+    style: StatOverlayStyle,
+    dirty: bool,
+}
+
+impl StatOverlay {
+    pub fn new() -> Self {
+        Self::with_style(StatOverlayStyle::default())
+    }
+
+    pub fn with_style(style: StatOverlayStyle) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            active: ActiveStatGroups::default(),
+            snapshot: StatSnapshot::default(),
+            style,
+            dirty: true,
+        }
+    }
+
+    pub fn set_stats(&mut self, active: ActiveStatGroups, snapshot: StatSnapshot) {
+        if self.active != active || self.snapshot != snapshot {
+            self.active = active;
+            self.snapshot = snapshot;
+            self.dirty = true;
+        }
+    }
+
+    pub fn active(&self) -> ActiveStatGroups {
+        self.active
+    }
+
+    pub fn snapshot(&self) -> StatSnapshot {
+        self.snapshot
+    }
+
+    pub fn style(&self) -> &StatOverlayStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut StatOverlayStyle {
+        self.dirty = true;
+        &mut self.style
+    }
+
+    fn render_panel(
+        &self,
+        renderer: &mut Renderer,
+        top: f32,
+        height: f32,
+        title: &str,
+        rows: &[(&str, String)],
+    ) {
+        let rect = Rect::from_min_max(
+            Vec2::new(self.bounds.min.x, top),
+            Vec2::new(self.bounds.max.x, top + height),
+        );
+        renderer.draw_rounded_rect(
+            rect,
+            CornerRadii::same(3.0),
+            Some(self.style.background),
+            Some(StrokeStyle::new(self.style.border, 1.0)),
+        );
+        renderer.draw_text(
+            rect.min + Vec2::new(10.0, 8.0),
+            title,
+            self.style.title,
+            10.0,
+            None,
+        );
+        for (index, (label, value)) in rows.iter().enumerate() {
+            let y = rect.min.y + 29.0 + index as f32 * 19.0;
+            renderer.draw_text(
+                Vec2::new(rect.min.x + 10.0, y),
+                label,
+                self.style.label,
+                10.0,
+                None,
+            );
+            renderer.draw_text(
+                Vec2::new(rect.min.x + 132.0, y),
+                value,
+                self.style.value,
+                10.5,
+                None,
+            );
+        }
+    }
+}
+
+impl Default for StatOverlay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for StatOverlay {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(self.style.width, 238.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        if !self.active.any() {
+            return;
+        }
+        let mut top = self.bounds.min.y;
+        if self.active.fps {
+            self.render_panel(
+                renderer,
+                top,
+                96.0,
+                "STAT FPS",
+                &[
+                    ("FPS", format!("{:.1}", self.snapshot.fps)),
+                    (
+                        "Frame interval",
+                        format!("{:.2} ms", self.snapshot.frame_interval_ms),
+                    ),
+                    ("CPU frame", format!("{:.2} ms", self.snapshot.cpu_frame_ms)),
+                ],
+            );
+            top += 96.0 + self.style.panel_gap;
+        }
+        if self.active.drawcalls {
+            self.render_panel(
+                renderer,
+                top,
+                134.0,
+                "STAT DRAWCALLS · EUI",
+                &[
+                    ("Draw calls", self.snapshot.ui_draw_calls.to_string()),
+                    ("Vertices", compact_count(self.snapshot.ui_vertices)),
+                    ("Indices", compact_count(self.snapshot.ui_indices)),
+                    (
+                        "Primitive ranges",
+                        self.snapshot.ui_primitive_ranges.to_string(),
+                    ),
+                    (
+                        "Triangles submitted",
+                        compact_count(self.snapshot.ui_submitted_triangles),
+                    ),
+                ],
+            );
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn compact_count(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.2} M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1} K", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_overlay_has_no_visible_groups() {
+        let overlay = StatOverlay::new();
+        assert!(!overlay.active().any());
+    }
+
+    #[test]
+    fn compact_counts_keep_panels_narrow() {
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1_500), "1.5 K");
+        assert_eq!(compact_count(2_000_000), "2.00 M");
+    }
+}

@@ -175,6 +175,19 @@ impl Widget for RetainerPanel {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if renderer.is_recording_widgets() {
+            let pushed_clip = if self.clip_content {
+                renderer.push_clip(self.bounds);
+                true
+            } else {
+                false
+            };
+            renderer.render_widget(self.content.as_ref());
+            if pushed_clip {
+                renderer.pop_clip();
+            }
+            return;
+        }
         let mut cache = self.cache.borrow_mut();
         let needs_redraw = self.should_redraw(&cache);
 

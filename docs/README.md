@@ -29,6 +29,7 @@
 - [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
+- [UI 分层与组合控件边界](architecture/ui-layering.md)
 
 ## 开发
 
@@ -52,6 +53,7 @@
 - [Editor](../editor/README.md)
 - [Input](../input/README.md)
 - [EUI](../eui/README.md)
+- [EUI Components](../eui_components/README.md)
 - [Math](../math/README.md)
 - [Render](../render/README.md)
 - [Animation](../animation/README.md)

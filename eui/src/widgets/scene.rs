@@ -44,6 +44,7 @@ use super::widget::{
     UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
 };
 use super::window::{Window, WindowEvent};
+use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::image::{SharedImageAtlas, UiTextureAtlas};
 use crate::layout::{
@@ -297,6 +298,55 @@ impl UiScene {
         self.render_after_layout()
     }
 
+    /// Captures the current UI as one mesh per painted widget while retaining
+    /// the widget parent/child relationships for diagnostics and DCC export.
+    pub fn mesh_snapshot(&mut self, size: Vec2) -> UiMeshSnapshot {
+        let size_changed = self
+            .last_size
+            .map(|previous| previous.x != size.x || previous.y != size.y)
+            .unwrap_or(true);
+        if size_changed || tree_invalidation(&self.root).needs_layout() {
+            self.root.layout(Vec2::ZERO, size);
+            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            self.last_size = Some(size);
+        }
+
+        let mut font = self.font.borrow_mut();
+        let images = self.images.borrow();
+        let mut renderer = Renderer::new_with_widget_capture(&mut font, Some(&*images));
+        renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
+        renderer.render_widget(&self.root);
+        renderer.pop_clip();
+
+        visit_dropdowns(&self.root, &mut |dropdown| {
+            renderer.render_widget_part(dropdown, |renderer| dropdown.render_popup(renderer));
+        });
+        visit_time_pickers(&self.root, &mut |picker| {
+            renderer.render_widget_part(picker, |renderer| {
+                render_time_picker_popup(picker, renderer)
+            });
+        });
+        visit_date_pickers(&self.root, &mut |picker| {
+            renderer.render_widget_part(picker, |renderer| {
+                render_date_picker_popup(picker, renderer)
+            });
+        });
+        visit_messages(&self.root, &mut |message| {
+            renderer.render_widget_part(message, |renderer| message.render_overlay(renderer));
+        });
+
+        let (mesh, spans) = renderer.into_mesh_and_widget_spans();
+        UiMeshSnapshot::from_capture(
+            size,
+            mesh,
+            spans,
+            font.texture_dimensions(),
+            font.texture_data().to_vec(),
+            images.texture_dimensions(),
+            images.texture_data().to_vec(),
+        )
+    }
+
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
         let layout_started = Instant::now();
@@ -497,7 +547,7 @@ impl UiScene {
         if let Some(size) = self.last_size {
             renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
         }
-        self.root.render(&mut renderer);
+        renderer.render_widget(&self.root);
         if viewport_clipped {
             renderer.pop_clip();
         }

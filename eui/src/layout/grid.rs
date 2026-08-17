@@ -301,7 +301,7 @@ impl Widget for GridPanel {
 
     fn render(&self, renderer: &mut Renderer) {
         for child in &self.children {
-            child.widget.render(renderer);
+            renderer.render_widget(child.widget.as_ref());
         }
     }
 

@@ -996,7 +996,7 @@ impl Widget for Window {
             if use_clip {
                 renderer.push_clip(self.content_bounds);
             }
-            self.content.render(renderer);
+            renderer.render_widget(&self.content);
             if use_clip {
                 renderer.pop_clip();
             }

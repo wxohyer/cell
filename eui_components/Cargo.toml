@@ -1,0 +1,11 @@
+[package]
+name = "eui_components"
+version = "0.1.0"
+edition = "2024"
+description = "Application-facing composite widgets built on Cell EUI"
+readme = "README.md"
+
+[dependencies]
+eui = { path = "../eui" }
+math = { path = "../math" }
+uuid = { workspace = true, features = ["v4", "js"] }

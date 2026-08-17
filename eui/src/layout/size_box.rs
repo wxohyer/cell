@@ -218,7 +218,7 @@ impl Widget for SizeBox {
 
     fn render(&self, renderer: &mut Renderer) {
         if let Some(child) = &self.child {
-            child.render(renderer);
+            renderer.render_widget(child.as_ref());
         }
     }
 

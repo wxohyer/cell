@@ -635,10 +635,10 @@ impl Widget for TabView {
             let bounds = self.content_bounds;
             if bounds.width() > 0.0 && bounds.height() > 0.0 {
                 renderer.push_clip(bounds);
-                page.content().render(renderer);
+                renderer.render_widget(page.content());
                 renderer.pop_clip();
             } else {
-                page.content().render(renderer);
+                renderer.render_widget(page.content());
             }
         }
     }

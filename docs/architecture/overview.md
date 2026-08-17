@@ -14,6 +14,7 @@ flowchart TD
     Editor["editor"]
     Input["input"]
     EUI["eui"]
+    EUIComponents["eui_components"]
     Blueprint["blueprint"]
     Document["db"]
     Math["math"]
@@ -28,9 +29,11 @@ flowchart TD
     Apps --> Render
     Apps --> Input
     Apps --> EUI
+    Apps --> EUIComponents
     Apps --> Core
     Arena --> Render
     Arena --> EUI
+    Arena --> EUIComponents
     Arena --> Core
 
     Editor --> Blueprint
@@ -47,6 +50,8 @@ flowchart TD
     EUI --> Animation
     EUI --> Math
     EUI --> Core
+    EUIComponents --> EUI
+    EUIComponents --> Math
     Blueprint --> Core
     Document --> Core
     Math --> Core
@@ -68,9 +73,10 @@ flowchart TD
 5. **数学基础层**：`math`，依赖 `cell_core`。
 6. **领域层**：`blueprint`、`db`。
 7. **框架层**：`input`、`eui`、`render`、`animation`。
-8. **编辑层**：`editor`。
-9. **组合层**：`app/*`。
-10. **实验层**：`arena/*`。
+8. **UI 组合层**：`eui_components`。
+9. **编辑层**：`editor`。
+10. **组合层**：`app/*`。
+11. **实验层**：`arena/*`。
 
 分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
 manifest 和依赖策略共同决定。

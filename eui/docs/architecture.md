@@ -23,6 +23,17 @@ Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化
 
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。
 
+## Mesh 诊断快照
+
+正常帧继续将 Widget 绘制输出合批为一个 `UiMesh`，避免为了诊断破坏 GPU 提交性能。
+只有显式请求 `UiScene::mesh_snapshot` 时，`Renderer` 才记录绘制调用对应的具体 Widget，
+并生成带 UUID、具体类型、父节点和独立 Mesh 的快照。无绘制输出的布局节点也会保留，
+因此 DCC 导出可以重建活动 Widget Tree，而不是从合批结果猜测控件边界。
+
+`UiMeshSnapshot::write_gltf` 输出 glTF 层级、控件 Mesh、原始 UV/Shader 属性、字体与图片
+图集，并用当前 UI Shader 的 CPU 对应逻辑生成烘焙外观贴图。该接口属于显式诊断路径，
+不参与常规帧缓存，也不改变 `UiMesh` 的合批契约。
+
 ## 布局与外观
 
 `Panel`、`VBox`、`HBox`、`GridPanel` 和 `WrapBox` 专注于布局。视觉装饰通过

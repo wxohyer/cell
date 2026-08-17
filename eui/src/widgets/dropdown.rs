@@ -455,7 +455,7 @@ impl Dropdown {
         }
         // Menu 自身会再次绘制背景和边框；这里先绘制不透明底板，是为了保证浮层
         // 在任何主题和后续扩展的自定义 Menu 渲染下都不会透出后方内容。
-        self.menu.render(renderer);
+        renderer.render_widget(&self.menu);
     }
 }
 

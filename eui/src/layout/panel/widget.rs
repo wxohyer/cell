@@ -779,14 +779,14 @@ impl Widget for Panel {
             if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
                 continue;
             }
-            child.render(renderer);
+            renderer.render_widget(child.as_ref());
         }
         if use_clip {
             renderer.pop_clip();
         }
         for child in &self.children {
             if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
-                child.render(renderer);
+                renderer.render_widget(child.as_ref());
             }
         }
 

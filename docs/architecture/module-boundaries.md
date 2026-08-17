@@ -14,6 +14,7 @@
 | `db` | 工程模型、事务、历史与持久化 | Blueprint 执行或渲染 |
 | `input` | 输入采集、Context、Action、Trigger 和帧快照 | 业务命令和窗口布局 |
 | `eui` | Widget、布局、事件传播、样式和 UI 绘制描述 | 应用业务状态和 Blueprint 执行 |
+| `eui_components` | 应用级复合 Widget、展示 ViewModel 和共享工作区结构 | 领域服务、命令执行、平台生命周期和 GPU 提交 |
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
 | `render` | GPU 上下文、场景、资源和绘制流程 | 工程持久化和编辑器业务规则 |
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
@@ -45,6 +46,8 @@
 - `app/*` 可以依赖正式模块，负责窗口、平台生命周期和模块装配。
 - 桌面 EUI 应用优先复用 `eui_winit`；应用输入接口只接收 `InputFrame`，不暴露
   `WindowEvent`。
+- `app/*` 和 `arena/*` 可以依赖 `eui_components`；`eui_components` 只通过 ViewModel
+  接收展示数据，不依赖应用、Arena、领域服务或平台宿主。
 - `arena/*` 用于探索和回归验证；正式模块不得反向依赖它。
 - 实验成熟后应先迁移实现和测试，再由正式模块对外暴露稳定 API。
 

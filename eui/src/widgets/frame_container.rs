@@ -134,7 +134,7 @@ impl Widget for FrameContainer {
             );
         }
 
-        self.content.render(renderer);
+        renderer.render_widget(self.content.as_ref());
     }
 
     fn is_dirty(&self) -> bool {

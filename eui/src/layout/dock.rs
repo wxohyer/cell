@@ -884,19 +884,19 @@ impl Widget for DockPanel {
         draw_container_background(renderer, self.bounds, &self.style.container);
 
         if let Some(center) = &self.center {
-            center.render(renderer);
+            renderer.render_widget(center.as_ref());
         }
         if let Some(child) = &self.left {
-            child.widget().render(renderer);
+            renderer.render_widget(child.widget());
         }
         if let Some(child) = &self.right {
-            child.widget().render(renderer);
+            renderer.render_widget(child.widget());
         }
         if let Some(child) = &self.top {
-            child.widget().render(renderer);
+            renderer.render_widget(child.widget());
         }
         if let Some(child) = &self.bottom {
-            child.widget().render(renderer);
+            renderer.render_widget(child.widget());
         }
 
         for (index, splitter) in self.splitters.iter().enumerate() {

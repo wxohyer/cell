@@ -468,10 +468,10 @@ impl Widget for Canvas {
             let height = viewport.height();
             if width > 0.0 && height > 0.0 {
                 renderer.push_clip(viewport);
-                content.render(renderer);
+                renderer.render_widget(content.as_ref());
                 renderer.pop_clip();
             } else {
-                content.render(renderer);
+                renderer.render_widget(content.as_ref());
             }
         }
     }

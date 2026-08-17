@@ -180,7 +180,7 @@ impl Widget for Modal {
             return;
         }
         renderer.draw_rect(self.bounds, Some(self.style.overlay_color), None);
-        self.content.render(renderer);
+        renderer.render_widget(self.content.as_ref());
     }
 
     fn is_dirty(&self) -> bool {

@@ -700,26 +700,24 @@ impl Widget for TextInput {
             let prefix = &self.text[..self.cursor];
             let prefix_layout = self.layout_text_at_field(renderer, prefix, available_width);
 
-            let caret_x = if let Some(last) = prefix_layout.glyphs.last() {
-                last.rect.max.x
+            // 字形四边形只描述实际墨迹，空格等字符没有四边形。光标位置必须使用
+            // 逻辑排版宽度，否则输入尾随空格后光标不会前进。
+            let caret_x = layout_end_x(&prefix_layout, text_layout.bounds.min.x);
+            // 光标高度属于行盒，而不是最后一个字形的位图高度。后者会导致光标随
+            // 中英文、升部和降部字符忽高忽低。
+            let inner_top = self.field_bounds.min.y + padding.y;
+            let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
+            let caret_height = (self.style.font_size * 1.15).min(inner_height);
+            let caret_min_y = if self.multiline {
+                if prefix_layout.bounds.height() > f32::EPSILON {
+                    prefix_layout.bounds.max.y - caret_height
+                } else {
+                    inner_top
+                }
             } else {
-                text_layout.bounds.min.x
+                inner_top + (inner_height - caret_height) * 0.5
             };
-
-            let caret_min_y = if let Some(last) = prefix_layout.glyphs.last() {
-                last.rect.min.y
-            } else {
-                text_layout.bounds.min.y
-            };
-            let mut caret_max_y = if let Some(last) = prefix_layout.glyphs.last() {
-                last.rect.max.y
-            } else {
-                text_layout.bounds.max.y
-            };
-
-            if (caret_max_y - caret_min_y).abs() <= f32::EPSILON {
-                caret_max_y = caret_min_y + self.style.font_size * 1.2;
-            }
+            let caret_max_y = caret_min_y + caret_height;
 
             let caret_min = Vec2::new(caret_x, caret_min_y);
             let caret_max = Vec2::new(caret_x + self.style.caret_width, caret_max_y);
@@ -884,11 +882,8 @@ fn clamp_byte_index(text: &str, index: usize) -> usize {
 }
 
 fn layout_end_x(layout: &crate::font::TextLayout, fallback: f32) -> f32 {
-    layout
-        .glyphs
-        .last()
-        .map(|glyph| glyph.rect.max.x)
-        .unwrap_or(fallback)
+    let end = layout.bounds.max.x;
+    if end.is_finite() { end } else { fallback }
 }
 
 #[cfg(test)]
@@ -918,6 +913,56 @@ mod tests {
         assert!(event.changed);
         assert_eq!(input.text(), "新内容");
         assert!(input.selection_range().is_none());
+    }
+
+    fn render_caret(input: &TextInput) -> Rect {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        input.render(&mut renderer);
+        input
+            .caret_rect()
+            .expect("focused input should draw a caret")
+    }
+
+    #[test]
+    fn trailing_space_advances_caret_by_its_layout_width() {
+        let mut input = TextInput::new();
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+        input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..Default::default()
+        });
+
+        input.set_text("Cell");
+        let before = render_caret(&input);
+        input.set_text("Cell ");
+        let after = render_caret(&input);
+
+        assert!(after.min.x > before.min.x);
+    }
+
+    #[test]
+    fn caret_uses_stable_line_height_instead_of_glyph_bitmap_height() {
+        let mut input = TextInput::new();
+        input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+        input.update_interaction(WidgetInteraction {
+            focus: true,
+            focus_visible: true,
+            ..Default::default()
+        });
+
+        input.set_text("A");
+        let uppercase = render_caret(&input);
+        input.set_text("g");
+        let descender = render_caret(&input);
+        input.set_text("中");
+        let cjk = render_caret(&input);
+
+        let expected = input.style().font_size * 1.15;
+        assert!((uppercase.height() - expected).abs() < 0.01);
+        assert!((descender.height() - expected).abs() < 0.01);
+        assert!((cjk.height() - expected).abs() < 0.01);
     }
 
     #[test]

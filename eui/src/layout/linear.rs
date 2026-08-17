@@ -208,7 +208,7 @@ impl LinearPanel {
 
     pub(crate) fn render(&self, renderer: &mut Renderer) {
         for child in &self.children {
-            child.render(renderer);
+            renderer.render_widget(child.as_ref());
         }
     }
 

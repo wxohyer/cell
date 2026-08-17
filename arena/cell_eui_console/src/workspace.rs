@@ -3,16 +3,14 @@ use eui::{
     Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal, ModalStyle, Renderer,
     StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId, WidgetInvalidation,
 };
+use eui_components::{EditorWorkspaceShell, LogView, StatOverlay, WorkspaceChrome, WorkspacePane};
 use math::{CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use crate::output_view::ConsoleOutputView;
-use crate::stats::{ActiveStatGroups, StatOverlay, StatSnapshot};
 use crate::theme::SrgbColor as Color32;
 
 #[derive(Clone, Copy)]
 pub struct WorkspaceIds {
-    pub workspace: WidgetId,
     pub namespace_tree: WidgetId,
     pub output_scroll: WidgetId,
     pub output_view: WidgetId,
@@ -26,149 +24,159 @@ pub struct WorkspaceIds {
     pub popup_execute: WidgetId,
     pub clear: WidgetId,
     pub inspector: WidgetId,
+    pub stat_overlay: WidgetId,
 }
 
-pub struct ConsoleWorkspace {
+pub fn build_workspace(
+    mut namespace_tree: TreeView,
+    mut inspector: Inspector,
+) -> (EditorWorkspaceShell, WorkspaceIds) {
+    apply_editor_tree_style(&mut namespace_tree);
+    apply_editor_inspector_style(&mut inspector);
+
+    let mut session_style = compact_list_style();
+    session_style.min_width = 204.0;
+    session_style.row_height = 30.0;
+    let mut session_list = ListView::with_style(session_style);
+    let active = session_list.add_item(
+        ListItem::new("cell_app · local")
+            .with_key("local")
+            .with_secondary("已连接 · active"),
+    );
+    session_list.set_selected(Some(active));
+
+    let mut namespace_filter = TextInput::with_style(input_style(Vec2::new(204.0, 26.0)));
+    namespace_filter.set_placeholder("搜索变量");
+    let namespace_tree_id = namespace_tree.id();
+    let left = ConsoleLeftPane::new(session_list, namespace_tree, namespace_filter);
+
+    let output = LogView::new();
+    let output_view = output.id();
+    let mut output_scroll = ScrollView::with_content(Box::new(output));
+    output_scroll.set_padding(Vec2::ZERO);
+    output_scroll.set_allow_horizontal_scroll(false);
+    {
+        let style = output_scroll.style_mut();
+        style.background = Some(Color32::from_rgb(20, 20, 20));
+        style.border_color = Some(Color32::from_rgb(52, 52, 52));
+        style.border_width = 1.0;
+        style.corner_radii = CornerRadii::same(0.0);
+        style.shadow = None;
+        style.scrollbar.thickness = 9.0;
+        style.scrollbar.padding = 2.0;
+        style.scrollbar.track_color = Color32::from_rgba_unmultiplied(40, 40, 40, 150);
+        style.scrollbar.thumb_color = Color32::from_rgba_unmultiplied(112, 112, 112, 190);
+        style.scrollbar.thumb_hover_color = Color32::from_rgba_unmultiplied(142, 142, 142, 220);
+        style.scrollbar.thumb_pressed_color = Color32::from_rgb(22, 139, 210);
+        style.scrollbar.track_corner_radii = CornerRadii::same(2.0);
+        style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
+    }
+    let output_scroll_id = output_scroll.id();
+
+    let mut suggestion_style = compact_list_style();
+    suggestion_style.min_width = 620.0;
+    suggestion_style.row_height = 22.0;
+    suggestion_style.background = Some(Color32::from_rgb(24, 24, 24));
+    let suggestions = ListView::with_style(suggestion_style);
+    let suggestions_id = suggestions.id();
+
+    let mut command = TextInput::with_style(input_style(Vec2::new(680.0, 28.0)));
+    command.set_placeholder("输入命令或变量名称");
+    let command_id = command.id();
+    let execute = Button::new("执行").with_style(primary_button_style());
+    let execute_id = execute.id();
+    let center = ConsoleCenterPane::new(output_scroll, suggestions, command, execute);
+
+    let mut filter = TextInput::with_style(input_style(Vec2::new(238.0, 22.0)));
+    filter.set_placeholder("过滤输出日志");
+    let filter_id = filter.id();
+    let clear = Button::new("清空").with_style(secondary_button_style());
+    let clear_id = clear.id();
+
+    let popup = ConsoleCommandPopup::new();
+    let popup_suggestions = popup.suggestions.id();
+    let popup_command = popup.command.id();
+    let popup_execute = popup.execute.id();
+    let mut popup = Modal::with_style(
+        Box::new(popup),
+        ModalStyle {
+            overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 176),
+            content_padding: Vec2::new(48.0, 48.0),
+            dismiss_on_background: true,
+        },
+    );
+    popup.set_visible(false);
+    let popup_id = popup.id();
+
+    let stat_overlay = StatOverlay::new();
+    let stat_overlay_id = stat_overlay.id();
+    let inspector_id = inspector.id();
+
+    let mut shell = EditorWorkspaceShell::new(
+        WorkspacePane::new("Console Variables", Box::new(left)).with_tab_width(136.0),
+        WorkspacePane::new("Output Log", Box::new(center)).with_tab_width(94.0),
+        WorkspacePane::new("Details", Box::new(inspector)).with_tab_width(66.0),
+    )
+    .with_chrome(WorkspaceChrome {
+        title: "Cell EUI Console".to_owned(),
+        target: "●  cell_app · local".to_owned(),
+        status_left: "●  local 已连接     最大输出 2048     过滤：全部".to_owned(),
+        status_right: "macOS · ` 聚焦控制台".to_owned(),
+        ..WorkspaceChrome::default()
+    });
+    shell.set_header_action(Some(Box::new(clear)));
+    shell.set_center_accessory(Some(Box::new(filter)));
+    shell.set_overlay(Some(Box::new(stat_overlay)));
+    shell.set_modal(Some(Box::new(popup)));
+    (
+        shell,
+        WorkspaceIds {
+            namespace_tree: namespace_tree_id,
+            output_scroll: output_scroll_id,
+            output_view,
+            filter: filter_id,
+            suggestions: suggestions_id,
+            command: command_id,
+            execute: execute_id,
+            popup: popup_id,
+            popup_suggestions,
+            popup_command,
+            popup_execute,
+            clear: clear_id,
+            inspector: inspector_id,
+            stat_overlay: stat_overlay_id,
+        },
+    )
+}
+
+struct ConsoleLeftPane {
     id: WidgetId,
     bounds: Rect,
     session_list: ListView,
     namespace_tree: TreeView,
     namespace_filter: TextInput,
-    output_scroll: ScrollView,
-    filter: TextInput,
-    suggestions: ListView,
-    command: TextInput,
-    execute: Button,
-    popup: Modal,
-    clear: Button,
-    inspector: Inspector,
-    stat_overlay: StatOverlay,
     dirty: bool,
 }
 
-impl ConsoleWorkspace {
-    pub fn new(mut namespace_tree: TreeView, mut inspector: Inspector) -> (Self, WorkspaceIds) {
-        apply_editor_tree_style(&mut namespace_tree);
-        apply_editor_inspector_style(&mut inspector);
-
-        let mut session_style = compact_list_style();
-        session_style.min_width = 204.0;
-        session_style.row_height = 30.0;
-        let mut session_list = ListView::with_style(session_style);
-        let active = session_list.add_item(
-            ListItem::new("cell_app · local")
-                .with_key("local")
-                .with_secondary("已连接 · active"),
-        );
-        session_list.set_selected(Some(active));
-
-        let mut namespace_filter = TextInput::with_style(input_style(Vec2::new(204.0, 26.0)));
-        namespace_filter.set_placeholder("搜索变量");
-
-        let output = ConsoleOutputView::new();
-        let output_view = output.id();
-        let mut output_scroll = ScrollView::with_content(Box::new(output));
-        output_scroll.set_padding(Vec2::ZERO);
-        output_scroll.set_allow_horizontal_scroll(false);
-        {
-            let style = output_scroll.style_mut();
-            style.background = Some(Color32::from_rgb(20, 20, 20));
-            style.border_color = Some(Color32::from_rgb(52, 52, 52));
-            style.border_width = 1.0;
-            style.corner_radii = CornerRadii::same(0.0);
-            style.shadow = None;
-            style.scrollbar.thickness = 9.0;
-            style.scrollbar.padding = 2.0;
-            style.scrollbar.track_color = Color32::from_rgba_unmultiplied(40, 40, 40, 150);
-            style.scrollbar.thumb_color = Color32::from_rgba_unmultiplied(112, 112, 112, 190);
-            style.scrollbar.thumb_hover_color = Color32::from_rgba_unmultiplied(142, 142, 142, 220);
-            style.scrollbar.thumb_pressed_color = Color32::from_rgb(22, 139, 210);
-            style.scrollbar.track_corner_radii = CornerRadii::same(2.0);
-            style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
+impl ConsoleLeftPane {
+    fn new(session_list: ListView, namespace_tree: TreeView, namespace_filter: TextInput) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            session_list,
+            namespace_tree,
+            namespace_filter,
+            dirty: true,
         }
-
-        let mut filter = TextInput::with_style(input_style(Vec2::new(238.0, 22.0)));
-        filter.set_placeholder("过滤输出日志");
-
-        let mut suggestion_style = compact_list_style();
-        suggestion_style.min_width = 620.0;
-        suggestion_style.row_height = 22.0;
-        suggestion_style.background = Some(Color32::from_rgb(24, 24, 24));
-        let suggestions = ListView::with_style(suggestion_style);
-
-        let mut command = TextInput::with_style(input_style(Vec2::new(680.0, 28.0)));
-        command.set_placeholder("输入命令或变量名称");
-
-        let execute = Button::new("执行").with_style(primary_button_style());
-        let popup = ConsoleCommandPopup::new();
-        let popup_suggestions = popup.suggestions.id();
-        let popup_command = popup.command.id();
-        let popup_execute = popup.execute.id();
-        let mut popup = Modal::with_style(
-            Box::new(popup),
-            ModalStyle {
-                overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 176),
-                content_padding: Vec2::new(48.0, 48.0),
-                dismiss_on_background: true,
-            },
-        );
-        popup.set_visible(false);
-        let clear = Button::new("清空").with_style(secondary_button_style());
-        let stat_overlay = StatOverlay::new();
-        let workspace = Uuid::new_v4();
-
-        let ids = WorkspaceIds {
-            workspace,
-            namespace_tree: namespace_tree.id(),
-            output_scroll: output_scroll.id(),
-            output_view,
-            filter: filter.id(),
-            suggestions: suggestions.id(),
-            command: command.id(),
-            execute: execute.id(),
-            popup: popup.id(),
-            popup_suggestions,
-            popup_command,
-            popup_execute,
-            clear: clear.id(),
-            inspector: inspector.id(),
-        };
-
-        (
-            Self {
-                id: workspace,
-                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                session_list,
-                namespace_tree,
-                namespace_filter,
-                output_scroll,
-                filter,
-                suggestions,
-                command,
-                execute,
-                popup,
-                clear,
-                inspector,
-                stat_overlay,
-                dirty: true,
-            },
-            ids,
-        )
-    }
-
-    pub fn set_stats(&mut self, active: ActiveStatGroups, snapshot: StatSnapshot) {
-        self.stat_overlay.set_stats(active, snapshot);
-        self.dirty = true;
     }
 }
 
-impl Widget for ConsoleWorkspace {
+impl Widget for ConsoleLeftPane {
     fn id(&self) -> WidgetId {
         self.id
     }
-
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(1440.0, 900.0)
+        Vec2::new(232.0, 760.0)
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -177,72 +185,18 @@ impl Widget for ConsoleWorkspace {
             self.bounds = next;
             self.dirty = true;
         }
-
-        let shell_height = 62.0;
-        let status_height = 22.0;
-        let tab_height = 28.0;
-        let left_width = if max_size.x < 1200.0 { 210.0 } else { 232.0 };
-        let right_width = if max_size.x < 1200.0 { 290.0 } else { 320.0 };
-        let command_height = 100.0;
-        let content_top = origin.y + shell_height;
-        let panel_content_top = content_top + tab_height;
-        let content_bottom = origin.y + max_size.y - status_height;
-        let center_left = origin.x + left_width;
-        let center_right = origin.x + max_size.x - right_width;
-        let center_width = (center_right - center_left).max(320.0);
-
-        self.clear.layout(
-            Vec2::new(origin.x + max_size.x - 90.0, origin.y + 31.0),
-            Vec2::new(78.0, 24.0),
-        );
         self.session_list.layout(
-            Vec2::new(origin.x + 8.0, panel_content_top + 22.0),
-            Vec2::new(left_width - 16.0, 34.0),
+            origin + Vec2::new(8.0, 22.0),
+            Vec2::new(max_size.x - 16.0, 34.0),
         );
         self.namespace_filter.layout(
-            Vec2::new(origin.x + 8.0, panel_content_top + 84.0),
-            Vec2::new(left_width - 16.0, 26.0),
+            origin + Vec2::new(8.0, 84.0),
+            Vec2::new(max_size.x - 16.0, 26.0),
         );
         self.namespace_tree.layout(
-            Vec2::new(origin.x + 8.0, panel_content_top + 118.0),
-            Vec2::new(
-                left_width - 16.0,
-                (content_bottom - panel_content_top - 126.0).max(160.0),
-            ),
+            origin + Vec2::new(8.0, 118.0),
+            Vec2::new(max_size.x - 16.0, (max_size.y - 126.0).max(160.0)),
         );
-        self.filter.layout(
-            Vec2::new(center_right - 248.0, content_top + 3.0),
-            Vec2::new(238.0, 22.0),
-        );
-
-        let output_top = panel_content_top;
-        let output_bottom = content_bottom - command_height;
-        self.output_scroll.layout(
-            Vec2::new(center_left, output_top),
-            Vec2::new(center_width, (output_bottom - output_top).max(160.0)),
-        );
-
-        self.suggestions.layout(
-            Vec2::new(center_left + 8.0, output_bottom + 6.0),
-            Vec2::new((center_width - 16.0).max(240.0), 46.0),
-        );
-        self.command.layout(
-            Vec2::new(center_left + 8.0, content_bottom - 40.0),
-            Vec2::new((center_width - 98.0).max(220.0), 28.0),
-        );
-        self.execute.layout(
-            Vec2::new(center_right - 82.0, content_bottom - 40.0),
-            Vec2::new(74.0, 28.0),
-        );
-        self.inspector.layout(
-            Vec2::new(center_right, panel_content_top),
-            Vec2::new(right_width, content_bottom - panel_content_top),
-        );
-        self.stat_overlay.layout(
-            Vec2::new(origin.x + max_size.x - 264.0, content_top + 12.0),
-            Vec2::new(252.0, 238.0),
-        );
-        self.popup.layout(origin, max_size);
     }
 
     fn bounds(&self) -> Rect {
@@ -250,223 +204,23 @@ impl Widget for ConsoleWorkspace {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let size = self.bounds.size();
-        let menu_height = 24.0;
-        let shell_height = 62.0;
-        let status_height = 22.0;
-        let tab_height = 28.0;
-        let left_width = if size.x < 1200.0 { 210.0 } else { 232.0 };
-        let right_width = if size.x < 1200.0 { 290.0 } else { 320.0 };
-        let center_right = self.bounds.max.x - right_width;
-        let center_left = self.bounds.min.x + left_width;
-        let content_top = self.bounds.min.y + shell_height;
-        let panel_content_top = content_top + tab_height;
-        let content_bottom = self.bounds.max.y - status_height;
-        let output_bottom = content_bottom - 100.0;
-        let line = Color32::from_rgb(52, 52, 52);
-
-        renderer.draw_rect(self.bounds, Some(Color32::from_rgb(18, 18, 18)), None);
-        renderer.draw_rect(
-            Rect::from_min_max(
-                self.bounds.min,
-                Vec2::new(self.bounds.max.x, self.bounds.min.y + menu_height),
-            ),
-            Some(Color32::from_rgb(21, 21, 21)),
-            None,
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(self.bounds.min.x, self.bounds.min.y + menu_height),
-                Vec2::new(self.bounds.max.x, content_top),
-            ),
-            Some(Color32::from_rgb(32, 32, 32)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(self.bounds.min.x, content_top),
-                Vec2::new(self.bounds.min.x + left_width, content_bottom),
-            ),
-            Some(Color32::from_rgb(27, 27, 27)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(center_right, content_top),
-                Vec2::new(self.bounds.max.x, content_bottom),
-            ),
-            Some(Color32::from_rgb(27, 27, 27)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(center_left, content_top),
-                Vec2::new(center_right, panel_content_top),
-            ),
-            Some(Color32::from_rgb(32, 32, 32)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(center_left, panel_content_top),
-                Vec2::new(center_right, output_bottom),
-            ),
-            Some(Color32::from_rgb(20, 20, 20)),
-            None,
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(center_left, output_bottom),
-                Vec2::new(center_right, content_bottom),
-            ),
-            Some(Color32::from_rgb(27, 27, 27)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(self.bounds.min.x, content_bottom),
-                self.bounds.max,
-            ),
-            Some(Color32::from_rgb(32, 32, 32)),
-            Some(StrokeStyle::new(line, 1.0)),
-        );
-
-        for (left, right) in [
-            (self.bounds.min.x, center_left),
-            (center_left, center_right),
-            (center_right, self.bounds.max.x),
-        ] {
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(left, content_top),
-                    Vec2::new(right, panel_content_top),
-                ),
-                Some(Color32::from_rgb(32, 32, 32)),
-                Some(StrokeStyle::new(line, 1.0)),
-            );
-        }
-        for (left, width) in [
-            (self.bounds.min.x, 136.0),
-            (center_left, 94.0),
-            (center_right, 66.0),
-        ] {
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(left, panel_content_top - 1.0),
-                    Vec2::new(left + width, panel_content_top),
-                ),
-                Some(Color32::from_rgb(22, 139, 210)),
-                None,
-            );
-        }
-
         renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 12.0, self.bounds.min.y + 7.0),
-            "File    Edit    Window    Tools    Help",
-            Color32::from_rgb(166, 166, 166),
-            10.0,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.max.x - 42.0, self.bounds.min.y + 7.0),
-            "Cell",
-            Color32::from_rgb(128, 128, 128),
-            9.5,
-            None,
-        );
-        renderer.draw_rounded_rect(
-            Rect::from_min_max(
-                Vec2::new(self.bounds.min.x + 10.0, self.bounds.min.y + 32.0),
-                Vec2::new(self.bounds.min.x + 32.0, self.bounds.min.y + 54.0),
-            ),
-            CornerRadii::same(2.0),
-            Some(Color32::from_rgb(22, 139, 210)),
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 14.0, self.bounds.min.y + 38.0),
-            ">_",
-            Color32::from_rgb(16, 16, 16),
-            10.5,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 42.0, self.bounds.min.y + 38.0),
-            "Cell EUI Console",
-            Color32::from_rgb(210, 210, 210),
-            12.5,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 185.0, self.bounds.min.y + 39.0),
-            "●  cell_app · local",
-            Color32::from_rgb(112, 188, 132),
-            10.0,
-            None,
-        );
-
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 10.0, content_top + 8.0),
-            "Console Variables",
-            Color32::from_rgb(210, 210, 210),
-            11.0,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(center_left + 10.0, content_top + 8.0),
-            "Output Log",
-            Color32::from_rgb(210, 210, 210),
-            11.0,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(center_right + 10.0, content_top + 8.0),
-            "Details",
-            Color32::from_rgb(210, 210, 210),
-            11.0,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 10.0, panel_content_top + 6.0),
+            self.bounds.min + Vec2::new(10.0, 6.0),
             "SESSION",
             Color32::from_rgb(126, 126, 126),
             9.0,
             None,
         );
         renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 10.0, panel_content_top + 68.0),
+            self.bounds.min + Vec2::new(10.0, 68.0),
             "NAMESPACES",
             Color32::from_rgb(126, 126, 126),
             9.0,
             None,
         );
-        renderer.draw_text(
-            Vec2::new(self.bounds.min.x + 10.0, content_bottom + 6.0),
-            "●  local 已连接     最大输出 2048     过滤：全部",
-            Color32::from_rgb(141, 141, 141),
-            9.5,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(self.bounds.max.x - 178.0, content_bottom + 6.0),
-            "macOS · ` 聚焦控制台",
-            Color32::from_rgb(141, 141, 141),
-            9.5,
-            None,
-        );
-
-        self.output_scroll.render(renderer);
-        self.session_list.render(renderer);
-        self.namespace_tree.render(renderer);
-        self.namespace_filter.render(renderer);
-        self.filter.render(renderer);
-        self.suggestions.render(renderer);
-        self.command.render(renderer);
-        self.execute.render(renderer);
-        self.clear.render(renderer);
-        self.inspector.render(renderer);
-        self.stat_overlay.render(renderer);
-        self.popup.render(renderer);
+        renderer.render_widget(&self.session_list);
+        renderer.render_widget(&self.namespace_filter);
+        renderer.render_widget(&self.namespace_tree);
     }
 
     fn is_dirty(&self) -> bool {
@@ -474,17 +228,7 @@ impl Widget for ConsoleWorkspace {
             || self.session_list.is_dirty()
             || self.namespace_tree.is_dirty()
             || self.namespace_filter.is_dirty()
-            || self.output_scroll.is_dirty()
-            || self.filter.is_dirty()
-            || self.suggestions.is_dirty()
-            || self.command.is_dirty()
-            || self.execute.is_dirty()
-            || self.popup.is_dirty()
-            || self.clear.is_dirty()
-            || self.inspector.is_dirty()
-            || self.stat_overlay.is_dirty()
     }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Layout
@@ -492,55 +236,147 @@ impl Widget for ConsoleWorkspace {
             WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.session_list.mark_clean();
         self.namespace_tree.mark_clean();
         self.namespace_filter.mark_clean();
-        self.output_scroll.mark_clean();
-        self.filter.mark_clean();
-        self.suggestions.mark_clean();
-        self.command.mark_clean();
-        self.execute.mark_clean();
-        self.popup.mark_clean();
-        self.clear.mark_clean();
-        self.inspector.mark_clean();
-        self.stat_overlay.mark_clean();
     }
-
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.output_scroll);
         visitor(&self.session_list);
-        visitor(&self.namespace_tree);
         visitor(&self.namespace_filter);
-        visitor(&self.filter);
-        visitor(&self.suggestions);
-        visitor(&self.command);
-        visitor(&self.execute);
-        visitor(&self.clear);
-        visitor(&self.inspector);
-        visitor(&self.popup);
+        visitor(&self.namespace_tree);
     }
-
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.output_scroll);
         visitor(&mut self.session_list);
-        visitor(&mut self.namespace_tree);
         visitor(&mut self.namespace_filter);
-        visitor(&mut self.filter);
-        visitor(&mut self.suggestions);
-        visitor(&mut self.command);
-        visitor(&mut self.execute);
-        visitor(&mut self.clear);
-        visitor(&mut self.inspector);
-        visitor(&mut self.popup);
+        visitor(&mut self.namespace_tree);
     }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
 
+struct ConsoleCenterPane {
+    id: WidgetId,
+    bounds: Rect,
+    output_scroll: ScrollView,
+    suggestions: ListView,
+    command: TextInput,
+    execute: Button,
+    dirty: bool,
+}
+
+impl ConsoleCenterPane {
+    fn new(
+        output_scroll: ScrollView,
+        suggestions: ListView,
+        command: TextInput,
+        execute: Button,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            output_scroll,
+            suggestions,
+            command,
+            execute,
+            dirty: true,
+        }
+    }
+}
+
+impl Widget for ConsoleCenterPane {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(888.0, 760.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+        let output_bottom = origin.y + max_size.y - 100.0;
+        self.output_scroll.layout(
+            origin,
+            Vec2::new(max_size.x, (output_bottom - origin.y).max(160.0)),
+        );
+        self.suggestions.layout(
+            Vec2::new(origin.x + 8.0, output_bottom + 6.0),
+            Vec2::new((max_size.x - 16.0).max(240.0), 46.0),
+        );
+        self.command.layout(
+            Vec2::new(origin.x + 8.0, origin.y + max_size.y - 40.0),
+            Vec2::new((max_size.x - 98.0).max(220.0), 28.0),
+        );
+        self.execute.layout(
+            Vec2::new(origin.x + max_size.x - 82.0, origin.y + max_size.y - 40.0),
+            Vec2::new(74.0, 28.0),
+        );
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(self.bounds.min.x, self.bounds.max.y - 100.0),
+                self.bounds.max,
+            ),
+            Some(Color32::from_rgb(27, 27, 27)),
+            Some(StrokeStyle::new(Color32::from_rgb(52, 52, 52), 1.0)),
+        );
+        renderer.render_widget(&self.output_scroll);
+        renderer.render_widget(&self.suggestions);
+        renderer.render_widget(&self.command);
+        renderer.render_widget(&self.execute);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+            || self.output_scroll.is_dirty()
+            || self.suggestions.is_dirty()
+            || self.command.is_dirty()
+            || self.execute.is_dirty()
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Layout
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.output_scroll.mark_clean();
+        self.suggestions.mark_clean();
+        self.command.mark_clean();
+        self.execute.mark_clean();
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.output_scroll);
+        visitor(&self.suggestions);
+        visitor(&self.command);
+        visitor(&self.execute);
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.output_scroll);
+        visitor(&mut self.suggestions);
+        visitor(&mut self.command);
+        visitor(&mut self.execute);
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -561,10 +397,8 @@ impl ConsoleCommandPopup {
         suggestion_style.min_width = 760.0;
         suggestion_style.row_height = 26.0;
         suggestion_style.background = Some(Color32::from_rgb(24, 24, 24));
-
         let mut command = TextInput::with_style(input_style(Vec2::new(680.0, 32.0)));
         command.set_placeholder("输入 Console 命令…");
-
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -580,7 +414,6 @@ impl Widget for ConsoleCommandPopup {
     fn id(&self) -> WidgetId {
         self.id
     }
-
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(860.0, 190.0)
     }
@@ -591,7 +424,6 @@ impl Widget for ConsoleCommandPopup {
             self.bounds = next;
             self.dirty = true;
         }
-
         let inner_left = origin.x + 14.0;
         let inner_right = origin.x + max_size.x - 14.0;
         self.command.layout(
@@ -641,9 +473,9 @@ impl Widget for ConsoleCommandPopup {
             9.5,
             None,
         );
-        self.suggestions.render(renderer);
-        self.command.render(renderer);
-        self.execute.render(renderer);
+        renderer.render_widget(&self.suggestions);
+        renderer.render_widget(&self.command);
+        renderer.render_widget(&self.execute);
     }
 
     fn is_dirty(&self) -> bool {
@@ -652,7 +484,6 @@ impl Widget for ConsoleCommandPopup {
             || self.command.is_dirty()
             || self.execute.is_dirty()
     }
-
     fn invalidation(&self) -> WidgetInvalidation {
         if self.is_dirty() {
             WidgetInvalidation::Layout
@@ -660,30 +491,25 @@ impl Widget for ConsoleCommandPopup {
             WidgetInvalidation::Clean
         }
     }
-
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.suggestions.mark_clean();
         self.command.mark_clean();
         self.execute.mark_clean();
     }
-
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.suggestions);
         visitor(&self.command);
         visitor(&self.execute);
     }
-
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.suggestions);
         visitor(&mut self.command);
         visitor(&mut self.execute);
     }
-
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }

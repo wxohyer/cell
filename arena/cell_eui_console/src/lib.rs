@@ -1,5 +1,4 @@
 mod app;
-mod output_view;
 mod stats;
 mod theme;
 mod workspace;

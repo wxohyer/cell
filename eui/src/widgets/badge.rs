@@ -432,7 +432,7 @@ impl Widget for Badge {
 
     fn render(&self, renderer: &mut Renderer) {
         if let Some(content) = &self.content {
-            content.render(renderer);
+            renderer.render_widget(content.as_ref());
         }
         if !self.indicator_visible() {
             return;
@@ -803,7 +803,7 @@ impl Widget for BadgeRibbon {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        self.content.render(renderer);
+        renderer.render_widget(self.content.as_ref());
         let color = self.background_color();
         renderer.draw_rounded_rect(
             self.indicator_bounds,

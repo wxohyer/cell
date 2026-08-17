@@ -1,31 +1,42 @@
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cell_console::ConsoleSession;
+use cell_console::{ConsoleLineKind, ConsoleSession};
 use cell_core::control::{
     ArgumentSpec, CommandOutput, CommandSpec, CommandState, ControlEventKind, ControlOperation,
     ControlPayload, ControlService, ControlStatus, ControlValue, EntryFlags, EntrySnapshot,
     Permission, Persistence, Principal, ValueConstraints, ValueKind, ValueSource, VariableSnapshot,
-    VariableSpec,
+    VariableSpec, split_args,
 };
 use eui::widgets::ScrollView;
 use eui::{
     ButtonEvent, Inspector, InspectorCategory, InspectorEvent, InspectorProperty, InspectorValue,
     ListItem, ListView, Modal, ModalEvent, Panel, SizeBox, TextInput, TreeNode, TreeNodeId,
-    TreeView, UiFrame, UiRuntime, UiScene, Widget, WidgetId,
+    TreeView, UiFrame, UiMeshSnapshot, UiRuntime, UiScene, Widget, WidgetId,
 };
+use eui_components::{LogEntry, LogKind, LogView, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats, UiDebugMode};
 use input::{InputConfig, InputFrame};
 use math::{UiMesh, Vec2};
 
-use crate::output_view::ConsoleOutputView;
-use crate::stats::{StatController, StatSnapshot};
-use crate::workspace::{ConsoleWorkspace, WorkspaceIds};
+use crate::stats::StatController;
+use crate::workspace::{WorkspaceIds, build_workspace};
 
 struct TaskAnimation {
     id: u64,
     progress: f32,
+}
+
+const UI_MESH_EXPORT_COMMAND: &str = "ui.export_obj";
+const DEFAULT_UI_MESH_EXPORT_PATH: &str = "exports/ui/current-ui.obj";
+const UI_GLTF_EXPORT_COMMAND: &str = "ui.export_gltf";
+const DEFAULT_UI_GLTF_EXPORT_PATH: &str = "exports/ui/current-ui.gltf";
+
+struct UiMeshExportRequest {
+    line: String,
+    path: PathBuf,
 }
 
 pub struct CellEuiConsole {
@@ -43,6 +54,8 @@ pub struct CellEuiConsole {
     tasks: Vec<TaskAnimation>,
     stable_command_text: String,
     pending_clipboard_text: Option<String>,
+    pending_ui_mesh_export: Option<UiMeshExportRequest>,
+    pending_ui_gltf_export: Option<UiMeshExportRequest>,
     stats: StatController,
 }
 
@@ -60,7 +73,7 @@ impl CellEuiConsole {
             .as_ref()
             .map(inspector_for)
             .unwrap_or_else(|| Inspector::new("变量详情"));
-        let (workspace, ids) = ConsoleWorkspace::new(tree, inspector);
+        let (workspace, ids) = build_workspace(tree, inspector);
 
         let mut root_size = SizeBox::new().with_child(workspace);
         root_size.set_padding(Vec2::ZERO);
@@ -88,6 +101,8 @@ impl CellEuiConsole {
             tasks: Vec::new(),
             stable_command_text: String::new(),
             pending_clipboard_text: None,
+            pending_ui_mesh_export: None,
+            pending_ui_gltf_export: None,
             stats: StatController::default(),
         };
 
@@ -181,6 +196,48 @@ impl CellEuiConsole {
         if line.is_empty() {
             return false;
         }
+        if let Some(request) = parse_ui_mesh_export_request(&line) {
+            match request {
+                Ok(request) if self.pending_ui_mesh_export.is_none() => {
+                    self.pending_ui_mesh_export = Some(request);
+                }
+                Ok(_) => {
+                    self.session.record_frontend_command(
+                        line,
+                        Err("已有 UI Mesh 导出请求等待当前帧完成".to_owned()),
+                    );
+                    self.sync_output();
+                }
+                Err(error) => {
+                    self.session.record_frontend_command(line, Err(error));
+                    self.sync_output();
+                }
+            }
+            self.set_command_text("");
+            self.refresh_suggestions();
+            return true;
+        }
+        if let Some(request) = parse_ui_gltf_export_request(&line) {
+            match request {
+                Ok(request) if self.pending_ui_gltf_export.is_none() => {
+                    self.pending_ui_gltf_export = Some(request);
+                }
+                Ok(_) => {
+                    self.session.record_frontend_command(
+                        line,
+                        Err("已有 UI glTF 导出请求等待当前帧完成".to_owned()),
+                    );
+                    self.sync_output();
+                }
+                Err(error) => {
+                    self.session.record_frontend_command(line, Err(error));
+                    self.sync_output();
+                }
+            }
+            self.set_command_text("");
+            self.refresh_suggestions();
+            return true;
+        }
         if let Some(outcome) = self.stats.execute(&line) {
             self.session.record_frontend_command(line, outcome);
             self.sync_stat_overlay();
@@ -232,8 +289,8 @@ impl CellEuiConsole {
     fn sync_stat_overlay(&mut self) -> bool {
         let active = self.stats.active();
         let snapshot = self.stats.snapshot();
-        if let Some(workspace) = self.widget_mut::<ConsoleWorkspace>(self.ids.workspace) {
-            workspace.set_stats(active, snapshot);
+        if let Some(overlay) = self.widget_mut::<StatOverlay>(self.ids.stat_overlay) {
+            overlay.set_stats(active, snapshot);
             true
         } else {
             false
@@ -285,7 +342,7 @@ impl CellEuiConsole {
         };
         self.drain_control_events();
 
-        let mut suggestions = stat_suggestions(&command);
+        let mut suggestions = frontend_suggestions(&command);
         suggestions.extend(entries.iter().map(|entry| {
             let secondary = match entry {
                 EntrySnapshot::Variable(variable) => {
@@ -355,9 +412,26 @@ impl CellEuiConsole {
     }
 
     fn sync_output(&mut self) -> bool {
-        let rows = self.session.output().cloned().collect::<Vec<_>>();
+        let rows = self
+            .session
+            .output()
+            .map(|line| {
+                LogEntry::new(
+                    line.sequence,
+                    match line.kind {
+                        ConsoleLineKind::Input => LogKind::Command,
+                        ConsoleLineKind::Success => LogKind::Success,
+                        ConsoleLineKind::Pending => LogKind::Pending,
+                        ConsoleLineKind::Error => LogKind::Error,
+                        ConsoleLineKind::Event => LogKind::Info,
+                    },
+                    line.text.clone(),
+                )
+                .with_progress(line.progress)
+            })
+            .collect::<Vec<_>>();
         let query = self.filter_query.clone();
-        if let Some(output) = self.widget_mut::<ConsoleOutputView>(self.ids.output_view) {
+        if let Some(output) = self.widget_mut::<LogView>(self.ids.output_view) {
             output.set_rows(rows);
             output.set_filter(query, Vec::new());
         }
@@ -368,10 +442,9 @@ impl CellEuiConsole {
         let viewport = self
             .widget::<ScrollView>(self.ids.output_scroll)
             .map(ScrollView::viewport_rect);
-        if let (Some(viewport), Some(output)) = (
-            viewport,
-            self.widget_mut::<ConsoleOutputView>(self.ids.output_view),
-        ) {
+        if let (Some(viewport), Some(output)) =
+            (viewport, self.widget_mut::<LogView>(self.ids.output_view))
+        {
             output.set_viewport(viewport);
             true
         } else {
@@ -507,14 +580,14 @@ impl EuiApplication for CellEuiConsole {
         let output_focused = self.runtime.scene().focused_widget() == Some(self.ids.output_view);
         if output_focused
             && input.ui().select_all_requested()
-            && let Some(output) = self.widget_mut::<ConsoleOutputView>(self.ids.output_view)
+            && let Some(output) = self.widget_mut::<LogView>(self.ids.output_view)
         {
             output.select_all();
         }
         if output_focused && input.ui().copy_requested() {
             self.pending_clipboard_text = self
-                .widget::<ConsoleOutputView>(self.ids.output_view)
-                .and_then(ConsoleOutputView::selected_text);
+                .widget::<LogView>(self.ids.output_view)
+                .and_then(LogView::selected_text);
         }
         if command_focused && input.just_triggered("history-previous") {
             self.move_suggestion(-1);
@@ -653,14 +726,146 @@ impl EuiApplication for CellEuiConsole {
         }
 
         changed |= self.sync_output_viewport();
-        let mesh_changed = changed || frame.mesh_changed;
-        let mesh: UiMesh = if changed {
+        let mut mesh_changed = changed || frame.mesh_changed;
+        let mut mesh: UiMesh = if changed {
             self.runtime.render(size)
         } else {
             frame.mesh
         };
+        if let Some(request) = self.pending_ui_mesh_export.take() {
+            let outcome = export_ui_mesh(&mesh, &request.path);
+            self.session.record_frontend_command(request.line, outcome);
+            self.sync_output();
+            mesh = self.runtime.render(size);
+            mesh_changed = true;
+        }
+        if let Some(request) = self.pending_ui_gltf_export.take() {
+            let snapshot = self.runtime.scene_mut().mesh_snapshot(size);
+            let outcome = export_ui_gltf(&snapshot, &request.path);
+            self.session.record_frontend_command(request.line, outcome);
+            self.sync_output();
+            mesh = self.runtime.render(size);
+            mesh_changed = true;
+        }
         FrameOutput::new(mesh, mesh_changed)
     }
+}
+
+fn parse_ui_mesh_export_request(line: &str) -> Option<Result<UiMeshExportRequest, String>> {
+    if line.split_whitespace().next()? != UI_MESH_EXPORT_COMMAND {
+        return None;
+    }
+    let mut arguments = match split_args(line) {
+        Ok(arguments) => arguments,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    arguments.remove(0);
+    if arguments.len() > 1 {
+        return Some(Err(format!("用法：{UI_MESH_EXPORT_COMMAND} [path.obj]")));
+    }
+    let path = arguments
+        .pop()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_UI_MESH_EXPORT_PATH));
+    let path = match normalize_obj_path(path) {
+        Ok(path) => path,
+        Err(error) => return Some(Err(error)),
+    };
+    Some(Ok(UiMeshExportRequest {
+        line: line.to_owned(),
+        path,
+    }))
+}
+
+fn parse_ui_gltf_export_request(line: &str) -> Option<Result<UiMeshExportRequest, String>> {
+    if line.split_whitespace().next()? != UI_GLTF_EXPORT_COMMAND {
+        return None;
+    }
+    let mut arguments = match split_args(line) {
+        Ok(arguments) => arguments,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    arguments.remove(0);
+    if arguments.len() > 1 {
+        return Some(Err(format!("用法：{UI_GLTF_EXPORT_COMMAND} [path.gltf]")));
+    }
+    let path = arguments
+        .pop()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_UI_GLTF_EXPORT_PATH));
+    let path = match normalize_export_path(path, "gltf", "UI glTF") {
+        Ok(path) => path,
+        Err(error) => return Some(Err(error)),
+    };
+    Some(Ok(UiMeshExportRequest {
+        line: line.to_owned(),
+        path,
+    }))
+}
+
+fn normalize_obj_path(mut path: PathBuf) -> Result<PathBuf, String> {
+    normalize_export_path_inner(&mut path, "obj", "UI Mesh")?;
+    absolute_export_path(path)
+}
+
+fn normalize_export_path(
+    mut path: PathBuf,
+    extension: &str,
+    label: &str,
+) -> Result<PathBuf, String> {
+    normalize_export_path_inner(&mut path, extension, label)?;
+    absolute_export_path(path)
+}
+
+fn normalize_export_path_inner(
+    path: &mut PathBuf,
+    extension: &str,
+    label: &str,
+) -> Result<(), String> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        None => {
+            path.set_extension(extension);
+        }
+        Some(actual) if actual.eq_ignore_ascii_case(extension) => {}
+        Some(_) => return Err(format!("{label} 导出路径必须使用 .{extension} 扩展名")),
+    }
+    Ok(())
+}
+
+fn absolute_export_path(path: PathBuf) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(path))
+            .map_err(|error| format!("无法解析 UI Mesh 导出目录：{error}"))
+    }
+}
+
+fn export_ui_mesh(mesh: &UiMesh, path: &Path) -> Result<String, String> {
+    mesh.write_obj(path)
+        .map_err(|error| format!("UI Mesh OBJ 导出失败：{error}"))?;
+    let vertex_count = mesh.vertices.len() + mesh.glyphs.len() * 4;
+    let triangle_count = mesh.indices.len() / 3 + mesh.glyphs.len() * 2;
+    Ok(format!(
+        "UI Mesh OBJ 已导出：{}（{} vertices，{} triangles，{} glyph quads）",
+        path.display(),
+        vertex_count,
+        triangle_count,
+        mesh.glyphs.len()
+    ))
+}
+
+fn export_ui_gltf(snapshot: &UiMeshSnapshot, path: &Path) -> Result<String, String> {
+    let exported = snapshot
+        .write_gltf(path)
+        .map_err(|error| format!("UI glTF 导出失败：{error}"))?;
+    Ok(format!(
+        "UI glTF 已导出：{}（{} nodes，{} meshes，贴图与 .bin 位于同目录）",
+        exported.gltf_path.display(),
+        exported.node_count,
+        exported.mesh_count
+    ))
 }
 
 fn demo_control_service() -> anyhow::Result<ControlService> {
@@ -770,6 +975,28 @@ fn is_stat_metric(name: &str) -> bool {
         || name.starts_with("render.draw_calls.")
         || name == "render.triangles.submitted"
         || name.starts_with("ui.mesh.")
+}
+
+fn frontend_suggestions(command: &str) -> Vec<(String, String)> {
+    let mut suggestions = stat_suggestions(command);
+    let normalized = command.trim_start().to_ascii_lowercase();
+    if !normalized.contains(char::is_whitespace)
+        && UI_MESH_EXPORT_COMMAND.starts_with(normalized.as_str())
+    {
+        suggestions.push((
+            UI_MESH_EXPORT_COMMAND.to_owned(),
+            "将当前帧 EUI Mesh 导出为 Blender 可读取的 OBJ".to_owned(),
+        ));
+    }
+    if !normalized.contains(char::is_whitespace)
+        && UI_GLTF_EXPORT_COMMAND.starts_with(normalized.as_str())
+    {
+        suggestions.push((
+            UI_GLTF_EXPORT_COMMAND.to_owned(),
+            "按控件层级导出 Mesh、UV 与贴图为 glTF".to_owned(),
+        ));
+    }
+    suggestions
 }
 
 fn stat_suggestions(command: &str) -> Vec<(String, String)> {
@@ -916,7 +1143,7 @@ mod tests {
         assert_eq!(app.command_text(), "render.fo");
         assert!(app.session.output().count() >= 7);
         assert!(
-            app.widget::<ConsoleOutputView>(app.ids.output_view)
+            app.widget::<LogView>(app.ids.output_view)
                 .is_some_and(|output| output.filtered_count() >= 7)
         );
         assert!(
@@ -956,6 +1183,94 @@ mod tests {
         assert_eq!(suggestions[0].0, "stat drawcalls");
         let service = demo_control_service().unwrap();
         assert!(service.registry().entry("stat").is_none());
+    }
+
+    #[test]
+    fn ui_mesh_export_command_is_frontend_owned_and_accepts_quoted_paths() {
+        let request =
+            parse_ui_mesh_export_request("ui.export_obj \"exports/topology checks/current frame\"")
+                .expect("command should be recognized")
+                .expect("quoted path should be valid");
+        assert!(request.path.is_absolute());
+        assert!(
+            request
+                .path
+                .ends_with("exports/topology checks/current frame.obj")
+        );
+
+        let suggestions = frontend_suggestions("ui.exp");
+        assert_eq!(suggestions[0].0, UI_MESH_EXPORT_COMMAND);
+        let service = demo_control_service().unwrap();
+        assert!(service.registry().entry(UI_MESH_EXPORT_COMMAND).is_none());
+        assert!(
+            parse_ui_mesh_export_request("ui.export_obj invalid.txt")
+                .unwrap()
+                .is_err()
+        );
+
+        let gltf =
+            parse_ui_gltf_export_request("ui.export_gltf \"exports/topology checks/current ui\"")
+                .expect("glTF command should be recognized")
+                .expect("quoted glTF path should be valid");
+        assert!(
+            gltf.path
+                .ends_with("exports/topology checks/current ui.gltf")
+        );
+        assert!(service.registry().entry(UI_GLTF_EXPORT_COMMAND).is_none());
+    }
+
+    #[test]
+    fn ui_mesh_export_command_writes_the_current_frame_as_obj() {
+        let mut app = CellEuiConsole::new().unwrap();
+        let path = std::env::temp_dir().join(format!("cell-ui-mesh-{}.obj", uuid::Uuid::new_v4()));
+        let command = format!("{UI_MESH_EXPORT_COMMAND} \"{}\"", path.display());
+
+        assert!(app.submit(command));
+        assert!(app.pending_ui_mesh_export.is_some());
+        let size = Vec2::new(1440.0, 900.0);
+        let frame = app.update(size);
+        let output = app.process_frame(frame, size);
+
+        assert!(output.mesh_changed);
+        assert!(app.pending_ui_mesh_export.is_none());
+        let obj = std::fs::read_to_string(&path).expect("OBJ should be written");
+        assert!(obj.lines().any(|line| line.starts_with("v ")));
+        assert!(obj.lines().any(|line| line.starts_with("f ")));
+        assert!(
+            app.session
+                .output()
+                .any(|line| line.text.contains(&path.display().to_string()))
+        );
+        std::fs::remove_file(path).expect("temporary OBJ should be removable");
+    }
+
+    #[test]
+    fn ui_gltf_export_writes_widget_hierarchy_meshes_and_textures() {
+        let mut app = CellEuiConsole::new().unwrap();
+        let directory = std::env::temp_dir().join(format!("cell-ui-gltf-{}", uuid::Uuid::new_v4()));
+        let path = directory.join("current-ui.gltf");
+        let command = format!("{UI_GLTF_EXPORT_COMMAND} \"{}\"", path.display());
+
+        assert!(app.submit(command));
+        assert!(app.pending_ui_gltf_export.is_some());
+        let size = Vec2::new(720.0, 450.0);
+        let frame = app.update(size);
+        let output = app.process_frame(frame, size);
+
+        assert!(output.mesh_changed);
+        assert!(app.pending_ui_gltf_export.is_none());
+        let document = std::fs::read_to_string(&path).expect("glTF should be written");
+        assert!(document.contains("Panel_"));
+        assert!(document.contains("eui_has_mesh"));
+        assert!(document.contains("TEXCOORD_1"));
+        assert!(directory.join("current-ui.bin").is_file());
+        assert!(directory.join("current-ui-baked.png").is_file());
+        assert!(directory.join("current-ui-font-atlas.png").is_file());
+        assert!(directory.join("current-ui-image-atlas.png").is_file());
+        let imported = gltf::import(&path).expect("Blender-compatible glTF should import");
+        assert!(!imported.0.nodes().collect::<Vec<_>>().is_empty());
+        assert!(!imported.0.meshes().collect::<Vec<_>>().is_empty());
+        std::fs::remove_dir_all(directory).expect("temporary glTF bundle should be removable");
     }
 
     #[test]

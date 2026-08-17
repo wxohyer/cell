@@ -950,17 +950,17 @@ fn update_row(
 
 fn render_editor(renderer: &mut Renderer<'_>, row: &PropertyRow, style: &InspectorStyle) {
     match &row.editor {
-        PropertyEditor::Text(editor) => editor.render(renderer),
-        PropertyEditor::Number(editor) => editor.render(renderer),
-        PropertyEditor::Boolean(editor) => editor.render(renderer),
+        PropertyEditor::Text(editor) => renderer.render_widget(editor),
+        PropertyEditor::Number(editor) => renderer.render_widget(editor),
+        PropertyEditor::Boolean(editor) => renderer.render_widget(editor),
         PropertyEditor::Vector2(editors) => {
             for editor in editors {
-                editor.render(renderer);
+                renderer.render_widget(editor);
             }
         }
         PropertyEditor::Vector3(editors) => {
             for editor in editors {
-                editor.render(renderer);
+                renderer.render_widget(editor);
             }
         }
         PropertyEditor::Choice {

@@ -827,7 +827,7 @@ impl Widget for Collapse {
                     );
                 }
                 renderer.push_clip(item.body_bounds);
-                item.content.render(renderer);
+                renderer.render_widget(item.content.as_ref());
                 renderer.pop_clip();
             }
 

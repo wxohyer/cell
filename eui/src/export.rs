@@ -1,0 +1,861 @@
+//! Widget-aware UI mesh snapshots and glTF 2.0 export.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use image::{ImageBuffer, ImageFormat, Rgba};
+use math::{Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::renderer::CapturedWidgetSpan;
+
+#[derive(Clone, Debug)]
+pub struct UiAtlasPixels {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct UiMeshNode {
+    pub id: Uuid,
+    pub widget_type: String,
+    pub parent: Option<Uuid>,
+    pub mesh: UiMesh,
+    pub paint_order: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct UiMeshSnapshot {
+    pub viewport_size: Vec2,
+    pub combined_mesh: UiMesh,
+    pub nodes: Vec<UiMeshNode>,
+    pub font_atlas: UiAtlasPixels,
+    pub image_atlas: UiAtlasPixels,
+}
+
+#[derive(Clone, Debug)]
+pub struct UiGltfExport {
+    pub gltf_path: PathBuf,
+    pub binary_path: PathBuf,
+    pub baked_texture_path: PathBuf,
+    pub font_atlas_path: PathBuf,
+    pub image_atlas_path: PathBuf,
+    pub node_count: usize,
+    pub mesh_count: usize,
+}
+
+impl UiMeshSnapshot {
+    pub(crate) fn from_capture(
+        viewport_size: Vec2,
+        combined_mesh: UiMesh,
+        spans: Vec<CapturedWidgetSpan>,
+        font_dimensions: (u32, u32),
+        font_pixels: Vec<u8>,
+        image_dimensions: (u32, u32),
+        image_pixels: Vec<u8>,
+    ) -> Self {
+        let mut nodes = Vec::<UiMeshNode>::new();
+        let mut node_by_id = HashMap::<Uuid, usize>::new();
+
+        for (span_index, span) in spans.iter().enumerate() {
+            let child_spans = spans
+                .iter()
+                .filter(|candidate| candidate.parent == Some(span_index))
+                .collect::<Vec<_>>();
+            let own_mesh = extract_owned_mesh(&combined_mesh, span, &child_spans);
+            let parent = span.parent.map(|parent| spans[parent].id);
+            if let Some(&node_index) = node_by_id.get(&span.id) {
+                let node = &mut nodes[node_index];
+                append_mesh(&mut node.mesh, &own_mesh);
+                if node.parent.is_none() {
+                    node.parent = parent;
+                }
+            } else {
+                node_by_id.insert(span.id, nodes.len());
+                nodes.push(UiMeshNode {
+                    id: span.id,
+                    widget_type: short_type_name(span.widget_type).to_owned(),
+                    parent,
+                    mesh: own_mesh,
+                    paint_order: span_index,
+                });
+            }
+        }
+
+        Self {
+            viewport_size,
+            combined_mesh,
+            nodes,
+            font_atlas: UiAtlasPixels {
+                width: font_dimensions.0,
+                height: font_dimensions.1,
+                pixels: font_pixels,
+            },
+            image_atlas: UiAtlasPixels {
+                width: image_dimensions.0,
+                height: image_dimensions.1,
+                pixels: image_pixels,
+            },
+        }
+    }
+
+    /// Writes a Blender-friendly glTF scene. Each widget is a node, widgets
+    /// with paint output own one mesh, and layout-only widgets remain empty nodes.
+    pub fn write_gltf(&self, path: impl AsRef<Path>) -> io::Result<UiGltfExport> {
+        let gltf_path = path.as_ref();
+        if let Some(parent) = gltf_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let stem = gltf_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("current-ui");
+        let parent = gltf_path.parent().unwrap_or_else(|| Path::new("."));
+        let binary_path = parent.join(format!("{stem}.bin"));
+        let baked_texture_path = parent.join(format!("{stem}-baked.png"));
+        let font_atlas_path = parent.join(format!("{stem}-font-atlas.png"));
+        let image_atlas_path = parent.join(format!("{stem}-image-atlas.png"));
+
+        let baked = bake_ui(self);
+        save_rgba(
+            &baked_texture_path,
+            baked.width(),
+            baked.height(),
+            baked.as_raw(),
+        )?;
+        save_font_atlas(&font_atlas_path, &self.font_atlas)?;
+        save_rgba(
+            &image_atlas_path,
+            self.image_atlas.width,
+            self.image_atlas.height,
+            &self.image_atlas.pixels,
+        )?;
+
+        let mut binary = BinaryDocument::default();
+        let mut meshes = Vec::<Value>::new();
+        let mut mesh_for_node = vec![None; self.nodes.len()];
+        for (node_index, node) in self.nodes.iter().enumerate() {
+            let geometry = export_geometry(node, self.viewport_size);
+            if geometry.indices.is_empty() {
+                continue;
+            }
+            let positions = binary.push_f32_vec3(&geometry.positions, Some(34962), true);
+            let baked_uvs = binary.push_f32_vec2(&geometry.baked_uvs, Some(34962));
+            let source_uvs = binary.push_f32_vec2(&geometry.source_uvs, Some(34962));
+            let colors = binary.push_f32_vec4(&geometry.colors, Some(34962));
+            let modes = binary.push_f32_scalar(&geometry.modes, Some(34962));
+            let data = binary.push_f32_vec4(&geometry.data, Some(34962));
+            let clips_min = binary.push_f32_vec2(&geometry.clips_min, Some(34962));
+            let clips_max = binary.push_f32_vec2(&geometry.clips_max, Some(34962));
+            let indices = binary.push_u32_scalar(&geometry.indices, Some(34963));
+            let mesh_index = meshes.len();
+            mesh_for_node[node_index] = Some(mesh_index);
+            meshes.push(json!({
+                "name": node_name(node),
+                "primitives": [{
+                    "attributes": {
+                        "POSITION": positions,
+                        "TEXCOORD_0": baked_uvs,
+                        "TEXCOORD_1": source_uvs,
+                        "_EUI_COLOR": colors,
+                        "_EUI_MODE": modes,
+                        "_EUI_DATA": data,
+                        "_EUI_CLIP_MIN": clips_min,
+                        "_EUI_CLIP_MAX": clips_max
+                    },
+                    "indices": indices,
+                    "material": 0,
+                    "mode": 4
+                }]
+            }));
+        }
+
+        let index_by_id = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (node.id, index))
+            .collect::<HashMap<_, _>>();
+        let mut children = vec![Vec::<usize>::new(); self.nodes.len()];
+        let mut roots = Vec::<usize>::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if let Some(parent) = node
+                .parent
+                .and_then(|parent| index_by_id.get(&parent).copied())
+            {
+                children[parent].push(index);
+            } else {
+                roots.push(index);
+            }
+        }
+        let nodes = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                let mut value = json!({
+                    "name": node_name(node),
+                    "extras": {
+                        "eui_type": node.widget_type,
+                        "eui_id": node.id.to_string(),
+                        "eui_paint_order": node.paint_order,
+                        "eui_has_mesh": mesh_for_node[index].is_some()
+                    }
+                });
+                if let Some(mesh) = mesh_for_node[index] {
+                    value["mesh"] = json!(mesh);
+                }
+                if !children[index].is_empty() {
+                    value["children"] = json!(children[index]);
+                }
+                value
+            })
+            .collect::<Vec<_>>();
+
+        fs::write(&binary_path, &binary.bytes)?;
+        let document = json!({
+            "asset": { "version": "2.0", "generator": "Cell EUI" },
+            "extensionsUsed": ["KHR_materials_unlit"],
+            "scene": 0,
+            "scenes": [{ "name": "EUI", "nodes": roots }],
+            "nodes": nodes,
+            "meshes": meshes,
+            "materials": [{
+                "name": "EUI Baked Appearance",
+                "doubleSided": true,
+                "alphaMode": "BLEND",
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": { "index": 0, "texCoord": 0 },
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 1.0
+                },
+                "extensions": { "KHR_materials_unlit": {} }
+            }],
+            "samplers": [{ "magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071 }],
+            "textures": [{ "sampler": 0, "source": 0 }],
+            "images": [{ "name": "EUI Baked Appearance", "uri": file_name(&baked_texture_path) }],
+            "buffers": [{ "byteLength": binary.bytes.len(), "uri": file_name(&binary_path) }],
+            "bufferViews": binary.views,
+            "accessors": binary.accessors,
+            "extras": {
+                "eui_viewport": [self.viewport_size.x, self.viewport_size.y],
+                "eui_coordinate_system": "screen pixels, +X right, source +Y down; glTF positions use -Y",
+                "eui_font_atlas": file_name(&font_atlas_path),
+                "eui_image_atlas": file_name(&image_atlas_path),
+                "eui_source_uv_attribute": "TEXCOORD_1",
+                "eui_shader_attributes": ["_EUI_COLOR", "_EUI_MODE", "_EUI_DATA", "_EUI_CLIP_MIN", "_EUI_CLIP_MAX"]
+            }
+        });
+        let json = serde_json::to_vec_pretty(&document).map_err(io::Error::other)?;
+        fs::write(gltf_path, json)?;
+
+        Ok(UiGltfExport {
+            gltf_path: gltf_path.to_owned(),
+            binary_path,
+            baked_texture_path,
+            font_atlas_path,
+            image_atlas_path,
+            node_count: self.nodes.len(),
+            mesh_count: mesh_for_node.iter().filter(|mesh| mesh.is_some()).count(),
+        })
+    }
+}
+
+fn extract_owned_mesh(
+    mesh: &UiMesh,
+    span: &CapturedWidgetSpan,
+    children: &[&CapturedWidgetSpan],
+) -> UiMesh {
+    let mut output = UiMesh::default();
+    let mut vertices = HashMap::<u32, u32>::new();
+    for face_start in (span.index_start..span.index_end).step_by(3) {
+        if children
+            .iter()
+            .any(|child| face_start >= child.index_start && face_start < child.index_end)
+        {
+            continue;
+        }
+        let face = &mesh.indices[face_start..face_start + 3];
+        for &source in face {
+            let target = *vertices.entry(source).or_insert_with(|| {
+                let target = output.vertices.len() as u32;
+                output.vertices.push(mesh.vertices[source as usize]);
+                target
+            });
+            output.indices.push(target);
+        }
+    }
+    for glyph_index in span.glyph_start..span.glyph_end {
+        if children
+            .iter()
+            .any(|child| glyph_index >= child.glyph_start && glyph_index < child.glyph_end)
+        {
+            continue;
+        }
+        output.glyphs.push(mesh.glyphs[glyph_index]);
+    }
+    output
+}
+
+fn append_mesh(target: &mut UiMesh, source: &UiMesh) {
+    let mut builder = UiMeshBuilder::new();
+    builder.append_mesh(target);
+    builder.append_mesh(source);
+    *target = builder.finish();
+}
+
+fn short_type_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+fn node_name(node: &UiMeshNode) -> String {
+    format!("{}_{}", node.widget_type, node.id)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[derive(Default)]
+struct ExportGeometry {
+    positions: Vec<[f32; 3]>,
+    baked_uvs: Vec<[f32; 2]>,
+    source_uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    modes: Vec<f32>,
+    data: Vec<[f32; 4]>,
+    clips_min: Vec<[f32; 2]>,
+    clips_max: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+fn export_geometry(node: &UiMeshNode, viewport: Vec2) -> ExportGeometry {
+    let mut geometry = ExportGeometry::default();
+    for vertex in &node.mesh.vertices {
+        push_export_vertex(&mut geometry, *vertex, node.paint_order, viewport);
+    }
+    geometry.indices.extend_from_slice(&node.mesh.indices);
+    for glyph in &node.mesh.glyphs {
+        let base = geometry.positions.len() as u32;
+        for (position, uv) in [
+            (glyph.min, glyph.uv_min),
+            (
+                Vec2::new(glyph.max.x, glyph.min.y),
+                Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+            ),
+            (glyph.max, glyph.uv_max),
+            (
+                Vec2::new(glyph.min.x, glyph.max.y),
+                Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+            ),
+        ] {
+            push_export_vertex(
+                &mut geometry,
+                Vertex {
+                    pos: position,
+                    color: glyph.color,
+                    uv,
+                    mode: 1.0,
+                    clip_min: glyph.clip_min,
+                    clip_max: glyph.clip_max,
+                    data: [0.0; 4],
+                },
+                node.paint_order,
+                viewport,
+            );
+        }
+        geometry
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    geometry
+}
+
+fn push_export_vertex(
+    geometry: &mut ExportGeometry,
+    vertex: Vertex,
+    paint_order: usize,
+    viewport: Vec2,
+) {
+    let color = color_f32(vertex.color);
+    geometry
+        .positions
+        .push([vertex.pos.x, -vertex.pos.y, paint_order as f32 * 0.001]);
+    geometry.baked_uvs.push([
+        vertex.pos.x / viewport.x.max(1.0),
+        vertex.pos.y / viewport.y.max(1.0),
+    ]);
+    geometry.source_uvs.push([vertex.uv.x, vertex.uv.y]);
+    geometry.colors.push(color);
+    geometry.modes.push(vertex.mode);
+    geometry.data.push(vertex.data);
+    geometry
+        .clips_min
+        .push([vertex.clip_min.x, vertex.clip_min.y]);
+    geometry
+        .clips_max
+        .push([vertex.clip_max.x, vertex.clip_max.y]);
+}
+
+#[derive(Default)]
+struct BinaryDocument {
+    bytes: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+}
+
+impl BinaryDocument {
+    fn push_bytes(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+        while !self.bytes.len().is_multiple_of(4) {
+            self.bytes.push(0);
+        }
+        let offset = self.bytes.len();
+        self.bytes.extend_from_slice(bytes);
+        let mut view = json!({
+            "buffer": 0,
+            "byteOffset": offset,
+            "byteLength": bytes.len()
+        });
+        if let Some(target) = target {
+            view["target"] = json!(target);
+        }
+        let index = self.views.len();
+        self.views.push(view);
+        index
+    }
+
+    fn push_accessor(
+        &mut self,
+        bytes: Vec<u8>,
+        target: Option<u32>,
+        component_type: u32,
+        count: usize,
+        kind: &str,
+        bounds: Option<(Vec<f32>, Vec<f32>)>,
+    ) -> usize {
+        let view = self.push_bytes(&bytes, target);
+        let mut accessor = json!({
+            "bufferView": view,
+            "componentType": component_type,
+            "count": count,
+            "type": kind
+        });
+        if let Some((min, max)) = bounds {
+            accessor["min"] = json!(min);
+            accessor["max"] = json!(max);
+        }
+        let index = self.accessors.len();
+        self.accessors.push(accessor);
+        index
+    }
+
+    fn push_f32_vec2(&mut self, values: &[[f32; 2]], target: Option<u32>) -> usize {
+        self.push_accessor(
+            f32_bytes(values.iter().flatten().copied()),
+            target,
+            5126,
+            values.len(),
+            "VEC2",
+            None,
+        )
+    }
+
+    fn push_f32_vec3(
+        &mut self,
+        values: &[[f32; 3]],
+        target: Option<u32>,
+        include_bounds: bool,
+    ) -> usize {
+        let bounds = include_bounds.then(|| {
+            let mut min = vec![f32::INFINITY; 3];
+            let mut max = vec![f32::NEG_INFINITY; 3];
+            for value in values {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(value[axis]);
+                    max[axis] = max[axis].max(value[axis]);
+                }
+            }
+            (min, max)
+        });
+        self.push_accessor(
+            f32_bytes(values.iter().flatten().copied()),
+            target,
+            5126,
+            values.len(),
+            "VEC3",
+            bounds,
+        )
+    }
+
+    fn push_f32_vec4(&mut self, values: &[[f32; 4]], target: Option<u32>) -> usize {
+        self.push_accessor(
+            f32_bytes(values.iter().flatten().copied()),
+            target,
+            5126,
+            values.len(),
+            "VEC4",
+            None,
+        )
+    }
+
+    fn push_f32_scalar(&mut self, values: &[f32], target: Option<u32>) -> usize {
+        self.push_accessor(
+            f32_bytes(values.iter().copied()),
+            target,
+            5126,
+            values.len(),
+            "SCALAR",
+            None,
+        )
+    }
+
+    fn push_u32_scalar(&mut self, values: &[u32], target: Option<u32>) -> usize {
+        let bytes = values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        self.push_accessor(bytes, target, 5125, values.len(), "SCALAR", None)
+    }
+}
+
+fn f32_bytes(values: impl Iterator<Item = f32>) -> Vec<u8> {
+    values.flat_map(f32::to_le_bytes).collect()
+}
+
+fn save_rgba(path: &Path, width: u32, height: u32, pixels: &[u8]) -> io::Result<()> {
+    image::save_buffer_with_format(
+        path,
+        pixels,
+        width,
+        height,
+        image::ColorType::Rgba8,
+        ImageFormat::Png,
+    )
+    .map_err(io::Error::other)
+}
+
+fn save_font_atlas(path: &Path, atlas: &UiAtlasPixels) -> io::Result<()> {
+    let mut rgba = Vec::with_capacity(atlas.pixels.len() * 4);
+    for coverage in &atlas.pixels {
+        rgba.extend_from_slice(&[255, 255, 255, *coverage]);
+    }
+    save_rgba(path, atlas.width, atlas.height, &rgba)
+}
+
+fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    let width = snapshot.viewport_size.x.ceil().max(1.0) as u32;
+    let height = snapshot.viewport_size.y.ceil().max(1.0) as u32;
+    let mut pixels = vec![[0.0_f32; 4]; (width * height) as usize];
+    for face in snapshot.combined_mesh.indices.chunks_exact(3) {
+        let vertices = [
+            snapshot.combined_mesh.vertices[face[0] as usize],
+            snapshot.combined_mesh.vertices[face[1] as usize],
+            snapshot.combined_mesh.vertices[face[2] as usize],
+        ];
+        raster_triangle(
+            &mut pixels,
+            width,
+            height,
+            vertices,
+            &snapshot.image_atlas,
+            None,
+        );
+    }
+    for glyph in &snapshot.combined_mesh.glyphs {
+        raster_glyph(&mut pixels, width, height, *glyph, &snapshot.font_atlas);
+    }
+    let bytes = pixels
+        .into_iter()
+        .flat_map(|pixel| {
+            let alpha = pixel[3];
+            let rgb = if alpha > 0.0 {
+                [pixel[0] / alpha, pixel[1] / alpha, pixel[2] / alpha]
+            } else {
+                [0.0; 3]
+            };
+            [to_u8(rgb[0]), to_u8(rgb[1]), to_u8(rgb[2]), to_u8(alpha)]
+        })
+        .collect::<Vec<_>>();
+    ImageBuffer::from_raw(width, height, bytes).expect("baked image dimensions match")
+}
+
+fn raster_glyph(
+    pixels: &mut [[f32; 4]],
+    width: u32,
+    height: u32,
+    glyph: GlyphQuad,
+    atlas: &UiAtlasPixels,
+) {
+    let vertices = [
+        glyph_vertex(glyph.min, glyph.uv_min, glyph),
+        glyph_vertex(
+            Vec2::new(glyph.max.x, glyph.min.y),
+            Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+            glyph,
+        ),
+        glyph_vertex(glyph.max, glyph.uv_max, glyph),
+        glyph_vertex(
+            Vec2::new(glyph.min.x, glyph.max.y),
+            Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+            glyph,
+        ),
+    ];
+    raster_triangle(
+        pixels,
+        width,
+        height,
+        [vertices[0], vertices[1], vertices[2]],
+        atlas,
+        Some(true),
+    );
+    raster_triangle(
+        pixels,
+        width,
+        height,
+        [vertices[0], vertices[2], vertices[3]],
+        atlas,
+        Some(true),
+    );
+}
+
+fn glyph_vertex(position: Vec2, uv: Vec2, glyph: GlyphQuad) -> Vertex {
+    Vertex {
+        pos: position,
+        color: glyph.color,
+        uv,
+        mode: 1.0,
+        clip_min: glyph.clip_min,
+        clip_max: glyph.clip_max,
+        data: [0.0; 4],
+    }
+}
+
+fn raster_triangle(
+    pixels: &mut [[f32; 4]],
+    width: u32,
+    height: u32,
+    vertices: [Vertex; 3],
+    atlas: &UiAtlasPixels,
+    glyph: Option<bool>,
+) {
+    let min_x = vertices
+        .iter()
+        .map(|v| v.pos.x)
+        .fold(f32::INFINITY, f32::min)
+        .floor()
+        .max(0.0) as u32;
+    let max_x = vertices
+        .iter()
+        .map(|v| v.pos.x)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil()
+        .min(width as f32) as u32;
+    let min_y = vertices
+        .iter()
+        .map(|v| v.pos.y)
+        .fold(f32::INFINITY, f32::min)
+        .floor()
+        .max(0.0) as u32;
+    let max_y = vertices
+        .iter()
+        .map(|v| v.pos.y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil()
+        .min(height as f32) as u32;
+    let area = edge(vertices[0].pos, vertices[1].pos, vertices[2].pos);
+    if area.abs() <= f32::EPSILON {
+        return;
+    }
+    for y in min_y..max_y {
+        for x in min_x..max_x {
+            let point = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let weights = [
+                edge(vertices[1].pos, vertices[2].pos, point) / area,
+                edge(vertices[2].pos, vertices[0].pos, point) / area,
+                edge(vertices[0].pos, vertices[1].pos, point) / area,
+            ];
+            if weights.iter().any(|weight| *weight < -0.0001) {
+                continue;
+            }
+            let clip_min = interpolate_vec2(vertices.map(|v| v.clip_min), weights);
+            let clip_max = interpolate_vec2(vertices.map(|v| v.clip_max), weights);
+            if point.x < clip_min.x
+                || point.x > clip_max.x
+                || point.y < clip_min.y
+                || point.y > clip_max.y
+            {
+                continue;
+            }
+            let uv = interpolate_vec2(vertices.map(|v| v.uv), weights);
+            let color = interpolate_color(vertices.map(|v| v.color), weights);
+            let data = interpolate_vec4(vertices.map(|v| v.data), weights);
+            let mode = vertices
+                .iter()
+                .zip(weights)
+                .map(|(v, w)| v.mode * w)
+                .sum::<f32>();
+            let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
+                let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
+                [color[0], color[1], color[2], color[3] * coverage]
+            } else if mode > 4.5 {
+                let sampled = sample_atlas(atlas, uv);
+                [
+                    sampled[0] * color[0],
+                    sampled[1] * color[1],
+                    sampled[2] * color[2],
+                    sampled[3] * color[3],
+                ]
+            } else if mode > 3.5 {
+                let rgb = hsv_to_rgb(data[0], data[1], data[2]);
+                [rgb[0], rgb[1], rgb[2], uv.x.clamp(0.0, 1.0)]
+            } else if mode > 2.5 {
+                let rgb = hsv_to_rgb(uv.x.clamp(0.0, 1.0), 1.0, 1.0);
+                [rgb[0], rgb[1], rgb[2], data[0].clamp(0.0, 1.0)]
+            } else if mode > 1.5 {
+                let rgb = hsv_to_rgb(data[0], uv.x.clamp(0.0, 1.0), (1.0 - uv.y).clamp(0.0, 1.0));
+                [rgb[0], rgb[1], rgb[2], data[1].clamp(0.0, 1.0)]
+            } else {
+                color
+            };
+            blend(&mut pixels[(y * width + x) as usize], source);
+        }
+    }
+}
+
+fn edge(a: Vec2, b: Vec2, point: Vec2) -> f32 {
+    (point.x - a.x) * (b.y - a.y) - (point.y - a.y) * (b.x - a.x)
+}
+
+fn interpolate_vec2(values: [Vec2; 3], weights: [f32; 3]) -> Vec2 {
+    values[0] * weights[0] + values[1] * weights[1] + values[2] * weights[2]
+}
+
+fn interpolate_vec4(values: [[f32; 4]; 3], weights: [f32; 3]) -> [f32; 4] {
+    std::array::from_fn(|axis| {
+        values[0][axis] * weights[0] + values[1][axis] * weights[1] + values[2][axis] * weights[2]
+    })
+}
+
+fn interpolate_color(values: [Color32; 3], weights: [f32; 3]) -> [f32; 4] {
+    interpolate_vec4(values.map(color_f32), weights)
+}
+
+fn color_f32(color: Color32) -> [f32; 4] {
+    let [r, g, b, a] = color.to_rgba();
+    [
+        r as f32 / 255.0,
+        g as f32 / 255.0,
+        b as f32 / 255.0,
+        a as f32 / 255.0,
+    ]
+}
+
+fn sample_atlas(atlas: &UiAtlasPixels, uv: Vec2) -> [f32; 4] {
+    if atlas.width == 0 || atlas.height == 0 || atlas.pixels.is_empty() {
+        return [1.0; 4];
+    }
+    let x = (uv.x.clamp(0.0, 1.0) * (atlas.width.saturating_sub(1)) as f32).round() as u32;
+    let y = (uv.y.clamp(0.0, 1.0) * (atlas.height.saturating_sub(1)) as f32).round() as u32;
+    let channels = atlas.pixels.len() / (atlas.width * atlas.height) as usize;
+    let index = ((y * atlas.width + x) as usize) * channels;
+    if channels == 1 {
+        let coverage = atlas.pixels[index] as f32 / 255.0;
+        [coverage, coverage, coverage, coverage]
+    } else {
+        [
+            atlas.pixels[index] as f32 / 255.0,
+            atlas.pixels[index + 1] as f32 / 255.0,
+            atlas.pixels[index + 2] as f32 / 255.0,
+            atlas.pixels[index + 3] as f32 / 255.0,
+        ]
+    }
+}
+
+fn blend(destination: &mut [f32; 4], source: [f32; 4]) {
+    let alpha = source[3].clamp(0.0, 1.0);
+    let inverse = 1.0 - alpha;
+    destination[0] = source[0] * alpha + destination[0] * inverse;
+    destination[1] = source[1] * alpha + destination[1] * inverse;
+    destination[2] = source[2] * alpha + destination[2] * inverse;
+    destination[3] = alpha + destination[3] * inverse;
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let hue = h.rem_euclid(1.0) * 6.0;
+    let chroma = v * s;
+    let x = chroma * (1.0 - (hue.rem_euclid(2.0) - 1.0).abs());
+    let rgb = match hue as u32 {
+        0 => [chroma, x, 0.0],
+        1 => [x, chroma, 0.0],
+        2 => [0.0, chroma, x],
+        3 => [0.0, x, chroma],
+        4 => [x, 0.0, chroma],
+        _ => [chroma, 0.0, x],
+    };
+    let m = v - chroma;
+    [rgb[0] + m, rgb[1] + m, rgb[2] + m]
+}
+
+fn to_u8(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Panel, SizeBox, Text, TextStyle, UiScene, Widget};
+
+    #[test]
+    fn empty_layout_nodes_are_retained_and_named() {
+        let layout = UiMeshNode {
+            id: Uuid::nil(),
+            widget_type: "VBox".to_owned(),
+            parent: None,
+            mesh: UiMesh::default(),
+            paint_order: 0,
+        };
+        assert_eq!(node_name(&layout), format!("VBox_{}", Uuid::nil()));
+        assert!(layout.mesh.is_empty());
+    }
+
+    #[test]
+    fn scene_snapshot_assigns_leaf_mesh_to_layout_hierarchy() {
+        let text = Text::new("mesh", TextStyle::default());
+        let text_id = text.id();
+        let size_box = SizeBox::new().with_child(text);
+        let size_box_id = size_box.id();
+        let mut root = Panel::new();
+        let root_id = root.id();
+        root.push(size_box);
+
+        let snapshot = UiScene::new(root).mesh_snapshot(Vec2::new(320.0, 180.0));
+        let size_box = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == size_box_id)
+            .expect("layout node should be retained");
+        assert_eq!(size_box.parent, Some(root_id));
+        assert!(size_box.mesh.is_empty());
+        let text = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == text_id)
+            .expect("leaf node should be retained");
+        assert_eq!(text.parent, Some(size_box_id));
+        assert!(!text.mesh.is_empty());
+    }
+
+    #[test]
+    fn hsv_primary_colors_match_ui_shader() {
+        assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
+        assert_eq!(hsv_to_rgb(1.0 / 3.0, 1.0, 1.0), [0.0, 1.0, 0.0]);
+        assert_eq!(hsv_to_rgb(2.0 / 3.0, 1.0, 1.0), [0.0, 0.0, 1.0]);
+    }
+}

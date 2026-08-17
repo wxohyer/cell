@@ -3,6 +3,9 @@
 `eui` 是 Cell 的保留式 UI crate，负责 Widget、布局、事件传播、样式、文本和 UI
 绘制描述。它不拥有窗口事件循环、GPU surface 或具体应用的业务状态。
 
+由多个基础 Widget 组成、带有 Cell 应用级展示语义的控件位于
+[`eui_components`](../eui_components/README.md)，不反向放入本 crate。
+
 ## 当前能力
 
 - measure/arrange 两阶段布局与逻辑像素坐标；
@@ -15,6 +18,7 @@
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
 - 声明式 EUI XML/CSS 构建；
 - 由 `math` 提供几何、颜色和 UI 网格数据。
+- 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 
 ## 设计边界
 
@@ -22,6 +26,7 @@
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - GPU 提交由 `render` 或应用 runtime 完成。
+- 日志视图、编辑器工作区壳和统计面板等产品级组合控件由 `eui_components` 提供。
 
 声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。它统一负责
 XML/CSS 构建、绑定同步以及根 `SizeBox` 随窗口尺寸更新；需要保留构建性能数据的应用

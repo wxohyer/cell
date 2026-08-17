@@ -17,6 +17,7 @@
 | `math`、`blueprint`、`cell_perf` | `cell_core` |
 | `db` | `cell_core`、`cell_id`、`cell_permission`、`cell_storage` |
 | `eui` | `cell_core`、`animation`、`math` |
+| `eui_components` | `eui`、`math` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
 | `editor` | `cell_core`、`blueprint`、`math` |
 | `input` | `cell_core`、`math`；可选 `eui` |
@@ -43,6 +44,8 @@ cargo metadata --no-deps --format-version 1
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
 - `editor` 不拥有窗口、surface 或平台主循环。
 - 正式 crate 不依赖 `app/*` 或 `arena/*`。
+- `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
+  `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。
 - 应用层负责选择 feature 和具体适配器。
 - 新增跨 crate 边时，必须在本页说明责任归属和替代方案。
 - 需要权限判定的模块依赖 `cell_permission`；纯算法或纯数据模块不为满足形式统一而

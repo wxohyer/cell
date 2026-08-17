@@ -14,6 +14,8 @@
 
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
 pub mod declarative;
+/// UI mesh diagnostics and DCC export.
+pub mod export;
 /// 字体资源与字形缓存。
 pub mod font;
 /// 框架元素（边距、阴影）与视觉容器。
@@ -41,6 +43,7 @@ pub use declarative::{
     DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
     WidgetFactoryRegistry,
 };
+pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
 pub use font::{FontAtlas, FontId, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。

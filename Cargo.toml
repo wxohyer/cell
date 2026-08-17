@@ -11,6 +11,7 @@ members = [
     "blueprint",
     "editor",
     "eui",
+    "eui_components",
     "eui_winit",
     "animation",
     "core",
@@ -74,6 +75,7 @@ web-sys = { version = "0.3", features = [
     "Window",
 ] }
 eui_winit = { path = "eui_winit" }
+eui_components = { path = "eui_components" }
 
 [profile.perf]
 inherits = "release"

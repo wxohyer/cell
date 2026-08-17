@@ -3,6 +3,7 @@ pub mod history;
 pub mod legacy_import;
 pub mod model;
 pub mod operation_history;
+pub mod project_layout;
 pub mod resource;
 pub mod resource_access;
 pub mod resource_error;
@@ -22,6 +23,12 @@ pub use model::{Canvas, Document, Node, NodeKind, Point, Project, ProjectMetadat
 pub use operation_history::{
     ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,
     OperationHistoryError, ReversibleOperation,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use project_layout::ProjectWorkspace;
+pub use project_layout::{
+    ARCHIVE_EXTENSION, PACKAGE_EXTENSION, PROJECT_FORMAT, PROJECT_FORMAT_VERSION,
+    ProjectContainerKind, ProjectLayout, ProjectLayoutError, ProjectManifest, WORKSPACE_EXTENSION,
 };
 pub use resource::{
     AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference,

@@ -6,6 +6,8 @@
 ## 职责
 
 - 使用统一类型化 ID 标识工程、资源、资源版本和工程检查点；
+- 定义 `.cell`、`.cellarchive` 和 `.cellpack` 的容器身份，并创建、打开和校验 `.cell`
+  目录工程；
 - 维护可仅加载元数据的资源目录；
 - 使用 SHA-256 内容寻址对象存储正文，相同内容只保存一份；
 - 提交不可变资源版本、建立工程检查点并切换当前版本；
@@ -26,6 +28,7 @@
 ## 公共入口
 
 - `ResourceRepository` / `ResourceCatalog`
+- `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest` / `ProjectContainerKind`
 - `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`
 - `AssetRecord` / `AssetRevision` / `ProjectCheckpoint`
 - `ReversibleOperation` / `ChangeSet` / `OperationHistory`
@@ -54,6 +57,12 @@ cargo test -p db
 仅供可信宿主和内部迁移使用。自动恢复日志和发布包仍属于后续实施范围，不能视为现有
 API。
 
+`ProjectWorkspace::create` 可以建立包含 `project.json`、`Content/` 和内部 `.cell/` 的新
+目录工程；应用把 `ProjectLayout::resource_storage_root()` 返回的 `.cell/` 路径挂载为
+`project://`，再用 `ResourceRepository::create` 初始化资源目录。`.cellarchive` 归档和
+`.cellpack` 发布包目前尚未实现，不能把扩展名识别误认为已有压缩、签名或挂载能力。
+
 已接受的资源、版本、加载和权限演进方案见
-[文档与资源管理系统](../docs/architecture/document-resource-system.md)。其中每项能力以本文和
-源码标明的落地状态为准。
+[文档与资源管理系统](../docs/architecture/document-resource-system.md)，工程文件组织见
+[工程容器格式](../docs/architecture/project-container-format.md)。其中每项能力以本文和源码
+标明的落地状态为准。

@@ -37,3 +37,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0007：统一类型化 ID](0007-unified-typed-id.md)
 - [ADR-0008：存储与资源语义分层](0008-storage-resource-separation.md)
 - [ADR-0009：Console 作为 Control 前端](0009-console-control-frontend.md)
+- [ADR-0010：区分编辑工程、交换归档与发布包](0010-project-container-formats.md)

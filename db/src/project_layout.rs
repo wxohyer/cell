@@ -1,0 +1,421 @@
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{AssetId, ProjectId};
+
+pub const PROJECT_FORMAT: &str = "cell-project";
+pub const PROJECT_FORMAT_VERSION: u32 = 1;
+pub const WORKSPACE_EXTENSION: &str = "cell";
+pub const ARCHIVE_EXTENSION: &str = "cellarchive";
+pub const PACKAGE_EXTENSION: &str = "cellpack";
+
+const MANIFEST_FILE: &str = "project.json";
+const CONTENT_DIRECTORY: &str = "Content";
+const INTERNAL_DIRECTORY: &str = ".cell";
+#[cfg(not(target_arch = "wasm32"))]
+const REQUIRED_CONTENT_DIRECTORIES: &[&str] = &[
+    "UI",
+    "Blueprints",
+    "Documents",
+    "Scenes",
+    "Assets/Images",
+    "Assets/Fonts",
+    "Assets/Models",
+    "Assets/Materials",
+    "Assets/Audio",
+];
+#[cfg(not(target_arch = "wasm32"))]
+const REQUIRED_INTERNAL_DIRECTORIES: &[&str] = &["objects", "refs", "journal", "migrations"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectContainerKind {
+    WorkspaceDirectory,
+    EditableArchive,
+    PublishedPackage,
+}
+
+impl ProjectContainerKind {
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::WorkspaceDirectory => WORKSPACE_EXTENSION,
+            Self::EditableArchive => ARCHIVE_EXTENSION,
+            Self::PublishedPackage => PACKAGE_EXTENSION,
+        }
+    }
+
+    pub const fn supports_in_place_editing(self) -> bool {
+        matches!(self, Self::WorkspaceDirectory)
+    }
+
+    pub const fn preserves_editable_source(self) -> bool {
+        !matches!(self, Self::PublishedPackage)
+    }
+
+    pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
+        match path.as_ref().extension().and_then(|value| value.to_str()) {
+            Some(WORKSPACE_EXTENSION) => Some(Self::WorkspaceDirectory),
+            Some(ARCHIVE_EXTENSION) => Some(Self::EditableArchive),
+            Some(PACKAGE_EXTENSION) => Some(Self::PublishedPackage),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectManifest {
+    pub format: String,
+    pub format_version: u32,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub entrypoints: BTreeMap<String, AssetId>,
+}
+
+impl ProjectManifest {
+    pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            format: PROJECT_FORMAT.to_owned(),
+            format_version: PROJECT_FORMAT_VERSION,
+            project_id,
+            name: name.into(),
+            created_at: now,
+            updated_at: now,
+            entrypoints: BTreeMap::new(),
+        }
+    }
+
+    pub fn set_entrypoint(&mut self, role: impl Into<String>, asset_id: AssetId) {
+        self.entrypoints.insert(role.into(), asset_id);
+        self.updated_at = Utc::now();
+    }
+
+    pub fn validate(&self) -> Result<(), ProjectLayoutError> {
+        if self.format != PROJECT_FORMAT {
+            return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
+        }
+        if self.format_version != PROJECT_FORMAT_VERSION {
+            return Err(ProjectLayoutError::UnsupportedVersion {
+                expected: PROJECT_FORMAT_VERSION,
+                actual: self.format_version,
+            });
+        }
+        if self.name.trim().is_empty() {
+            return Err(ProjectLayoutError::InvalidManifest(
+                "project name cannot be empty".to_owned(),
+            ));
+        }
+        if self
+            .entrypoints
+            .keys()
+            .any(|role| !is_valid_entrypoint_role(role))
+        {
+            return Err(ProjectLayoutError::InvalidManifest(
+                "entrypoint roles must use non-empty letters, digits, `-`, `_`, or `.`".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn is_valid_entrypoint_role(role: &str) -> bool {
+    !role.is_empty()
+        && role.len() <= 128
+        && role
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_' | b'.'))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectLayout {
+    root: PathBuf,
+}
+
+impl ProjectLayout {
+    pub fn new(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        let root = root.into();
+        validate_workspace_path(&root)?;
+        Ok(Self { root })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn manifest_path(&self) -> PathBuf {
+        self.root.join(MANIFEST_FILE)
+    }
+
+    pub fn content_root(&self) -> PathBuf {
+        self.root.join(CONTENT_DIRECTORY)
+    }
+
+    pub fn ui_root(&self) -> PathBuf {
+        self.content_root().join("UI")
+    }
+
+    pub fn blueprints_root(&self) -> PathBuf {
+        self.content_root().join("Blueprints")
+    }
+
+    pub fn documents_root(&self) -> PathBuf {
+        self.content_root().join("Documents")
+    }
+
+    pub fn scenes_root(&self) -> PathBuf {
+        self.content_root().join("Scenes")
+    }
+
+    /// Root to mount as `project://` for `ResourceRepository`.
+    pub fn resource_storage_root(&self) -> PathBuf {
+        self.root.join(INTERNAL_DIRECTORY)
+    }
+
+    pub fn catalog_path(&self) -> PathBuf {
+        self.resource_storage_root().join("catalog.json")
+    }
+
+    pub fn objects_root(&self) -> PathBuf {
+        self.resource_storage_root().join("objects")
+    }
+}
+
+#[derive(Clone, Debug)]
+#[cfg(not(target_arch = "wasm32"))]
+pub struct ProjectWorkspace {
+    layout: ProjectLayout,
+    manifest: ProjectManifest,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ProjectWorkspace {
+    /// Creates a new editable workspace without overwriting an existing path.
+    ///
+    /// The directory is assembled beside the destination and renamed into place,
+    /// so callers never observe a partially initialized project.
+    pub fn create(
+        root: impl Into<PathBuf>,
+        manifest: ProjectManifest,
+    ) -> Result<Self, ProjectLayoutError> {
+        manifest.validate()?;
+        let layout = ProjectLayout::new(root)?;
+        if layout.root().exists() {
+            return Err(ProjectLayoutError::AlreadyExists(layout.root().to_owned()));
+        }
+
+        let parent = non_empty_parent(layout.root());
+        fs::create_dir_all(parent)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".cell-project-")
+            .tempdir_in(parent)?;
+        materialize(staging.path(), &manifest)?;
+        fs::rename(staging.path(), layout.root())?;
+
+        Ok(Self { layout, manifest })
+    }
+
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        let layout = ProjectLayout::new(root)?;
+        if !layout.root().is_dir() {
+            return Err(ProjectLayoutError::MissingRequiredPath(
+                layout.root().to_owned(),
+            ));
+        }
+
+        require_file(&layout.manifest_path())?;
+        require_directory(&layout.content_root())?;
+        require_directory(&layout.resource_storage_root())?;
+        for relative in REQUIRED_CONTENT_DIRECTORIES {
+            require_directory(&layout.content_root().join(relative))?;
+        }
+        for relative in REQUIRED_INTERNAL_DIRECTORIES {
+            require_directory(&layout.resource_storage_root().join(relative))?;
+        }
+
+        let manifest =
+            serde_json::from_slice::<ProjectManifest>(&fs::read(layout.manifest_path())?)?;
+        manifest.validate()?;
+        Ok(Self { layout, manifest })
+    }
+
+    pub fn layout(&self) -> &ProjectLayout {
+        &self.layout
+    }
+
+    pub fn manifest(&self) -> &ProjectManifest {
+        &self.manifest
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ProjectLayoutError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("project manifest JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("editable project workspace must end with `.{WORKSPACE_EXTENSION}`: {0:?}")]
+    InvalidWorkspacePath(PathBuf),
+    #[error("project path already exists and will not be overwritten: {0:?}")]
+    AlreadyExists(PathBuf),
+    #[error("required project path is missing: {0:?}")]
+    MissingRequiredPath(PathBuf),
+    #[error("required project directory is not a directory: {0:?}")]
+    ExpectedDirectory(PathBuf),
+    #[error("unsupported project format: {0}")]
+    UnsupportedFormat(String),
+    #[error("unsupported project format version {actual}; expected {expected}")]
+    UnsupportedVersion { expected: u32, actual: u32 },
+    #[error("invalid project manifest: {0}")]
+    InvalidManifest(String),
+}
+
+fn validate_workspace_path(path: &Path) -> Result<(), ProjectLayoutError> {
+    let has_name = path.file_stem().is_some_and(|name| !name.is_empty());
+    let has_extension = path
+        .extension()
+        .is_some_and(|extension| extension == WORKSPACE_EXTENSION);
+    if has_name && has_extension {
+        Ok(())
+    } else {
+        Err(ProjectLayoutError::InvalidWorkspacePath(path.to_owned()))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn non_empty_parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLayoutError> {
+    let content = root.join(CONTENT_DIRECTORY);
+    let internal = root.join(INTERNAL_DIRECTORY);
+    for relative in REQUIRED_CONTENT_DIRECTORIES {
+        fs::create_dir_all(content.join(relative))?;
+    }
+    for relative in REQUIRED_INTERNAL_DIRECTORIES {
+        fs::create_dir_all(internal.join(relative))?;
+    }
+
+    let mut json = serde_json::to_vec_pretty(manifest)?;
+    json.push(b'\n');
+    fs::write(root.join(MANIFEST_FILE), json)?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn require_file(path: &Path) -> Result<(), ProjectLayoutError> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(ProjectLayoutError::MissingRequiredPath(path.to_owned()))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn require_directory(path: &Path) -> Result<(), ProjectLayoutError> {
+    if path.is_dir() {
+        Ok(())
+    } else if path.exists() {
+        Err(ProjectLayoutError::ExpectedDirectory(path.to_owned()))
+    } else {
+        Err(ProjectLayoutError::MissingRequiredPath(path.to_owned()))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    use super::*;
+
+    fn manifest() -> ProjectManifest {
+        let mut generator = SequenceIdGenerator::default();
+        ProjectManifest::new(generator.generate(), "Topology Lab")
+    }
+
+    #[test]
+    fn creates_and_opens_the_workspace_layout() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("TopologyLab.cell");
+        let expected = manifest();
+
+        let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
+        assert_eq!(created.manifest(), &expected);
+        assert!(created.layout().ui_root().is_dir());
+        assert!(created.layout().blueprints_root().is_dir());
+        assert!(created.layout().documents_root().is_dir());
+        assert!(created.layout().scenes_root().is_dir());
+        assert!(created.layout().objects_root().is_dir());
+        assert!(!created.layout().catalog_path().exists());
+
+        let opened = ProjectWorkspace::open(&root).unwrap();
+        assert_eq!(opened.manifest(), &expected);
+        assert_eq!(opened.layout().resource_storage_root(), root.join(".cell"));
+    }
+
+    #[test]
+    fn refuses_invalid_extensions_and_existing_destinations() {
+        let temporary = tempfile::tempdir().unwrap();
+        let invalid = temporary.path().join("TopologyLab.zip");
+        assert!(matches!(
+            ProjectWorkspace::create(invalid, manifest()),
+            Err(ProjectLayoutError::InvalidWorkspacePath(_))
+        ));
+
+        let existing = temporary.path().join("Existing.cell");
+        fs::create_dir(&existing).unwrap();
+        assert!(matches!(
+            ProjectWorkspace::create(existing, manifest()),
+            Err(ProjectLayoutError::AlreadyExists(_))
+        ));
+    }
+
+    #[test]
+    fn validates_manifest_format_and_entrypoint_roles() {
+        let mut invalid_version = manifest();
+        invalid_version.format_version += 1;
+        assert!(matches!(
+            invalid_version.validate(),
+            Err(ProjectLayoutError::UnsupportedVersion { .. })
+        ));
+
+        let mut generator = SequenceIdGenerator::new(10);
+        let mut invalid_role = manifest();
+        invalid_role.set_entrypoint("main ui", generator.generate());
+        assert!(matches!(
+            invalid_role.validate(),
+            Err(ProjectLayoutError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn identifies_the_three_container_kinds() {
+        assert_eq!(
+            ProjectContainerKind::from_path("Demo.cell"),
+            Some(ProjectContainerKind::WorkspaceDirectory)
+        );
+        assert_eq!(
+            ProjectContainerKind::from_path("Demo.cellarchive"),
+            Some(ProjectContainerKind::EditableArchive)
+        );
+        assert_eq!(
+            ProjectContainerKind::from_path("Demo.cellpack"),
+            Some(ProjectContainerKind::PublishedPackage)
+        );
+        assert!(ProjectContainerKind::WorkspaceDirectory.supports_in_place_editing());
+        assert!(!ProjectContainerKind::EditableArchive.supports_in_place_editing());
+        assert!(ProjectContainerKind::EditableArchive.preserves_editable_source());
+        assert!(!ProjectContainerKind::PublishedPackage.preserves_editable_source());
+    }
+}

@@ -1,0 +1,119 @@
+# 工程容器格式
+
+> 状态：第一阶段已实现。`db::ProjectWorkspace` 可以创建和打开 `.cell/` 目录工程；
+> `.cellarchive` 与 `.cellpack` 目前只有格式身份和边界定义，尚未实现归档、签名或挂载。
+
+Cell 将“正在编辑的工程”“用于交换的归档”“发布运行包”和“可随时删除的调试导出”
+分开管理，避免把源数据、历史数据和临时检查文件混在一起。
+
+## 三种工程容器
+
+| 后缀 | 角色 | 可编辑 | 当前状态 |
+| --- | --- | --- | --- |
+| `.cell/` | 日常工作的目录工程 | 是 | 已实现目录创建、清单读写与结构校验 |
+| `.cellarchive` | `.cell/` 的可恢复压缩快照，用于备份和交换 | 解包后编辑 | 格式待实现 |
+| `.cellpack` | 发布给运行时的只读包 | 否 | 格式待实现 |
+
+`.cellarchive` 不是日常工作目录，编辑器不在压缩文件内部直接修改内容；`.cellpack` 只包含
+运行时需要的数据，未来可以加入随机访问索引、压缩、校验和与签名。
+
+## `.cell/` 第一版布局
+
+```text
+MyProject.cell/
+├── project.json
+├── Content/
+│   ├── UI/
+│   ├── Blueprints/
+│   ├── Documents/
+│   ├── Scenes/
+│   └── Assets/
+│       ├── Images/
+│       ├── Fonts/
+│       ├── Models/
+│       ├── Materials/
+│       └── Audio/
+└── .cell/
+    ├── catalog.json          # ResourceRepository 首次创建后生成
+    ├── objects/
+    ├── refs/
+    ├── journal/
+    └── migrations/
+```
+
+- `project.json` 是轻量工程清单，保存格式版本、`ProjectId`、显示名称、时间和入口资源；
+- `Content/` 保存作者可识别、可直接组织的声明式 UI、Blueprint、工程文档和源资源；
+- `.cell/` 是 `db` 管理的内部数据根，不作为用户手工编辑入口；
+- 应用将 `.cell/` 挂载为 `project://` 后，现有 `ResourceRepository` 仍使用
+  `project://catalog.json` 和 `project://objects/...`，不需要改变公共资源 API；
+- `refs/`、`journal/` 和 `migrations/` 在第一阶段只预留目录，引用切换、崩溃恢复和通用
+  迁移框架尚未实现。
+
+`Content/` 中的路径用于展示和工程组织，不是资源身份。被资源系统管理的对象仍使用
+`AssetId`，版本正文仍进入内容寻址的 `objects/`。应用或领域适配器负责把可编辑源文件
+注册为资源，`db` 不解释 UI、Blueprint 或 Markdown 的业务语义。
+
+## `project.json`
+
+第一版示例：
+
+```json
+{
+  "format": "cell-project",
+  "format_version": 1,
+  "project_id": "project:00000000-0000-7000-8000-000000000001",
+  "name": "My Project",
+  "created_at": "2026-08-17T08:00:00Z",
+  "updated_at": "2026-08-17T08:00:00Z",
+  "entrypoints": {
+    "main.ui": "asset:00000000-0000-7000-8000-000000000002"
+  }
+}
+```
+
+入口采用可扩展的“角色到 `AssetId`”映射，而不是把应用业务写死在底层格式中。角色名只
+允许字母、数字、`-`、`_` 和 `.`。遇到未知格式或未知版本时必须明确拒绝打开，不能猜测
+解析。
+
+## 虚拟存储映射
+
+| 命名空间 | 建议内容 | 是否属于权威工程数据 |
+| --- | --- | --- |
+| `project://` | `.cell/` 内的目录、对象、引用和恢复数据 | 是 |
+| `package://` | 已挂载 `.cellpack` 的只读内容 | 是，但不可编辑 |
+| `user://` | 用户偏好、最近工程和本机配置 | 否 |
+| `cache://` | 缩略图、编译结果和可重建缓存 | 否 |
+| `temp://` | 单次会话临时文件 | 否 |
+
+命名空间由 `cell_storage` 提供字节存储能力；资源身份、版本和工程容器语义仍由 `db`
+负责。
+
+## 调试导出
+
+OBJ、glTF、截图、帧抓取和诊断日志不是工程权威数据，不放入 `.cell/`，也不进入 Git。
+仓库根目录使用被忽略的 `exports/` 作为本地默认位置：
+
+```text
+exports/
+└── MyProject/
+    └── 2026-08-17_16-20-05/
+        ├── ui-batched.obj
+        ├── ui-hierarchy.gltf
+        ├── textures/
+        └── export.json
+```
+
+每次导出使用独立时间目录，避免覆盖证据；`export.json` 可记录来源工程 ID、导出命令、
+应用版本和时间。需要长期共享的样本应经人工筛选后放入明确的测试夹具或发布附件，不能
+因为位于 `exports/` 就被当成可恢复数据。
+
+## 创建与打开
+
+`ProjectWorkspace::create` 只接受以 `.cell` 结尾且尚不存在的目标。它先在同级临时目录
+完成整个结构，再重命名到目标位置，避免应用看到半初始化工程。`ProjectWorkspace::open`
+会检查清单、格式版本和必要目录，但不会自动创建 `catalog.json`；资源目录仍由
+`ResourceRepository::create` 初始化。
+
+旧 RON `ProjectRepository` 和旧工程导入接口继续保留。本阶段没有自动把旧工程移动到
+`.cell/`，迁移必须通过明确的导入流程完成。
+

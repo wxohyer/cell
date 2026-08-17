@@ -74,32 +74,27 @@ PPT 第一阶段按“原文件加预览产物”管理。只有确定需要在 
 
 ## 存储布局
 
-目标桌面编辑工程采用目录形态，以便增量更新和快速恢复：
+工程容器、可编辑源文件、内部资源仓库和调试导出的完整边界见
+[工程容器格式](project-container-format.md)。当前桌面编辑工程采用以下已落地目录外壳，以便
+增量更新和后续恢复：
 
 ```text
 MyCourse.cell/
-├── project.meta
-├── catalog.sqlite
-├── objects/
-│   ├── 3a/3a8f...
-│   └── b7/b71c...
-├── refs/
-│   ├── workspace
-│   └── published
-├── journal/
-│   └── current.log
-└── cache/
-    ├── thumbnails/
-    ├── compiled/
-    └── previews/
+├── project.json
+├── Content/
+└── .cell/
+    ├── catalog.json
+    ├── objects/
+    ├── refs/
+    ├── journal/
+    └── migrations/
 ```
 
-- 目录数据库保存小型元数据、依赖、版本、权限和对象索引；
-- `objects/` 保存不可变内容块，相同内容只存一份；
-- `journal/` 保存尚未合并到检查点的恢复记录；
-- `cache/` 不属于权威数据，可以清除并重新生成；
-- 写入顺序为内容对象、目录事务、引用切换，最后清理旧对象；
-- 垃圾回收只删除所有版本、引用和恢复日志均不可达的对象。
+- `project.json` 保存工程身份、格式版本和入口资源；
+- `Content/` 保存作者可识别的可编辑源文件；
+- `.cell/` 挂载为 `project://`，其中 `objects/` 保存不可变内容块；
+- `refs/`、`journal/` 和 `migrations/` 当前只创建目录，相应行为仍待实现；
+- 可重建缓存使用 `cache://`，不属于权威工程数据。
 
 SQLite 是桌面目录实现候选，不是公共 API。底层字节读写、虚拟路径和平台后端由
 [`cell_storage`](storage-system.md) 提供；`db` 负责目录事务、对象可达性和资源语义。

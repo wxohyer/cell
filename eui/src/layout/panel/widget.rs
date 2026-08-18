@@ -255,6 +255,8 @@ impl Panel {
                     self.vertical_scrollbar.thumb_drag_anchor =
                         pointer.position.y - thumb_rect.min.y;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_layout();
                     ctx.stop_propagation();
                     return true;
                 }
@@ -280,6 +282,8 @@ impl Panel {
                     self.vertical_scrollbar.thumb_pressed = true;
                     self.vertical_scrollbar.thumb_hovered = true;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_layout();
                     ctx.stop_propagation();
                     return true;
                 }
@@ -300,6 +304,8 @@ impl Panel {
                     self.horizontal_scrollbar.thumb_drag_anchor =
                         pointer.position.x - thumb_rect.min.x;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_layout();
                     ctx.stop_propagation();
                     return true;
                 }
@@ -325,6 +331,8 @@ impl Panel {
                     self.horizontal_scrollbar.thumb_pressed = true;
                     self.horizontal_scrollbar.thumb_hovered = true;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_layout();
                     ctx.stop_propagation();
                     return true;
                 }
@@ -385,6 +393,7 @@ impl Panel {
             let fraction = target / scroll_range;
             self.set_scroll_fraction(axis, fraction);
         }
+        ctx.request_layout();
         ctx.stop_propagation();
         true
     }
@@ -407,6 +416,8 @@ impl Panel {
         scrollbar.thumb_pressed = false;
         scrollbar.thumb_drag_anchor = 0.0;
         self.dirty = true;
+        ctx.release_pointer();
+        ctx.request_layout();
         ctx.stop_propagation();
         self.update_thumb_hover(axis, pointer.position);
         true
@@ -437,6 +448,7 @@ impl Panel {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    ctx.request_paint();
                 }
             }
             PointerEventKind::Up => {
@@ -452,6 +464,7 @@ impl Panel {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    ctx.request_paint();
                 }
             }
         }

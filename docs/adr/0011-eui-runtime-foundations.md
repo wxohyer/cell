@@ -23,8 +23,11 @@ ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级
 内置控件交互已不再由 `UiScene` 的具体类型链驱动；旧 typed-event 生成逻辑已隔离为兼容
 适配器。Pointer、Wheel、Key、Text、IME、Focus 和 Command 已接入同一个传播路由；命中、
 浮层 viewport、IME 光标和隐藏页面查找也已改为 Widget 协议，Scene 生产路径不再依赖具体
-控件 downcast。声明式内置构造和默认 binding 已进入统一 Registry。EventContext 输出、
-完整 Widget Descriptor schema，以及 measure/arrange 布局收敛仍在迁移中。
+控件 downcast。`EventContext` 已统一承载 Action、焦点、指针捕获、失效、光标与剪贴板输出，
+Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；尚未迁移的拖动控件保留
+pointer down 自动捕获兼容回退。声明式内置构造和默认 binding 已进入统一 Registry。
+完整 Widget Descriptor schema、聚合 `WidgetInteraction` 的退出，以及 measure/arrange
+布局收敛仍在迁移中。
 
 ## 决策
 
@@ -83,7 +86,7 @@ ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 内置控件交互、命中与场景服务已迁移到 Widget 协议；所有语义输入共享传播路径，旧 typed-event 生成隔离在兼容适配器；继续统一 EventContext 输出 |
+| `update_widget_interactions` 聚合状态 | `Widget::event` + `EventRouter` | 内置控件交互、命中与场景服务已迁移到 Widget 协议；所有语义输入共享传播路径，EventContext 输出已接入 Scene，旧 typed-event 生成隔离在兼容适配器；继续逐控件迁移聚合交互 |
 | `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |

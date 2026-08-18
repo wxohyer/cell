@@ -121,9 +121,9 @@ pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
 pub use widget::{
-    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand,
-    UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent,
-    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInteraction,
-    WidgetInvalidation, WidgetRef, WidgetRole, WidgetUpdate,
+    EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
+    TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
+    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId,
+    WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetRole, WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

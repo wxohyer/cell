@@ -8,7 +8,9 @@
 2. Target：只处理目标控件；
 3. Bubble：从目标向根返回。
 
-控件可以通过 `EventContext::stop_propagation` 终止后续传播。
+控件可以通过 `EventContext::stop_propagation` 终止后续传播。事件回调还可以直接发出
+`UiAction`，请求焦点、指针捕获/释放、Paint/Layout 失效，并返回光标或剪贴板输出；Scene
+按传播顺序合并结果，同一种单值请求以后到的处理器为准。
 
 `UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer/Wheel
 沿命中路径传播；键盘、文字、输入法和编辑命令沿当前焦点路径传播；FocusOut/FocusIn
@@ -24,21 +26,26 @@ DockPanel 已改由
 还统一回传焦点、剪贴板、交互后二次布局和光标请求。Menu、TabView、ListView 与 TreeView
 也已迁移；List Action 同时保留 index、运行时 UUID 和声明式 key。内置控件交互不再由
 `UiScene` 的具体类型链驱动。控件专用事件数组在迁移期继续保留，并由独立兼容适配器从
-Action 结果生成；这还不是已经完成的统一事件路由。
+Action 结果生成。
 
 选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
 Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与打开来源；InputNumber 和
 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义；Message Action
 保留消息 ID、key 和关闭原因，Inspector Action 保留属性 key 与强类型值，DockPanel Action
 保留调整区域与钳制后的实际尺寸。
-控件仍通过 `WidgetInteraction` 消费兼容的聚合状态；事件处理输出继续收敛到
-`EventContext` 的目标与迁移约束见
+大部分内置控件仍通过 `WidgetInteraction` 消费兼容的聚合状态；直接处理路由事件的
+Canvas、Panel/ScrollView scrollbar 与 LogView 已通过 `EventContext` 请求捕获和失效。
+其余控件逐步迁移的约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
 ## 指针捕获
 
 Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Slider、Scrollbar、
 窗口拖动等操作即使移出原命中区域也应继续收到事件，并在结束时可靠释放捕获。
+
+事件处理器使用 `capture_pointer` 和 `release_pointer` 明确管理捕获；pointer up 后 Scene
+还会无条件释放，防止异常路径留下悬挂捕获。迁移期对尚未显式请求的 pointer down 保留
+自动捕获命中路径的兼容回退，新控件不应依赖该回退。
 
 ## 焦点与文本
 

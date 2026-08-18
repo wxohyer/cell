@@ -317,12 +317,13 @@ impl Canvas {
         }
     }
 
-    fn handle_pointer_event(&mut self, pointer: PointerEvent) {
+    fn handle_pointer_event(&mut self, pointer: PointerEvent) -> bool {
         match pointer.kind {
             PointerEventKind::Down => {
                 if pointer.pressed {
                     self.panning = true;
                     self.last_pointer_position = pointer.position;
+                    return true;
                 }
             }
             PointerEventKind::Move => {
@@ -332,15 +333,21 @@ impl Canvas {
                     if delta.length_squared() > 0.0 {
                         let origin = self.view_origin - delta / self.current_zoom();
                         self.set_view_origin(origin);
+                        return true;
                     }
                 } else {
+                    let changed = self.panning;
                     self.panning = false;
+                    return changed;
                 }
             }
             PointerEventKind::Up => {
+                let changed = self.panning;
                 self.panning = false;
+                return changed;
             }
         }
+        false
     }
 }
 
@@ -535,10 +542,16 @@ impl Widget for Canvas {
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
-        if !rect_contains(self.viewport, pointer.position) {
+        if !rect_contains(self.viewport, pointer.position) && !self.panning {
             return;
         }
-        self.handle_pointer_event(*pointer);
+        if self.handle_pointer_event(*pointer) {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Move => ctx.request_layout(),
+                PointerEventKind::Up => ctx.release_pointer(),
+            }
+        }
     }
 }
 

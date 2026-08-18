@@ -491,6 +491,8 @@ impl Widget for LogView {
                     self.selection_head = Some(position);
                     self.pointer_selecting = true;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_paint();
                 }
             }
             PointerEventKind::Move if self.pointer_selecting && pointer.pressed => {
@@ -499,6 +501,7 @@ impl Widget for LogView {
                 {
                     self.selection_head = Some(position);
                     self.dirty = true;
+                    ctx.request_paint();
                 }
             }
             PointerEventKind::Up if self.pointer_selecting => {
@@ -507,6 +510,8 @@ impl Widget for LogView {
                 }
                 self.pointer_selecting = false;
                 self.dirty = true;
+                ctx.release_pointer();
+                ctx.request_paint();
             }
             PointerEventKind::Move | PointerEventKind::Up => {}
         }

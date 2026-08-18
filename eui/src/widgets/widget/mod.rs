@@ -14,7 +14,7 @@ pub mod ui_event;
 pub mod widget_id;
 pub mod widget_trait;
 
-pub use event_context::EventContext;
+pub use event_context::{EventContext, PointerCaptureRequest};
 pub use event_phase::UiEventPhase;
 pub use interaction::WidgetInteraction;
 pub use pointer_event::{PointerEvent, PointerEventKind};

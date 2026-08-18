@@ -41,11 +41,12 @@ use super::tab::TabEvent;
 use super::text_input::TextInputEvent;
 use super::time_picker::TimePickerEvent;
 use super::tree::TreeViewEvent;
+use super::widget::event_context::EventOutput;
 use super::widget::{
-    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand,
-    UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent,
-    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInteraction,
-    WidgetInvalidation, WidgetRole,
+    EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
+    TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
+    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId,
+    WidgetInteraction, WidgetInvalidation, WidgetRole,
 };
 use super::window::WindowEvent;
 use crate::export::UiMeshSnapshot;
@@ -136,6 +137,9 @@ pub struct UiFrame {
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,
     post_interaction_layout: bool,
+    event_focus_request: Option<WidgetId>,
+    pointer_capture_request: Option<PointerCaptureRequest>,
+    event_paint_requested: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -458,8 +462,6 @@ impl UiScene {
             ..UiFrame::default()
         };
         let mut focus_request = None;
-        let focused_id = self.focus.current();
-        let focus_visible = self.focus.is_visible();
         let current_focus = self.focus.current();
         let focus_origin = self.focus.origin();
         dispatch_focus_transition(
@@ -486,7 +488,12 @@ impl UiScene {
                     &path,
                     &mut frame,
                 );
-                self.pointer_capture = Some(path);
+                self.pointer_capture = match frame.pointer_capture_request.take() {
+                    Some(request) => pointer_capture_path(&path, request),
+                    // Compatibility fallback for widgets that still use the
+                    // aggregated WidgetInteraction path for dragging.
+                    None => Some(path),
+                };
             }
             if pointer.released {
                 let path = self
@@ -500,6 +507,9 @@ impl UiScene {
                     &path,
                     &mut frame,
                 );
+                // Pointer capture never survives the matching pointer-up.
+                frame.pointer_capture_request = None;
+                self.pointer_capture = None;
             }
 
             let moved = self
@@ -521,6 +531,9 @@ impl UiScene {
                     &path,
                     &mut frame,
                 );
+                if let Some(request) = frame.pointer_capture_request.take() {
+                    self.pointer_capture = pointer_capture_path(&path, request);
+                }
             }
             self.last_pointer_position = Some(pointer.position);
         } else {
@@ -556,6 +569,14 @@ impl UiScene {
             }
         }
 
+        self.dirty |= commit_event_focus_request(
+            &mut self.root,
+            &mut self.focus,
+            &mut announced_focus,
+            &mut frame,
+        );
+
+        let focused_id = self.focus.current();
         dispatch_semantic_input_events(
             self.root_mut(),
             focused_id,
@@ -565,7 +586,16 @@ impl UiScene {
             &mut frame,
         );
 
-        let mut cursor_icon = None;
+        self.dirty |= commit_event_focus_request(
+            &mut self.root,
+            &mut self.focus,
+            &mut announced_focus,
+            &mut frame,
+        );
+
+        let focused_id = self.focus.current();
+        let focus_visible = self.focus.is_visible();
+        let mut cursor_icon = frame.cursor_icon;
         update_widget_interactions(
             self.root_mut(),
             input.pointer,
@@ -579,20 +609,13 @@ impl UiScene {
         );
         frame.animations_active = tree_needs_frame(self.root());
 
-        if let Some(requested) = focus_request {
-            let accepted = widget_path(self.root(), requested)
-                .is_some_and(|path| self.focus.accepts_path(&path));
-            if accepted {
-                self.dirty |= self.focus.set_programmatic_focus(Some(requested));
-            }
+        if focus_request.is_some() {
+            frame.event_focus_request = focus_request;
         }
-        let current_focus = self.focus.current();
-        let focus_origin = self.focus.origin();
-        dispatch_focus_transition(
-            self.root_mut(),
-            announced_focus,
-            current_focus,
-            focus_origin,
+        self.dirty |= commit_event_focus_request(
+            &mut self.root,
+            &mut self.focus,
+            &mut announced_focus,
             &mut frame,
         );
 
@@ -602,6 +625,9 @@ impl UiScene {
         if frame.post_interaction_layout {
             self.root.layout(Vec2::new(0.0, 0.0), size);
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            self.dirty = true;
+        }
+        if frame.event_paint_requested {
             self.dirty = true;
         }
         layout_elapsed += post_interaction_layout_started.elapsed();
@@ -901,6 +927,24 @@ fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
     focusable
 }
 
+fn commit_event_focus_request(
+    root: &mut dyn Widget,
+    focus: &mut FocusManager,
+    announced_focus: &mut Option<WidgetId>,
+    frame: &mut UiFrame,
+) -> bool {
+    let changed = frame.event_focus_request.take().is_some_and(|requested| {
+        let accepted = widget_path(root, requested).is_some_and(|path| focus.accepts_path(&path));
+        accepted
+            && widget_is_focusable(root, requested)
+            && focus.set_programmatic_focus(Some(requested))
+    });
+    let current_focus = focus.current();
+    dispatch_focus_transition(root, *announced_focus, current_focus, focus.origin(), frame);
+    *announced_focus = current_focus;
+    changed
+}
+
 fn navigate_focus(
     root: &dyn Widget,
     current: Option<WidgetId>,
@@ -1122,13 +1166,15 @@ fn dispatch_capture_phase(
 
     let mut ctx = EventContext::new(UiEventPhase::Capture, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
         event: event.clone(),
-        propagation_stopped: ctx.is_propagation_stopped(),
+        propagation_stopped,
     });
-    if ctx.is_propagation_stopped() {
+    if propagation_stopped {
         return true;
     }
 
@@ -1164,13 +1210,15 @@ fn dispatch_target_phase(
 
     let mut ctx = EventContext::new(UiEventPhase::Target, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
         event: event.clone(),
-        propagation_stopped: ctx.is_propagation_stopped(),
+        propagation_stopped,
     });
-    ctx.is_propagation_stopped()
+    propagation_stopped
 }
 
 fn dispatch_bubble_phase(
@@ -1198,13 +1246,49 @@ fn dispatch_bubble_phase(
 
     let mut ctx = EventContext::new(UiEventPhase::Bubble, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
         event: event.clone(),
-        propagation_stopped: ctx.is_propagation_stopped(),
+        propagation_stopped,
     });
-    ctx.is_propagation_stopped()
+    propagation_stopped
+}
+
+fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
+    frame.actions.extend(output.actions);
+    if let Some(requested) = output.focus_request {
+        frame.event_focus_request = Some(requested);
+    }
+    if let Some(request) = output.pointer_capture {
+        frame.pointer_capture_request = Some(request);
+    }
+    match output.invalidation {
+        WidgetInvalidation::Clean => {}
+        WidgetInvalidation::Paint => frame.event_paint_requested = true,
+        WidgetInvalidation::Layout => frame.post_interaction_layout = true,
+    }
+    if let Some(cursor_icon) = output.cursor_icon {
+        frame.cursor_icon = Some(cursor_icon);
+    }
+    if let Some(text) = output.clipboard_text {
+        frame.clipboard_text = Some(text);
+    }
+}
+
+fn pointer_capture_path(
+    event_path: &[WidgetId],
+    request: PointerCaptureRequest,
+) -> Option<Vec<WidgetId>> {
+    match request {
+        PointerCaptureRequest::Capture(widget) => event_path
+            .iter()
+            .position(|candidate| *candidate == widget)
+            .map(|index| event_path[..=index].to_vec()),
+        PointerCaptureRequest::Release => None,
+    }
 }
 
 fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>
@@ -2669,6 +2753,157 @@ mod tests {
             frame.actions,
             vec![UiAction::new(leaf_id, UiActionKind::Custom)]
         );
+    }
+
+    struct EventOutputProbe {
+        leaf: TestLeaf,
+        pointer_events: Rc<RefCell<Vec<PointerEventKind>>>,
+        layout_count: Rc<Cell<usize>>,
+    }
+
+    impl Widget for EventOutputProbe {
+        fn id(&self) -> WidgetId {
+            self.leaf.id()
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.leaf.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.layout_count.set(self.layout_count.get() + 1);
+            self.leaf.layout(origin, max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.leaf.bounds()
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.leaf.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.leaf.is_dirty()
+        }
+
+        fn mark_clean(&mut self) {
+            self.leaf.mark_clean();
+        }
+
+        fn is_focusable(&self) -> bool {
+            true
+        }
+
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+            if ctx.phase() != UiEventPhase::Target {
+                return;
+            }
+            let UiEventKind::Pointer(pointer) = &event.kind else {
+                return;
+            };
+            self.pointer_events.borrow_mut().push(pointer.kind);
+            match pointer.kind {
+                PointerEventKind::Down => {
+                    ctx.emit_action_value(
+                        UiActionKind::Custom,
+                        UiActionValue::Text("pointer-down".into()),
+                    );
+                    ctx.request_focus();
+                    ctx.capture_pointer();
+                    ctx.request_layout();
+                    ctx.set_cursor_icon(CursorIcon::Default);
+                    ctx.set_clipboard_text("copied");
+                }
+                PointerEventKind::Move => ctx.request_paint(),
+                PointerEventKind::Up => ctx.release_pointer(),
+            }
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
+        let pointer_events = Rc::new(RefCell::new(Vec::new()));
+        let layout_count = Rc::new(Cell::new(0));
+        let probe = EventOutputProbe {
+            leaf: TestLeaf::new(),
+            pointer_events: pointer_events.clone(),
+            layout_count: layout_count.clone(),
+        };
+        let probe_id = probe.id();
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.push(probe);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+        assert_eq!(layout_count.get(), 1);
+
+        let down = scene.update(
+            Vec2::new(120.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(scene.focused_widget(), Some(probe_id));
+        assert_eq!(down.cursor_icon, Some(CursorIcon::Default));
+        assert_eq!(down.clipboard_text.as_deref(), Some("copied"));
+        assert_eq!(layout_count.get(), 2);
+        assert_eq!(
+            down.actions,
+            vec![
+                UiAction::new(probe_id, UiActionKind::Custom)
+                    .with_value(UiActionValue::Text("pointer-down".into()))
+            ]
+        );
+
+        let moved = scene.update(
+            Vec2::new(120.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(100.0, 70.0),
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(moved.mesh_changed);
+
+        scene.update(
+            Vec2::new(120.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(100.0, 70.0),
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(
+            *pointer_events.borrow(),
+            vec![
+                PointerEventKind::Down,
+                PointerEventKind::Move,
+                PointerEventKind::Move,
+                PointerEventKind::Up,
+            ]
+        );
+        assert!(scene.pointer_capture.is_none());
     }
 
     struct CountingContainer {

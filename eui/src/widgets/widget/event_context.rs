@@ -1,4 +1,28 @@
-use super::{event_phase::UiEventPhase, widget_id::WidgetId};
+use crate::widgets::{
+    action::{UiAction, UiActionKind, UiActionValue},
+    cursor::CursorIcon,
+};
+
+use super::{event_phase::UiEventPhase, widget_id::WidgetId, widget_trait::WidgetInvalidation};
+
+/// A pointer-capture change requested while handling a routed event.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PointerCaptureRequest {
+    /// Route subsequent pointer events to this widget's path.
+    Capture(WidgetId),
+    /// Stop routing pointer events through the current capture path.
+    Release,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct EventOutput {
+    pub(crate) actions: Vec<UiAction>,
+    pub(crate) focus_request: Option<WidgetId>,
+    pub(crate) pointer_capture: Option<PointerCaptureRequest>,
+    pub(crate) invalidation: WidgetInvalidation,
+    pub(crate) cursor_icon: Option<CursorIcon>,
+    pub(crate) clipboard_text: Option<String>,
+}
 
 /// 事件上下文，用于在事件回调中获取状态并控制传播。
 pub struct EventContext<'a> {
@@ -7,6 +31,7 @@ pub struct EventContext<'a> {
     current: WidgetId,
     path: &'a [WidgetId],
     propagation_stopped: bool,
+    output: EventOutput,
 }
 
 impl<'a> EventContext<'a> {
@@ -23,6 +48,7 @@ impl<'a> EventContext<'a> {
             current,
             path,
             propagation_stopped: false,
+            output: EventOutput::default(),
         }
     }
 
@@ -54,5 +80,113 @@ impl<'a> EventContext<'a> {
     /// 是否已经请求停止传播。
     pub fn is_propagation_stopped(&self) -> bool {
         self.propagation_stopped
+    }
+
+    /// Emits a widget-independent action from the widget currently handling the event.
+    pub fn emit_action(&mut self, kind: UiActionKind) {
+        self.output.actions.push(UiAction::new(self.current, kind));
+    }
+
+    /// Emits a widget-independent action with a structured value.
+    pub fn emit_action_value(&mut self, kind: UiActionKind, value: UiActionValue) {
+        self.output
+            .actions
+            .push(UiAction::new(self.current, kind).with_value(value));
+    }
+
+    /// Requests keyboard focus for the widget currently handling the event.
+    pub fn request_focus(&mut self) {
+        self.request_focus_for(self.current);
+    }
+
+    /// Requests keyboard focus for a focusable widget in the active focus scope.
+    pub fn request_focus_for(&mut self, widget: WidgetId) {
+        self.output.focus_request = Some(widget);
+    }
+
+    /// Captures the pointer to the widget currently handling the event.
+    pub fn capture_pointer(&mut self) {
+        self.output.pointer_capture = Some(PointerCaptureRequest::Capture(self.current));
+    }
+
+    /// Releases the active pointer capture.
+    pub fn release_pointer(&mut self) {
+        self.output.pointer_capture = Some(PointerCaptureRequest::Release);
+    }
+
+    /// Requests repaint without invalidating layout.
+    pub fn request_paint(&mut self) {
+        self.output.invalidation = self.output.invalidation.max(WidgetInvalidation::Paint);
+    }
+
+    /// Requests a layout pass followed by repaint.
+    pub fn request_layout(&mut self) {
+        self.output.invalidation = self.output.invalidation.max(WidgetInvalidation::Layout);
+    }
+
+    /// Selects the platform cursor for this event pass.
+    pub fn set_cursor_icon(&mut self, cursor_icon: CursorIcon) {
+        self.output.cursor_icon = Some(cursor_icon);
+    }
+
+    /// Supplies text that the platform host should write to its clipboard.
+    pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
+        self.output.clipboard_text = Some(text.into());
+    }
+
+    pub(crate) fn finish(self) -> (bool, EventOutput) {
+        (self.propagation_stopped, self.output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_attributed_to_current_target_and_keeps_strongest_invalidation() {
+        let root = WidgetId::from_u128(1);
+        let target = WidgetId::from_u128(2);
+        let path = [root, target];
+        let mut ctx = EventContext::new(UiEventPhase::Bubble, target, root, &path);
+
+        ctx.emit_action_value(UiActionKind::Custom, UiActionValue::Text("saved".into()));
+        ctx.request_paint();
+        ctx.request_layout();
+        ctx.request_paint();
+        ctx.request_focus();
+        ctx.capture_pointer();
+        ctx.set_cursor_icon(CursorIcon::Default);
+        ctx.set_clipboard_text("clipboard");
+        ctx.stop_propagation();
+
+        let (stopped, output) = ctx.finish();
+        assert!(stopped);
+        assert_eq!(output.actions[0].source, root);
+        assert_eq!(output.focus_request, Some(root));
+        assert_eq!(
+            output.pointer_capture,
+            Some(PointerCaptureRequest::Capture(root))
+        );
+        assert_eq!(output.invalidation, WidgetInvalidation::Layout);
+        assert_eq!(output.cursor_icon, Some(CursorIcon::Default));
+        assert_eq!(output.clipboard_text.as_deref(), Some("clipboard"));
+    }
+
+    #[test]
+    fn later_focus_and_capture_requests_replace_earlier_requests() {
+        let root = WidgetId::from_u128(1);
+        let target = WidgetId::from_u128(2);
+        let path = [root, target];
+        let mut ctx = EventContext::new(UiEventPhase::Target, target, target, &path);
+
+        ctx.request_focus_for(root);
+        ctx.request_focus_for(target);
+        ctx.capture_pointer();
+        ctx.release_pointer();
+
+        let (_, output) = ctx.finish();
+        assert_eq!(output.focus_request, Some(target));
+        assert_eq!(output.pointer_capture, Some(PointerCaptureRequest::Release));
     }
 }

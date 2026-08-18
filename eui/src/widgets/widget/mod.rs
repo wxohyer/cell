@@ -22,6 +22,9 @@ pub use pointer_state::PointerState;
 pub use runtime_update::{WidgetRole, WidgetUpdate};
 pub use text_edit_state::TextEditState;
 pub use text_measure::estimate_text_size;
-pub use ui_event::{UiEvent, UiEventKind};
+pub use ui_event::{
+    UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiFocusEvent, UiFocusEventKind, UiImeEvent,
+    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
+};
 pub use widget_id::WidgetId;
 pub use widget_trait::{Widget, WidgetInvalidation, WidgetRef};

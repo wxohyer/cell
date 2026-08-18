@@ -24,6 +24,10 @@ Inspector 与 DockPanel）均使用 Widget 级运行时协议，`ScrollView` 通
 Action、布局、焦点、剪贴板和光标等场景输出由 `WidgetUpdate` 统一回传，`UiScene` 不再以
 具体控件 downcast 决定交互行为。旧 `UiFrame` 控件事件数组仅由独立兼容适配器从 Action
 流派生。
+
+Pointer、Wheel、Key、Text、IME、Focus 与 Command 共享 Capture/Target/Bubble 路由。
+Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优先命中、浮层 viewport、IME
+光标矩形和活动/全部子节点遍历；因此 Scene 的生产路径不需要识别具体控件 Rust 类型。
 统一事件内核的后续迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
@@ -36,7 +40,8 @@ Window/Modal 内的 Popup 排在所属表面之上，但整个上下文仍低于
 浮层不再删除其矩形下方的字形，Portal owner 在普通树绘制时被延后，并只在全局浮层
 阶段绘制一次。
 
-滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。
+滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。Panel 与
+ScrollView 都通过 `Widget::handle_scroll` 接入；它们内部视口实现尚未合并为单一布局类型。
 
 声明式 XML 的内置标签和应用自定义标签统一由 `WidgetFactoryRegistry` 查询。内置注册项
 同时声明默认绑定属性，构建器不再维护独立的 tag match 和 binding tag match。当前注册

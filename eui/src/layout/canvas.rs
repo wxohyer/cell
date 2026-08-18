@@ -513,6 +513,10 @@ impl Widget for Canvas {
         }
     }
 
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -528,11 +532,13 @@ impl Widget for Canvas {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
         if !rect_contains(self.viewport, pointer.position) {
             return;
         }
-        self.handle_pointer_event(pointer);
+        self.handle_pointer_event(*pointer);
     }
 }
 

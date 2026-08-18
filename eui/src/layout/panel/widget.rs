@@ -828,6 +828,14 @@ impl Widget for Panel {
         }
     }
 
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
+    fn handle_scroll(&mut self, delta: Vec2) -> bool {
+        self.scroll_by(delta)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -840,8 +848,10 @@ impl Widget for Panel {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
-        self.handle_pointer_event(ctx, pointer);
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        self.handle_pointer_event(ctx, *pointer);
     }
 }
 

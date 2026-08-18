@@ -661,6 +661,10 @@ impl Widget for Select {
         })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
     fn render_overlay(&self, renderer: &mut Renderer) {
         render_select_popup(self, renderer);
     }

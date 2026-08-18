@@ -723,6 +723,26 @@ impl Widget for TabView {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for page in &self.pages {
+            visitor(page.content());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for page in &mut self.pages {
+            visitor(page.content_mut());
+        }
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds())
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        rect_contains(self.tab_bar_bounds(), position)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

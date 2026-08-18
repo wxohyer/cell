@@ -9,7 +9,7 @@ pub enum PointerEventKind {
 }
 
 /// 指针事件负载，描述鼠标或触摸的细节。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerEvent {
     pub kind: PointerEventKind,
     pub position: Vec2,

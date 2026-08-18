@@ -485,6 +485,7 @@ mod tests {
         let frame = collector.next_frame(None);
         assert_eq!(frame.window_focused(), Some(true));
         assert_eq!(frame.ime_preedit().unwrap().text, "拼音");
+        assert_eq!(frame.ime_preedit().unwrap().cursor, Some((0, 6)));
         assert!(frame.inserted_text().is_empty());
 
         let next = collector.next_frame(None);

@@ -1,4 +1,4 @@
-use input::{UiFocusNavigation, UiInputFrame};
+use input::{UiFocusNavigation, UiInputFrame, UiModifiers};
 use math::{UiMesh, Vec2};
 
 use crate::{
@@ -220,6 +220,7 @@ impl UiRuntime {
                 text_edit,
                 scroll_delta: input.scroll_delta(),
                 delta_seconds: input.delta_seconds(),
+                modifiers: input.modifiers(),
             },
         )
     }
@@ -248,6 +249,7 @@ impl UiRuntime {
                 text_edit,
                 scroll_delta: self.scroll_delta,
                 delta_seconds: self.delta_seconds,
+                modifiers: UiModifiers::default(),
             },
         );
 
@@ -285,8 +287,12 @@ fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
         select_all: input.select_all_requested(),
         submit: input.text_submitted(),
         preedit: input.ime_preedit().map(|preedit| preedit.text.clone()),
+        preedit_cursor: input.ime_preedit().and_then(|preedit| preedit.cursor),
         copy: input.copy_requested(),
         cut: input.cut_requested(),
+        paste: input
+            .paste_requested()
+            .then(|| input.paste_text().unwrap_or_default().to_owned()),
     };
     (state.insert.is_some()
         || state.backspace != 0
@@ -299,8 +305,9 @@ fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
         || state.submit
         || state.preedit.is_some()
         || state.copy
-        || state.cut)
-        .then_some(state)
+        || state.cut
+        || state.paste.is_some())
+    .then_some(state)
 }
 
 #[cfg(test)]

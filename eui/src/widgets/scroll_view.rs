@@ -919,6 +919,10 @@ impl Widget for ScrollView {
         }
     }
 
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -931,8 +935,10 @@ impl Widget for ScrollView {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
-        self.handle_pointer_event(ctx, pointer);
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        self.handle_pointer_event(ctx, *pointer);
     }
 }
 

@@ -1057,6 +1057,10 @@ impl Widget for DockPanel {
         }
     }
 
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.hit_test_splitter(position)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

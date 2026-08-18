@@ -21,8 +21,12 @@ pub struct TextEditState {
     pub submit: bool,
     /// Current IME composition. This is visual state and is not committed text.
     pub preedit: Option<String>,
+    /// Cursor range within the current IME composition.
+    pub preedit_cursor: Option<(usize, usize)>,
     /// Copies the current selection to the platform clipboard.
     pub copy: bool,
     /// Copies and removes the current selection.
     pub cut: bool,
+    /// Host-supplied clipboard text for a Paste command.
+    pub paste: Option<String>,
 }

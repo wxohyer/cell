@@ -824,6 +824,10 @@ impl Widget for TextInput {
         }
     }
 
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        self.caret_rect()
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

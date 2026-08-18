@@ -10,7 +10,12 @@
 
 控件可以通过 `EventContext::stop_propagation` 终止后续传播。
 
-当前 `UiEventKind` 只覆盖 Pointer。Button、Checkbox、RadioButton、Switch、Slider、
+`UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer/Wheel
+沿命中路径传播；键盘、文字、输入法和编辑命令沿当前焦点路径传播；FocusOut/FocusIn
+在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
+与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
+
+Button、Checkbox、RadioButton、Switch、Slider、
 InputNumber、TextInput、TimePicker、DatePicker、Select、Segmented、Collapse、Dropdown、
 ContextMenu、ColorPicker、Popover、Popconfirm、Window、Modal、Message、Inspector 与
 DockPanel 已改由
@@ -26,7 +31,8 @@ Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与�
 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义；Message Action
 保留消息 ID、key 和关闭原因，Inspector Action 保留属性 key 与强类型值，DockPanel Action
 保留调整区域与钳制后的实际尺寸。
-Keyboard、Text、IME、Focus 和 Command 接入同一路由的目标与迁移约束见
+控件仍通过 `WidgetInteraction` 消费兼容的聚合状态；事件处理输出继续收敛到
+`EventContext` 的目标与迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
 ## 指针捕获
@@ -51,5 +57,12 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 
 `UiRuntime::scroll` 接收逻辑像素滚动量，沿命中路径从内向外调用
 `Widget::handle_scroll`，由第一个实际改变偏移的控件消费。平台层负责把鼠标滚轮和触控板
-事件转换为统一输入。`Panel` 的旧滚动能力仍保留兼容分支，待布局容器与 `ScrollView`
-共用唯一视口实现后移除。
+事件转换为统一输入。`Panel` 和 `ScrollView` 都通过该协议接入，Scene 不再保留 Panel
+具体类型分支；两者内部视口实现的最终合并仍属于布局系统后续工作。
+
+## 命中与场景服务
+
+命中测试读取 Widget 的可见性、子节点裁剪和“控件表面优先”策略。Window、Modal、
+ContextMenu、Dock splitter、Tab bar、Panel/Canvas/ScrollView 裁剪都由控件实现协议，
+`UiScene` 不枚举具体控件类型。浮层 owner 通过 `prepare_overlay` 接收场景 viewport，文本
+编辑器通过 `ime_cursor_rect` 提供候选窗口位置；自定义控件可使用相同能力，无需修改 Scene。

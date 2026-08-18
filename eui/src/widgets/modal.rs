@@ -251,6 +251,14 @@ impl Widget for Modal {
         }
     }
 
+    fn hit_test_visible(&self) -> bool {
+        self.is_visible()
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -268,30 +276,28 @@ impl Widget for Modal {
             return;
         }
 
-        match event.kind {
-            UiEventKind::Pointer(pointer) => {
-                let inside_content = rect_contains(self.content_bounds, pointer.position);
-                match pointer.kind {
-                    PointerEventKind::Down => {
-                        self.background_pressed = !inside_content;
-                        if !inside_content {
-                            ctx.stop_propagation();
-                        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            let inside_content = rect_contains(self.content_bounds, pointer.position);
+            match pointer.kind {
+                PointerEventKind::Down => {
+                    self.background_pressed = !inside_content;
+                    if !inside_content {
+                        ctx.stop_propagation();
                     }
-                    PointerEventKind::Up => {
-                        if self.background_pressed && !inside_content {
-                            self.pending_dismiss = true;
-                            ctx.stop_propagation();
-                        }
+                }
+                PointerEventKind::Up => {
+                    if self.background_pressed && !inside_content {
+                        self.pending_dismiss = true;
+                        ctx.stop_propagation();
+                    }
+                    self.background_pressed = false;
+                }
+                PointerEventKind::Move => {
+                    if !inside_content {
+                        ctx.stop_propagation();
+                    }
+                    if inside_content {
                         self.background_pressed = false;
-                    }
-                    PointerEventKind::Move => {
-                        if !inside_content {
-                            ctx.stop_propagation();
-                        }
-                        if inside_content {
-                            self.background_pressed = false;
-                        }
                     }
                 }
             }

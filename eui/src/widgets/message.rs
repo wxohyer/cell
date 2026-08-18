@@ -685,6 +685,10 @@ impl Widget for Message {
             })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
     fn render_overlay(&self, renderer: &mut Renderer) {
         Message::render_overlay(self, renderer);
     }

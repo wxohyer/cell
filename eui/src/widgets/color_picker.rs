@@ -766,6 +766,10 @@ impl Widget for ColorPicker {
         })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
     fn render_overlay(&self, renderer: &mut Renderer) {
         render_color_picker_popup(self, renderer);
     }

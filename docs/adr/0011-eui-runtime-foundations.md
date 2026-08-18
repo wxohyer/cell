@@ -21,8 +21,10 @@ Collapse、Dropdown、ContextMenu、ColorPicker、Popover、Popconfirm、Window�
 ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级运行时协议；布局
 请求和光标输出也已进入 `WidgetUpdate`。Message、Inspector 与 DockPanel 完成迁移后，
 内置控件交互已不再由 `UiScene` 的具体类型链驱动；旧 typed-event 生成逻辑已隔离为兼容
-适配器。声明式内置构造和默认 binding 已进入统一 Registry。完整 Widget Descriptor
-schema，以及 measure/arrange 布局收敛仍在迁移中。
+适配器。Pointer、Wheel、Key、Text、IME、Focus 和 Command 已接入同一个传播路由；命中、
+浮层 viewport、IME 光标和隐藏页面查找也已改为 Widget 协议，Scene 生产路径不再依赖具体
+控件 downcast。声明式内置构造和默认 binding 已进入统一 Registry。EventContext 输出、
+完整 Widget Descriptor schema，以及 measure/arrange 布局收敛仍在迁移中。
 
 ## 决策
 
@@ -81,11 +83,11 @@ schema，以及 measure/arrange 布局收敛仍在迁移中。
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 内置控件交互已迁移到 Widget 级运行时协议；Scene 保留通用遍历，旧 typed-event 生成隔离在兼容适配器 |
+| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 内置控件交互、命中与场景服务已迁移到 Widget 协议；所有语义输入共享传播路径，旧 typed-event 生成隔离在兼容适配器；继续统一 EventContext 输出 |
 | `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |
-| Panel 与 ScrollView 两套滚动 | StackPanel + 唯一 ScrollView | 保留 Panel 兼容构造器 |
+| Panel 与 ScrollView 两套滚动 | StackPanel + 唯一 ScrollView | Scene 已统一调用 `Widget::handle_scroll`；保留 Panel 兼容构造器并继续合并内部视口实现 |
 | Builder 标签 match 与绑定 downcast | Widget Descriptor Registry | 内置构造和默认 binding 已注册；继续补齐属性、样式、Action、slot schema |
 
 ## 质量门槛

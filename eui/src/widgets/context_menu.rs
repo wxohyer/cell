@@ -339,6 +339,10 @@ impl Widget for ContextMenu {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn hit_test_visible(&self) -> bool {
+        self.is_visible()
+    }
 }
 
 /// 右键菜单的外观配置，包括配色、尺寸与间距等参数。

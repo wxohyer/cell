@@ -60,6 +60,15 @@ pub trait Widget: Any {
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.render(renderer);
     }
+    /// Supplies the scene viewport used to place detached overlays.
+    ///
+    /// The scene calls this after layout. Widgets without detached content can
+    /// keep the default no-op implementation.
+    fn prepare_overlay(&mut self, _viewport: Rect) {}
+    /// Returns the logical caret rectangle used by the platform IME candidate window.
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        None
+    }
     /// 控件当前是否需要重新生成几何。
     fn is_dirty(&self) -> bool;
     /// Describes invalidation owned by this node, excluding descendants.
@@ -76,12 +85,32 @@ pub trait Widget: Any {
     fn visit_children(&self, _visitor: &mut dyn FnMut(&dyn Widget)) {}
     /// Visits active structural children in paint order.
     fn visit_children_mut(&mut self, _visitor: &mut dyn FnMut(&mut dyn Widget)) {}
+    /// Visits every owned child, including inactive pages used by ID lookup.
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.visit_children(visitor);
+    }
+    /// Mutable counterpart of [`Widget::visit_all_children`].
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.visit_children_mut(visitor);
+    }
     /// Returns true while this node requires another frame without new input.
     fn needs_frame(&self) -> bool {
         false
     }
     /// Whether this node participates in sequential keyboard focus navigation.
     fn is_focusable(&self) -> bool {
+        false
+    }
+    /// Whether this node currently participates in pointer hit testing.
+    fn hit_test_visible(&self) -> bool {
+        true
+    }
+    /// Optional clip restricting which part of the node can route hits to children.
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        None
+    }
+    /// Lets node-owned chrome (splitters, tab bars) win before child traversal.
+    fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
         false
     }
     /// Semantic role consumed by runtime services without concrete downcasts.

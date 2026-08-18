@@ -481,7 +481,9 @@ impl Widget for LogView {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
         match pointer.kind {
             PointerEventKind::Down => {
                 if let Some(position) = self.position_from_pointer(pointer.position) {

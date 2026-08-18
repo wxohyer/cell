@@ -1096,6 +1096,14 @@ impl Widget for Window {
         }
     }
 
+    fn hit_test_visible(&self) -> bool {
+        self.is_open()
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

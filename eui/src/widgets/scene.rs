@@ -9,51 +9,49 @@ use std::{
     time::{Duration, Instant},
 };
 
+use input::UiModifiers;
 use math::{Rect, UiMesh, Vec2};
 
 use super::action::UiAction;
 use super::button::ButtonEvent;
 use super::checkbox::CheckboxEvent;
 use super::collapse::CollapseEvent;
-use super::color_picker::{ColorPicker, ColorPickerEvent};
+use super::color_picker::ColorPickerEvent;
 use super::compat_events::append_compat_widget_events;
-use super::context_menu::{ContextMenu, ContextMenuEvent};
+use super::context_menu::ContextMenuEvent;
 use super::cursor::CursorIcon;
 use super::date_picker::DatePickerEvent;
-use super::dropdown::{Dropdown, DropdownEvent};
-use super::focus::FocusManager;
-use super::frame_container::FrameContainer;
+use super::dropdown::DropdownEvent;
+use super::focus::{FocusManager, FocusOrigin};
 use super::input_number::InputNumberEvent;
 use super::inspector::InspectorResponse;
 use super::list::ListViewEvent;
 use super::menu::MenuEvent;
-use super::message::{Message, MessageEvent};
-use super::modal::{Modal, ModalEvent};
+use super::message::MessageEvent;
+use super::modal::ModalEvent;
 use super::overlay::{OverlayEntry, OverlayKind, OverlayManager};
 use super::popconfirm::PopconfirmEvent;
 use super::popover::PopoverEvent;
 use super::radio_button::RadioButtonEvent;
-use super::retainer::RetainerPanel;
-use super::scroll_view::ScrollView;
 use super::segmented::SegmentedEvent;
-use super::select::{Select, SelectEvent};
+use super::select::SelectEvent;
 use super::slider::SliderResponse;
 use super::switch::SwitchEvent;
-use super::tab::{TabEvent, TabView};
-use super::text_input::{TextInput, TextInputEvent};
+use super::tab::TabEvent;
+use super::text_input::TextInputEvent;
 use super::time_picker::TimePickerEvent;
 use super::tree::TreeViewEvent;
 use super::widget::{
-    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
+    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand,
+    UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent,
+    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInteraction,
+    WidgetInvalidation, WidgetRole,
 };
-use super::window::{Window, WindowEvent};
+use super::window::WindowEvent;
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::image::{SharedImageAtlas, UiTextureAtlas};
-use crate::layout::{
-    Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, UniformGridPanel, VBox, WrapBox,
-};
+use crate::layout::Panel;
 use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
 use crate::style::Theme;
@@ -84,6 +82,8 @@ pub struct UiInput {
     pub scroll_delta: Vec2,
     /// Normalized frame time used to advance visual interaction transitions.
     pub delta_seconds: f32,
+    /// Modifier snapshot attached to semantic key events.
+    pub modifiers: UiModifiers,
 }
 
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
@@ -302,7 +302,7 @@ impl UiScene {
         }
         if needs_layout {
             self.root.layout(Vec2::new(0.0, 0.0), size);
-            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         self.overlays = collect_overlay_manager(&self.root);
@@ -318,7 +318,7 @@ impl UiScene {
             .unwrap_or(true);
         if size_changed || tree_invalidation(&self.root).needs_layout() {
             self.root.layout(Vec2::ZERO, size);
-            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.last_size = Some(size);
         }
         self.overlays = collect_overlay_manager(&self.root);
@@ -366,13 +366,14 @@ impl UiScene {
         }
         if needs_layout {
             self.root.layout(Vec2::new(0.0, 0.0), size);
-            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         self.overlays = collect_overlay_manager(&self.root);
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
 
+        let mut announced_focus = self.focus.current();
         let visible_modals = self.overlays.focus_scopes().collect::<Vec<_>>();
         if self.focus.sync_modal_scopes(&visible_modals) {
             self.dirty = true;
@@ -459,6 +460,16 @@ impl UiScene {
         let mut focus_request = None;
         let focused_id = self.focus.current();
         let focus_visible = self.focus.is_visible();
+        let current_focus = self.focus.current();
+        let focus_origin = self.focus.origin();
+        dispatch_focus_transition(
+            self.root_mut(),
+            announced_focus,
+            current_focus,
+            focus_origin,
+            &mut frame,
+        );
+        announced_focus = current_focus;
 
         if let Some(pointer) = input.pointer {
             if input.pointer_pressed {
@@ -525,9 +536,34 @@ impl UiScene {
                 .map(|pointer| pointer.position)
                 .or(self.last_pointer_position);
             if let Some(position) = position {
-                scroll_at_position(self.root_mut(), position, input.scroll_delta);
+                let path = if frame.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), position)
+                } else {
+                    frame.blocking_overlay_path.clone()
+                };
+                let target = *path.last().expect("wheel path always contains the root");
+                let event = UiEvent {
+                    kind: UiEventKind::Wheel(UiWheelEvent {
+                        position,
+                        delta: input.scroll_delta,
+                    }),
+                    target,
+                };
+                let stopped = dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
+                if !stopped {
+                    scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                }
             }
         }
+
+        dispatch_semantic_input_events(
+            self.root_mut(),
+            focused_id,
+            input.activate,
+            input.text_edit.as_ref(),
+            input.modifiers,
+            &mut frame,
+        );
 
         let mut cursor_icon = None;
         update_widget_interactions(
@@ -550,13 +586,22 @@ impl UiScene {
                 self.dirty |= self.focus.set_programmatic_focus(Some(requested));
             }
         }
+        let current_focus = self.focus.current();
+        let focus_origin = self.focus.origin();
+        dispatch_focus_transition(
+            self.root_mut(),
+            announced_focus,
+            current_focus,
+            focus_origin,
+            &mut frame,
+        );
 
         // 交互或动画可能改变首选尺寸。必须在清除失效标记之前提交这次布局，
         // 否则会出现视觉状态已结束、子树仍停留在上一帧矩形的情况。
         let post_interaction_layout_started = Instant::now();
         if frame.post_interaction_layout {
             self.root.layout(Vec2::new(0.0, 0.0), size);
-            prepare_dropdown_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         layout_elapsed += post_interaction_layout_started.elapsed();
@@ -614,34 +659,15 @@ impl UiScene {
         let focused = self.focus.current()?;
         let widget = self.widget(focused)?;
         widget
-            .as_any()
-            .downcast_ref::<TextInput>()
-            .and_then(|input| input.caret_rect())
+            .ime_cursor_rect()
             .map(|rect| Vec2::new(rect.min.x, rect.max.y))
     }
 }
 
-/// 将根视口传给 Dropdown。布局控件只会把触发器本身的尺寸传入 `layout`，
-/// 弹出层的防溢出计算必须使用场景的真实可用区域。
-fn prepare_dropdown_overlays(widget: &mut dyn Widget, viewport: Rect) {
-    if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
-        dropdown.set_available_bounds(viewport);
-        return;
-    }
-    if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
-        message.set_available_bounds(viewport);
-        return;
-    }
-    if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
-        select.set_available_bounds(viewport);
-        return;
-    }
-    if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
-        picker.set_available_bounds(viewport);
-        return;
-    }
-
-    widget.visit_children_mut(&mut |child| prepare_dropdown_overlays(child, viewport));
+/// Supplies the authoritative scene viewport to every active overlay owner.
+fn prepare_overlays(widget: &mut dyn Widget, viewport: Rect) {
+    widget.prepare_overlay(viewport);
+    widget.visit_children_mut(&mut |child| prepare_overlays(child, viewport));
 }
 
 fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
@@ -832,16 +858,8 @@ fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
     if widget.id() == id {
         return Some(widget);
     }
-    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
-        for page in tab_view.pages() {
-            if let Some(found) = find_widget(page.content(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    }
     let mut found = None;
-    widget.visit_children(&mut |child| {
+    widget.visit_all_children(&mut |child| {
         if found.is_none() {
             found = find_widget(child, id).map(|widget| widget as *const dyn Widget);
         }
@@ -857,17 +875,8 @@ fn find_widget_mut(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Wid
     if widget.id() == id {
         return Some(widget);
     }
-    if widget.as_any().is::<TabView>() {
-        let tab_view = widget.as_any_mut().downcast_mut::<TabView>().unwrap();
-        for page in tab_view.pages_mut() {
-            if let Some(found) = find_widget_mut(page.content_mut(), id) {
-                return Some(found);
-            }
-        }
-        return None;
-    }
     let mut found = None;
-    widget.visit_children_mut(&mut |child| {
+    widget.visit_all_children_mut(&mut |child| {
         if found.is_none() {
             found = find_widget_mut(child, id).map(|widget| widget as *mut dyn Widget);
         }
@@ -955,24 +964,125 @@ fn dispatch_pointer_event_on_path(
     dispatch_event_along_path(root, path, &event, frame);
 }
 
-fn scroll_at_position(root: &mut dyn Widget, position: Vec2, delta: Vec2) -> bool {
-    let path = pointer_event_path(root, position);
-    for id in path.into_iter().rev() {
+fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> bool {
+    for id in path.iter().rev().copied() {
         let Some(widget) = find_widget_mut(root, id) else {
             continue;
         };
         if widget.handle_scroll(delta) {
             return true;
         }
-        // Panel still owns a legacy scroll implementation. It will migrate to
-        // `Widget::handle_scroll` when Panel and ScrollView share one viewport core.
-        if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>()
-            && panel.scroll_by(delta)
-        {
-            return true;
-        }
     }
     false
+}
+
+fn dispatch_focus_transition(
+    root: &mut dyn Widget,
+    previous: Option<WidgetId>,
+    current: Option<WidgetId>,
+    origin: FocusOrigin,
+    frame: &mut UiFrame,
+) {
+    if previous == current {
+        return;
+    }
+    if let Some(previous) = previous
+        && let Some(path) = widget_path(root, previous)
+    {
+        let event = UiEvent {
+            kind: UiEventKind::Focus(UiFocusEvent {
+                kind: UiFocusEventKind::Out,
+                origin,
+            }),
+            target: previous,
+        };
+        dispatch_event_along_path(root, &path, &event, frame);
+    }
+    if let Some(current) = current
+        && let Some(path) = widget_path(root, current)
+    {
+        let event = UiEvent {
+            kind: UiEventKind::Focus(UiFocusEvent {
+                kind: UiFocusEventKind::In,
+                origin,
+            }),
+            target: current,
+        };
+        dispatch_event_along_path(root, &path, &event, frame);
+    }
+}
+
+fn dispatch_semantic_input_events(
+    root: &mut dyn Widget,
+    focused: Option<WidgetId>,
+    activate: bool,
+    text_edit: Option<&TextEditState>,
+    modifiers: UiModifiers,
+    frame: &mut UiFrame,
+) {
+    let target = focused.unwrap_or_else(|| root.id());
+    let path = widget_path(root, target).unwrap_or_else(|| vec![root.id()]);
+    for kind in semantic_input_events(activate, text_edit, modifiers) {
+        let event = UiEvent { kind, target };
+        dispatch_event_along_path(root, &path, &event, frame);
+    }
+}
+
+fn semantic_input_events(
+    activate: bool,
+    text_edit: Option<&TextEditState>,
+    modifiers: UiModifiers,
+) -> Vec<UiEventKind> {
+    let mut events = Vec::new();
+    let submit = text_edit.is_some_and(|edit| edit.submit);
+    if submit {
+        events.push(key_event(UiKey::Enter, 1, modifiers));
+    } else if activate {
+        events.push(key_event(UiKey::Space, 1, modifiers));
+    }
+    let Some(edit) = text_edit else {
+        return events;
+    };
+    for (key, repeat_count) in [
+        (UiKey::Backspace, edit.backspace as u32),
+        (UiKey::Delete, edit.delete as u32),
+        (UiKey::ArrowLeft, edit.move_left as u32),
+        (UiKey::ArrowRight, edit.move_right as u32),
+        (UiKey::Home, u32::from(edit.move_to_start)),
+        (UiKey::End, u32::from(edit.move_to_end)),
+    ] {
+        if repeat_count != 0 {
+            events.push(key_event(key, repeat_count, modifiers));
+        }
+    }
+    for (requested, command, text) in [
+        (edit.select_all, UiCommand::SelectAll, None),
+        (edit.copy, UiCommand::Copy, None),
+        (edit.cut, UiCommand::Cut, None),
+        (edit.paste.is_some(), UiCommand::Paste, edit.paste.clone()),
+    ] {
+        if requested {
+            events.push(UiEventKind::Command(UiCommandEvent { command, text }));
+        }
+    }
+    if let Some(text) = &edit.insert {
+        events.push(UiEventKind::Text(UiTextEvent { text: text.clone() }));
+    }
+    if let Some(preedit) = &edit.preedit {
+        events.push(UiEventKind::Ime(UiImeEvent {
+            preedit: preedit.clone(),
+            cursor: edit.preedit_cursor,
+        }));
+    }
+    events
+}
+
+fn key_event(key: UiKey, repeat_count: u32, modifiers: UiModifiers) -> UiEventKind {
+    UiEventKind::Key(UiKeyEvent {
+        key,
+        repeat_count,
+        modifiers,
+    })
 }
 
 fn dispatch_event_along_path(
@@ -980,19 +1090,19 @@ fn dispatch_event_along_path(
     path: &[WidgetId],
     event: &UiEvent,
     frame: &mut UiFrame,
-) {
+) -> bool {
     if path.is_empty() {
-        return;
+        return false;
     }
 
     // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
     if dispatch_capture_phase(root, path, 0, event, frame) {
-        return;
+        return true;
     }
     if dispatch_target_phase(root, path, 0, event, frame) {
-        return;
+        return true;
     }
-    dispatch_bubble_phase(root, path, 0, event, frame);
+    dispatch_bubble_phase(root, path, 0, event, frame)
 }
 
 fn dispatch_capture_phase(
@@ -1015,7 +1125,7 @@ fn dispatch_capture_phase(
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
-        event: *event,
+        event: event.clone(),
         propagation_stopped: ctx.is_propagation_stopped(),
     });
     if ctx.is_propagation_stopped() {
@@ -1057,7 +1167,7 @@ fn dispatch_target_phase(
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
-        event: *event,
+        event: event.clone(),
         propagation_stopped: ctx.is_propagation_stopped(),
     });
     ctx.is_propagation_stopped()
@@ -1091,7 +1201,7 @@ fn dispatch_bubble_phase(
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
-        event: *event,
+        event: event.clone(),
         propagation_stopped: ctx.is_propagation_stopped(),
     });
     ctx.is_propagation_stopped()
@@ -1115,214 +1225,26 @@ where
 }
 
 fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
-    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
-        if !window.is_open() {
-            return None;
-        }
-        if !window.is_collapsed() && rect_contains(window.content_bounds(), position) {
-            for child in window.content().children().iter().rev() {
-                if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                    path.insert(0, window.id());
-                    return Some(path);
-                }
-            }
-        }
-        if rect_contains(window.bounds(), position) {
-            return Some(vec![window.id()]);
-        }
+    if !widget.hit_test_visible() || !rect_contains(widget.bounds(), position) {
         return None;
     }
-
-    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
-        if !modal.is_visible() {
-            return None;
-        }
-        if rect_contains(modal.content_bounds(), position)
-            && let Some(mut path) = hit_test_path(modal.content().as_ref(), position)
-        {
-            path.insert(0, modal.id());
-            return Some(path);
-        }
-        if rect_contains(modal.bounds(), position) {
-            return Some(vec![modal.id()]);
-        }
-        return None;
-    }
-
-    let bounds = widget.bounds();
-    if !rect_contains(bounds, position) {
-        return None;
-    }
-
-    if let Some(context_menu) = widget.as_any().downcast_ref::<ContextMenu>()
-        && !context_menu.is_visible()
-    {
-        return None;
-    }
-
-    if let Some(panel) = widget.as_any().downcast_ref::<Panel>()
-        && rect_contains(panel.viewport_rect(), position)
-    {
-        for child in panel.children().iter().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, panel.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(dock) = widget.as_any().downcast_ref::<DockPanel>() {
-        if dock.hit_test_splitter(position) {
-            return Some(vec![dock.id()]);
-        }
-        if let Some(child) = dock.top()
-            && rect_contains(child.bounds(), position)
-            && let Some(mut path) = hit_test_path(child, position)
-        {
-            path.insert(0, dock.id());
-            return Some(path);
-        }
-        if let Some(child) = dock.bottom()
-            && rect_contains(child.bounds(), position)
-            && let Some(mut path) = hit_test_path(child, position)
-        {
-            path.insert(0, dock.id());
-            return Some(path);
-        }
-        if let Some(child) = dock.left()
-            && rect_contains(child.bounds(), position)
-            && let Some(mut path) = hit_test_path(child, position)
-        {
-            path.insert(0, dock.id());
-            return Some(path);
-        }
-        if let Some(child) = dock.right()
-            && rect_contains(child.bounds(), position)
-            && let Some(mut path) = hit_test_path(child, position)
-        {
-            path.insert(0, dock.id());
-            return Some(path);
-        }
-        if let Some(child) = dock.center()
-            && rect_contains(child.bounds(), position)
-            && let Some(mut path) = hit_test_path(child, position)
-        {
-            path.insert(0, dock.id());
-            return Some(path);
-        }
-        return Some(vec![dock.id()]);
-    }
-
-    if let Some(tab_view) = widget.as_any().downcast_ref::<TabView>() {
-        if rect_contains(tab_view.tab_bar_bounds(), position) {
-            return Some(vec![tab_view.id()]);
-        }
-        if let Some(page) = tab_view.active_page()
-            && rect_contains(page.content().bounds(), position)
-            && let Some(mut path) = hit_test_path(page.content(), position)
-        {
-            path.insert(0, tab_view.id());
-            return Some(path);
-        }
-        return Some(vec![tab_view.id()]);
-    }
-
-    if let Some(vbox) = widget.as_any().downcast_ref::<VBox>() {
-        for child in vbox.children().iter().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, vbox.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(hbox) = widget.as_any().downcast_ref::<HBox>() {
-        for child in hbox.children().iter().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, hbox.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(wrap) = widget.as_any().downcast_ref::<WrapBox>() {
-        for child in wrap.children().iter().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, wrap.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(grid) = widget.as_any().downcast_ref::<GridPanel>() {
-        for child in grid.children().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, grid.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(uniform) = widget.as_any().downcast_ref::<UniformGridPanel>() {
-        for child in uniform.children().rev() {
-            if let Some(mut path) = hit_test_path(child.as_ref(), position) {
-                path.insert(0, uniform.id());
-                return Some(path);
-            }
-        }
-    }
-
-    if let Some(size_box) = widget.as_any().downcast_ref::<SizeBox>()
-        && let Some(child) = size_box.child()
-        && let Some(mut path) = hit_test_path(child.as_ref(), position)
-    {
-        path.insert(0, size_box.id());
-        return Some(path);
-    }
-
-    if let Some(frame) = widget.as_any().downcast_ref::<FrameContainer>()
-        && let Some(mut path) = hit_test_path(frame.content().as_ref(), position)
-    {
-        path.insert(0, frame.id());
-        return Some(path);
-    }
-
-    if let Some(canvas) = widget.as_any().downcast_ref::<Canvas>() {
-        if rect_contains(canvas.viewport_rect(), position)
-            && let Some(child) = canvas.content()
-            && let Some(mut path) = hit_test_path(child.as_ref(), position)
-        {
-            path.insert(0, canvas.id());
-            return Some(path);
-        }
-        return Some(vec![canvas.id()]);
-    }
-
-    if let Some(scroll) = widget.as_any().downcast_ref::<ScrollView>() {
-        if rect_contains(scroll.viewport_rect(), position)
-            && let Some(child) = scroll.content()
-            && let Some(mut path) = hit_test_path(child.as_ref(), position)
-        {
-            path.insert(0, scroll.id());
-            return Some(path);
-        }
-        return Some(vec![scroll.id()]);
-    }
-
-    if let Some(retainer) = widget.as_any().downcast_ref::<RetainerPanel>()
-        && let Some(mut path) = hit_test_path(retainer.content().as_ref(), position)
-    {
-        path.insert(0, retainer.id());
-        return Some(path);
+    if widget.captures_pointer_before_children(position) {
+        return Some(vec![widget.id()]);
     }
 
     let mut child_path = None;
-    widget.visit_children(&mut |child| {
-        if let Some(mut path) = hit_test_path(child, position) {
-            path.insert(0, widget.id());
-            child_path = Some(path);
-        }
-    });
+    if widget
+        .hit_test_children_clip()
+        .is_none_or(|clip| rect_contains(clip, position))
+    {
+        widget.visit_children(&mut |child| {
+            if let Some(mut path) = hit_test_path(child, position) {
+                path.insert(0, widget.id());
+                // Children are visited in paint order, so the last hit is topmost.
+                child_path = Some(path);
+            }
+        });
+    }
     if child_path.is_some() {
         return child_path;
     }
@@ -1332,18 +1254,22 @@ fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use super::*;
     use crate::renderer::Renderer;
     use crate::{
         style::ThemeMode,
         widgets::{
-            Button, ButtonStyle, Checkbox, ColorPickerPart, DateValue, DropdownOpenSource,
-            DropdownTrigger, InspectorEvent, InspectorValue, MenuEntry, MessageCloseReason,
-            MessageEvent, MessageId, Popover, SegmentId, TabId, TimeValue, UiActionKind,
-            UiActionValue, UiCloseReason, UiColorSource, UiOpenSource, UiPropertyValue,
-            UiSelectionKey, WidgetUpdate, widget::WidgetRef,
+            Button, ButtonStyle, Checkbox, ColorPicker, ColorPickerPart, DateValue, Dropdown,
+            DropdownOpenSource, DropdownTrigger, InspectorEvent, InspectorValue, MenuEntry,
+            MessageCloseReason, MessageEvent, MessageId, Modal, Popover, RetainerPanel, ScrollView,
+            SegmentId, Select, SizeBox, TabId, TabPage, TabView, TextInput, TimeValue,
+            UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiOpenSource,
+            UiPropertyValue, UiSelectionKey, VBox, WidgetUpdate, widget::WidgetRef,
         },
     };
     use math::{Color32, Rect, Vec2};
@@ -2122,6 +2048,7 @@ mod tests {
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
+                modifiers: UiModifiers::default(),
             },
         );
 
@@ -2169,6 +2096,7 @@ mod tests {
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
+                modifiers: UiModifiers::default(),
             },
         );
 
@@ -2217,6 +2145,7 @@ mod tests {
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
+                modifiers: UiModifiers::default(),
             },
         );
 
@@ -2860,6 +2789,268 @@ mod tests {
         assert!(path.contains(&id));
         let outside_path = blocking_overlay_path(scene.root(), Vec2::new(400.0, 20.0)).unwrap();
         assert!(outside_path.contains(&id));
+    }
+
+    #[test]
+    fn semantic_input_events_follow_focus_path_with_lossless_payloads() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let prepared_viewport = Rc::new(RefCell::new(None));
+        let probe = EventProbe::new(events.clone(), prepared_viewport.clone());
+        let probe_id = probe.id();
+        let mut root = Panel::new();
+        root.push(probe);
+        let mut scene = UiScene::new(root);
+        scene.request_focus(probe_id);
+
+        scene.update(
+            Vec2::new(320.0, 180.0),
+            UiInput {
+                activate: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("文".to_owned()),
+                    backspace: 2,
+                    select_all: true,
+                    submit: true,
+                    preedit: Some("拼".to_owned()),
+                    preedit_cursor: Some((0, 1)),
+                    paste: Some("贴".to_owned()),
+                    ..TextEditState::default()
+                }),
+                modifiers: UiModifiers {
+                    command: true,
+                    ..UiModifiers::default()
+                },
+                ..UiInput::default()
+            },
+        );
+
+        let events = events.borrow();
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Focus(UiFocusEvent {
+                kind: UiFocusEventKind::In,
+                origin: FocusOrigin::Programmatic,
+            })
+        )));
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Key(UiKeyEvent {
+                key: UiKey::Enter,
+                repeat_count: 1,
+                modifiers: UiModifiers { command: true, .. },
+            })
+        )));
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Key(UiKeyEvent {
+                key: UiKey::Backspace,
+                repeat_count: 2,
+                ..
+            })
+        )));
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Command(UiCommandEvent {
+                command: UiCommand::Paste,
+                text: Some(text),
+            }) if text == "贴"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Text(UiTextEvent { text }) if text == "文"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            &event.kind,
+            UiEventKind::Ime(UiImeEvent {
+                preedit,
+                cursor: Some((0, 1)),
+            }) if preedit == "拼"
+        )));
+        assert_eq!(
+            *prepared_viewport.borrow(),
+            Some(Rect::from_min_max(Vec2::ZERO, Vec2::new(320.0, 180.0)))
+        );
+    }
+
+    #[test]
+    fn scene_lookup_reaches_inactive_tab_pages_without_exposing_them_to_focus() {
+        let visible = TestLeaf::new();
+        let hidden = TestLeaf::new();
+        let hidden_id = hidden.id();
+        let mut tabs = TabView::new();
+        tabs.push_page(TabPage::new("Visible", visible));
+        tabs.push_page(TabPage::new("Hidden", hidden));
+        let mut root = Panel::new();
+        root.push(tabs);
+        let mut scene = UiScene::new(root);
+
+        assert_eq!(scene.widget(hidden_id).map(Widget::id), Some(hidden_id));
+        assert_eq!(
+            scene.widget_mut(hidden_id).map(|widget| widget.id()),
+            Some(hidden_id)
+        );
+        scene.request_focus(hidden_id);
+        scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+        assert_ne!(scene.focused_widget(), Some(hidden_id));
+    }
+
+    #[test]
+    fn stopped_wheel_event_prevents_widget_scroll_fallback() {
+        let scroll_calls = Rc::new(Cell::new(0));
+        let blocker = WheelBlocker {
+            leaf: TestLeaf::new(),
+            scroll_calls: scroll_calls.clone(),
+        };
+        let blocker_id = blocker.id();
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.push(blocker);
+        let mut scene = UiScene::new(root);
+
+        let frame = scene.update(
+            Vec2::new(160.0, 100.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    ..PointerState::default()
+                }),
+                scroll_delta: Vec2::new(0.0, 24.0),
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(scroll_calls.get(), 0);
+        assert!(frame.ui_events.iter().any(|record| {
+            record.widget == blocker_id
+                && record.phase == UiEventPhase::Target
+                && record.propagation_stopped
+                && matches!(&record.event.kind, UiEventKind::Wheel(_))
+        }));
+    }
+
+    struct EventProbe {
+        leaf: TestLeaf,
+        events: Rc<RefCell<Vec<UiEvent>>>,
+        prepared_viewport: Rc<RefCell<Option<Rect>>>,
+    }
+
+    impl EventProbe {
+        fn new(
+            events: Rc<RefCell<Vec<UiEvent>>>,
+            prepared_viewport: Rc<RefCell<Option<Rect>>>,
+        ) -> Self {
+            Self {
+                leaf: TestLeaf::new(),
+                events,
+                prepared_viewport,
+            }
+        }
+    }
+
+    impl Widget for EventProbe {
+        fn id(&self) -> WidgetId {
+            self.leaf.id()
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.leaf.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.leaf.layout(origin, max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.leaf.bounds()
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.leaf.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.leaf.is_dirty()
+        }
+
+        fn mark_clean(&mut self) {
+            self.leaf.mark_clean();
+        }
+
+        fn is_focusable(&self) -> bool {
+            true
+        }
+
+        fn prepare_overlay(&mut self, viewport: Rect) {
+            *self.prepared_viewport.borrow_mut() = Some(viewport);
+        }
+
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+            if ctx.phase() == UiEventPhase::Target {
+                self.events.borrow_mut().push(event.clone());
+            }
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    struct WheelBlocker {
+        leaf: TestLeaf,
+        scroll_calls: Rc<Cell<usize>>,
+    }
+
+    impl Widget for WheelBlocker {
+        fn id(&self) -> WidgetId {
+            self.leaf.id()
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.leaf.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.leaf.layout(origin, max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.leaf.bounds()
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.leaf.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.leaf.is_dirty()
+        }
+
+        fn mark_clean(&mut self) {
+            self.leaf.mark_clean();
+        }
+
+        fn handle_scroll(&mut self, _delta: Vec2) -> bool {
+            self.scroll_calls.set(self.scroll_calls.get() + 1);
+            true
+        }
+
+        fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+            if ctx.phase() == UiEventPhase::Target && matches!(&event.kind, UiEventKind::Wheel(_)) {
+                ctx.stop_propagation();
+            }
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
     }
 
     struct Interceptor {

@@ -2,14 +2,15 @@ use eui::widgets::ScrollView;
 use eui::{
     Checkbox, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
     DividerOrientation, HBox, Image, ImageStyle, Label, LabelStyle, MenuItem, Modal, ModalStyle,
-    Panel, Popconfirm, Popover, PopoverStyle, ProgressBar, RadioButton, Select, Text, TextStyle,
-    VBox, WidgetFactoryRegistry, WidgetRef, Window, WrapBox,
+    Panel, Popconfirm, Popover, PopoverStyle, ProgressBar, RadioButton, Renderer, Select,
+    StrokeStyle, Text, TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId,
+    WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, LogEntry, LogKind, LogView, StatOverlay,
     WorkspaceChrome, WorkspacePane,
 };
-use math::{Color32, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 
 const TEXT: Color32 = Color32::from_rgb(231, 237, 245);
 const MUTED: Color32 = Color32::from_rgb(147, 160, 178);
@@ -27,8 +28,16 @@ pub fn register_factories(registry: &mut WidgetFactoryRegistry) {
     registry.register("DataDisplayNative", |_, _| {
         factory(build_data_display_native())
     });
-    registry.register("FeedbackNative", |_, _| factory(build_feedback_native()));
     registry.register("LayoutNative", |_, _| factory(build_layout_native()));
+    registry.register("FeedbackOverlayStage", |_, _| {
+        factory(Box::new(FeedbackOverlayStage::new()))
+    });
+    registry.register("DynamicWrapPreview", |_, _| {
+        factory(Box::new(build_dynamic_wrap_preview()))
+    });
+    registry.register("FloatingWindowStage", |_, _| {
+        factory(Box::new(FloatingWindowStage::new()))
+    });
     registry.register("LogViewPreview", |_, _| factory(build_log_view()));
     registry.register("LiveStatOverlay", |_, _| {
         factory(Box::new(StatOverlay::new()))
@@ -164,86 +173,8 @@ fn build_data_display_native() -> WidgetRef {
     Box::new(root)
 }
 
-fn build_feedback_native() -> WidgetRef {
-    let mut root = Panel::new();
-    root.set_padding(0.0);
-    root.set_spacing(0.0);
-    root.style_mut().background = None;
-    root.style_mut().border_color = None;
-    root.style_mut().shadow = None;
-
-    let mut content = VBox::new();
-    content.set_spacing(14.0);
-    content.set_padding(Vec2::ZERO);
-    let mut overlays = row();
-
-    let mut popover_card = card("Popover");
-    let mut popover = Popover::with_style(
-        "浮层准确指向触发器；点击外部关闭。",
-        PopoverStyle {
-            size: Vec2::new(240.0, 112.0),
-            background_color: Color32::from_rgb(34, 42, 52),
-            text_color: TEXT,
-            border_color: Some(BORDER),
-            shadow: None,
-            ..PopoverStyle::default()
-        },
-    );
-    popover.set_visible(true);
-    popover_card.push(popover);
-    overlays.push(popover_card);
-
-    let mut confirm_card = card("Popconfirm");
-    let mut confirm = Popconfirm::new("确认清除当前视觉验收记录？");
-    confirm.set_button_labels("确认", "取消");
-    confirm.set_visible(true);
-    confirm_card.push(confirm);
-    overlays.push(confirm_card);
-    content.push(overlays);
-
-    let mut modal_card = card("Modal");
-    modal_card.push(chip("Scene overlay · hidden by default"));
-    modal_card.push(caption(
-        "Modal 实例挂载在 Panel 的浮层槽位；由应用状态打开，避免阻塞 Showcase。",
-    ));
-    content.push(modal_card);
-    root.push(content);
-
-    let modal_content = Box::new(Label::with_style(
-        "Modal 内容区",
-        LabelStyle {
-            text_color: TEXT,
-            background: Some(SURFACE),
-            border_color: Some(BORDER),
-            padding: Vec2::new(18.0, 14.0),
-            min_size: Some(Vec2::new(360.0, 72.0)),
-            ..LabelStyle::default()
-        },
-    ));
-    let mut modal = Modal::with_style(
-        modal_content,
-        ModalStyle {
-            content_padding: Vec2::splat(16.0),
-            ..ModalStyle::default()
-        },
-    );
-    modal.set_visible(false);
-    root.push(modal);
-    Box::new(root)
-}
-
 fn build_layout_native() -> WidgetRef {
     let mut root = row();
-
-    let mut wrap_card = card("WrapBox");
-    let mut wrap = WrapBox::new();
-    wrap.set_padding(Vec2::splat(4.0));
-    wrap.set_spacing(Vec2::new(6.0, 6.0));
-    for name in ["Canvas", "Dock", "Grid", "HBox", "VBox", "Panel"] {
-        wrap.push(chip(name));
-    }
-    wrap_card.push(wrap);
-    root.push(wrap_card);
 
     let mut scroll_content = VBox::new();
     scroll_content.set_spacing(4.0);
@@ -257,15 +188,341 @@ fn build_layout_native() -> WidgetRef {
     scroll_card.push(scroll);
     root.push(scroll_card);
 
-    let mut window = Window::new("Window · floating panel");
-    window.set_size(Vec2::new(300.0, 170.0));
-    window.set_resizable(true);
-    window
-        .content_mut()
-        .push(caption("标题栏、折叠、关闭与缩放。"));
-    window.content_mut().push(chip("Window content"));
-    root.push(window);
+    let mut note = card("Container interaction");
+    note.push(caption("下方测试台可动态增删 WrapBox 子项并调整间距。"));
+    note.push(caption(
+        "Floating Window 独立进入场景浮层，不占用线性布局。",
+    ));
+    root.push(note);
     Box::new(root)
+}
+
+fn build_dynamic_wrap_preview() -> WrapBox {
+    let mut wrap = WrapBox::new();
+    wrap.set_padding(Vec2::splat(8.0));
+    wrap.set_spacing(Vec2::new(8.0, 8.0));
+    for index in 1..=6 {
+        wrap.push(dynamic_chip(index));
+    }
+    wrap
+}
+
+pub(crate) fn dynamic_chip(index: usize) -> Label {
+    Label::with_style(
+        format!("Item {index:02}"),
+        LabelStyle {
+            text_color: TEXT,
+            background: Some(if index % 3 == 0 {
+                Color32::from_rgb(31, 67, 83)
+            } else {
+                Color32::from_rgb(35, 43, 53)
+            }),
+            border_color: Some(if index % 3 == 0 { ACCENT } else { BORDER }),
+            padding: Vec2::new(12.0, 8.0),
+            font_size: 11.0,
+            min_size: Some(Vec2::new(70.0 + (index % 4) as f32 * 26.0, 32.0)),
+            ..LabelStyle::default()
+        },
+    )
+}
+
+pub(crate) struct FeedbackOverlayStage {
+    id: WidgetId,
+    bounds: Rect,
+    popover: Popover,
+    popconfirm: Popconfirm,
+    modal: Modal,
+    dirty: bool,
+}
+
+impl FeedbackOverlayStage {
+    fn new() -> Self {
+        let id = Panel::new().id();
+        let popover = Popover::with_style(
+            "Popover 是临时信息层；点击舞台外部关闭。",
+            PopoverStyle {
+                size: Vec2::new(250.0, 116.0),
+                background_color: Color32::from_rgb(34, 42, 52),
+                text_color: TEXT,
+                border_color: Some(BORDER),
+                ..PopoverStyle::default()
+            },
+        );
+        let mut popconfirm = Popconfirm::new("确认清除当前视觉验收记录？");
+        popconfirm.set_button_labels("确认", "取消");
+        let modal_content = Box::new(Label::with_style(
+            "Modal 内容区\n点击遮罩关闭，背景控件不会收到这次点击。",
+            LabelStyle {
+                text_color: TEXT,
+                background: Some(Color32::from_rgb(28, 35, 44)),
+                border_color: Some(BORDER),
+                padding: Vec2::new(24.0, 20.0),
+                min_size: Some(Vec2::new(420.0, 110.0)),
+                ..LabelStyle::default()
+            },
+        ));
+        let mut modal = Modal::with_style(
+            modal_content,
+            ModalStyle {
+                content_padding: Vec2::splat(18.0),
+                ..ModalStyle::default()
+            },
+        );
+        modal.set_visible(false);
+        Self {
+            id,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            popover,
+            popconfirm,
+            modal,
+            dirty: true,
+        }
+    }
+
+    pub(crate) fn show_popover(&mut self) {
+        self.popconfirm.set_visible(false);
+        self.modal.set_visible(false);
+        self.popover.set_visible(true);
+    }
+
+    pub(crate) fn show_popconfirm(&mut self) {
+        self.popover.set_visible(false);
+        self.modal.set_visible(false);
+        self.popconfirm.set_visible(true);
+    }
+
+    pub(crate) fn show_modal(&mut self) {
+        self.popover.set_visible(false);
+        self.popconfirm.set_visible(false);
+        self.modal.set_visible(true);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn popover_visible(&self) -> bool {
+        self.popover.is_visible()
+    }
+}
+
+impl Widget for FeedbackOverlayStage {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(760.0, 166.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = Vec2::new(max_size.x, max_size.y.min(166.0));
+        self.bounds = Rect::from_min_max(origin, origin + size);
+        self.popover
+            .layout(origin + Vec2::new(18.0, 12.0), Vec2::new(250.0, 116.0));
+        self.popconfirm
+            .layout(origin + Vec2::new(292.0, 8.0), Vec2::new(300.0, 140.0));
+        self.modal.layout(origin, size);
+        self.dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rounded_rect(
+            self.bounds,
+            CornerRadii::same(8.0),
+            Some(Color32::from_rgb(17, 22, 29)),
+            Some(StrokeStyle::new(BORDER, 1.0)),
+        );
+        renderer.draw_text(
+            self.bounds.min + Vec2::new(16.0, 142.0),
+            "OVERLAY STAGE · 浮层关闭时保持空白，打开后由 Scene 统一置顶",
+            MUTED,
+            10.0,
+            Some((self.bounds.width() - 32.0).max(0.0)),
+        );
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.popover.is_dirty() || self.popconfirm.is_dirty() || self.modal.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Layout
+        } else if self.popover.is_dirty() || self.popconfirm.is_dirty() || self.modal.is_dirty() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.popover.mark_clean();
+        self.popconfirm.mark_clean();
+        self.modal.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.popover);
+        visitor(&self.popconfirm);
+        visitor(&self.modal);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.popover);
+        visitor(&mut self.popconfirm);
+        visitor(&mut self.modal);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+pub(crate) struct FloatingWindowStage {
+    id: WidgetId,
+    bounds: Rect,
+    window: Window,
+    dirty: bool,
+}
+
+impl FloatingWindowStage {
+    fn new() -> Self {
+        let id = Panel::new().id();
+        let mut window = Window::new("Floating Window · Layer 20");
+        window.set_position(Vec2::new(170.0, 34.0));
+        window.set_size(Vec2::new(440.0, 220.0));
+        window.set_min_size(Vec2::new(320.0, 170.0));
+        window.set_constrain_to_parent(true);
+        window.set_resizable(true);
+        window.set_open(false);
+        {
+            let style = window.style_mut();
+            style.background = Color32::from_rgb(24, 30, 38);
+            style.title_bar_color = Color32::from_rgb(34, 43, 54);
+            style.border_color = Color32::from_rgb(73, 91, 110);
+            style.title_text_color = TEXT;
+            style.title_font_size = 14.0;
+            style.corner_radii = CornerRadii::same(10.0);
+            style.title_bar_corner_radii = CornerRadii::new(10.0, 10.0, 0.0, 0.0);
+        }
+        window.content_mut().style_mut().background = Some(Color32::from_rgb(24, 30, 38));
+        window.content_mut().style_mut().border_color = None;
+        window.content_mut().push(caption(
+            "可拖动、缩放、折叠和关闭；始终位于页面普通控件之上。",
+        ));
+        let mut progress = ProgressBar::new(0.0, 100.0);
+        progress.set_value(72.0);
+        progress.style_mut().preferred_size = Vec2::new(360.0, 20.0);
+        progress.style_mut().fill_color = ACCENT;
+        window.content_mut().push(progress);
+        window
+            .content_mut()
+            .push(chip("Window content · isolated stacking context"));
+        Self {
+            id,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            window,
+            dirty: true,
+        }
+    }
+
+    pub(crate) fn open_window(&mut self) {
+        self.window.set_open(true);
+        self.window.set_collapsed(false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn window_is_open(&self) -> bool {
+        self.window.is_open()
+    }
+}
+
+impl Widget for FloatingWindowStage {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(820.0, 290.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let size = Vec2::new(max_size.x, max_size.y.min(290.0));
+        self.bounds = Rect::from_min_max(origin, origin + size);
+        self.window.layout(origin, size);
+        self.dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rounded_rect(
+            self.bounds,
+            CornerRadii::same(8.0),
+            Some(Color32::from_rgb(17, 22, 29)),
+            Some(StrokeStyle::new(BORDER, 1.0)),
+        );
+        for step in 1..6 {
+            let y = self.bounds.min.y + step as f32 * 44.0;
+            renderer.draw_polyline(
+                &[
+                    Vec2::new(self.bounds.min.x + 12.0, y),
+                    Vec2::new(self.bounds.max.x - 12.0, y),
+                ],
+                StrokeStyle::new(Color32::from_rgba_unmultiplied(58, 69, 83, 90), 1.0),
+                false,
+            );
+        }
+        renderer.draw_text(
+            self.bounds.min + Vec2::new(16.0, 14.0),
+            "WINDOW STAGE · 打开后可拖动窗口覆盖这段底层文字，文字不应穿透窗口",
+            MUTED,
+            10.0,
+            Some((self.bounds.width() - 32.0).max(0.0)),
+        );
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.window.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Layout
+        } else {
+            self.window.invalidation()
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.window.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.window);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.window);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 fn build_log_view() -> WidgetRef {

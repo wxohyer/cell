@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DatePickerEvent, DeclarativeError, DeclarativeUi, FontAtlas, Message,
-    MessageConfig, MessageEvent, MessageKind, TabView, TimePickerEvent, UiFrame, UiRuntime,
-    UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, ButtonEvent, Collapse, DatePickerEvent, DeclarativeError, DeclarativeUi,
+    FontAtlas, Message, MessageConfig, MessageEvent, MessageKind, ModalEvent, PopconfirmEvent,
+    PopoverEvent, TabView, TimePickerEvent, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry,
+    WidgetId, WrapBox,
 };
 use eui_components::{ActiveStatGroups, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
 use math::{Color32, Vec2};
 
-use crate::native::register_factories;
+use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, register_factories};
 
 const SHOWCASE_XML: &str = include_str!("../ui/showcase.eui.xml");
 const SHOWCASE_CSS: &str = include_str!("../ui/showcase.eui.css");
@@ -20,8 +21,12 @@ const METRIC_REFRESH_MS: f64 = 250.0;
 struct ShowcaseIds {
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
+    sidebar_navigation: WidgetId,
     page_tabs: WidgetId,
     feedback_message: WidgetId,
+    feedback_overlay_stage: WidgetId,
+    dynamic_wrap_preview: WidgetId,
+    floating_window_stage: WidgetId,
     live_stat_overlay: WidgetId,
 }
 
@@ -31,6 +36,8 @@ pub struct UiShowcase {
     metric_elapsed_ms: f64,
     pending_model_sync: bool,
     last_search_query: String,
+    layout_item_serial: usize,
+    layout_compact_spacing: bool,
 }
 
 impl UiShowcase {
@@ -61,6 +68,8 @@ impl UiShowcase {
             metric_elapsed_ms: 0.0,
             pending_model_sync: false,
             last_search_query: String::new(),
+            layout_item_serial: 6,
+            layout_compact_spacing: false,
         }
     }
 
@@ -97,6 +106,21 @@ impl UiShowcase {
             return false;
         };
         tabs.set_active(page_id);
+        let sidebar_group = match page {
+            0 | 1 => Some("library"),
+            2..=7 => Some("components"),
+            8 => Some("composites"),
+            _ => None,
+        };
+        if let Some(collapse) = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(self.ids.sidebar_navigation)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Collapse>())
+        {
+            collapse.set_active_keys(sidebar_group);
+        }
         self.set_status(format!("已打开 {label} · Desktop / Dark / Compact"));
         true
     }
@@ -144,6 +168,34 @@ impl UiShowcase {
         true
     }
 
+    fn feedback_overlay_stage_mut(&mut self) -> Option<&mut FeedbackOverlayStage> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(self.ids.feedback_overlay_stage)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<FeedbackOverlayStage>())
+    }
+
+    fn dynamic_wrap_preview_mut(&mut self) -> Option<&mut WrapBox> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(self.ids.dynamic_wrap_preview)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<WrapBox>())
+    }
+
+    fn floating_window_stage_mut(&mut self) -> Option<&mut FloatingWindowStage> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .widget_mut(self.ids.floating_window_stage)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<FloatingWindowStage>())
+    }
+
+    fn publish_layout_item_count(&mut self, count: usize) {
+        self.set_model_text("layout.item-count", format!("{count} items"));
+    }
+
     fn execute(&mut self, command: &str) -> bool {
         match command {
             "nav-overview" => self.navigate(0, "Overview"),
@@ -179,6 +231,96 @@ impl UiShowcase {
             "message-error" => {
                 let changed = self.show_message("Error · 示例错误状态", MessageKind::Error);
                 self.set_status("Message::Error 已触发");
+                changed
+            }
+            "feedback-open-popover" => {
+                let changed = self.feedback_overlay_stage_mut().is_some_and(|stage| {
+                    stage.show_popover();
+                    true
+                });
+                self.set_status("Popover::Opened · 点击浮层外关闭");
+                changed
+            }
+            "feedback-open-popconfirm" => {
+                let changed = self.feedback_overlay_stage_mut().is_some_and(|stage| {
+                    stage.show_popconfirm();
+                    true
+                });
+                self.set_status("Popconfirm::Opened · 请选择确认或取消");
+                changed
+            }
+            "feedback-open-modal" => {
+                let changed = self.feedback_overlay_stage_mut().is_some_and(|stage| {
+                    stage.show_modal();
+                    true
+                });
+                self.set_status("Modal::Opened · 背景交互已屏蔽");
+                changed
+            }
+            "layout-add-item" => {
+                self.layout_item_serial += 1;
+                let serial = self.layout_item_serial;
+                let count = self.dynamic_wrap_preview_mut().map(|wrap| {
+                    wrap.push(dynamic_chip(serial));
+                    wrap.children().len()
+                });
+                if let Some(count) = count {
+                    self.publish_layout_item_count(count);
+                    self.set_status(format!("WrapBox::Added · Item {serial:02}"));
+                    true
+                } else {
+                    false
+                }
+            }
+            "layout-remove-item" => {
+                let count = self.dynamic_wrap_preview_mut().and_then(|wrap| {
+                    wrap.pop()?;
+                    Some(wrap.children().len())
+                });
+                if let Some(count) = count {
+                    self.publish_layout_item_count(count);
+                    self.set_status("WrapBox::Removed · 已重新流式布局");
+                    true
+                } else {
+                    self.set_status("WrapBox 已为空 · 没有可删除的子项");
+                    true
+                }
+            }
+            "layout-toggle-spacing" => {
+                self.layout_compact_spacing = !self.layout_compact_spacing;
+                let compact = self.layout_compact_spacing;
+                let changed = self.dynamic_wrap_preview_mut().is_some_and(|wrap| {
+                    wrap.set_spacing(Vec2::splat(if compact { 4.0 } else { 14.0 }));
+                    true
+                });
+                self.set_status(if compact {
+                    "WrapBox::Spacing · Compact 4 px"
+                } else {
+                    "WrapBox::Spacing · Comfortable 14 px"
+                });
+                changed
+            }
+            "layout-reset-items" => {
+                let changed = self.dynamic_wrap_preview_mut().is_some_and(|wrap| {
+                    wrap.clear();
+                    for index in 1..=6 {
+                        wrap.push(dynamic_chip(index));
+                    }
+                    wrap.set_spacing(Vec2::splat(8.0));
+                    true
+                });
+                self.layout_item_serial = 6;
+                self.layout_compact_spacing = false;
+                self.publish_layout_item_count(6);
+                self.set_status("WrapBox::Reset · 6 items / 8 px spacing");
+                changed
+            }
+            "layout-open-window" => {
+                let changed = self.floating_window_stage_mut().is_some_and(|stage| {
+                    stage.open_window();
+                    true
+                });
+                self.set_status("Window::Opened · 可拖动、缩放、折叠和关闭");
                 changed
             }
             _ => false,
@@ -352,6 +494,43 @@ impl EuiApplication for UiShowcase {
                 MessageEvent::None | MessageEvent::Opened { .. } => {}
             }
         }
+        for (_, event) in &frame.popover_events {
+            if matches!(event, PopoverEvent::Closed) {
+                self.set_status("Popover::Closed");
+                changed = true;
+            }
+        }
+        for (_, event) in &frame.popconfirm_events {
+            let status = match event {
+                PopconfirmEvent::Confirmed => Some("Popconfirm::Confirmed"),
+                PopconfirmEvent::Cancelled => Some("Popconfirm::Cancelled"),
+                PopconfirmEvent::Closed => Some("Popconfirm::Closed"),
+                PopconfirmEvent::None | PopconfirmEvent::Opened => None,
+            };
+            if let Some(status) = status {
+                self.set_status(status);
+                changed = true;
+            }
+        }
+        for (_, event) in &frame.modal_events {
+            if matches!(event, ModalEvent::Dismissed) {
+                self.set_status("Modal::Dismissed · 背景交互恢复");
+                changed = true;
+            }
+        }
+        for (_, event) in &frame.window_events {
+            if event.closed {
+                self.set_status("Window::Closed · 点击按钮可再次打开");
+                changed = true;
+            } else if let Some(collapsed) = event.collapsed {
+                self.set_status(if collapsed {
+                    "Window::Collapsed"
+                } else {
+                    "Window::Expanded"
+                });
+                changed = true;
+            }
+        }
 
         changed |= self.pending_model_sync;
         self.pending_model_sync = false;
@@ -502,6 +681,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.date".into(), UiValue::Text("2026-08-18".into())),
         ("demo.enabled".into(), UiValue::Bool(true)),
         ("demo.progress".into(), UiValue::Number(62.0)),
+        ("layout.item-count".into(), UiValue::Text("6 items".into())),
         (
             "metrics.draw-calls".into(),
             UiValue::Text("waiting for host".into()),
@@ -531,8 +711,12 @@ impl ShowcaseIds {
         };
         Ok(Self {
             root: id("showcase-root")?,
+            sidebar_navigation: id("sidebar-navigation")?,
             page_tabs: id("page-tabs")?,
             feedback_message: id("feedback-message")?,
+            feedback_overlay_stage: id("feedback-overlay-stage")?,
+            dynamic_wrap_preview: id("dynamic-wrap-preview")?,
+            floating_window_stage: id("floating-window-stage")?,
             live_stat_overlay: id("live-stat-overlay")?,
         })
     }
@@ -541,7 +725,7 @@ impl ShowcaseIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::SizeBox;
+    use eui::{SizeBox, WrapBox};
 
     #[test]
     fn showcase_builds_all_product_pages_and_native_factories() {
@@ -568,6 +752,22 @@ mod tests {
                 .downcast_ref::<StatOverlay>()
                 .is_some()
         );
+        assert!(
+            scene
+                .widget(showcase.ids.feedback_overlay_stage)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<FeedbackOverlayStage>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(showcase.ids.dynamic_wrap_preview)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<WrapBox>()
+                .is_some()
+        );
     }
 
     #[test]
@@ -582,6 +782,15 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<TabView>())
             .unwrap();
         assert_eq!(tabs.active(), Some(tabs.pages()[8].id()));
+        let collapse = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .widget(showcase.ids.sidebar_navigation)
+            .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
+            .unwrap();
+        assert!(collapse.accordion());
+        assert_eq!(collapse.active_keys(), vec!["composites"]);
     }
 
     #[test]
@@ -631,6 +840,52 @@ mod tests {
         assert_eq!(
             showcase.declarative.view_model().get("metrics.meshes"),
             Some(&UiValue::Text("18 ranges".into()))
+        );
+    }
+
+    #[test]
+    fn showcase_commands_open_overlays_and_reflow_dynamic_container() {
+        let mut showcase = UiShowcase::new_with_size(INITIAL_SIZE);
+
+        assert!(showcase.execute("feedback-open-popover"));
+        assert!(
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .widget(showcase.ids.feedback_overlay_stage)
+                .and_then(|widget| widget.as_any().downcast_ref::<FeedbackOverlayStage>())
+                .unwrap()
+                .popover_visible()
+        );
+
+        assert!(showcase.execute("layout-add-item"));
+        let child_count = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .widget(showcase.ids.dynamic_wrap_preview)
+            .and_then(|widget| widget.as_any().downcast_ref::<WrapBox>())
+            .unwrap()
+            .children()
+            .len();
+        assert_eq!(child_count, 7);
+        assert_eq!(
+            showcase.declarative.view_model().get("layout.item-count"),
+            Some(&UiValue::Text("7 items".into()))
+        );
+
+        assert!(showcase.execute("layout-remove-item"));
+        assert!(showcase.execute("layout-open-window"));
+        assert!(
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .widget(showcase.ids.floating_window_stage)
+                .and_then(|widget| widget.as_any().downcast_ref::<FloatingWindowStage>())
+                .unwrap()
+                .window_is_open()
         );
     }
 }

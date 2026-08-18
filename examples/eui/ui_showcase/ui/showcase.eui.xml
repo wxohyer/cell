@@ -43,23 +43,34 @@
     <Left size="248" min-size="220" max-size="300" resizable="true">
       <Frame class="sidebar-frame">
         <VBox class="sidebar">
-          <Label class="rail-section">LIBRARY</Label>
-          <Button class="nav-button" text="Overview · 48" on-click="nav-overview"/>
-          <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
-          <Label class="rail-section group-gap">EUI COMPONENTS</Label>
-          <Button class="nav-button" text="General · 6" on-click="nav-general"/>
-          <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
-          <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
-          <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
-          <Button class="nav-button" text="Feedback &amp; Overlay · 4" on-click="nav-feedback"/>
-          <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
-          <Label class="rail-section group-gap">COMPOSITES</Label>
-          <Button class="nav-button" text="LogView" on-click="nav-composites"/>
-          <Button class="nav-button" text="StatOverlay" on-click="nav-composites"/>
-          <Button class="nav-button" text="EditorWorkspaceShell" on-click="nav-composites"/>
+          <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
+            <CollapseItem key="library" label="LIBRARY" extra="2">
+              <VBox class="nav-group">
+                <Button class="nav-button" text="Overview · 48" on-click="nav-overview"/>
+                <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
+              </VBox>
+            </CollapseItem>
+            <CollapseItem key="components" label="EUI COMPONENTS" extra="6">
+              <VBox class="nav-group">
+                <Button class="nav-button" text="General · 6" on-click="nav-general"/>
+                <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
+                <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
+                <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
+                <Button class="nav-button" text="Feedback &amp; Overlay · 4" on-click="nav-feedback"/>
+                <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
+              </VBox>
+            </CollapseItem>
+            <CollapseItem key="composites" label="COMPOSITES" extra="3">
+              <VBox class="nav-group">
+                <Button class="nav-button" text="LogView" on-click="nav-composites"/>
+                <Button class="nav-button" text="StatOverlay" on-click="nav-composites"/>
+                <Button class="nav-button" text="EditorWorkspaceShell" on-click="nav-composites"/>
+              </VBox>
+            </CollapseItem>
+          </Collapse>
           <Label class="sidebar-divider"> </Label>
           <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
-          <SizeBox height="54"/>
+          <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
@@ -174,13 +185,39 @@
           <Tab title="Feedback"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 4 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Message、Modal、Popover、Popconfirm 的浮层必须位于场景级绘制顺序。</Label>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Message · Declarative host</Label><HBox class="demo-row"><Button class="demo-button info" text="Info" on-click="message-info"/><Button class="demo-button success" text="Success" on-click="message-success"/><Button class="demo-button warning" text="Warning" on-click="message-warning"/><Button class="demo-button danger" text="Error" on-click="message-error"/></HBox></VBox></Frame>
-            <FeedbackNative/>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="page-title">Interactive overlay stage</Label><Label class="value-chip">Scene managed</Label></HBox>
+              <Label class="muted">先选择浮层类型，再在舞台中验证关闭、确认、遮罩与事件穿透。</Label>
+              <SizeBox height="166"><FeedbackOverlayStage id="feedback-overlay-stage"/></SizeBox>
+              <HBox class="demo-row">
+                <Button class="demo-button info" text="打开 Popover" on-click="feedback-open-popover"/>
+                <Button class="demo-button warning" text="打开 Popconfirm" on-click="feedback-open-popconfirm"/>
+                <Button class="demo-button primary" text="打开 Modal" on-click="feedback-open-modal"/>
+              </HBox>
+              <Label class="tiny">Popover 点击外部关闭；Popconfirm 使用真实确认/取消按钮；Modal 遮罩阻止背景控件响应。</Label>
+            </VBox></Frame>
           </VBox></Panel></Tab>
 
           <Tab title="Layout"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">LAYOUT &amp; CONTAINER · 13 COMPONENTS</Label><Label class="hero-title small-title">布局与容器</Label><Label class="hero-subtitle">布局类型展示约束、间距和裁剪，不虚构业务外观。</Label>
             <GridPanel class="layout-grid"><Frame class="layout-card" row="0" column="0"><VBox class="layout-content"><Label class="card-title">HBox / VBox</Label><HBox class="mini-layout"><Label class="layout-cell">A</Label><Label class="layout-cell">B</Label><Label class="layout-cell">C</Label></HBox></VBox></Frame><Frame class="layout-card" row="0" column="1"><VBox class="layout-content"><Label class="card-title">UniformGridPanel</Label><UniformGridPanel class="mini-grid" columns="3"><Label class="layout-cell">1</Label><Label class="layout-cell">2</Label><Label class="layout-cell">3</Label><Label class="layout-cell">4</Label><Label class="layout-cell">5</Label><Label class="layout-cell">6</Label></UniformGridPanel></VBox></Frame><Frame class="layout-card" row="1" column="0"><VBox class="layout-content"><Label class="card-title">Canvas</Label><Canvas class="mini-canvas" content-size="420 120" zoom="1"><Label class="layout-cell">可平移 / 缩放内容</Label></Canvas></VBox></Frame><Frame class="layout-card" row="1" column="1"><VBox class="layout-content"><Label class="card-title">RetainerPanel / FrameContainer</Label><RetainerPanel><Frame class="retainer-frame"><Label class="value">缓存与裁剪验证</Label></Frame></RetainerPanel></VBox></Frame></GridPanel>
             <LayoutNative/>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="page-title">WrapBox · dynamic children</Label><Label class="value-accent" bind="layout.item-count"/></HBox>
+              <HBox class="demo-row">
+                <Button class="demo-button primary" text="＋ 添加控件" on-click="layout-add-item"/>
+                <Button class="demo-button" text="－ 删除控件" on-click="layout-remove-item"/>
+                <Button class="demo-button" text="切换间距" on-click="layout-toggle-spacing"/>
+                <Button class="demo-button" text="重置" on-click="layout-reset-items"/>
+              </HBox>
+              <Frame class="dynamic-stage"><SizeBox width="720" height="164"><DynamicWrapPreview id="dynamic-wrap-preview"/></SizeBox></Frame>
+              <Label class="tiny">子项宽度不同；增加项目后会自动换行，删除项目后容器立即重新布局。</Label>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="page-title">Floating Window · isolated layer</Label><Button class="demo-button primary" text="打开 Window" on-click="layout-open-window"/></HBox>
+              <Label class="muted">窗口不参与页面线性排版；可拖动、缩放、折叠、关闭，并遮住舞台底层文字。</Label>
+              <SizeBox height="290"><FloatingWindowStage id="floating-window-stage"/></SizeBox>
+            </VBox></Frame>
           </VBox></Panel></Tab>
 
           <Tab title="Composites"><Panel class="page-scroll"><VBox class="page">

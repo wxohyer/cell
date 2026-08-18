@@ -52,6 +52,23 @@ impl WrapBox {
         &mut self.children
     }
 
+    /// Removes and returns the last child, invalidating layout when one existed.
+    pub fn pop(&mut self) -> Option<WidgetRef> {
+        let child = self.children.pop();
+        if child.is_some() {
+            self.dirty = true;
+        }
+        child
+    }
+
+    /// Removes every child and invalidates layout when the collection changed.
+    pub fn clear(&mut self) {
+        if !self.children.is_empty() {
+            self.children.clear();
+            self.dirty = true;
+        }
+    }
+
     pub fn padding(&self) -> Vec2 {
         self.padding
     }
@@ -207,5 +224,28 @@ impl Widget for WrapBox {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, WidgetInvalidation};
+
+    #[test]
+    fn pop_and_clear_invalidate_dynamic_children() {
+        let mut wrap = WrapBox::new();
+        wrap.push(Label::new("A"));
+        wrap.push(Label::new("B"));
+        wrap.mark_clean();
+
+        assert!(wrap.pop().is_some());
+        assert_eq!(wrap.children().len(), 1);
+        assert_eq!(wrap.invalidation(), WidgetInvalidation::Layout);
+
+        wrap.mark_clean();
+        wrap.clear();
+        assert!(wrap.children().is_empty());
+        assert_eq!(wrap.invalidation(), WidgetInvalidation::Layout);
     }
 }

@@ -531,6 +531,9 @@ impl Builder<'_> {
             if let Some(value) = number(element, style, "splitter-size")? {
                 target.splitter_size = value;
             }
+            if let Some(value) = number(element, style, "splitter-hit-extend")? {
+                target.splitter_hit_extend = value.max(0.0);
+            }
             if let Some(Some(value)) = color(element, style, "splitter-color")? {
                 target.splitter_color = value;
             }
@@ -2997,6 +3000,25 @@ mod tests {
         let mut runtime = UiRuntime::new(scene);
         let mesh = runtime.render(Vec2::new(800.0, 600.0));
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn builds_dock_splitter_visual_and_hit_width_independently() {
+        let mut output = build(
+            r#"
+            <DockPanel splitter-size="1" splitter-hit-extend="5">
+              <Left size="180" resizable="true"><Label text="Side"/></Left>
+              <Center><Label text="Content"/></Center>
+            </DockPanel>
+            "#,
+        );
+        let root = output.take_root();
+        let dock = root
+            .as_any()
+            .downcast_ref::<DockPanel>()
+            .expect("dock root");
+        assert_eq!(dock.style().splitter_size, 1.0);
+        assert_eq!(dock.style().splitter_hit_extend, 5.0);
     }
 
     #[test]

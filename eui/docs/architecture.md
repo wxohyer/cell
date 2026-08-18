@@ -21,6 +21,10 @@ Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化
 绘制网格；尺寸或结构变化会重新布局当前活动树。容器通过统一的 `visit_children` 协议
 暴露活动子节点，场景的交互更新、帧需求聚合和浮层遍历不再维护容器类型清单。
 
+场景按普通内容、Picker/Dropdown popup、`Window`、Popover/Popconfirm/ContextMenu、
+`Modal`、`Message` 的顺序合成浮层。每个高层浮层会剔除其覆盖范围内的低层字形，且
+指针只分发给当前最高浮层路径；临时浮层的外部点击用于关闭浮层，不会穿透并激活背景控件。
+
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。
 
 ## Mesh 诊断快照

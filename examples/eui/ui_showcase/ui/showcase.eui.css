@@ -1,5 +1,5 @@
 .showcase-root { padding: 0; background: #0c1015; }
-.app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-color: #303a46; splitter-hover-color: #3fb2ff; splitter-active-color: #73c9ff; }
+.app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-hit-extend: 4; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
 .chrome-frame { padding: 0; background: #171c23; border-color: #303a46; border-width: 1; }
 .topbar { padding: 9 14; spacing: 10; background: #171c23; border-color: none; }
 .traffic-lights { color: #eb6a5f; font-size: 12; padding: 4 0; min-width: 48; }
@@ -15,11 +15,13 @@
 .status-dot { color: #3fb2ff; font-size: 10; padding: 1 0; }
 .status-text { color: #7e8a9a; font-size: 9; padding: 1 0; min-width: 110; }
 
-.sidebar-frame { padding: 0; background: #151a21; border-color: #303a46; border-width: 1; }
+.sidebar-frame { padding: 0; background: #151a21; border-color: none; border-width: 0; }
 .sidebar { padding: 14 10; spacing: 4; background: #151a21; border-color: none; }
+.sidebar-collapse { min-width: 226; header-height: 32; header-padding: 6 7; body-padding: 4 4; background: #151a21; header-background: #151a21; header-hover-background: #1f2a34; body-background: #151a21; border-color: #303a46; border-width: 0; corner-radius: 6; color: #b8c2cf; extra-color: #7e8a9a; arrow-color: #7e8a9a; focus-color: #3fb2ff; arrow-size: 10; arrow-gap: 7; font-size: 10; extra-font-size: 9; }
+.nav-group { padding: 0; spacing: 2; background: #151a21; border-color: none; }
 .rail-section { color: #b8c2cf; font-size: 10; padding: 5 8; }
 .group-gap { padding-top: 14; }
-.nav-button { width: 226; height: 34; padding: 7 12; background: #00000000; hover-background: #1f2a34; color: #d7dee8; corner-radius: 6; border-color: none; font-size: 12; }
+.nav-button { width: 210; height: 32; padding: 6 10; background: #00000000; hover-background: #1f2a34; color: #d7dee8; corner-radius: 6; border-color: none; font-size: 11; }
 .nav-button.active { background: #213646; hover-background: #29495f; color: #f3f7fc; border-color: #3fb2ff; border-width: 1; }
 .sidebar-divider { color: #303a46; background: #303a46; font-size: 1; padding: 0; min-height: 1; }
 .coverage-card { padding: 0; background: #11161d; border-color: #303a46; border-width: 1; corner-radius: 8; }
@@ -30,7 +32,7 @@
 .tiny { color: #7e8a9a; font-size: 9; padding: 0; min-width: 90; }
 .muted { color: #93a0b2; font-size: 11; padding: 1 0; }
 
-.acceptance-frame { padding: 0; background: #151a21; border-color: #303a46; border-width: 1; }
+.acceptance-frame { padding: 0; background: #151a21; border-color: none; border-width: 0; }
 .acceptance { padding: 14 12; spacing: 8; background: #151a21; border-color: none; }
 .section-row { padding: 0; spacing: 12; background: #00000000; border-color: none; }
 .acceptance-search { width: 268; height: 34; padding: 6 10; background: #11161d; color: #e7edf5; placeholder-color: #93a0b2; border-color: #3a4553; focus-border-color: #3fb2ff; font-size: 11; corner-radius: 6; }
@@ -129,6 +131,7 @@
 .mini-grid { padding: 8; spacing: 6 6; }
 .mini-canvas { padding: 8; content-size: 420 120; zoom: 1; }
 .retainer-frame { padding: 12; background: #11161d; border-color: #3a4553; border-width: 1; corner-radius: 6; }
+.dynamic-stage { padding: 8; background: #11161d; border-color: #3a4553; border-width: 1; corner-radius: 8; }
 .composite-row { padding: 14 18; spacing: 24; background: #151a21; border-color: none; }
 .stat-column { padding: 0; spacing: 10; background: #151a21; border-color: none; }
 .composite-note { padding: 12; spacing: 8; background: #1a2028; border-color: #313c49; }

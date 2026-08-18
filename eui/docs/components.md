@@ -110,10 +110,17 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 必须包含且仅包含一个子控件；默认仅在自身或内容变脏时刷新，`clip-content` 控制是否
 把内容裁剪到 Retainer 边界。它适合不随外围状态一起变化的预览或静态面板。
 
+## DockPanel splitter
+
+`DockPanel` 将 splitter 的视觉宽度与命中宽度分开：`splitter-size` 控制实际绘制线宽，
+`splitter-hit-extend` 在两侧扩展透明拖拽区域。这样可以使用类似 VS Code 的 1 px 静态
+分隔线，同时保留易于抓取的拖拽热区；hover 与 active 颜色分别由对应 splitter 属性控制。
+
 ## Modal、Popover 与 Popconfirm
 
 这些控件通过 overlay 显示，不要求布局容器识别具体控件类型。应用应根据控件事件
-决定业务动作，不在控件内部执行外部写入。
+决定业务动作，不在控件内部执行外部写入。案例页应以按钮或目标控件触发显示，避免把
+浮层长期作为普通布局内容展示；浮层打开时，场景会阻止指针和低层文字穿透。
 
 ## 验证入口
 

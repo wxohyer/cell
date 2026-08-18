@@ -114,8 +114,8 @@ pub struct UiFrame {
     pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
     /// 当前指针所在的最上层 Dropdown，仅供场景内部阻止事件穿透。
     dropdown_overlay_owner: Option<WidgetId>,
-    /// 当前指针所在的 Message 浮层，仅供场景内部阻止事件穿透。
-    message_overlay_owner: Option<WidgetId>,
+    /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
+    blocking_overlay_path: Vec<WidgetId>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
     pub modal_events: Vec<(WidgetId, ModalEvent)>,
     pub list_events: Vec<(WidgetId, ListViewEvent)>,
@@ -331,6 +331,21 @@ impl UiScene {
                 render_date_picker_popup(picker, renderer)
             });
         });
+        visit_windows(&self.root, &mut |window| {
+            renderer.render_widget_part(window, |renderer| renderer.render_widget(window));
+        });
+        visit_popovers(&self.root, &mut |popover| {
+            renderer.render_widget_part(popover, |renderer| renderer.render_widget(popover));
+        });
+        visit_popconfirms(&self.root, &mut |popconfirm| {
+            renderer.render_widget_part(popconfirm, |renderer| renderer.render_widget(popconfirm));
+        });
+        visit_context_menus(&self.root, &mut |menu| {
+            renderer.render_widget_part(menu, |renderer| renderer.render_widget(menu));
+        });
+        visit_modals(&self.root, &mut |modal| {
+            renderer.render_widget_part(modal, |renderer| renderer.render_widget(modal));
+        });
         visit_messages(&self.root, &mut |message| {
             renderer.render_widget_part(message, |renderer| message.render_overlay(renderer));
         });
@@ -376,15 +391,18 @@ impl UiScene {
             self.dirty = true;
         }
 
-        let message_overlay_owner = input
+        let blocking_overlay_path = input
             .pointer
-            .and_then(|pointer| message_overlay_at(self.root(), pointer.position));
+            .and_then(|pointer| blocking_overlay_path(self.root(), pointer.position))
+            .unwrap_or_default();
 
         if input.pointer_pressed {
-            if message_overlay_owner.is_some() {
-                self.focused = None;
-                self.focus_visible = false;
-                self.dirty = true;
+            if !blocking_overlay_path.is_empty() {
+                self.focused = blocking_overlay_path
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|id| widget_is_focusable(self.root(), *id));
             } else {
                 if let Some(pointer) = input.pointer {
                     self.focused = hit_test_focusable_widget(self.root(), pointer.position);
@@ -420,7 +438,7 @@ impl UiScene {
             dropdown_overlay_owner: input
                 .pointer
                 .and_then(|pointer| dropdown_overlay_at(self.root(), pointer.position)),
-            message_overlay_owner,
+            blocking_overlay_path,
             motion_delta_seconds: input.delta_seconds,
             motion_theme: self.theme.motion,
             ..UiFrame::default()
@@ -432,7 +450,11 @@ impl UiScene {
         if let Some(pointer) = input.pointer {
             if input.pointer_pressed {
                 // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
-                let path = pointer_event_path(self.root(), pointer.position);
+                let path = if frame.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), pointer.position)
+                } else {
+                    frame.blocking_overlay_path.clone()
+                };
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
@@ -461,10 +483,13 @@ impl UiScene {
                 .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                 .unwrap_or(true);
             if moved {
-                let path = self
-                    .pointer_capture
-                    .clone()
-                    .unwrap_or_else(|| pointer_event_path(self.root(), pointer.position));
+                let path = self.pointer_capture.clone().unwrap_or_else(|| {
+                    if frame.blocking_overlay_path.is_empty() {
+                        pointer_event_path(self.root(), pointer.position)
+                    } else {
+                        frame.blocking_overlay_path.clone()
+                    }
+                });
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
@@ -551,25 +576,43 @@ impl UiScene {
         if viewport_clipped {
             renderer.pop_clip();
         }
-        let overlay_capture = renderer.begin_capture();
-        let mut overlay_bounds = Vec::new();
-        render_dropdown_overlays(&self.root, &mut renderer, &mut overlay_bounds);
-        render_time_picker_overlays(&self.root, &mut renderer, &mut overlay_bounds);
-        render_date_picker_overlays(&self.root, &mut renderer, &mut overlay_bounds);
-        render_message_overlays(&self.root, &mut renderer, &mut overlay_bounds);
-        let overlay_mesh = renderer.end_capture(overlay_capture);
-        let mut base_mesh = renderer.into_mesh();
-        // UiMeshRenderer 会把字形统一追加到普通几何之后。若不先剔除被浮层覆盖的
-        // 底层字形，后方控件的文字会穿过最后绘制的浮层背景。
-        base_mesh.glyphs.retain(|glyph| {
-            !overlay_bounds
-                .iter()
-                .any(|bounds| glyph_intersects(*glyph, *bounds))
-        });
-        let mut compositor = UiMeshBuilder::new();
-        compositor.append_mesh(&base_mesh);
-        compositor.append_mesh(&overlay_mesh);
-        let mesh = compositor.finish();
+        let popup_capture = renderer.begin_capture();
+        let mut popup_bounds = Vec::new();
+        render_dropdown_overlays(&self.root, &mut renderer, &mut popup_bounds);
+        render_time_picker_overlays(&self.root, &mut renderer, &mut popup_bounds);
+        render_date_picker_overlays(&self.root, &mut renderer, &mut popup_bounds);
+        let popup_mesh = renderer.end_capture(popup_capture);
+
+        let window_capture = renderer.begin_capture();
+        let mut window_bounds = Vec::new();
+        render_window_overlays(&self.root, &mut renderer, &mut window_bounds);
+        let window_mesh = renderer.end_capture(window_capture);
+
+        let transient_capture = renderer.begin_capture();
+        let mut transient_bounds = Vec::new();
+        render_popover_overlays(&self.root, &mut renderer, &mut transient_bounds);
+        render_popconfirm_overlays(&self.root, &mut renderer, &mut transient_bounds);
+        render_context_menu_overlays(&self.root, &mut renderer, &mut transient_bounds);
+        let transient_mesh = renderer.end_capture(transient_capture);
+
+        let modal_capture = renderer.begin_capture();
+        let mut modal_bounds = Vec::new();
+        render_modal_overlays(&self.root, &mut renderer, &mut modal_bounds);
+        let modal_mesh = renderer.end_capture(modal_capture);
+
+        let message_capture = renderer.begin_capture();
+        let mut message_bounds = Vec::new();
+        render_message_overlays(&self.root, &mut renderer, &mut message_bounds);
+        let message_mesh = renderer.end_capture(message_capture);
+
+        let mut mesh = renderer.into_mesh();
+        // GPU 提交会把字形统一追加到普通几何之后。逐层合成时剔除被更高层覆盖的
+        // 低层字形，保证 Popup、Window、Modal 和 Message 都形成真正的堆叠上下文。
+        append_overlay_layer(&mut mesh, popup_mesh, &popup_bounds);
+        append_overlay_layer(&mut mesh, window_mesh, &window_bounds);
+        append_overlay_layer(&mut mesh, transient_mesh, &transient_bounds);
+        append_overlay_layer(&mut mesh, modal_mesh, &modal_bounds);
+        append_overlay_layer(&mut mesh, message_mesh, &message_bounds);
         self.root.mark_clean();
         self.cached_mesh = mesh.clone();
         self.dirty = false;
@@ -644,6 +687,72 @@ fn render_date_picker_overlays(
     });
 }
 
+/// 浮动 Window 位于普通内容和普通下拉层之上，避免底层 Popup 穿过窗口表面。
+fn render_window_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_windows(widget, &mut |window| {
+        if window.is_open() {
+            overlay_bounds.push(window.bounds());
+            renderer.render_widget(window);
+        }
+    });
+}
+
+fn render_popover_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_popovers(widget, &mut |popover| {
+        if popover.is_visible() {
+            overlay_bounds.push(popover.bounds());
+            renderer.render_widget(popover);
+        }
+    });
+}
+
+fn render_popconfirm_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_popconfirms(widget, &mut |popconfirm| {
+        if popconfirm.is_visible() {
+            overlay_bounds.push(popconfirm.bounds());
+            renderer.render_widget(popconfirm);
+        }
+    });
+}
+
+fn render_context_menu_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_context_menus(widget, &mut |menu| {
+        if menu.is_visible() {
+            overlay_bounds.push(menu.bounds());
+            renderer.render_widget(menu);
+        }
+    });
+}
+
+fn render_modal_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_modals(widget, &mut |modal| {
+        if modal.is_visible() {
+            overlay_bounds.push(modal.bounds());
+            renderer.render_widget(modal);
+        }
+    });
+}
+
 /// Message 宿主最后绘制为屏幕级顶部浮层，不参与普通容器裁剪。
 fn render_message_overlays(
     widget: &dyn Widget,
@@ -682,6 +791,83 @@ fn message_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
     owner
 }
 
+/// Returns the path to the highest visible overlay at `position`.
+///
+/// Transient overlays remain blocking while visible so an outside click closes the overlay
+/// without activating a control underneath it. Floating windows only block inside their bounds.
+fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
+    let mut owner = dropdown_overlay_at(widget, position);
+
+    visit_time_pickers(widget, &mut |picker| {
+        if picker
+            .popup_bounds()
+            .is_some_and(|bounds| rect_contains(bounds, position))
+        {
+            owner = Some(picker.id());
+        }
+    });
+    visit_date_pickers(widget, &mut |picker| {
+        if picker
+            .popup_bounds()
+            .is_some_and(|bounds| rect_contains(bounds, position))
+        {
+            owner = Some(picker.id());
+        }
+    });
+    visit_windows(widget, &mut |window| {
+        if window.is_open() && rect_contains(window.bounds(), position) {
+            owner = Some(window.id());
+        }
+    });
+    visit_popovers(widget, &mut |popover| {
+        if popover.is_visible() {
+            owner = Some(popover.id());
+        }
+    });
+    visit_popconfirms(widget, &mut |popconfirm| {
+        if popconfirm.is_visible() {
+            owner = Some(popconfirm.id());
+        }
+    });
+    visit_context_menus(widget, &mut |menu| {
+        if menu.is_visible() {
+            owner = Some(menu.id());
+        }
+    });
+    visit_modals(widget, &mut |modal| {
+        if modal.is_visible() {
+            owner = Some(modal.id());
+        }
+    });
+    if let Some(message) = message_overlay_at(widget, position) {
+        owner = Some(message);
+    }
+
+    let owner = owner?;
+    let hit_path = pointer_event_path(widget, position);
+    if hit_path.contains(&owner) {
+        Some(hit_path)
+    } else {
+        widget_path(widget, owner)
+    }
+}
+
+fn widget_path(widget: &dyn Widget, target: WidgetId) -> Option<Vec<WidgetId>> {
+    if widget.id() == target {
+        return Some(vec![target]);
+    }
+    let mut found = None;
+    widget.visit_children(&mut |child| {
+        if found.is_none()
+            && let Some(mut path) = widget_path(child, target)
+        {
+            path.insert(0, widget.id());
+            found = Some(path);
+        }
+    });
+    found
+}
+
 fn visit_dropdowns(widget: &dyn Widget, visitor: &mut dyn FnMut(&Dropdown)) {
     if let Some(dropdown) = widget.as_any().downcast_ref::<Dropdown>() {
         visitor(dropdown);
@@ -718,6 +904,46 @@ fn visit_messages(widget: &dyn Widget, visitor: &mut dyn FnMut(&Message)) {
     widget.visit_children(&mut |child| visit_messages(child, visitor));
 }
 
+fn visit_windows(widget: &dyn Widget, visitor: &mut dyn FnMut(&Window)) {
+    if let Some(window) = widget.as_any().downcast_ref::<Window>() {
+        visitor(window);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_windows(child, visitor));
+}
+
+fn visit_popovers(widget: &dyn Widget, visitor: &mut dyn FnMut(&Popover)) {
+    if let Some(popover) = widget.as_any().downcast_ref::<Popover>() {
+        visitor(popover);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_popovers(child, visitor));
+}
+
+fn visit_popconfirms(widget: &dyn Widget, visitor: &mut dyn FnMut(&Popconfirm)) {
+    if let Some(popconfirm) = widget.as_any().downcast_ref::<Popconfirm>() {
+        visitor(popconfirm);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_popconfirms(child, visitor));
+}
+
+fn visit_context_menus(widget: &dyn Widget, visitor: &mut dyn FnMut(&ContextMenu)) {
+    if let Some(menu) = widget.as_any().downcast_ref::<ContextMenu>() {
+        visitor(menu);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_context_menus(child, visitor));
+}
+
+fn visit_modals(widget: &dyn Widget, visitor: &mut dyn FnMut(&Modal)) {
+    if let Some(modal) = widget.as_any().downcast_ref::<Modal>() {
+        visitor(modal);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_modals(child, visitor));
+}
+
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
     let mut invalidation = widget.invalidation();
     widget.visit_children(&mut |child| {
@@ -749,6 +975,21 @@ fn glyph_intersects(glyph: GlyphQuad, bounds: Rect) -> bool {
         && glyph.min.y < bounds.max.y
 }
 
+fn append_overlay_layer(base: &mut UiMesh, layer: UiMesh, bounds: &[Rect]) {
+    if layer.is_empty() {
+        return;
+    }
+    base.glyphs.retain(|glyph| {
+        !bounds
+            .iter()
+            .any(|bounds| glyph_intersects(*glyph, *bounds))
+    });
+    let mut compositor = UiMeshBuilder::new();
+    compositor.append_mesh(base);
+    compositor.append_mesh(&layer);
+    *base = compositor.finish();
+}
+
 // Keeping traversal state explicit makes recursive reborrowing predictable and
 // avoids allocating a context object for every widget in the tree.
 #[allow(clippy::too_many_arguments)]
@@ -765,8 +1006,8 @@ fn update_widget_interactions(
 ) {
     let widget_id = widget.id();
     let tree_pointer = pointer;
-    let pointer = if frame.message_overlay_owner.is_none()
-        || frame.message_overlay_owner == Some(widget_id)
+    let pointer = if frame.blocking_overlay_path.is_empty()
+        || frame.blocking_overlay_path.contains(&widget_id)
     {
         pointer
     } else {
@@ -1632,6 +1873,76 @@ mod tests {
     };
     use math::{Color32, Rect, Vec2};
     use uuid::Uuid;
+
+    fn test_glyph(min: Vec2, max: Vec2, color: Color32) -> GlyphQuad {
+        GlyphQuad {
+            min,
+            max,
+            uv_min: Vec2::ZERO,
+            uv_max: Vec2::new(1.0, 1.0),
+            color,
+            clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+            clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+        }
+    }
+
+    #[test]
+    fn higher_overlay_layer_removes_only_covered_lower_glyphs() {
+        let lower_color = Color32::from_rgb(255, 0, 0);
+        let overlay_color = Color32::from_rgb(0, 255, 0);
+        let mut base = UiMesh {
+            glyphs: vec![
+                test_glyph(Vec2::new(12.0, 12.0), Vec2::new(24.0, 24.0), lower_color),
+                test_glyph(Vec2::new(80.0, 80.0), Vec2::new(92.0, 92.0), lower_color),
+            ],
+            ..UiMesh::default()
+        };
+        let layer = UiMesh {
+            glyphs: vec![test_glyph(
+                Vec2::new(14.0, 14.0),
+                Vec2::new(30.0, 30.0),
+                overlay_color,
+            )],
+            ..UiMesh::default()
+        };
+
+        append_overlay_layer(
+            &mut base,
+            layer,
+            &[Rect::from_min_max(
+                Vec2::new(10.0, 10.0),
+                Vec2::new(50.0, 50.0),
+            )],
+        );
+
+        assert_eq!(base.glyphs.len(), 2);
+        assert!(base.glyphs.iter().any(|glyph| glyph.color == overlay_color));
+        assert!(base.glyphs.iter().any(|glyph| glyph.min.x == 80.0));
+        assert!(
+            !base
+                .glyphs
+                .iter()
+                .any(|glyph| glyph.color == lower_color && glyph.min.x == 12.0)
+        );
+    }
+
+    #[test]
+    fn visible_transient_overlay_owns_outside_click_path() {
+        let mut root = Panel::new();
+        let button_id = root.push(Button::new("Underlying action"));
+        let mut popover = Popover::new("Temporary overlay");
+        let popover_id = popover.id();
+        popover.set_visible(true);
+        root.push(popover);
+        root.layout(Vec2::ZERO, Vec2::new(320.0, 220.0));
+
+        let button_bounds = find_widget(&root, button_id).unwrap().bounds();
+        let point = Vec2::new(button_bounds.min.x + 4.0, button_bounds.min.y + 4.0);
+        let path = blocking_overlay_path(&root, point).unwrap();
+
+        assert!(path.contains(&popover_id));
+        assert!(!path.contains(&button_id));
+    }
 
     #[test]
     fn tab_navigation_wraps_and_pointer_focus_stays_invisible() {

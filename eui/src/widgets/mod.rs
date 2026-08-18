@@ -8,6 +8,7 @@ pub mod button;
 pub mod checkbox;
 pub mod collapse;
 pub mod color_picker;
+mod compat_events;
 pub mod context_menu;
 pub mod cursor;
 pub mod date_picker;
@@ -50,7 +51,8 @@ pub use crate::layout::{
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
 pub use action::{
-    UiAction, UiActionKind, UiActionValue, UiColorSource, UiOpenSource, UiSelectionKey,
+    UiAction, UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiDockRegion,
+    UiOpenSource, UiPropertyValue, UiSelectionKey,
 };
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,

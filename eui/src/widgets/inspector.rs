@@ -9,8 +9,14 @@ use uuid::Uuid;
 use super::input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
 use super::switch::{Switch, SwitchEvent, SwitchStyle};
 use super::text_input::{TextInput, TextInputStyle};
-use super::widget::{TextEditState, Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiPropertyValue,
+    widget::{TextEditState, Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorValue {
@@ -416,6 +422,65 @@ impl Widget for Inspector {
         self.id
     }
 
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Inspector
+    }
+
+    fn update_runtime(
+        &mut self,
+        mut interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        interaction.focus |= self.has_text_focus();
+        let response = Inspector::update_interaction(self, interaction);
+        let layout_requested = response
+            .events
+            .iter()
+            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
+        let active_keys = self
+            .categories
+            .iter()
+            .filter(|category| category.expanded)
+            .map(|category| category.key.clone())
+            .collect::<Vec<_>>();
+        let actions = response
+            .events
+            .into_iter()
+            .map(|event| match event {
+                InspectorEvent::ValueChanged { key, value } => {
+                    UiAction::new(self.id, UiActionKind::ValueChanged).with_value(
+                        UiActionValue::Property {
+                            key,
+                            value: inspector_action_value(value),
+                        },
+                    )
+                }
+                InspectorEvent::CategoryToggled { key, expanded } => UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Expansion {
+                    key,
+                    active_keys: active_keys.clone(),
+                }),
+                InspectorEvent::Submitted { key } => {
+                    UiAction::new(self.id, UiActionKind::Submitted)
+                        .with_value(UiActionValue::Text(key))
+                }
+            })
+            .collect();
+        WidgetUpdate {
+            actions,
+            layout_requested,
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn is_focusable(&self) -> bool {
         true
     }
@@ -583,6 +648,20 @@ impl Widget for Inspector {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+fn inspector_action_value(value: InspectorValue) -> UiPropertyValue {
+    match value {
+        InspectorValue::Text(value) => UiPropertyValue::Text(value),
+        InspectorValue::Number(value) => UiPropertyValue::Number(value),
+        InspectorValue::Boolean(value) => UiPropertyValue::Boolean(value),
+        InspectorValue::Vector2(value) => UiPropertyValue::Vector2(value),
+        InspectorValue::Vector3(value) => UiPropertyValue::Vector3(value),
+        InspectorValue::Choice { selected, options } => {
+            UiPropertyValue::Choice { selected, options }
+        }
+        InspectorValue::ReadOnly(value) => UiPropertyValue::ReadOnly(value),
     }
 }
 
@@ -1054,6 +1133,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 mod tests {
     use super::super::PointerState;
     use super::*;
+    use crate::motion::MotionTheme;
 
     fn click(inspector: &mut Inspector, position: Vec2) -> InspectorResponse {
         inspector.update_interaction(WidgetInteraction {
@@ -1114,6 +1194,57 @@ mod tests {
                 value: InspectorValue::Boolean(false)
             } if key == "node.enabled"
         )));
+    }
+
+    #[test]
+    fn runtime_action_preserves_typed_property_value() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
+            InspectorProperty::new("node.enabled", "启用", InspectorValue::Boolean(true)),
+        )]);
+        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
+        let bounds = match &inspector.categories[0].rows[0].editor {
+            PropertyEditor::Boolean(editor) => editor.bounds(),
+            _ => panic!("expected boolean editor"),
+        };
+        let position = bounds.min + bounds.size() * 0.5;
+
+        Widget::update_runtime(
+            &mut inspector,
+            WidgetInteraction {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        let output = Widget::update_runtime(
+            &mut inspector,
+            WidgetInteraction {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].kind, UiActionKind::ValueChanged);
+        assert_eq!(
+            output.actions[0].value,
+            UiActionValue::Property {
+                key: "node.enabled".to_owned(),
+                value: UiPropertyValue::Boolean(false),
+            }
+        );
     }
 
     #[test]

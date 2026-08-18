@@ -7,8 +7,12 @@ use uuid::Uuid;
 
 use crate::{
     layout::container::{ContainerStyle, draw_container_background},
+    motion::MotionTheme,
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::{
+        CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
+        widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate},
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,9 +387,15 @@ impl DockPanel {
         &mut self,
         pointer: Option<crate::widgets::widget::PointerState>,
     ) -> Option<crate::widgets::CursorIcon> {
-        use crate::widgets::CursorIcon;
+        self.update_interaction_output(pointer).0
+    }
 
+    fn update_interaction_output(
+        &mut self,
+        pointer: Option<crate::widgets::widget::PointerState>,
+    ) -> (Option<CursorIcon>, Option<(DockRegion, f32)>) {
         let mut cursor = None;
+        let mut resized = None;
         if let Some(pointer) = pointer {
             let hovered = self
                 .splitters
@@ -434,6 +444,8 @@ impl DockPanel {
                 }
                 if updated {
                     self.dirty = true;
+                    let region = self.splitters[drag.splitter].region;
+                    resized = self.current_size(region).map(|size| (region, size));
                 }
             }
 
@@ -454,7 +466,17 @@ impl DockPanel {
             }
         }
 
-        cursor
+        (cursor, resized)
+    }
+
+    fn current_size(&self, region: DockRegion) -> Option<f32> {
+        match region {
+            DockRegion::Top => self.top.as_ref().map(|child| child.current),
+            DockRegion::Bottom => self.bottom.as_ref().map(|child| child.current),
+            DockRegion::Left => self.left.as_ref().map(|child| child.current),
+            DockRegion::Right => self.right.as_ref().map(|child| child.current),
+            DockRegion::Center => None,
+        }
     }
 
     fn compute_drag_target(&self, drag: DragState, position: Vec2) -> Option<f32> {
@@ -639,6 +661,40 @@ impl Default for DockPanel {
 impl Widget for DockPanel {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::DockPanel
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let (cursor_icon, resized) = self.update_interaction_output(interaction.pointer);
+        let mut output = WidgetUpdate {
+            cursor_icon,
+            ..WidgetUpdate::default()
+        };
+        if let Some((region, size)) = resized {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                    UiActionValue::DockSize {
+                        region: match region {
+                            DockRegion::Top => UiDockRegion::Top,
+                            DockRegion::Bottom => UiDockRegion::Bottom,
+                            DockRegion::Left => UiDockRegion::Left,
+                            DockRegion::Right => UiDockRegion::Right,
+                            DockRegion::Center => return output,
+                        },
+                        size,
+                    },
+                ));
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -1012,4 +1068,63 @@ impl Widget for DockPanel {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, UiDockRegion, widget::PointerState};
+
+    #[test]
+    fn runtime_resize_action_reports_region_and_clamped_size() {
+        let mut panel = DockPanel::new();
+        panel.set_left(
+            DockItem::new(Label::new("Explorer"), DockSize::Pixels(160.0))
+                .min_size(96.0)
+                .max_size(Some(240.0))
+                .resizable(true),
+        );
+        panel.set_center(Label::new("Editor"));
+        panel.layout(Vec2::ZERO, Vec2::new(640.0, 480.0));
+        let splitter = panel.splitters[0].hit;
+        let start = splitter.min + splitter.size() * 0.5;
+
+        Widget::update_runtime(
+            &mut panel,
+            WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        let output = Widget::update_runtime(
+            &mut panel,
+            WidgetInteraction {
+                pointer: Some(PointerState {
+                    position: start + Vec2::new(400.0, 0.0),
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+
+        assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].kind, UiActionKind::Resized);
+        assert_eq!(
+            output.actions[0].value,
+            UiActionValue::DockSize {
+                region: UiDockRegion::Left,
+                size: 240.0,
+            }
+        );
+    }
 }

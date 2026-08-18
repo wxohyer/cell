@@ -19,10 +19,11 @@ render 负责 GPU 资源与提交。
 
 Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化跳过布局，只重建
 绘制网格；尺寸或结构变化会重新布局当前活动树。容器通过 `visit_children` 暴露活动
-子节点。基础输入、选择、按钮、Picker、Dropdown、ContextMenu、ColorPicker、Collapse、
-轻量反馈浮层、Window 与 Modal 已使用 Widget 级运行时协议，`ScrollView` 也通过该协议
-消费滚轮；Menu、TabView、ListView 与 TreeView 的选择、展开和动画也已接入。布局与光标
-等场景输出由 `WidgetUpdate` 统一回传。其余复杂复合控件的交互更新仍保留具体控件兼容分支。
+子节点。所有内置交互控件（包括 Picker、菜单、列表、树、浮层、Window、Modal、Message、
+Inspector 与 DockPanel）均使用 Widget 级运行时协议，`ScrollView` 通过同一协议消费滚轮。
+Action、布局、焦点、剪贴板和光标等场景输出由 `WidgetUpdate` 统一回传，`UiScene` 不再以
+具体控件 downcast 决定交互行为。旧 `UiFrame` 控件事件数组仅由独立兼容适配器从 Action
+流派生。
 统一事件内核的后续迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 

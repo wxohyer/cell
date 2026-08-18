@@ -67,6 +67,19 @@ pub enum UiActionValue {
         rgba: [u8; 4],
         source: Option<UiColorSource>,
     },
+    Message {
+        id: u64,
+        key: Option<String>,
+        reason: Option<UiCloseReason>,
+    },
+    Property {
+        key: String,
+        value: UiPropertyValue,
+    },
+    DockSize {
+        region: UiDockRegion,
+        size: f32,
+    },
     OpenSource(UiOpenSource),
     Text(String),
     Widget(WidgetId),
@@ -97,6 +110,36 @@ pub enum UiColorSource {
     Format,
     Preset(usize),
     Clear,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiCloseReason {
+    Expired,
+    Dismissed,
+    Evicted,
+    Destroyed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UiDockRegion {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiPropertyValue {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
+    Vector2([f64; 2]),
+    Vector3([f64; 3]),
+    Choice {
+        selected: usize,
+        options: Vec<String>,
+    },
+    ReadOnly(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

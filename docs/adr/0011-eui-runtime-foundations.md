@@ -19,9 +19,10 @@ OverlayManager/Portal 以及 UiMesh 保序绘制区段已经实现。Button、Ch
 Switch、Slider、InputNumber、TextInput、TimePicker、DatePicker、Select、Segmented、
 Collapse、Dropdown、ContextMenu、ColorPicker、Popover、Popconfirm、Window、Modal 与
 ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级运行时协议；布局
-请求和光标输出也已进入 `WidgetUpdate`。声明式内置构造和默认 binding 已进入统一
-Registry。其余内置控件交互去除 downcast、完整 Widget Descriptor schema，以及
-measure/arrange 布局收敛仍在迁移中。
+请求和光标输出也已进入 `WidgetUpdate`。Message、Inspector 与 DockPanel 完成迁移后，
+内置控件交互已不再由 `UiScene` 的具体类型链驱动；旧 typed-event 生成逻辑已隔离为兼容
+适配器。声明式内置构造和默认 binding 已进入统一 Registry。完整 Widget Descriptor
+schema，以及 measure/arrange 布局收敛仍在迁移中。
 
 ## 决策
 
@@ -80,7 +81,7 @@ measure/arrange 布局收敛仍在迁移中。
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 基础输入、选择、Picker、菜单、列表、树、Tab、ColorPicker、Collapse、轻量反馈浮层、Window、Modal 和 ScrollView 已迁移；继续迁移 Inspector、DockPanel 与 Message |
+| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 内置控件交互已迁移到 Widget 级运行时协议；Scene 保留通用遍历，旧 typed-event 生成隔离在兼容适配器 |
 | `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |

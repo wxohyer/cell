@@ -5,9 +5,13 @@ use std::collections::VecDeque;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiCloseReason,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
 use crate::{
     frame::Shadow,
+    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
 };
 
@@ -26,6 +30,10 @@ pub struct MessageId(u64);
 impl MessageId {
     pub const fn get(self) -> u64 {
         self.0
+    }
+
+    pub const fn from_raw(value: u64) -> Self {
+        Self(value)
     }
 }
 
@@ -629,6 +637,28 @@ impl Widget for Message {
         self.id
     }
 
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Message
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let mut events = self.advance(delta_seconds);
+        events.extend(Message::update_interaction(self, interaction));
+        let actions = events
+            .into_iter()
+            .filter_map(|event| message_action(self.id, event))
+            .collect();
+        WidgetUpdate {
+            actions,
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::ZERO
     }
@@ -680,6 +710,32 @@ impl Widget for Message {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+fn message_action(source: WidgetId, event: MessageEvent) -> Option<UiAction> {
+    let (kind, id, key, reason) = match event {
+        MessageEvent::None => return None,
+        MessageEvent::Opened { id, key } => (UiActionKind::Opened, id, key, None),
+        MessageEvent::Clicked { id, key } => (UiActionKind::Activated, id, key, None),
+        MessageEvent::Closed { id, key, reason } => (
+            UiActionKind::Closed,
+            id,
+            key,
+            Some(match reason {
+                MessageCloseReason::Expired => UiCloseReason::Expired,
+                MessageCloseReason::Dismissed => UiCloseReason::Dismissed,
+                MessageCloseReason::Evicted => UiCloseReason::Evicted,
+                MessageCloseReason::Destroyed => UiCloseReason::Destroyed,
+            }),
+        ),
+    };
+    Some(
+        UiAction::new(source, kind).with_value(UiActionValue::Message {
+            id: id.get(),
+            key,
+            reason,
+        }),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -751,7 +807,10 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::PointerState;
+    use crate::{
+        motion::MotionTheme,
+        widgets::{UiActionKind, UiActionValue, UiCloseReason, widget::PointerState},
+    };
 
     fn host() -> Message {
         let mut host = Message::new();
@@ -828,5 +887,49 @@ mod tests {
         assert_eq!(host.destroy(Some("one")), 1);
         assert_eq!(host.items().len(), 1);
         assert_eq!(host.items()[0].key(), Some("two"));
+    }
+
+    #[test]
+    fn runtime_actions_preserve_message_identity_and_expiry_reason() {
+        let mut host = host();
+        let id = host.open(
+            MessageConfig::new("saved", MessageKind::Success)
+                .with_key("save")
+                .with_duration(0.25),
+        );
+
+        let opened = Widget::update_runtime(
+            &mut host,
+            WidgetInteraction::default(),
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(opened.actions.len(), 1);
+        assert_eq!(opened.actions[0].kind, UiActionKind::Opened);
+        assert_eq!(
+            opened.actions[0].value,
+            UiActionValue::Message {
+                id: id.get(),
+                key: Some("save".to_owned()),
+                reason: None,
+            }
+        );
+
+        let closed = Widget::update_runtime(
+            &mut host,
+            WidgetInteraction::default(),
+            0.3,
+            MotionTheme::default(),
+        );
+        assert_eq!(closed.actions.len(), 1);
+        assert_eq!(closed.actions[0].kind, UiActionKind::Closed);
+        assert_eq!(
+            closed.actions[0].value,
+            UiActionValue::Message {
+                id: id.get(),
+                key: Some("save".to_owned()),
+                reason: Some(UiCloseReason::Expired),
+            }
+        );
     }
 }

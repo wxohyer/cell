@@ -12,6 +12,31 @@
 `Dropdown` 把命令收纳到临时浮层，支持 click、hover 和 manual 触发。它复用菜单
 条目，但与用于选择值的 `Select` 保持不同语义。
 
+## Select
+
+`Select` 是精简的单值选择器。每个 `SelectOption` 使用稳定 `value` 和展示 `label`，并可
+单独禁用；核心支持搜索、清除、禁用状态和 Scene 浮层，不把多选、标签与虚拟列表塞进
+当前契约。声明式 `bind` 读写稳定 value，而不是容易随排序变化的下标。
+
+```xml
+<Select bind="build.target" value="web" allow-clear="true" show-search="true">
+  <Option value="desktop" label="Desktop"/>
+  <Option value="web" label="Web"/>
+  <Option value="soon" label="Coming soon" disabled="true"/>
+</Select>
+```
+
+## ColorPicker
+
+`ColorPicker` 是单色选择器，提供触发器、二维色板、Hue、可选 Alpha、HEX/RGB/HSB 展示、
+清除和预设色。值以 `Color32` 保存，声明式 `bind` 使用 `#RRGGBB` 或 `#RRGGBBAA`；渐变
+和自定义面板留给后续独立扩展。弹层由 Scene 在普通内容之后绘制，不受行容器裁剪。
+
+```xml
+<ColorPicker bind="theme.accent" value="#3FB2FF" allow-clear="true"
+             presets="#3FB2FF,#58D88B,#F2B84B,#EB5D64"/>
+```
+
 ## Badge
 
 `Badge` 在内容右上角覆盖数字或圆点，也可独立显示状态点。数字默认为 0 时隐藏，支持

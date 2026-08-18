@@ -14,7 +14,7 @@ use math::{GlyphQuad, Rect, UiMesh, UiMeshBuilder, Vec2};
 use super::button::{Button, ButtonEvent};
 use super::checkbox::{Checkbox, CheckboxEvent};
 use super::collapse::{Collapse, CollapseEvent};
-use super::color_picker::{ColorPicker, ColorPickerEvent};
+use super::color_picker::{ColorPicker, ColorPickerEvent, render_color_picker_popup};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
 use super::date_picker::{DatePicker, DatePickerEvent, render_date_picker_popup};
@@ -32,7 +32,7 @@ use super::radio_button::{RadioButton, RadioButtonEvent};
 use super::retainer::RetainerPanel;
 use super::scroll_view::ScrollView;
 use super::segmented::{SegmentedControl, SegmentedEvent};
-use super::select::{Select, SelectEvent};
+use super::select::{Select, SelectEvent, render_select_popup};
 use super::slider::{Slider, SliderResponse};
 use super::switch::{Switch, SwitchEvent};
 use super::tab::{TabEvent, TabView};
@@ -321,6 +321,14 @@ impl UiScene {
         visit_dropdowns(&self.root, &mut |dropdown| {
             renderer.render_widget_part(dropdown, |renderer| dropdown.render_popup(renderer));
         });
+        visit_selects(&self.root, &mut |select| {
+            renderer.render_widget_part(select, |renderer| render_select_popup(select, renderer));
+        });
+        visit_color_pickers(&self.root, &mut |picker| {
+            renderer.render_widget_part(picker, |renderer| {
+                render_color_picker_popup(picker, renderer)
+            });
+        });
         visit_time_pickers(&self.root, &mut |picker| {
             renderer.render_widget_part(picker, |renderer| {
                 render_time_picker_popup(picker, renderer)
@@ -579,6 +587,8 @@ impl UiScene {
         let popup_capture = renderer.begin_capture();
         let mut popup_bounds = Vec::new();
         render_dropdown_overlays(&self.root, &mut renderer, &mut popup_bounds);
+        render_select_overlays(&self.root, &mut renderer, &mut popup_bounds);
+        render_color_picker_overlays(&self.root, &mut renderer, &mut popup_bounds);
         render_time_picker_overlays(&self.root, &mut renderer, &mut popup_bounds);
         render_date_picker_overlays(&self.root, &mut renderer, &mut popup_bounds);
         let popup_mesh = renderer.end_capture(popup_capture);
@@ -641,8 +651,42 @@ fn prepare_dropdown_overlays(widget: &mut dyn Widget, viewport: Rect) {
         message.set_available_bounds(viewport);
         return;
     }
+    if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
+        select.set_available_bounds(viewport);
+        return;
+    }
+    if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
+        picker.set_available_bounds(viewport);
+        return;
+    }
 
     widget.visit_children_mut(&mut |child| prepare_dropdown_overlays(child, viewport));
+}
+
+fn render_select_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_selects(widget, &mut |select| {
+        if let Some(bounds) = select.popup_bounds() {
+            overlay_bounds.push(bounds);
+            render_select_popup(select, renderer);
+        }
+    });
+}
+
+fn render_color_picker_overlays(
+    widget: &dyn Widget,
+    renderer: &mut Renderer<'_>,
+    overlay_bounds: &mut Vec<Rect>,
+) {
+    visit_color_pickers(widget, &mut |picker| {
+        if let Some(bounds) = picker.popup_bounds() {
+            overlay_bounds.push(bounds);
+            render_color_picker_popup(picker, renderer);
+        }
+    });
 }
 
 /// Dropdown 的浮层最后绘制，脱离 Panel/Canvas 的裁剪和普通兄弟节点的覆盖。
@@ -798,6 +842,17 @@ fn message_overlay_at(widget: &dyn Widget, position: Vec2) -> Option<WidgetId> {
 fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
     let mut owner = dropdown_overlay_at(widget, position);
 
+    visit_selects(widget, &mut |select| {
+        if select.is_open() {
+            owner = Some(select.id());
+        }
+    });
+    visit_color_pickers(widget, &mut |picker| {
+        if picker.is_popup_visible() {
+            owner = Some(picker.id());
+        }
+    });
+
     visit_time_pickers(widget, &mut |picker| {
         if picker
             .popup_bounds()
@@ -875,6 +930,22 @@ fn visit_dropdowns(widget: &dyn Widget, visitor: &mut dyn FnMut(&Dropdown)) {
     }
 
     widget.visit_children(&mut |child| visit_dropdowns(child, visitor));
+}
+
+fn visit_selects(widget: &dyn Widget, visitor: &mut dyn FnMut(&Select)) {
+    if let Some(select) = widget.as_any().downcast_ref::<Select>() {
+        visitor(select);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_selects(child, visitor));
+}
+
+fn visit_color_pickers(widget: &dyn Widget, visitor: &mut dyn FnMut(&ColorPicker)) {
+    if let Some(picker) = widget.as_any().downcast_ref::<ColorPicker>() {
+        visitor(picker);
+        return;
+    }
+    widget.visit_children(&mut |child| visit_color_pickers(child, visitor));
 }
 
 fn visit_time_pickers(widget: &dyn Widget, visitor: &mut dyn FnMut(&TimePicker)) {
@@ -1118,7 +1189,7 @@ fn update_widget_interactions(
             focus: is_focused,
             focus_visible: is_focus_visible,
             activate: activate && is_focused,
-            text_edit: None,
+            text_edit: if is_focused { text_edit.cloned() } else { None },
         });
         if !matches!(event, SelectEvent::None) {
             frame.select_events.push((widget_id, event));
@@ -1252,7 +1323,7 @@ fn update_widget_interactions(
             activate: activate && is_focused,
             text_edit: None,
         });
-        if event.changed {
+        if event != ColorPickerEvent::None {
             frame.color_picker_events.push((widget_id, event));
         }
     } else if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
@@ -2649,6 +2720,48 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+    }
+
+    #[test]
+    fn select_popup_uses_scene_overlay_hit_path() {
+        let mut select = Select::new(vec!["Desktop".into(), "Web".into()]);
+        select.set_open(true);
+        let id = select.id();
+        let mut root = Panel::new();
+        root.push(select);
+        let mut scene = UiScene::new(root);
+        scene.render(Vec2::new(320.0, 240.0));
+        let popup = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+            .and_then(Select::popup_bounds)
+            .unwrap();
+        let point = (popup.min + popup.max) * 0.5;
+        let path = blocking_overlay_path(scene.root(), point).unwrap();
+        assert!(path.contains(&id));
+        let outside_path = blocking_overlay_path(scene.root(), Vec2::new(300.0, 20.0)).unwrap();
+        assert!(outside_path.contains(&id));
+    }
+
+    #[test]
+    fn color_picker_popup_uses_scene_overlay_hit_path() {
+        let mut picker = ColorPicker::new();
+        picker.set_open(true);
+        let id = picker.id();
+        let mut root = Panel::new();
+        root.push(picker);
+        let mut scene = UiScene::new(root);
+        scene.render(Vec2::new(420.0, 420.0));
+        let popup = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+            .and_then(ColorPicker::popup_bounds)
+            .unwrap();
+        let point = (popup.min + popup.max) * 0.5;
+        let path = blocking_overlay_path(scene.root(), point).unwrap();
+        assert!(path.contains(&id));
+        let outside_path = blocking_overlay_path(scene.root(), Vec2::new(400.0, 20.0)).unwrap();
+        assert!(outside_path.contains(&id));
     }
 
     struct Interceptor {

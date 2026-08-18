@@ -42,6 +42,8 @@ cargo run --manifest-path examples/eui/widgets/Cargo.toml
 | `InputNumber` | `<InputNumber>` | 带上下步进的数字输入 |
 | `TimePicker` | `<TimePicker>` | 时分秒浮层、格式、步长、12 小时制与确认 |
 | `DatePicker` | `<DatePicker>` | 单日期日历浮层、月/年切换、日期范围、今天与清除 |
+| `Select` | `<Select>` / `<Option>` | 稳定 value 单选、搜索、清除与禁用项 |
+| `ColorPicker` | `<ColorPicker>` | 单色、透明度、格式展示、清除与预设色 |
 | `Message` | `<Message>` | 顶部全局队列、类型、Loading、按 key 更新与自动关闭 |
 | `Collapse` | `<Collapse>` / `<CollapseItem>` | 任意内容、展开动画、多开、手风琴与触发区域 |
 | `Slider` | `<Slider>` | 区间滑块 |
@@ -87,7 +89,7 @@ examples/eui/widgets/
 
 | 标签 | 默认绑定属性 | 可绑定值 |
 | --- | --- | --- |
-| `Label` / `Button` / `TextInput` / `TimePicker` / `DatePicker` | `text` | `UiValue::Text` |
+| `Label` / `Button` / `TextInput` / `TimePicker` / `DatePicker` / `Select` / `ColorPicker` | `text` | `UiValue::Text` |
 | `InputNumber` / `Slider` | `value` | `UiValue::Number` |
 | `Badge` | `count`（内部使用 `value` 绑定） | `UiValue::Number`（负数按 0 处理） |
 | `Switch` | `checked` | `UiValue::Bool` |
@@ -106,6 +108,13 @@ examples/eui/widgets/
 <TimePicker bind="widgets.time" value="13:30:56" format="HH:mm:ss" show-now="true"/>
 <DatePicker bind="widgets.date" value="2026-08-15" format="YYYY-MM-DD"
             min-date="2026-01-01" max-date="2026-12-31" show-today="true"/>
+<Select bind="widgets.target" value="web" allow-clear="true" show-search="true">
+  <Option value="desktop" label="Desktop"/>
+  <Option value="web" label="Web"/>
+  <Option value="soon" label="Coming soon" disabled="true"/>
+</Select>
+<ColorPicker bind="widgets.accent" value="#3FB2FF" allow-clear="true"
+             presets="#3FB2FF,#58D88B,#F2B84B,#EB5D64"/>
 <Slider bind="widgets.volume" min="0" max="100" value="50"/>
 <Switch bind="widgets.dark" checked="true"/>
 <Message id="messages" duration="3" max-count="5" top="24"/>
@@ -180,6 +189,7 @@ examples/eui/widgets/
 具有唯一 `key` 的 `ListItem`；`SegmentedControl` 的子节点
 只接受 `Item`；`TabView` 的子节点只接受 `Tab`；`Collapse` 的子节点只接受具有唯一
 `key` 的 `CollapseItem`，每个 `CollapseItem` 必须包含一个 Body 子控件。
+`Select` 的子节点只接受具有唯一 `value` 的 `Option`；`ColorPicker` 不接受子节点。
 
 ### 常用 CSS 属性
 
@@ -246,6 +256,8 @@ for (widget, event) in &frame.button_events {
 | `text_input_events` | `TextInputEvent` |
 | `time_picker_events` | `TimePickerEvent` |
 | `date_picker_events` | `DatePickerEvent` |
+| `select_events` | `SelectEvent` |
+| `color_picker_events` | `ColorPickerEvent` |
 | `message_events` | `MessageEvent` |
 | `collapse_events` | `CollapseEvent` |
 | `segmented_events` | `SegmentedEvent` |
@@ -254,7 +266,7 @@ for (widget, event) in &frame.button_events {
 | `tree_events` | `TreeViewEvent` |
 | `list_events` | `ListViewEvent` |
 | `tab_events` | `TabEvent` |
-| `checkbox_events` / `radio_button_events` / `select_events` 等 | 对应控件事件 |
+| `checkbox_events` / `radio_button_events` 等 | 对应控件事件 |
 
 ## 暂未暴露声明式标签的控件
 
@@ -265,9 +277,7 @@ for (widget, event) in &frame.button_events {
 | --- | --- | --- |
 | `Checkbox` | `CheckboxEvent::Changed(bool)` | `Checkbox::new(label)` |
 | `RadioButton` | `RadioButtonEvent::Selected` | `RadioButton::new(label)` |
-| `Select` | `SelectEvent::Changed(index)` | `Select::new(options)` |
 | `ProgressBar` | `set_value` / `set_range` | `ProgressBar::new(min, max)` |
-| `ColorPicker` | `ColorPickerEvent` | Rust API |
 | `Modal` / `Popover` / `Popconfirm` | 对应事件 | Rust API |
 | `ContextMenu` | 对应事件 | Rust API |
 | `Divider` / `Image` | 静态或资源型 | Rust API |

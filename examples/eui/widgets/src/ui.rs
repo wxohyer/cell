@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DatePickerEvent, DeclarativeError, DeclarativeUi, FontAtlas, Message,
-    MessageConfig, MessageEvent, MessageKind, TimePickerEvent, UiFrame, UiRuntime, UiValue,
-    WidgetFactoryRegistry, WidgetId,
+    BuildOutput, ButtonEvent, ColorPickerEvent, DatePickerEvent, DeclarativeError, DeclarativeUi,
+    FontAtlas, Message, MessageConfig, MessageEvent, MessageKind, SelectEvent, TimePickerEvent,
+    UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -22,6 +22,8 @@ struct WidgetIds {
     count_input: WidgetId,
     time_picker: WidgetId,
     date_picker: WidgetId,
+    target_select: WidgetId,
+    accent_picker: WidgetId,
     mode_segmented: WidgetId,
     theme_dropdown: WidgetId,
     widget_tabs: WidgetId,
@@ -269,6 +271,31 @@ impl EuiApplication for WidgetsDemo {
             }
         }
 
+        for (_widget, event) in &frame.select_events {
+            match event {
+                SelectEvent::Opened => self.set_status("Select 已打开，可直接输入筛选"),
+                SelectEvent::Changed(index) => {
+                    self.set_status(format!("Select 已选择第 {} 项", index + 1))
+                }
+                SelectEvent::Cleared => self.set_status("Select 已清除"),
+                SelectEvent::None | SelectEvent::Closed => continue,
+            }
+            changed = true;
+        }
+
+        for (_widget, event) in &frame.color_picker_events {
+            match event {
+                ColorPickerEvent::Opened => self.set_status("ColorPicker 面板已打开"),
+                ColorPickerEvent::Changed { color, .. } | ColorPickerEvent::Completed(color) => {
+                    let [r, g, b, a] = color.to_rgba();
+                    self.set_status(format!("颜色：#{r:02X}{g:02X}{b:02X}{a:02X}"));
+                }
+                ColorPickerEvent::Cleared => self.set_status("颜色已清除"),
+                ColorPickerEvent::None | ColorPickerEvent::Closed => continue,
+            }
+            changed = true;
+        }
+
         for (_widget, event) in &frame.tree_events {
             if event.selected.is_some() || event.toggled.is_some() {
                 self.set_status("树形节点已更新");
@@ -323,6 +350,8 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("widgets.count".into(), UiValue::Number(42.0)),
         ("widgets.time".into(), UiValue::Text("13:30:56".into())),
         ("widgets.date".into(), UiValue::Text("2026-08-15".into())),
+        ("widgets.target".into(), UiValue::Text("web".into())),
+        ("widgets.accent".into(), UiValue::Text("#3FB2FF".into())),
         ("widgets.dropdown".into(), UiValue::Text("尚未选择".into())),
         (
             "status.text".into(),
@@ -348,6 +377,8 @@ impl WidgetIds {
             count_input: id("count-input")?,
             time_picker: id("time-picker")?,
             date_picker: id("date-picker")?,
+            target_select: id("target-select")?,
+            accent_picker: id("accent-picker")?,
             mode_segmented: id("mode-segmented")?,
             theme_dropdown: id("theme-dropdown")?,
             widget_tabs: id("widget-tabs")?,
@@ -427,6 +458,42 @@ mod tests {
                 .as_any()
                 .downcast_ref::<eui::DatePicker>()
                 .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.target_select)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .is_some()
+        );
+        assert!(
+            scene
+                .widget(demo.ids.accent_picker)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::ColorPicker>()
+                .is_some()
+        );
+        assert_eq!(
+            scene
+                .widget(demo.ids.target_select)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .value(),
+            Some("web")
+        );
+        assert_eq!(
+            scene
+                .widget(demo.ids.accent_picker)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<eui::ColorPicker>()
+                .unwrap()
+                .value(),
+            Some(Color32::from_rgb(0x3f, 0xb2, 0xff))
         );
         assert!(
             scene

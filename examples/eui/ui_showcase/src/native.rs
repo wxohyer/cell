@@ -3,7 +3,7 @@ use eui::{
     Checkbox, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
     DividerOrientation, HBox, Image, ImageStyle, Label, LabelStyle, MenuItem, Modal, ModalStyle,
     Panel, Popconfirm, Popover, PopoverStyle, ProgressBar, RadioButton, Renderer, Select,
-    StrokeStyle, Text, TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId,
+    SelectOption, StrokeStyle, Text, TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId,
     WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
@@ -129,19 +129,23 @@ fn build_data_entry_native() -> WidgetRef {
     root.push(selection);
 
     let mut select_card = card("Select");
-    let mut select = Select::new(vec![
-        "Desktop".to_owned(),
-        "Web".to_owned(),
-        "All targets".to_owned(),
+    let mut select = Select::from_options(vec![
+        SelectOption::new("desktop", "Desktop"),
+        SelectOption::new("web", "Web"),
+        SelectOption::new("all", "All targets"),
+        SelectOption::new("soon", "Coming soon").with_disabled(true),
     ]);
-    select.set_selected(Some(0));
+    select.set_value(Some("desktop"));
+    select.set_allow_clear(true);
+    select.set_show_search(true);
     select_card.push(select);
-    select_card.push(caption("单值选择与展开浮层。"));
+    select_card.push(caption("稳定 value / 搜索 / 清除 / 禁用项"));
     root.push(select_card);
 
     let mut color_card = card("ColorPicker");
     let mut picker = ColorPicker::new();
     picker.set_color(ACCENT);
+    picker.set_allow_clear(true);
     picker.set_presets(vec![
         ACCENT,
         Color32::from_rgb(88, 216, 139),
@@ -149,7 +153,7 @@ fn build_data_entry_native() -> WidgetRef {
         Color32::from_rgb(235, 93, 100),
     ]);
     color_card.push(picker);
-    color_card.push(caption("Palette / Hue / Alpha / presets"));
+    color_card.push(caption("Palette / Hue / Alpha / format / presets"));
     root.push(color_card);
     Box::new(root)
 }

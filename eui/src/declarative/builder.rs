@@ -25,7 +25,8 @@ use crate::{
         MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
         NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
         Select, SelectOption, Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker,
-        TimeValue, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
+        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, WidgetId,
+        WidgetRef,
     },
 };
 
@@ -39,6 +40,55 @@ type BuiltinFactory =
 struct BuiltinFactoryDescriptor {
     build: BuiltinFactory,
     default_binding: Option<BindingProperty>,
+    schema: BuiltinSchema,
+}
+
+#[derive(Clone, Copy)]
+struct BuiltinSchema {
+    properties: &'static [&'static str],
+    style_properties: &'static [&'static str],
+    actions: &'static [UiActionKind],
+    child_policy: WidgetChildPolicy,
+}
+
+/// Declarative child topology accepted by a widget descriptor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WidgetChildPolicy {
+    None,
+    OptionalSingle,
+    Multiple,
+    KeyedMultiple,
+}
+
+/// Queryable declarative contract used by editors, validators and documentation tools.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WidgetDescriptor {
+    pub tag: String,
+    pub default_binding: Option<BindingProperty>,
+    pub properties: Vec<String>,
+    pub style_properties: Vec<String>,
+    pub actions: Vec<UiActionKind>,
+    pub child_policy: WidgetChildPolicy,
+    pub builtin: bool,
+}
+
+impl WidgetDescriptor {
+    pub fn custom(tag: impl Into<String>) -> Self {
+        Self {
+            tag: tag.into(),
+            default_binding: None,
+            properties: Vec::new(),
+            style_properties: Vec::new(),
+            actions: Vec::new(),
+            child_policy: WidgetChildPolicy::None,
+            builtin: false,
+        }
+    }
+}
+
+struct CustomFactoryDescriptor {
+    build: Box<Factory>,
+    schema: WidgetDescriptor,
 }
 
 /// XML 标签到控件构造器的统一注册表。
@@ -47,7 +97,7 @@ struct BuiltinFactoryDescriptor {
 /// 绑定属性，避免构建器、绑定器分别维护重复的标签列表。
 pub struct WidgetFactoryRegistry {
     builtins: HashMap<&'static str, BuiltinFactoryDescriptor>,
-    custom: HashMap<String, Box<Factory>>,
+    custom: HashMap<String, CustomFactoryDescriptor>,
 }
 
 impl Default for WidgetFactoryRegistry {
@@ -71,12 +121,49 @@ impl WidgetFactoryRegistry {
     where
         F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
     {
-        self.custom.insert(tag.into(), Box::new(factory));
+        let tag = tag.into();
+        self.register_descriptor(WidgetDescriptor::custom(tag), factory);
+    }
+
+    /// Registers a custom factory together with its editor/validation schema.
+    pub fn register_descriptor<F>(&mut self, mut descriptor: WidgetDescriptor, factory: F)
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        descriptor.builtin = false;
+        self.custom.insert(
+            descriptor.tag.clone(),
+            CustomFactoryDescriptor {
+                build: Box::new(factory),
+                schema: descriptor,
+            },
+        );
     }
 
     /// Returns whether a built-in or custom factory owns this tag.
     pub fn contains(&self, tag: &str) -> bool {
         self.builtins.contains_key(tag) || self.custom.contains_key(tag)
+    }
+
+    /// Returns the complete declarative contract for one registered tag.
+    pub fn descriptor(&self, tag: &str) -> Option<WidgetDescriptor> {
+        if let Some(descriptor) = self.builtins.get(tag) {
+            return Some(descriptor.schema.to_public(tag, descriptor.default_binding));
+        }
+        self.custom.get(tag).map(|entry| entry.schema.clone())
+    }
+
+    /// Returns every registered descriptor in deterministic tag order.
+    pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
+        let mut descriptors = self
+            .builtins
+            .keys()
+            .copied()
+            .chain(self.custom.keys().map(String::as_str))
+            .filter_map(|tag| self.descriptor(tag))
+            .collect::<Vec<_>>();
+        descriptors.sort_by(|left, right| left.tag.cmp(&right.tag));
+        descriptors
     }
 
     fn builtin(&self, tag: &str) -> Option<BuiltinFactoryDescriptor> {
@@ -90,7 +177,7 @@ impl WidgetFactoryRegistry {
     ) -> Result<Option<WidgetRef>, DeclarativeError> {
         self.custom
             .get(&element.tag)
-            .map(|factory| factory(element, style))
+            .map(|descriptor| (descriptor.build)(element, style))
             .transpose()
     }
 
@@ -105,6 +192,7 @@ impl WidgetFactoryRegistry {
             BuiltinFactoryDescriptor {
                 build,
                 default_binding,
+                schema: builtin_schema(tag),
             },
         );
     }
@@ -159,6 +247,139 @@ impl WidgetFactoryRegistry {
         builtin!("SegmentedControl", Some(Selected), build_segmented);
         builtin!("Slider", Some(Value), build_slider);
         builtin!("Switch", Some(Checked), build_switch);
+    }
+}
+
+impl BuiltinSchema {
+    fn to_public(self, tag: &str, default_binding: Option<BindingProperty>) -> WidgetDescriptor {
+        WidgetDescriptor {
+            tag: tag.to_owned(),
+            default_binding,
+            properties: self
+                .properties
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            style_properties: self
+                .style_properties
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            actions: self.actions.to_vec(),
+            child_policy: self.child_policy,
+            builtin: true,
+        }
+    }
+}
+
+fn builtin_schema(tag: &str) -> BuiltinSchema {
+    use UiActionKind::{
+        Activated, Closed, Collapsed, Expanded, Opened, SelectionChanged, Submitted, ValueChanged,
+    };
+    use WidgetChildPolicy::{KeyedMultiple, Multiple, None, OptionalSingle};
+
+    const COMMON_STYLE: &[&str] = &[
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "padding",
+        "spacing",
+        "background",
+        "foreground",
+        "border-color",
+        "border-width",
+        "corner-radius",
+        "font-size",
+    ];
+    let (properties, actions, child_policy): (&[&str], &[UiActionKind], WidgetChildPolicy) =
+        match tag {
+            "Panel" | "VBox" | "HBox" | "GridPanel" | "UniformGridPanel" | "DockPanel" => (
+                &["padding", "spacing", "row", "column", "size"],
+                &[],
+                Multiple,
+            ),
+            "SizeBox" | "Frame" | "FrameContainer" | "Retainer" | "RetainerPanel" | "Canvas"
+            | "Badge" | "BadgeRibbon" => (
+                &["width", "height", "padding", "count", "status", "text"],
+                &[],
+                OptionalSingle,
+            ),
+            "Button" => (&["text", "enabled", "bind", "on-click"], &[Activated], None),
+            "Label" | "Icon" => (&["text", "svg-path", "view-box", "svg-mode"], &[], None),
+            "InputNumber" => (
+                &[
+                    "value",
+                    "min",
+                    "max",
+                    "step",
+                    "disabled",
+                    "read-only",
+                    "bind",
+                ],
+                &[ValueChanged, Submitted],
+                None,
+            ),
+            "TextInput" => (
+                &["text", "placeholder", "disabled", "read-only", "bind"],
+                &[ValueChanged, Submitted],
+                None,
+            ),
+            "TimePicker" | "DatePicker" => (
+                &["value", "format", "min", "max", "disabled", "bind"],
+                &[Opened, Closed, ValueChanged],
+                None,
+            ),
+            "Select" | "ColorPicker" => (
+                &[
+                    "value",
+                    "options",
+                    "searchable",
+                    "allow-clear",
+                    "disabled",
+                    "bind",
+                ],
+                &[Opened, Closed, ValueChanged, SelectionChanged],
+                None,
+            ),
+            "Message" => (
+                &["kind", "text", "duration", "closable", "max-count"],
+                &[Opened, Closed],
+                None,
+            ),
+            "Collapse" => (
+                &["accordion", "icon-position", "trigger", "size"],
+                &[Expanded, Collapsed],
+                KeyedMultiple,
+            ),
+            "Dropdown" => (
+                &["placement", "trigger", "open"],
+                &[Opened, Closed, SelectionChanged],
+                OptionalSingle,
+            ),
+            "Menu" | "ListView" | "TreeView" | "TabView" | "SegmentedControl" => (
+                &["items", "selected", "mode", "disabled", "bind"],
+                &[Activated, SelectionChanged, Expanded, Collapsed],
+                KeyedMultiple,
+            ),
+            "Inspector" | "DetailsPanel" => (
+                &["properties", "search", "categories"],
+                &[ValueChanged],
+                KeyedMultiple,
+            ),
+            "Slider" => (
+                &["value", "min", "max", "step", "disabled", "bind"],
+                &[ValueChanged],
+                None,
+            ),
+            "Switch" => (&["checked", "disabled", "bind"], &[ValueChanged], None),
+            _ => (&[], &[], None),
+        };
+    BuiltinSchema {
+        properties,
+        style_properties: COMMON_STYLE,
+        actions,
+        child_policy,
     }
 }
 
@@ -3387,6 +3608,66 @@ mod tests {
             .build(&StyleSheet::default(), &registry)
             .unwrap();
         assert!(output.id("card").is_some());
+    }
+
+    #[test]
+    fn registry_exposes_complete_deterministic_builtin_schema() {
+        let registry = WidgetFactoryRegistry::new();
+        let descriptors = registry.descriptors();
+        assert_eq!(descriptors.len(), 35);
+        assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
+        assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
+        assert!(
+            descriptors
+                .iter()
+                .all(|descriptor| !descriptor.style_properties.is_empty())
+        );
+
+        let button = registry.descriptor("Button").unwrap();
+        assert_eq!(button.default_binding, Some(BindingProperty::Text));
+        assert!(
+            button
+                .properties
+                .iter()
+                .any(|property| property == "on-click")
+        );
+        assert_eq!(button.actions, vec![UiActionKind::Activated]);
+        assert_eq!(button.child_policy, WidgetChildPolicy::None);
+
+        assert_eq!(
+            registry.descriptor("Panel").unwrap().child_policy,
+            WidgetChildPolicy::Multiple
+        );
+        assert_eq!(
+            registry.descriptor("Frame").unwrap().child_policy,
+            WidgetChildPolicy::OptionalSingle
+        );
+        assert_eq!(
+            registry.descriptor("Collapse").unwrap().child_policy,
+            WidgetChildPolicy::KeyedMultiple
+        );
+    }
+
+    #[test]
+    fn custom_descriptor_preserves_editor_contract() {
+        let mut registry = WidgetFactoryRegistry::new();
+        let descriptor = WidgetDescriptor {
+            tag: "ProductCard".into(),
+            default_binding: Some(BindingProperty::Text),
+            properties: vec!["title".into(), "price".into()],
+            style_properties: vec!["background".into()],
+            actions: vec![UiActionKind::Activated],
+            child_policy: WidgetChildPolicy::OptionalSingle,
+            builtin: true,
+        };
+        registry.register_descriptor(descriptor, |_, _| Ok(Box::new(Label::new("Product"))));
+
+        let descriptor = registry.descriptor("ProductCard").unwrap();
+        assert!(!descriptor.builtin);
+        assert_eq!(descriptor.default_binding, Some(BindingProperty::Text));
+        assert_eq!(descriptor.properties, vec!["title", "price"]);
+        assert_eq!(descriptor.actions, vec![UiActionKind::Activated]);
+        assert_eq!(descriptor.child_policy, WidgetChildPolicy::OptionalSingle);
     }
 
     #[test]

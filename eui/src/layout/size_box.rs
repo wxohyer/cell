@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 /// 只包含一个子节点、用于施加尺寸约束的容器。
@@ -183,7 +183,7 @@ impl Widget for SizeBox {
         let child_pref = self
             .child
             .as_ref()
-            .map(|child| child.preferred_size())
+            .map(|child| child.measure(LayoutConstraints::loose(available)))
             .unwrap_or(Vec2::ZERO);
         let width = Self::resolve_dimension(
             child_pref.x,
@@ -207,7 +207,10 @@ impl Widget for SizeBox {
             Vec2::new(origin.x + final_width, origin.y + final_height),
         );
         if let Some(child) = &mut self.child {
-            child.layout(content_origin, Vec2::new(width, height));
+            child.arrange(Rect::from_min_max(
+                content_origin,
+                content_origin + Vec2::new(width, height),
+            ));
         }
         self.dirty = false;
     }

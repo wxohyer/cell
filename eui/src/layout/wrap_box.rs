@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 /// 根据可用空间自动换行的容器。
@@ -146,7 +146,10 @@ impl Widget for WrapBox {
         let mut max_y = content_origin.y;
 
         for child in self.children.iter_mut() {
-            let pref = child.preferred_size();
+            let pref = child.measure(LayoutConstraints::loose(Vec2::new(
+                max_line_width,
+                max_size.y,
+            )));
             let line_limit = if max_line_width > 0.0 {
                 max_line_width
             } else {
@@ -160,7 +163,8 @@ impl Widget for WrapBox {
 
             let child_width = pref.x.min(line_limit);
             let child_height = pref.y;
-            child.layout(cursor, Vec2::new(child_width, child_height));
+            let child_size = Vec2::new(child_width, child_height);
+            child.arrange(Rect::from_min_max(cursor, cursor + child_size));
             let bounds = child.bounds();
             cursor.x = bounds.max.x + self.spacing.x;
             line_height = line_height.max(bounds.height());

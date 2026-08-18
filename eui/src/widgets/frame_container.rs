@@ -95,7 +95,10 @@ impl Widget for FrameContainer {
             (content_rect.width()).max(0.0),
             (content_rect.height()).max(0.0),
         );
-        self.content.layout(content_rect.min, size);
+        self.content.arrange(Rect::from_min_max(
+            content_rect.min,
+            content_rect.min + size,
+        ));
         if self.content_rect.min != content_rect.min || self.content_rect.max != content_rect.max {
             self.content_rect = content_rect;
             self.dirty = true;

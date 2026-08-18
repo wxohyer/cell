@@ -8,7 +8,7 @@
 
 ## 当前能力
 
-- 基于 preferred size 与父级可用尺寸的保留式布局和逻辑像素坐标；
+- 兼容 preferred size 的 `LayoutConstraints`/`measure`/`arrange` 两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal 焦点读取同一浮层栈；
@@ -19,7 +19,9 @@
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
-- 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建；
+- 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
+  `WidgetDescriptor` 查询属性、样式、默认绑定、Action 和 child policy；
+- Panel 与 ScrollView 共用滚动度量、滚动条布局和指针拖拽内核；
 - 由 `math` 提供几何、颜色和 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 

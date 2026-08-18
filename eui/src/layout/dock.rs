@@ -775,9 +775,10 @@ impl Widget for DockPanel {
             let available = (content_max.y - content_min.y).max(0.0);
             let height = child.resolve(available).min(available);
             let size = Vec2::new((content_max.x - content_min.x).max(0.0), height);
+            let position = Vec2::new(content_min.x, content_min.y);
             child
                 .widget
-                .layout(Vec2::new(content_min.x, content_min.y), size);
+                .arrange(Rect::from_min_max(position, position + size));
             let end = (content_min.y + height).min(content_max.y);
             if child.resizable {
                 let min_y = end;
@@ -813,7 +814,10 @@ impl Widget for DockPanel {
             let height = child.resolve(available).min(available);
             let start = (content_max.y - height).max(content_min.y);
             let size = Vec2::new((content_max.x - content_min.x).max(0.0), height);
-            child.widget.layout(Vec2::new(content_min.x, start), size);
+            let position = Vec2::new(content_min.x, start);
+            child
+                .widget
+                .arrange(Rect::from_min_max(position, position + size));
             if child.resizable {
                 let min_y = (start - self.style.splitter_size).max(content_min.y);
                 let visual = Rect::from_min_max(
@@ -846,9 +850,10 @@ impl Widget for DockPanel {
             let available = (content_max.x - content_min.x).max(0.0);
             let width = child.resolve(available).min(available);
             let size = Vec2::new(width, (content_max.y - content_min.y).max(0.0));
+            let position = Vec2::new(content_min.x, content_min.y);
             child
                 .widget
-                .layout(Vec2::new(content_min.x, content_min.y), size);
+                .arrange(Rect::from_min_max(position, position + size));
             let end = (content_min.x + width).min(content_max.x);
             if child.resizable {
                 let min_x = end;
@@ -884,7 +889,10 @@ impl Widget for DockPanel {
             let width = child.resolve(available).min(available);
             let start = (content_max.x - width).max(content_min.x);
             let size = Vec2::new(width, (content_max.y - content_min.y).max(0.0));
-            child.widget.layout(Vec2::new(start, content_min.y), size);
+            let position = Vec2::new(start, content_min.y);
+            child
+                .widget
+                .arrange(Rect::from_min_max(position, position + size));
             if child.resizable {
                 let min_x = (start - self.style.splitter_size).max(content_min.x);
                 let visual = Rect::from_min_max(
@@ -924,7 +932,10 @@ impl Widget for DockPanel {
         if let Some(center) = self.center.as_mut() {
             let width = (content_max.x - content_min.x).max(0.0);
             let height = (content_max.y - content_min.y).max(0.0);
-            center.layout(content_min, Vec2::new(width, height));
+            center.arrange(Rect::from_min_max(
+                content_min,
+                content_min + Vec2::new(width, height),
+            ));
         }
 
         self.rebuild_splitters(splitters);

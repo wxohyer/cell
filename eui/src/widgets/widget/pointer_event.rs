@@ -3,6 +3,10 @@ use math::Vec2;
 /// 指针事件的具体类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerEventKind {
+    /// The pointer entered this widget's hit-test path.
+    Enter,
+    /// The pointer left this widget's hit-test path.
+    Leave,
     Down,
     Up,
     Move,

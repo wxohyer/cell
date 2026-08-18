@@ -641,6 +641,13 @@ impl Widget for Collapse {
         WidgetRole::Collapse
     }
 
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        WidgetUpdate {
+            layout_requested: self.advance_motion(delta_seconds, motion_theme),
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -736,10 +743,11 @@ impl Widget for Collapse {
                     item.body_bounds.min.y + body_padding.y + content_height,
                 ),
             );
-            item.content.layout(
+            let content_size = Vec2::new(item.content_bounds.width().max(0.0), content_height);
+            item.content.arrange(Rect::from_min_max(
                 item.content_bounds.min,
-                Vec2::new(item.content_bounds.width().max(0.0), content_height),
-            );
+                item.content_bounds.min + content_size,
+            ));
             cursor_y += visible_body_height;
         }
 

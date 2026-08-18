@@ -4,11 +4,11 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarState},
+    layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
     renderer::{Renderer, StrokeStyle},
     widgets::widget::{
-        EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
-        WidgetId, WidgetRef, WidgetRole,
+        EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
+        UiEventPhase, Widget, WidgetEventMode, WidgetId, WidgetRef, WidgetRole,
     },
 };
 
@@ -233,16 +233,7 @@ impl ScrollView {
             ScrollAxis::Horizontal => &mut self.horizontal_scrollbar,
             ScrollAxis::Vertical => &mut self.vertical_scrollbar,
         };
-        let hovered = scrollbar
-            .thumb
-            .map(|thumb| rect_contains(thumb, position))
-            .unwrap_or(false);
-        if hovered != scrollbar.thumb_hovered {
-            scrollbar.thumb_hovered = hovered;
-            true
-        } else {
-            false
-        }
+        scrollbar.update_hover(position)
     }
 
     fn handle_scrollbar_pointer_down(
@@ -251,104 +242,29 @@ impl ScrollView {
         pointer: PointerEvent,
         axis: ScrollAxis,
     ) -> bool {
-        match axis {
-            ScrollAxis::Vertical => {
-                let (track_rect, thumb_rect) =
-                    match (self.vertical_scrollbar.track, self.vertical_scrollbar.thumb) {
-                        (Some(track), Some(thumb)) => (track, thumb),
-                        _ => return false,
-                    };
-
-                if rect_contains(thumb_rect, pointer.position) {
-                    self.vertical_scrollbar.thumb_pressed = true;
-                    self.vertical_scrollbar.thumb_hovered = true;
-                    self.vertical_scrollbar.thumb_drag_anchor =
-                        pointer.position.y - thumb_rect.min.y;
-                    self.dirty = true;
-                    ctx.capture_pointer();
-                    ctx.request_layout();
-                    ctx.stop_propagation();
-                    return true;
-                }
-
-                if rect_contains(track_rect, pointer.position) {
-                    let track_height = track_rect.height().max(0.0);
-                    let thumb_height = thumb_rect.height().max(0.0);
-                    let scroll_range = (track_height - thumb_height).max(0.0);
-                    let mut target = pointer.position.y - track_rect.min.y - thumb_height * 0.5;
-                    target = target.clamp(0.0, scroll_range);
-                    let fraction = if scroll_range > 0.0 {
-                        target / scroll_range
-                    } else {
-                        0.0
-                    };
-                    self.set_scroll_fraction(axis, fraction);
-                    if let Some(new_thumb) = self.vertical_scrollbar.thumb {
-                        self.vertical_scrollbar.thumb_drag_anchor =
-                            pointer.position.y - new_thumb.min.y;
-                    } else {
-                        self.vertical_scrollbar.thumb_drag_anchor = thumb_height * 0.5;
-                    }
-                    self.vertical_scrollbar.thumb_pressed = true;
-                    self.vertical_scrollbar.thumb_hovered = true;
-                    self.dirty = true;
-                    ctx.capture_pointer();
-                    ctx.request_layout();
-                    ctx.stop_propagation();
-                    return true;
-                }
-                false
-            }
-            ScrollAxis::Horizontal => {
-                let (track_rect, thumb_rect) = match (
-                    self.horizontal_scrollbar.track,
-                    self.horizontal_scrollbar.thumb,
-                ) {
-                    (Some(track), Some(thumb)) => (track, thumb),
-                    _ => return false,
-                };
-
-                if rect_contains(thumb_rect, pointer.position) {
-                    self.horizontal_scrollbar.thumb_pressed = true;
-                    self.horizontal_scrollbar.thumb_hovered = true;
-                    self.horizontal_scrollbar.thumb_drag_anchor =
-                        pointer.position.x - thumb_rect.min.x;
-                    self.dirty = true;
-                    ctx.capture_pointer();
-                    ctx.request_layout();
-                    ctx.stop_propagation();
-                    return true;
-                }
-
-                if rect_contains(track_rect, pointer.position) {
-                    let track_width = track_rect.width().max(0.0);
-                    let thumb_width = thumb_rect.width().max(0.0);
-                    let scroll_range = (track_width - thumb_width).max(0.0);
-                    let mut target = pointer.position.x - track_rect.min.x - thumb_width * 0.5;
-                    target = target.clamp(0.0, scroll_range);
-                    let fraction = if scroll_range > 0.0 {
-                        target / scroll_range
-                    } else {
-                        0.0
-                    };
-                    self.set_scroll_fraction(axis, fraction);
-                    if let Some(new_thumb) = self.horizontal_scrollbar.thumb {
-                        self.horizontal_scrollbar.thumb_drag_anchor =
-                            pointer.position.x - new_thumb.min.x;
-                    } else {
-                        self.horizontal_scrollbar.thumb_drag_anchor = thumb_width * 0.5;
-                    }
-                    self.horizontal_scrollbar.thumb_pressed = true;
-                    self.horizontal_scrollbar.thumb_hovered = true;
-                    self.dirty = true;
-                    ctx.capture_pointer();
-                    ctx.request_layout();
-                    ctx.stop_propagation();
-                    return true;
-                }
-                false
+        let press = match axis {
+            ScrollAxis::Vertical => self.vertical_scrollbar.pointer_down(axis, pointer.position),
+            ScrollAxis::Horizontal => self
+                .horizontal_scrollbar
+                .pointer_down(axis, pointer.position),
+        };
+        let Some(press) = press else { return false };
+        if let ScrollbarPress::Track { fraction } = press {
+            self.set_scroll_fraction(axis, fraction);
+            match axis {
+                ScrollAxis::Vertical => self
+                    .vertical_scrollbar
+                    .refresh_drag_anchor(axis, pointer.position),
+                ScrollAxis::Horizontal => self
+                    .horizontal_scrollbar
+                    .refresh_drag_anchor(axis, pointer.position),
             }
         }
+        self.dirty = true;
+        ctx.capture_pointer();
+        ctx.request_layout();
+        ctx.stop_propagation();
+        true
     }
 
     fn handle_scrollbar_pointer_move(
@@ -357,64 +273,21 @@ impl ScrollView {
         pointer: PointerEvent,
         axis: ScrollAxis,
     ) -> bool {
-        match axis {
-            ScrollAxis::Vertical => {
-                if !self.vertical_scrollbar.thumb_pressed {
-                    return false;
-                }
-                let track = match self.vertical_scrollbar.track {
-                    Some(track) => track,
-                    None => return false,
-                };
-                let thumb = match self.vertical_scrollbar.thumb {
-                    Some(thumb) => thumb,
-                    None => return false,
-                };
-                let track_min = track.min.y;
-                let track_size = track.height().max(0.0);
-                let thumb_size = thumb.height().max(0.0);
-                let pointer_coord = pointer.position.y;
-                let scroll_range = (track_size - thumb_size).max(0.0);
-                if scroll_range > 0.0 {
-                    let mut target =
-                        pointer_coord - self.vertical_scrollbar.thumb_drag_anchor - track_min;
-                    target = target.clamp(0.0, scroll_range);
-                    let fraction = target / scroll_range;
-                    self.set_scroll_fraction(axis, fraction);
-                }
-                ctx.request_layout();
-                ctx.stop_propagation();
-                true
-            }
-            ScrollAxis::Horizontal => {
-                if !self.horizontal_scrollbar.thumb_pressed {
-                    return false;
-                }
-                let track = match self.horizontal_scrollbar.track {
-                    Some(track) => track,
-                    None => return false,
-                };
-                let thumb = match self.horizontal_scrollbar.thumb {
-                    Some(thumb) => thumb,
-                    None => return false,
-                };
-                let track_min = track.min.x;
-                let track_size = track.width().max(0.0);
-                let thumb_size = thumb.width().max(0.0);
-                let pointer_coord = pointer.position.x;
-                let scroll_range = (track_size - thumb_size).max(0.0);
-                if scroll_range > 0.0 {
-                    let mut target =
-                        pointer_coord - self.horizontal_scrollbar.thumb_drag_anchor - track_min;
-                    target = target.clamp(0.0, scroll_range);
-                    let fraction = target / scroll_range;
-                    self.set_scroll_fraction(axis, fraction);
-                }
-                ctx.request_layout();
-                ctx.stop_propagation();
-                true
-            }
-        }
+        let fraction = match axis {
+            ScrollAxis::Vertical => self
+                .vertical_scrollbar
+                .drag_fraction(axis, pointer.position),
+            ScrollAxis::Horizontal => self
+                .horizontal_scrollbar
+                .drag_fraction(axis, pointer.position),
+        };
+        let Some(fraction) = fraction else {
+            return false;
+        };
+        self.set_scroll_fraction(axis, fraction);
+        ctx.request_layout();
+        ctx.stop_propagation();
+        true
     }
 
     fn handle_scrollbar_pointer_up(
@@ -423,38 +296,35 @@ impl ScrollView {
         pointer: PointerEvent,
         axis: ScrollAxis,
     ) -> bool {
-        match axis {
-            ScrollAxis::Vertical => {
-                if !self.vertical_scrollbar.thumb_pressed {
-                    return false;
-                }
-                self.vertical_scrollbar.thumb_pressed = false;
-                self.vertical_scrollbar.thumb_drag_anchor = 0.0;
-                self.dirty = true;
-                ctx.release_pointer();
-                ctx.request_layout();
-                ctx.stop_propagation();
-                self.update_thumb_hover(axis, pointer.position);
-                true
-            }
-            ScrollAxis::Horizontal => {
-                if !self.horizontal_scrollbar.thumb_pressed {
-                    return false;
-                }
-                self.horizontal_scrollbar.thumb_pressed = false;
-                self.horizontal_scrollbar.thumb_drag_anchor = 0.0;
-                self.dirty = true;
-                ctx.release_pointer();
-                ctx.request_layout();
-                ctx.stop_propagation();
-                self.update_thumb_hover(axis, pointer.position);
-                true
-            }
+        let released = match axis {
+            ScrollAxis::Vertical => self.vertical_scrollbar.pointer_up(pointer.position),
+            ScrollAxis::Horizontal => self.horizontal_scrollbar.pointer_up(pointer.position),
+        };
+        if !released {
+            return false;
         }
+        self.dirty = true;
+        ctx.release_pointer();
+        ctx.request_layout();
+        ctx.stop_propagation();
+        true
     }
 
     fn handle_pointer_event(&mut self, ctx: &mut EventContext<'_>, pointer: PointerEvent) {
         match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {
+                let position = if pointer.kind == PointerEventKind::Enter {
+                    pointer.position
+                } else {
+                    Vec2::new(f32::INFINITY, f32::INFINITY)
+                };
+                let vertical_changed = self.update_thumb_hover(ScrollAxis::Vertical, position);
+                let horizontal_changed = self.update_thumb_hover(ScrollAxis::Horizontal, position);
+                if vertical_changed || horizontal_changed {
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+            }
             PointerEventKind::Down => {
                 if self.handle_scrollbar_pointer_down(ctx, pointer, ScrollAxis::Vertical) {
                     return;
@@ -559,6 +429,10 @@ impl Widget for ScrollView {
         WidgetRole::ScrollView
     }
 
+    fn event_mode(&self) -> WidgetEventMode {
+        WidgetEventMode::Routed
+    }
+
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
     }
@@ -586,7 +460,7 @@ impl Widget for ScrollView {
         let mut estimate = self
             .content
             .as_ref()
-            .map(|widget| widget.preferred_size())
+            .map(|widget| widget.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY))))
             .unwrap_or(Vec2::ZERO);
 
         let prev_bounds = self.bounds;
@@ -681,7 +555,7 @@ impl Widget for ScrollView {
                     viewport_min.x - self.horizontal.offset,
                     viewport_min.y - self.vertical.offset,
                 );
-                content.layout(child_origin, layout_size);
+                content.arrange(Rect::from_min_max(child_origin, child_origin + layout_size));
                 let bounds = content.bounds();
                 actual_size = Vec2::new(bounds.width().max(0.0), bounds.height().max(0.0));
             } else {
@@ -770,7 +644,7 @@ impl Widget for ScrollView {
                 viewport_min.x - self.horizontal.offset,
                 viewport_min.y - self.vertical.offset,
             );
-            content.layout(child_origin, layout_size);
+            content.arrange(Rect::from_min_max(child_origin, child_origin + layout_size));
         }
 
         let needs_vertical = self.allow_vscroll && self.vertical.max_scroll > f32::EPSILON;
@@ -786,41 +660,18 @@ impl Widget for ScrollView {
                 viewport_min.y + viewport_height,
             );
             let track = Rect::from_min_max(track_min, track_max);
-            let track_len = track.height().max(0.0);
-            let mut thumb_len = track_len
-                * (viewport_height / self.content_size.y.max(viewport_height)).clamp(0.0, 1.0);
-            thumb_len = thumb_len.max(self.style.scrollbar.min_thumb_size);
-            let scroll_range = (track_len - thumb_len).max(0.0);
-            let fraction = if self.vertical.max_scroll > f32::EPSILON {
-                self.vertical.offset / self.vertical.max_scroll
-            } else {
-                0.0
-            };
-            let thumb_min_y = track_min.y + scroll_range * fraction;
-            let thumb = Rect::from_min_max(
-                Vec2::new(track_min.x, thumb_min_y),
-                Vec2::new(track_max.x, thumb_min_y + thumb_len),
-            );
-            let track_changed = self
-                .vertical_scrollbar
-                .track
-                .map(|old| old.min != track.min || old.max != track.max)
-                .unwrap_or(true);
-            let thumb_changed = self
-                .vertical_scrollbar
-                .thumb
-                .map(|old| old.min != thumb.min || old.max != thumb.max)
-                .unwrap_or(true);
-            if track_changed || thumb_changed {
+            if self.vertical_scrollbar.layout(
+                ScrollAxis::Vertical,
+                track,
+                viewport_height,
+                self.content_size.y,
+                self.vertical,
+                self.style.scrollbar.min_thumb_size,
+            ) {
                 self.dirty = true;
             }
-            self.vertical_scrollbar.track = Some(track);
-            self.vertical_scrollbar.thumb = Some(thumb);
-        } else {
-            if self.vertical_scrollbar.track.is_some() || self.vertical_scrollbar.thumb.is_some() {
-                self.dirty = true;
-            }
-            self.vertical_scrollbar.reset();
+        } else if self.vertical_scrollbar.hide() {
+            self.dirty = true;
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
@@ -833,43 +684,18 @@ impl Widget for ScrollView {
                 track_min.y + self.style.scrollbar.thickness,
             );
             let track = Rect::from_min_max(track_min, track_max);
-            let track_len = track.width().max(0.0);
-            let mut thumb_len = track_len
-                * (viewport_width / self.content_size.x.max(viewport_width)).clamp(0.0, 1.0);
-            thumb_len = thumb_len.max(self.style.scrollbar.min_thumb_size);
-            let scroll_range = (track_len - thumb_len).max(0.0);
-            let fraction = if self.horizontal.max_scroll > f32::EPSILON {
-                self.horizontal.offset / self.horizontal.max_scroll
-            } else {
-                0.0
-            };
-            let thumb_min_x = track_min.x + scroll_range * fraction;
-            let thumb = Rect::from_min_max(
-                Vec2::new(thumb_min_x, track_min.y),
-                Vec2::new(thumb_min_x + thumb_len, track_max.y),
-            );
-            let track_changed = self
-                .horizontal_scrollbar
-                .track
-                .map(|old| old.min != track.min || old.max != track.max)
-                .unwrap_or(true);
-            let thumb_changed = self
-                .horizontal_scrollbar
-                .thumb
-                .map(|old| old.min != thumb.min || old.max != thumb.max)
-                .unwrap_or(true);
-            if track_changed || thumb_changed {
+            if self.horizontal_scrollbar.layout(
+                ScrollAxis::Horizontal,
+                track,
+                viewport_width,
+                self.content_size.x,
+                self.horizontal,
+                self.style.scrollbar.min_thumb_size,
+            ) {
                 self.dirty = true;
             }
-            self.horizontal_scrollbar.track = Some(track);
-            self.horizontal_scrollbar.thumb = Some(thumb);
-        } else {
-            if self.horizontal_scrollbar.track.is_some()
-                || self.horizontal_scrollbar.thumb.is_some()
-            {
-                self.dirty = true;
-            }
-            self.horizontal_scrollbar.reset();
+        } else if self.horizontal_scrollbar.hide() {
+            self.dirty = true;
         }
 
         self.in_layout = false;
@@ -966,8 +792,4 @@ impl Widget for ScrollView {
         };
         self.handle_pointer_event(ctx, *pointer);
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }

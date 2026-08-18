@@ -1003,7 +1003,8 @@ impl Widget for Window {
                 (self.content_bounds.height()).max(0.0),
             );
             let origin = self.content_bounds.min;
-            self.content.layout(origin, content_size);
+            self.content
+                .arrange(Rect::from_min_max(origin, origin + content_size));
         }
     }
 

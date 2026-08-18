@@ -19,7 +19,7 @@ pub use event_phase::UiEventPhase;
 pub use interaction::WidgetInteraction;
 pub use pointer_event::{PointerEvent, PointerEventKind};
 pub use pointer_state::PointerState;
-pub use runtime_update::{WidgetRole, WidgetUpdate};
+pub use runtime_update::{WidgetEventMode, WidgetRole, WidgetUpdate};
 pub use text_edit_state::TextEditState;
 pub use text_measure::estimate_text_size;
 pub use ui_event::{
@@ -27,4 +27,4 @@ pub use ui_event::{
     UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
 };
 pub use widget_id::WidgetId;
-pub use widget_trait::{Widget, WidgetInvalidation, WidgetRef};
+pub use widget_trait::{LayoutConstraints, Widget, WidgetInvalidation, WidgetRef};

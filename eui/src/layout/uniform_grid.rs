@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 pub struct UniformGridChild {
@@ -196,7 +196,7 @@ impl Widget for UniformGridPanel {
 
         let mut cell = Vec2::ZERO;
         for child in &self.children {
-            let pref = child.widget.preferred_size();
+            let pref = child.widget.measure(LayoutConstraints::loose(content_size));
             cell.x = cell.x.max(pref.x);
             cell.y = cell.y.max(pref.y);
         }
@@ -221,7 +221,9 @@ impl Widget for UniformGridPanel {
             let offset_x = child.column as f32 * (cell.x + self.spacing.x);
             let offset_y = child.row as f32 * (cell.y + self.spacing.y);
             let position = Vec2::new(content_origin.x + offset_x, content_origin.y + offset_y);
-            child.widget.layout(position, cell);
+            child
+                .widget
+                .arrange(Rect::from_min_max(position, position + cell));
             let bounds = child.widget.bounds();
             max_x = max_x.max(bounds.max.x);
             max_y = max_y.max(bounds.max.y);

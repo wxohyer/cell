@@ -5,10 +5,11 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
+    pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
-        estimate_text_size,
+        EventContext, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
+        WidgetInvalidation, WidgetRole, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -37,10 +38,7 @@ pub struct Button {
     style: ButtonStyle,
     bounds: Rect,
     text_origin: Vec2,
-    hovered: bool,
-    focused: bool,
-    focus_visible: bool,
-    pressed: bool,
+    interaction: PressableState,
     enabled: bool,
     motion: InteractionMotion,
     theme_managed: bool,
@@ -56,10 +54,7 @@ impl Button {
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             text_origin: Vec2::new(0.0, 0.0),
-            hovered: false,
-            focused: false,
-            focus_visible: false,
-            pressed: false,
+            interaction: PressableState::default(),
             enabled: true,
             motion: InteractionMotion::default(),
             theme_managed: true,
@@ -99,37 +94,33 @@ impl Button {
     }
 
     pub fn is_hovered(&self) -> bool {
-        self.hovered
+        self.interaction.hovered()
     }
 
     pub fn set_hovered(&mut self, hovered: bool) {
-        if !self.enabled {
-            self.hovered = false;
-        } else if self.hovered != hovered {
-            self.hovered = hovered;
+        let hovered = self.enabled && hovered;
+        if self.interaction.set_hovered_value(hovered) {
             self.dirty = true;
         }
     }
 
     pub fn is_focused(&self) -> bool {
-        self.focused
+        self.interaction.focused()
     }
 
     pub fn set_focused(&mut self, focused: bool) {
         let focused = self.enabled && focused;
-        if self.focused != focused || self.focus_visible != focused {
-            self.focused = focused;
-            self.focus_visible = focused;
+        if self.interaction.set_focused(focused, focused) {
             self.dirty = true;
         }
     }
 
     pub fn is_focus_visible(&self) -> bool {
-        self.focus_visible
+        self.interaction.focus_visible()
     }
 
     pub fn is_pressed(&self) -> bool {
-        self.pressed
+        self.interaction.pressed()
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -142,93 +133,42 @@ impl Button {
             self.dirty = true;
         }
         if !enabled {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-            if self.focused {
-                self.focused = false;
-                self.dirty = true;
-            }
-            if self.focus_visible {
-                self.focus_visible = false;
-                self.dirty = true;
-            }
-            if self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-            }
+            self.dirty |= self.interaction.reset();
             self.motion.snap_to(false, false, false);
         }
     }
 
     /// 根据输入状态更新按钮，并返回一次性事件
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
-        if !self.enabled {
-            if self.hovered || self.focused || self.focus_visible || self.pressed {
-                self.hovered = false;
-                self.focused = false;
-                self.focus_visible = false;
-                self.pressed = false;
-                self.dirty = true;
-            }
-            return ButtonEvent::None;
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        let response = self
+            .interaction
+            .update_legacy(self.bounds, self.enabled, interaction);
+        let after = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        self.dirty |= before != after;
+        match response {
+            PressableResponse::None => ButtonEvent::None,
+            PressableResponse::Pressed => ButtonEvent::Pressed,
+            PressableResponse::Released => ButtonEvent::Released,
+            PressableResponse::Activated => ButtonEvent::Clicked,
         }
-
-        if self.focused != interaction.focus {
-            self.focused = interaction.focus;
-            self.dirty = true;
-        }
-        if self.focus_visible != interaction.focus_visible {
-            self.focus_visible = interaction.focus_visible;
-            self.dirty = true;
-        }
-        let mut event = ButtonEvent::None;
-
-        if let Some(pointer) = interaction.pointer {
-            let inside = rect_contains(self.bounds, pointer.position);
-            if self.hovered != inside {
-                self.hovered = inside;
-                self.dirty = true;
-            }
-
-            if inside && pointer.pressed && !self.pressed {
-                self.pressed = true;
-                self.dirty = true;
-                event = ButtonEvent::Pressed;
-            }
-
-            if pointer.released && self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-                if inside {
-                    event = ButtonEvent::Clicked;
-                } else {
-                    event = ButtonEvent::Released;
-                }
-            }
-
-            if !inside && !pointer.pressed && self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-        } else if self.hovered {
-            self.hovered = false;
-            self.dirty = true;
-        }
-
-        if interaction.activate && self.focused {
-            event = ButtonEvent::Clicked;
-        }
-
-        event
     }
 
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         if self.motion.update(
-            self.enabled && self.hovered,
-            self.enabled && self.pressed,
-            self.enabled && self.focus_visible,
+            self.enabled && self.interaction.hovered(),
+            self.enabled && self.interaction.pressed(),
+            self.enabled && self.interaction.focus_visible(),
             delta_seconds,
             theme,
         ) {
@@ -252,6 +192,27 @@ impl Widget for Button {
 
     fn role(&self) -> WidgetRole {
         WidgetRole::Button
+    }
+
+    fn event_mode(&self) -> WidgetEventMode {
+        WidgetEventMode::Routed
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        match self
+            .interaction
+            .handle_event(self.bounds, self.enabled, ctx, event)
+        {
+            PressableResponse::None => {}
+            PressableResponse::Pressed => ctx.emit_action(UiActionKind::Pressed),
+            PressableResponse::Released => ctx.emit_action(UiActionKind::Released),
+            PressableResponse::Activated => ctx.emit_action(UiActionKind::Activated),
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
     }
 
     fn update_runtime(
@@ -486,10 +447,6 @@ impl Default for ButtonStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[cfg(test)]

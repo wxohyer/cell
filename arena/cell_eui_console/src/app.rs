@@ -637,7 +637,7 @@ impl EuiApplication for CellEuiConsole {
             .text_input_events
             .iter()
             .filter(|(id, _)| [self.ids.command, self.ids.popup_command].contains(id))
-            .map(|(_, event)| *event)
+            .map(|(_, event)| event.clone())
             .collect::<Vec<_>>();
         for event in command_events {
             if event.changed {
@@ -1228,7 +1228,7 @@ mod tests {
         assert!(app.submit(command));
         assert!(app.pending_ui_mesh_export.is_some());
         let size = Vec2::new(1440.0, 900.0);
-        let frame = app.update(size);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
         let output = app.process_frame(frame, size);
 
         assert!(output.mesh_changed);
@@ -1254,7 +1254,7 @@ mod tests {
         assert!(app.submit(command));
         assert!(app.pending_ui_gltf_export.is_some());
         let size = Vec2::new(720.0, 450.0);
-        let frame = app.update(size);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
         let output = app.process_frame(frame, size);
 
         assert!(output.mesh_changed);
@@ -1312,7 +1312,7 @@ mod tests {
         assert!(app.toggle_popup());
         assert!(app.popup_open());
         assert_eq!(app.command_text(), "render.fo");
-        app.update(Vec2::new(1440.0, 900.0));
+        app.update(&eui::UiInputFrame::default(), Vec2::new(1440.0, 900.0));
         assert_eq!(
             app.runtime.scene().focused_widget(),
             Some(app.ids.popup_command)
@@ -1341,7 +1341,7 @@ mod tests {
             app.session.push_event(format!("diagnostic row {index}"));
         }
         app.sync_output();
-        app.update(Vec2::new(1440.0, 900.0));
+        app.update(&eui::UiInputFrame::default(), Vec2::new(1440.0, 900.0));
 
         let scroll = app
             .widget::<ScrollView>(app.ids.output_scroll)

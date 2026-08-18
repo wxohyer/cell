@@ -11,8 +11,8 @@ render 负责 GPU 资源与提交。
 归一化输入
     -> 命中测试与事件传播
     -> Widget 状态更新
-    -> preferred size 计算
-    -> 按父级可用尺寸布局
+    -> measure(LayoutConstraints)
+    -> arrange(Rect)
     -> 绘制描述与 UiMesh
     -> render 提交
 ```
@@ -44,11 +44,12 @@ Window/Modal 内的 Popup 排在所属表面之上，但整个上下文仍低于
 阶段绘制一次。
 
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。Panel 与
-ScrollView 都通过 `Widget::handle_scroll` 接入；它们内部视口实现尚未合并为单一布局类型。
+ScrollView 都通过 `Widget::handle_scroll` 接入，并共用滚动度量、thumb 几何、轨道点击、
+拖拽和取消状态机；两者只保留多子垂直容器与单子视口的结构差异。
 
-声明式 XML 的内置标签和应用自定义标签统一由 `WidgetFactoryRegistry` 查询。内置注册项
-同时声明默认绑定属性，构建器不再维护独立的 tag match 和 binding tag match。当前注册
-描述只覆盖构造和默认绑定；完整属性、样式、Action 与 child/slot schema 仍在迁移。
+声明式 XML 的内置标签和应用自定义标签统一由 `WidgetFactoryRegistry` 查询。
+`WidgetDescriptor` 同时声明默认绑定、属性、样式、Action 与 child policy，并提供按标签
+查询和确定性全量枚举；构建器不再维护独立的 binding tag match。
 
 ## Mesh 诊断快照
 

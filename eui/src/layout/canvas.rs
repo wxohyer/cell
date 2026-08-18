@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
-    EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
-    WidgetId, WidgetRef,
+    EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
+    UiEventPhase, Widget, WidgetEventMode, WidgetId, WidgetRef,
 };
 
 /// Encapsulates the current view configuration applied by a [`Canvas`].
@@ -319,6 +319,7 @@ impl Canvas {
 
     fn handle_pointer_event(&mut self, pointer: PointerEvent) -> bool {
         match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
             PointerEventKind::Down => {
                 if pointer.pressed {
                     self.panning = true;
@@ -359,6 +360,10 @@ impl Canvas {
 impl Widget for Canvas {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn event_mode(&self) -> WidgetEventMode {
+        WidgetEventMode::Routed
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -415,7 +420,7 @@ impl Widget for Canvas {
         let child_preferred = self
             .content
             .as_ref()
-            .map(|child| child.preferred_size())
+            .map(|child| child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY))))
             .unwrap_or(Vec2::ZERO);
         let normalized_preferred =
             Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
@@ -435,7 +440,10 @@ impl Widget for Canvas {
         );
 
         if let Some(content) = &mut self.content {
-            content.layout(content_origin, scaled_size);
+            content.arrange(Rect::from_min_max(
+                content_origin,
+                content_origin + scaled_size,
+            ));
             let bounds = content.bounds();
             self.content_rect = bounds;
             let natural_size = bounds.size() / zoom.max(f32::EPSILON);
@@ -552,6 +560,7 @@ impl Widget for Canvas {
         }
         if self.handle_pointer_event(*pointer) {
             match pointer.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => ctx.request_paint(),
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Move => ctx.request_layout(),
                 PointerEventKind::Up => ctx.release_pointer(),

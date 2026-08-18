@@ -1,7 +1,7 @@
 use eui::widgets::widget::{
     EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, estimate_text_size,
 };
-use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation};
+use eui::{Renderer, StrokeStyle, Widget, WidgetEventMode, WidgetId, WidgetInvalidation};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -331,6 +331,10 @@ impl Widget for LogView {
         self.id
     }
 
+    fn event_mode(&self) -> WidgetEventMode {
+        WidgetEventMode::Routed
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(
             900.0,
@@ -485,6 +489,7 @@ impl Widget for LogView {
             return;
         };
         match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
             PointerEventKind::Down => {
                 if let Some(position) = self.position_from_pointer(pointer.position) {
                     self.selection_anchor = Some(position);

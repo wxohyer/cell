@@ -345,6 +345,11 @@ impl Widget for SegmentedControl {
         WidgetRole::SegmentedControl
     }
 
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
+    }
+
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,

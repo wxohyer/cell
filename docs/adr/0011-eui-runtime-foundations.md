@@ -24,11 +24,13 @@ ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级
 适配器。Pointer、Wheel、Key、Text、IME、Focus 和 Command 已接入同一个传播路由；命中、
 浮层 viewport、IME 光标和隐藏页面查找也已改为 Widget 协议，Scene 生产路径不再依赖具体
 控件 downcast。`EventContext` 已统一承载 Action、焦点、指针捕获、失效、光标与剪贴板输出，
-Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；尚未迁移的拖动控件保留
-pointer down 自动捕获兼容回退。指针流异常终止会分发 Pointer Cancel，已迁移控件据此
-清除 pressed/dragging 状态。声明式内置构造和默认 binding 已进入统一 Registry。
-完整 Widget Descriptor schema、聚合 `WidgetInteraction` 的退出，以及 measure/arrange
-布局收敛仍在迁移中。
+Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；旧控件仍保留 pointer down
+自动捕获兼容回退。指针流异常终止会分发 Pointer Cancel，控件据此清除 pressed/dragging
+状态。Scene 已退出逐帧、全树聚合 `WidgetInteraction`：旧控件只在真实路由事件到达时通过
+逐事件适配器更新，动画与计时器统一由 `Widget::update_frame` 推进。声明式内置构造、默认
+binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已公开并实际使用
+`LayoutConstraints`/`measure`/`arrange` 两阶段契约；Panel 与 ScrollView 共用唯一的
+`ScrollMetrics`/`ScrollbarState` 几何和交互算法，Panel 名称继续作为兼容容器保留。
 
 ## 决策
 
@@ -87,12 +89,12 @@ pointer down 自动捕获兼容回退。指针流异常终止会分发 Pointer C
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 聚合状态 | `Widget::event` + `EventRouter` | 内置控件交互、命中与场景服务已迁移到 Widget 协议；所有语义输入共享传播路径，EventContext 输出已接入 Scene，旧 typed-event 生成隔离在兼容适配器；继续逐控件迁移聚合交互 |
+| `update_widget_interactions` 聚合状态 | `Widget::handle_event` + Scene Event Router | Scene 已删除全树聚合更新；旧 `update_interaction` API 只由逐事件适配器兼容，动画与计时器走独立 `update_frame` |
 | `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |
-| Panel 与 ScrollView 两套滚动 | StackPanel + 唯一 ScrollView | Scene 已统一调用 `Widget::handle_scroll`；保留 Panel 兼容构造器并继续合并内部视口实现 |
-| Builder 标签 match 与绑定 downcast | Widget Descriptor Registry | 内置构造和默认 binding 已注册；继续补齐属性、样式、Action、slot schema |
+| Panel 与 ScrollView 两套滚动 | 共享 viewport/scrollbar 内核 | Scene 统一调用 `Widget::handle_scroll`；两种容器共用滚动度量、thumb 布局、轨道点击、拖拽和取消算法 |
+| Builder 标签 match 与绑定 downcast | Widget Descriptor Registry | 内置与自定义注册均可查询属性、样式、默认绑定、Action 和 child policy |
 
 ## 质量门槛
 

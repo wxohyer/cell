@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 pub struct GridChild {
@@ -202,7 +202,7 @@ impl Widget for GridPanel {
         let mut row_heights = vec![0.0_f32; rows.max(1)];
 
         for child in &self.children {
-            let pref = child.widget.preferred_size();
+            let pref = child.widget.measure(LayoutConstraints::loose(content_size));
             if !column_widths.is_empty() {
                 column_widths[child.column] = column_widths[child.column].max(pref.x);
             }
@@ -273,7 +273,9 @@ impl Widget for GridPanel {
             let offset_y = row_offsets[child.row];
             let size = Vec2::new(column_widths[child.column], row_heights[child.row]);
             let position = Vec2::new(content_origin.x + offset_x, content_origin.y + offset_y);
-            child.widget.layout(position, size);
+            child
+                .widget
+                .arrange(Rect::from_min_max(position, position + size));
             let bounds = child.widget.bounds();
             max_x = max_x.max(bounds.max.x);
             max_y = max_y.max(bounds.max.y);

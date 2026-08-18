@@ -187,7 +187,10 @@ impl Widget for Modal {
             origin.x + (size.x - content_size.x) * 0.5,
             origin.y + (size.y - content_size.y) * 0.5,
         );
-        self.content.layout(content_origin, content_size);
+        self.content.arrange(Rect::from_min_max(
+            content_origin,
+            content_origin + content_size,
+        ));
         self.content_bounds = self.content.bounds();
         self.dirty = false;
     }
@@ -279,6 +282,7 @@ impl Widget for Modal {
         if let UiEventKind::Pointer(pointer) = &event.kind {
             let inside_content = rect_contains(self.content_bounds, pointer.position);
             match pointer.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => {}
                 PointerEventKind::Down => {
                     self.background_pressed = !inside_content;
                     if !inside_content {

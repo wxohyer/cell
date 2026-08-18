@@ -414,7 +414,8 @@ impl Dropdown {
                 (self.available_bounds.max.y - popup_size.y).max(self.available_bounds.min.y),
             );
         }
-        self.menu.layout(origin, popup_size);
+        self.menu
+            .arrange(Rect::from_min_max(origin, origin + popup_size));
         self.popup_bounds = self.menu.bounds();
     }
 

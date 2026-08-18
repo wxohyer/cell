@@ -641,6 +641,18 @@ impl Widget for Message {
         WidgetRole::Message
     }
 
+    fn update_frame(&mut self, delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
+        let actions = self
+            .advance(delta_seconds)
+            .into_iter()
+            .filter_map(|event| message_action(self.id, event))
+            .collect();
+        WidgetUpdate {
+            actions,
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,

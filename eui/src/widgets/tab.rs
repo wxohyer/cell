@@ -616,7 +616,8 @@ impl Widget for TabView {
         );
 
         for page in &mut self.pages {
-            page.content.layout(content_min, content_size);
+            page.content
+                .arrange(Rect::from_min_max(content_min, content_min + content_size));
         }
 
         // Layout may update child content, but only mark dirty when geometry changed.

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +144,7 @@ impl LinearPanel {
         };
 
         for child in self.children.iter_mut() {
-            let pref = child.preferred_size();
+            let pref = child.measure(LayoutConstraints::loose(max_size));
             let child_origin;
             let child_max;
             match self.orientation {
@@ -158,7 +158,7 @@ impl LinearPanel {
                 }
             }
 
-            child.layout(child_origin, child_max);
+            child.arrange(Rect::from_min_max(child_origin, child_origin + child_max));
             let bounds = child.bounds();
             match self.orientation {
                 Orientation::Vertical => {

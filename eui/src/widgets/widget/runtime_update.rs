@@ -40,6 +40,17 @@ pub enum WidgetRole {
     ScrollView,
 }
 
+/// Selects the input path used by a widget during the compatibility migration.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WidgetEventMode {
+    /// Adapts each routed event to the legacy [`super::WidgetInteraction`] API.
+    /// The scene no longer synthesizes one full-tree interaction snapshot per frame.
+    #[default]
+    LegacyInteraction,
+    /// Consumes input exclusively through routed [`super::UiEvent`] callbacks.
+    Routed,
+}
+
 /// Widget-owned result of one retained interaction update.
 #[derive(Clone, Debug, Default)]
 pub struct WidgetUpdate {

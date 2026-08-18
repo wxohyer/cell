@@ -9,10 +9,44 @@ use crate::{
 use super::{
     event_context::EventContext,
     interaction::WidgetInteraction,
-    runtime_update::{WidgetRole, WidgetUpdate},
+    runtime_update::{WidgetEventMode, WidgetRole, WidgetUpdate},
     ui_event::UiEvent,
     widget_id::WidgetId,
 };
+
+/// Size range supplied by a parent during the measure pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutConstraints {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+impl LayoutConstraints {
+    pub fn new(min: Vec2, max: Vec2) -> Self {
+        let min = Vec2::new(min.x.max(0.0), min.y.max(0.0));
+        let max = Vec2::new(max.x.max(min.x), max.y.max(min.y));
+        Self { min, max }
+    }
+
+    pub fn loose(max: Vec2) -> Self {
+        Self::new(Vec2::ZERO, max)
+    }
+
+    pub fn tight(size: Vec2) -> Self {
+        let size = Vec2::new(size.x.max(0.0), size.y.max(0.0));
+        Self {
+            min: size,
+            max: size,
+        }
+    }
+
+    pub fn constrain(self, size: Vec2) -> Vec2 {
+        Vec2::new(
+            size.x.clamp(self.min.x, self.max.x),
+            size.y.clamp(self.min.y, self.max.y),
+        )
+    }
+}
 
 /// The minimum work required to make a widget's current state visible.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -46,8 +80,16 @@ pub trait Widget: Any {
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。
     fn preferred_size(&self) -> Vec2;
+    /// Measures desired size without assigning final coordinates.
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.preferred_size())
+    }
     /// 根据父布局给出的矩形重新计算自身与子控件位置。
     fn layout(&mut self, origin: Vec2, max_size: Vec2);
+    /// Assigns the final rectangle produced by the parent arrange pass.
+    fn arrange(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     /// 控件在画布上的实际矩形。
     fn bounds(&self) -> Rect;
     /// 将绘制命令写入渲染器。
@@ -117,6 +159,10 @@ pub trait Widget: Any {
     fn role(&self) -> WidgetRole {
         WidgetRole::Generic
     }
+    /// Chooses native routed events or the per-event legacy adapter.
+    fn event_mode(&self) -> WidgetEventMode {
+        WidgetEventMode::LegacyInteraction
+    }
     /// Advances retained interaction state and emits widget-independent output.
     fn update_runtime(
         &mut self,
@@ -124,6 +170,10 @@ pub trait Widget: Any {
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Advances animations and timers without replaying input for routed widgets.
+    fn update_frame(&mut self, _delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
         WidgetUpdate::default()
     }
     /// Applies a logical-pixel scroll delta when this widget can consume it.
@@ -141,3 +191,22 @@ pub trait Widget: Any {
 
 /// 简化 Box<dyn Widget> 的类型别名。
 pub type WidgetRef = Box<dyn Widget>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_constraints_normalize_and_constrain_each_axis() {
+        let constraints = LayoutConstraints::new(Vec2::new(20.0, 10.0), Vec2::new(5.0, 40.0));
+        assert_eq!(constraints.min, Vec2::new(20.0, 10.0));
+        assert_eq!(constraints.max, Vec2::new(20.0, 40.0));
+        assert_eq!(
+            constraints.constrain(Vec2::new(100.0, 0.0)),
+            Vec2::new(20.0, 10.0)
+        );
+
+        let tight = LayoutConstraints::tight(Vec2::new(64.0, 32.0));
+        assert_eq!(tight.constrain(Vec2::ZERO), Vec2::new(64.0, 32.0));
+    }
+}

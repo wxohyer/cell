@@ -18,25 +18,21 @@ Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up 的情况
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
 
-Button、Checkbox、RadioButton、Switch、Slider、
-InputNumber、TextInput、TimePicker、DatePicker、Select、Segmented、Collapse、Dropdown、
-ContextMenu、ColorPicker、Popover、Popconfirm、Window、Modal、Message、Inspector 与
-DockPanel 已改由
-`Widget::update_runtime` 自行更新状态并直接输出 `UiAction`，`ScrollView` 通过
-`Widget::handle_scroll` 消费滚轮；它们不再要求 `UiScene` 按具体类型驱动。`WidgetUpdate`
-还统一回传焦点、剪贴板、交互后二次布局和光标请求。Menu、TabView、ListView 与 TreeView
-也已迁移；List Action 同时保留 index、运行时 UUID 和声明式 key。内置控件交互不再由
-`UiScene` 的具体类型链驱动。控件专用事件数组在迁移期继续保留，并由独立兼容适配器从
-Action 结果生成。
+Button、Checkbox、RadioButton 与 Switch 已直接消费 `Widget::handle_event`；其他旧控件由
+同一事件路由逐事件适配到 `update_runtime`，Scene 不再每帧向整棵树广播聚合
+`WidgetInteraction`。动画和计时器通过 `Widget::update_frame` 独立推进，不会重放输入。
+`WidgetUpdate` 与 `EventContext` 统一回传 Action、焦点、剪贴板、失效和光标请求；
+`ScrollView` 通过 `Widget::handle_scroll` 消费滚轮。控件专用事件数组在兼容期继续保留，
+并由独立适配器从 Action 结果生成。
 
 选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
 Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与打开来源；InputNumber 和
 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义；Message Action
 保留消息 ID、key 和关闭原因，Inspector Action 保留属性 key 与强类型值，DockPanel Action
 保留调整区域与钳制后的实际尺寸。
-大部分内置控件仍通过 `WidgetInteraction` 消费兼容的聚合状态；直接处理路由事件的
-Canvas、Panel/ScrollView scrollbar 与 LogView 已通过 `EventContext` 请求捕获和失效。
-其余控件逐步迁移的约束见
+旧控件公开的 `update_interaction` 可继续用于直接单元测试，但生产 Scene 只在对应路由事件
+到达时调用逐事件兼容适配器。Canvas、Panel/ScrollView scrollbar、LogView 及基础 pressable
+控件已通过 `EventContext` 请求捕获和失效。兼容删除约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
 ## 指针捕获
@@ -67,7 +63,7 @@ pointer down 保留自动捕获命中路径的兼容回退，新控件不应依�
 `UiRuntime::scroll` 接收逻辑像素滚动量，沿命中路径从内向外调用
 `Widget::handle_scroll`，由第一个实际改变偏移的控件消费。平台层负责把鼠标滚轮和触控板
 事件转换为统一输入。`Panel` 和 `ScrollView` 都通过该协议接入，Scene 不再保留 Panel
-具体类型分支；两者内部视口实现的最终合并仍属于布局系统后续工作。
+具体类型分支；两者共用 `ScrollMetrics` 和 `ScrollbarState` 的滚动条几何与交互算法。
 
 ## 命中与场景服务
 

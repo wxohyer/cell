@@ -42,7 +42,7 @@ pub mod widgets;
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
     DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
-    WidgetFactoryRegistry,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。

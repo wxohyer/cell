@@ -5,6 +5,7 @@
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -29,7 +30,7 @@ use super::list::ListViewEvent;
 use super::menu::MenuEvent;
 use super::message::MessageEvent;
 use super::modal::ModalEvent;
-use super::overlay::{OverlayEntry, OverlayKind, OverlayManager};
+use super::overlay::{OverlayEntry, OverlayManager};
 use super::popconfirm::PopconfirmEvent;
 use super::popover::PopoverEvent;
 use super::radio_button::RadioButtonEvent;
@@ -45,8 +46,8 @@ use super::widget::event_context::EventOutput;
 use super::widget::{
     EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
     TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
-    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId,
-    WidgetInteraction, WidgetInvalidation, WidgetRole,
+    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget,
+    WidgetEventMode, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
 };
 use super::window::WindowEvent;
 use crate::export::UiMeshSnapshot;
@@ -69,6 +70,7 @@ pub struct UiScene {
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
     pointer_capture: Option<Vec<WidgetId>>,
+    pointer_hover_path: Vec<WidgetId>,
     theme: Theme,
 }
 
@@ -118,8 +120,6 @@ pub struct UiFrame {
     pub date_picker_events: Vec<(WidgetId, DatePickerEvent)>,
     pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
     pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
-    /// 当前指针所在的最上层 Dropdown，仅供场景内部阻止事件穿透。
-    dropdown_overlay_owner: Option<WidgetId>,
     /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
     blocking_overlay_path: Vec<WidgetId>,
     pub window_events: Vec<(WidgetId, WindowEvent)>,
@@ -136,6 +136,9 @@ pub struct UiFrame {
     pub clipboard_text: Option<String>,
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,
+    focused_widget: Option<WidgetId>,
+    focus_visible: bool,
+    legacy_pointer_updates: HashSet<WidgetId>,
     post_interaction_layout: bool,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
@@ -200,6 +203,7 @@ impl UiScene {
             last_size: None,
             last_pointer_position: None,
             pointer_capture: None,
+            pointer_hover_path: Vec::new(),
             theme,
         };
         apply_theme_to_tree(&mut scene.root, &theme);
@@ -305,7 +309,7 @@ impl UiScene {
             self.last_size = Some(size);
         }
         if needs_layout {
-            self.root.layout(Vec2::new(0.0, 0.0), size);
+            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
@@ -321,7 +325,7 @@ impl UiScene {
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
         if size_changed || tree_invalidation(&self.root).needs_layout() {
-            self.root.layout(Vec2::ZERO, size);
+            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.last_size = Some(size);
         }
@@ -369,7 +373,7 @@ impl UiScene {
             self.last_size = Some(size);
         }
         if needs_layout {
-            self.root.layout(Vec2::new(0.0, 0.0), size);
+            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
@@ -451,17 +455,13 @@ impl UiScene {
         }
 
         let mut frame = UiFrame {
-            dropdown_overlay_owner: input.pointer.and_then(|pointer| {
-                self.overlays
-                    .topmost_kind_at(OverlayKind::Dropdown, pointer.position)
-                    .map(|entry| entry.owner)
-            }),
             blocking_overlay_path,
             motion_delta_seconds: input.delta_seconds,
             motion_theme: self.theme.motion,
+            focused_widget: self.focus.current(),
+            focus_visible: self.focus.is_visible(),
             ..UiFrame::default()
         };
-        let mut focus_request = None;
         let current_focus = self.focus.current();
         let focus_origin = self.focus.origin();
         dispatch_focus_transition(
@@ -474,13 +474,24 @@ impl UiScene {
         announced_focus = current_focus;
 
         if let Some(pointer) = input.pointer {
+            let hover_path = if frame.blocking_overlay_path.is_empty() {
+                pointer_event_path(self.root(), pointer.position)
+            } else {
+                frame.blocking_overlay_path.clone()
+            };
+            let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+            dispatch_pointer_boundary_events(
+                self.root_mut(),
+                &previous_hover_path,
+                &hover_path,
+                pointer,
+                &mut frame,
+            );
+            self.pointer_hover_path = hover_path.clone();
+
             if input.pointer_pressed {
                 // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
-                let path = if frame.blocking_overlay_path.is_empty() {
-                    pointer_event_path(self.root(), pointer.position)
-                } else {
-                    frame.blocking_overlay_path.clone()
-                };
+                let path = hover_path.clone();
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
@@ -490,16 +501,16 @@ impl UiScene {
                 );
                 self.pointer_capture = match frame.pointer_capture_request.take() {
                     Some(request) => pointer_capture_path(&path, request),
-                    // Compatibility fallback for widgets that still use the
-                    // aggregated WidgetInteraction path for dragging.
-                    None => Some(path),
+                    // Legacy widgets cannot request capture through EventContext yet.
+                    None if path_has_legacy_widget(self.root(), &path) => Some(path),
+                    None => None,
                 };
             }
             if pointer.released {
                 let path = self
                     .pointer_capture
                     .take()
-                    .unwrap_or_else(|| pointer_event_path(self.root(), pointer.position));
+                    .unwrap_or_else(|| hover_path.clone());
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
@@ -517,13 +528,10 @@ impl UiScene {
                 .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                 .unwrap_or(true);
             if moved {
-                let path = self.pointer_capture.clone().unwrap_or_else(|| {
-                    if frame.blocking_overlay_path.is_empty() {
-                        pointer_event_path(self.root(), pointer.position)
-                    } else {
-                        frame.blocking_overlay_path.clone()
-                    }
-                });
+                let path = self
+                    .pointer_capture
+                    .clone()
+                    .unwrap_or_else(|| hover_path.clone());
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
@@ -553,6 +561,21 @@ impl UiScene {
                     &mut frame,
                 );
                 frame.pointer_capture_request = None;
+            }
+            let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+            if !previous_hover_path.is_empty() {
+                let pointer = PointerState {
+                    position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                    pressed: false,
+                    released: false,
+                };
+                dispatch_pointer_boundary_events(
+                    self.root_mut(),
+                    &previous_hover_path,
+                    &[],
+                    pointer,
+                    &mut frame,
+                );
             }
             self.last_pointer_position = None;
         }
@@ -607,25 +630,8 @@ impl UiScene {
             &mut frame,
         );
 
-        let focused_id = self.focus.current();
-        let focus_visible = self.focus.is_visible();
-        let mut cursor_icon = frame.cursor_icon;
-        update_widget_interactions(
-            self.root_mut(),
-            input.pointer,
-            focused_id,
-            focus_visible,
-            input.activate,
-            input.text_edit.as_ref(),
-            &mut frame,
-            &mut focus_request,
-            &mut cursor_icon,
-        );
+        advance_widget_frames(self.root_mut(), &mut frame);
         frame.animations_active = tree_needs_frame(self.root());
-
-        if focus_request.is_some() {
-            frame.event_focus_request = focus_request;
-        }
         self.dirty |= commit_event_focus_request(
             &mut self.root,
             &mut self.focus,
@@ -637,7 +643,7 @@ impl UiScene {
         // 否则会出现视觉状态已结束、子树仍停留在上一帧矩形的情况。
         let post_interaction_layout_started = Instant::now();
         if frame.post_interaction_layout {
-            self.root.layout(Vec2::new(0.0, 0.0), size);
+            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
@@ -653,7 +659,6 @@ impl UiScene {
         {
             self.dirty = true;
         }
-        frame.cursor_icon = cursor_icon;
         frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
@@ -820,78 +825,15 @@ fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<Widg
     blocking_overlay_path_from_manager(widget, &overlays, position)
 }
 
-// Keeping traversal state explicit makes recursive reborrowing predictable and
-// avoids allocating a context object for every widget in the tree.
-#[allow(clippy::too_many_arguments)]
-fn update_widget_interactions(
-    widget: &mut dyn Widget,
-    pointer: Option<PointerState>,
-    focused: Option<WidgetId>,
-    focus_visible: bool,
-    activate: bool,
-    text_edit: Option<&TextEditState>,
-    frame: &mut UiFrame,
-    focus_request: &mut Option<WidgetId>,
-    cursor_icon: &mut Option<CursorIcon>,
-) {
+/// Advances animation/timer state independently from routed input delivery.
+fn advance_widget_frames(widget: &mut dyn Widget, frame: &mut UiFrame) {
     let widget_id = widget.id();
-    let tree_pointer = pointer;
-    let pointer = if frame.blocking_overlay_path.is_empty()
-        || frame.blocking_overlay_path.contains(&widget_id)
-    {
-        pointer
-    } else {
-        None
-    };
-    let is_focused = focused == Some(widget_id);
-    let is_focus_visible = is_focused && focus_visible;
     let role = widget.role();
-    let runtime_pointer = if role != WidgetRole::Dropdown
-        || frame.dropdown_overlay_owner.is_none()
-        || frame.dropdown_overlay_owner == Some(widget_id)
-    {
-        pointer
-    } else {
-        None
-    };
-    let output = widget.update_runtime(
-        WidgetInteraction {
-            pointer: runtime_pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: if is_focused { text_edit.cloned() } else { None },
-        },
-        frame.motion_delta_seconds,
-        frame.motion_theme,
-    );
+    let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
 
-    append_compat_widget_events(role, widget_id, &output, frame);
-    frame.post_interaction_layout |= output.layout_requested;
-    if let Some(icon) = output.cursor_icon {
-        *cursor_icon = Some(icon);
-    }
-    if output.focus_requested {
-        *focus_request = Some(widget_id);
-    }
-    if let Some(text) = output.clipboard_text {
-        frame.clipboard_text = Some(text);
-    }
-    frame.actions.extend(output.actions);
+    merge_widget_update(frame, output, role, widget_id);
 
-    widget.visit_children_mut(&mut |child| {
-        update_widget_interactions(
-            child,
-            tree_pointer,
-            focused,
-            focus_visible,
-            activate,
-            text_edit,
-            frame,
-            focus_request,
-            cursor_icon,
-        )
-    });
+    widget.visit_children_mut(&mut |child| advance_widget_frames(child, frame));
 }
 
 fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
@@ -956,6 +898,8 @@ fn commit_event_focus_request(
     let current_focus = focus.current();
     dispatch_focus_transition(root, *announced_focus, current_focus, focus.origin(), frame);
     *announced_focus = current_focus;
+    frame.focused_widget = current_focus;
+    frame.focus_visible = focus.is_visible();
     changed
 }
 
@@ -1020,6 +964,39 @@ fn dispatch_pointer_event_on_path(
     };
 
     dispatch_event_along_path(root, path, &event, frame);
+}
+
+fn dispatch_pointer_boundary_events(
+    root: &mut dyn Widget,
+    previous: &[WidgetId],
+    current: &[WidgetId],
+    pointer: PointerState,
+    frame: &mut UiFrame,
+) {
+    let shared = previous
+        .iter()
+        .zip(current)
+        .take_while(|(left, right)| left == right)
+        .count();
+
+    for depth in (shared..previous.len()).rev() {
+        dispatch_pointer_event_on_path(
+            root,
+            pointer,
+            PointerEventKind::Leave,
+            &previous[..=depth],
+            frame,
+        );
+    }
+    for depth in shared..current.len() {
+        dispatch_pointer_event_on_path(
+            root,
+            pointer,
+            PointerEventKind::Enter,
+            &current[..=depth],
+            frame,
+        );
+    }
 }
 
 fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> bool {
@@ -1181,7 +1158,7 @@ fn dispatch_capture_phase(
     let mut ctx = EventContext::new(UiEventPhase::Capture, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.role(), widget.id());
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
@@ -1225,7 +1202,8 @@ fn dispatch_target_phase(
     let mut ctx = EventContext::new(UiEventPhase::Target, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.role(), widget.id());
+    dispatch_legacy_event(widget, event, frame);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
@@ -1261,7 +1239,8 @@ fn dispatch_bubble_phase(
     let mut ctx = EventContext::new(UiEventPhase::Bubble, event.target, widget.id(), path);
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output);
+    merge_event_output(frame, output, widget.role(), widget.id());
+    dispatch_legacy_event(widget, event, frame);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
@@ -1271,7 +1250,20 @@ fn dispatch_bubble_phase(
     propagation_stopped
 }
 
-fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
+fn merge_event_output(
+    frame: &mut UiFrame,
+    output: EventOutput,
+    role: WidgetRole,
+    widget_id: WidgetId,
+) {
+    let compatibility = super::widget::WidgetUpdate {
+        actions: output.actions.clone(),
+        focus_requested: output.focus_request == Some(widget_id),
+        clipboard_text: output.clipboard_text.clone(),
+        layout_requested: output.invalidation.needs_layout(),
+        cursor_icon: output.cursor_icon,
+    };
+    append_compat_widget_events(role, widget_id, &compatibility, frame);
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {
         frame.event_focus_request = Some(requested);
@@ -1290,6 +1282,167 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
     if let Some(text) = output.clipboard_text {
         frame.clipboard_text = Some(text);
     }
+}
+
+fn dispatch_legacy_event(widget: &mut dyn Widget, event: &UiEvent, frame: &mut UiFrame) {
+    if widget.event_mode() != WidgetEventMode::LegacyInteraction {
+        return;
+    }
+    if let UiEventKind::Pointer(pointer) = &event.kind {
+        match pointer.kind {
+            PointerEventKind::Enter => return,
+            PointerEventKind::Down | PointerEventKind::Up | PointerEventKind::Cancel => {
+                frame.legacy_pointer_updates.insert(widget.id());
+            }
+            PointerEventKind::Move if !frame.legacy_pointer_updates.insert(widget.id()) => return,
+            PointerEventKind::Move | PointerEventKind::Leave => {}
+        }
+    }
+    let interaction = legacy_interaction_for_event(widget.id(), event, frame);
+    let output = widget.update_runtime(interaction, 0.0, frame.motion_theme);
+    merge_widget_update(frame, output, widget.role(), widget.id());
+}
+
+fn legacy_interaction_for_event(
+    widget_id: WidgetId,
+    event: &UiEvent,
+    frame: &UiFrame,
+) -> WidgetInteraction {
+    let mut interaction = WidgetInteraction {
+        focus: frame.focused_widget == Some(widget_id),
+        focus_visible: frame.focused_widget == Some(widget_id) && frame.focus_visible,
+        ..WidgetInteraction::default()
+    };
+    match &event.kind {
+        UiEventKind::Pointer(pointer) => match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Down | PointerEventKind::Move => {
+                interaction.pointer = Some(PointerState {
+                    position: pointer.position,
+                    pressed: pointer.pressed || pointer.kind == PointerEventKind::Down,
+                    released: false,
+                });
+            }
+            PointerEventKind::Up => {
+                interaction.pointer = Some(PointerState {
+                    position: pointer.position,
+                    pressed: false,
+                    released: true,
+                });
+            }
+            PointerEventKind::Leave | PointerEventKind::Cancel => {}
+        },
+        UiEventKind::Key(key) => match key.key {
+            UiKey::Enter => {
+                interaction.text_edit = Some(TextEditState {
+                    submit: true,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::Space => interaction.activate = true,
+            UiKey::Backspace => {
+                interaction.text_edit = Some(TextEditState {
+                    backspace: key.repeat_count as usize,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::Delete => {
+                interaction.text_edit = Some(TextEditState {
+                    delete: key.repeat_count as usize,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::ArrowLeft => {
+                interaction.text_edit = Some(TextEditState {
+                    move_left: key.repeat_count as usize,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::ArrowRight => {
+                interaction.text_edit = Some(TextEditState {
+                    move_right: key.repeat_count as usize,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::Home => {
+                interaction.text_edit = Some(TextEditState {
+                    move_to_start: true,
+                    ..TextEditState::default()
+                });
+            }
+            UiKey::End => {
+                interaction.text_edit = Some(TextEditState {
+                    move_to_end: true,
+                    ..TextEditState::default()
+                });
+            }
+        },
+        UiEventKind::Text(text) => {
+            interaction.text_edit = Some(TextEditState {
+                insert: Some(text.text.clone()),
+                ..TextEditState::default()
+            });
+        }
+        UiEventKind::Ime(ime) => {
+            interaction.text_edit = Some(TextEditState {
+                preedit: Some(ime.preedit.clone()),
+                preedit_cursor: ime.cursor,
+                ..TextEditState::default()
+            });
+        }
+        UiEventKind::Command(command) => {
+            interaction.text_edit = Some(match command.command {
+                UiCommand::SelectAll => TextEditState {
+                    select_all: true,
+                    ..TextEditState::default()
+                },
+                UiCommand::Copy => TextEditState {
+                    copy: true,
+                    ..TextEditState::default()
+                },
+                UiCommand::Cut => TextEditState {
+                    cut: true,
+                    ..TextEditState::default()
+                },
+                UiCommand::Paste => TextEditState {
+                    paste: command.text.clone(),
+                    ..TextEditState::default()
+                },
+            });
+        }
+        UiEventKind::Focus(focus) => {
+            interaction.focus = focus.kind == UiFocusEventKind::In;
+            interaction.focus_visible = interaction.focus && focus.origin == FocusOrigin::Keyboard;
+        }
+        UiEventKind::Wheel(_) => {}
+    }
+    interaction
+}
+
+fn merge_widget_update(
+    frame: &mut UiFrame,
+    output: WidgetUpdate,
+    role: WidgetRole,
+    widget_id: WidgetId,
+) {
+    append_compat_widget_events(role, widget_id, &output, frame);
+    frame.post_interaction_layout |= output.layout_requested;
+    if let Some(icon) = output.cursor_icon {
+        frame.cursor_icon = Some(icon);
+    }
+    if output.focus_requested {
+        frame.event_focus_request = Some(widget_id);
+    }
+    if let Some(text) = output.clipboard_text {
+        frame.clipboard_text = Some(text);
+    }
+    frame.actions.extend(output.actions);
+}
+
+fn path_has_legacy_widget(root: &dyn Widget, path: &[WidgetId]) -> bool {
+    path.iter().copied().any(|id| {
+        find_widget(root, id)
+            .is_some_and(|widget| widget.event_mode() == WidgetEventMode::LegacyInteraction)
+    })
 }
 
 fn pointer_capture_path(
@@ -2818,6 +2971,7 @@ mod tests {
             };
             self.pointer_events.borrow_mut().push(pointer.kind);
             match pointer.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => ctx.request_paint(),
                 PointerEventKind::Down => {
                     ctx.emit_action_value(
                         UiActionKind::Custom,
@@ -2912,8 +3066,10 @@ mod tests {
         assert_eq!(
             *pointer_events.borrow(),
             vec![
+                PointerEventKind::Enter,
                 PointerEventKind::Down,
                 PointerEventKind::Move,
+                PointerEventKind::Leave,
                 PointerEventKind::Move,
                 PointerEventKind::Up,
             ]

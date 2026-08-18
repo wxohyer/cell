@@ -27,6 +27,7 @@ members = [
     "arena/render_playground",
     "arena/main_frame",
     "examples/eui/layout",
+    "examples/eui/ui_showcase",
     "examples/eui/widgets",
 ]
 resolver = "3"

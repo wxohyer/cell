@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SizeBox id="showcase-root" class="showcase-root" width="1600" height="1000">
+  <DockPanel class="app-shell">
+    <Top size="52">
+      <Frame class="chrome-frame">
+        <HBox class="topbar">
+          <Label class="traffic-lights">●  ●  ●</Label>
+          <Icon class="app-icon" svg-path="M17 4 A10 10 0 1 0 17 20 M17 4 L21 4 M17 20 L21 20" view-box="0 0 24 24" svg-mode="stroke" stroke-width="2.2"/>
+          <Label class="brand-title">Cell UI Lab</Label>
+          <Label class="showcase-chip">SHOWCASE</Label>
+          <SizeBox width="140" height="1"/>
+          <TextInput id="global-search" class="global-search" bind="filters.query" placeholder="搜索组件、属性或事件"/>
+          <SizeBox width="24" height="1"/>
+          <SegmentedControl class="theme-segment" selected="0">
+            <Item text="Dark"/><Item text="Light"/>
+          </SegmentedControl>
+          <Dropdown class="toolbar-dropdown" label="Compact" trigger="click">
+            <MenuItem key="compact" label="Compact"/><MenuItem key="comfortable" label="Comfortable"/>
+          </Dropdown>
+          <Dropdown class="toolbar-dropdown narrow" label="100%" trigger="click">
+            <MenuItem key="100" label="100%"/><MenuItem key="125" label="125%"/><MenuItem key="150" label="150%"/><MenuItem key="200" label="200%"/>
+          </Dropdown>
+          <Dropdown class="toolbar-dropdown" label="Desktop" trigger="click">
+            <MenuItem key="desktop" label="Desktop"/><MenuItem key="web" label="Web"/>
+          </Dropdown>
+        </HBox>
+      </Frame>
+    </Top>
+    <Bottom size="26">
+      <Frame class="status-frame">
+        <HBox class="statusbar">
+          <Label class="status-dot">●</Label>
+          <Label id="status-label" class="status-text" bind="status.text"/>
+          <SizeBox width="100" height="1"/>
+          <Label class="status-text">eui + eui_components</Label>
+          <SizeBox width="520" height="1"/>
+          <Label class="status-text">Desktop</Label>
+          <Label class="status-text">Dark / Compact</Label>
+          <Label class="status-text">1600 × 1000</Label>
+        </HBox>
+      </Frame>
+    </Bottom>
+    <Left size="248" min-size="220" max-size="300" resizable="true">
+      <Frame class="sidebar-frame">
+        <VBox class="sidebar">
+          <Label class="rail-section">LIBRARY</Label>
+          <Button class="nav-button" text="Overview · 48" on-click="nav-overview"/>
+          <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
+          <Label class="rail-section group-gap">EUI COMPONENTS</Label>
+          <Button class="nav-button" text="General · 6" on-click="nav-general"/>
+          <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
+          <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
+          <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
+          <Button class="nav-button" text="Feedback &amp; Overlay · 4" on-click="nav-feedback"/>
+          <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
+          <Label class="rail-section group-gap">COMPOSITES</Label>
+          <Button class="nav-button" text="LogView" on-click="nav-composites"/>
+          <Button class="nav-button" text="StatOverlay" on-click="nav-composites"/>
+          <Button class="nav-button" text="EditorWorkspaceShell" on-click="nav-composites"/>
+          <Label class="sidebar-divider"> </Label>
+          <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
+          <SizeBox height="54"/>
+          <Frame class="coverage-card">
+            <VBox class="coverage-content">
+              <Label class="rail-section">COVERAGE</Label>
+              <HBox class="coverage-row"><Label class="coverage-number">45 + 3</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="48" value="48"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 45</Label><Label class="tiny">Composites 3</Label></HBox>
+            </VBox>
+          </Frame>
+        </VBox>
+      </Frame>
+    </Left>
+    <Right size="292" min-size="260" max-size="340" resizable="true">
+      <Frame class="acceptance-frame">
+        <VBox class="acceptance">
+          <HBox class="section-row"><Label class="rail-section">ACCEPTANCE</Label><Label class="tiny">•••</Label></HBox>
+          <TextInput class="acceptance-search" placeholder="筛选验收项"/>
+          <Label class="rail-section group-gap">GLOBAL MATRIX</Label>
+          <Frame class="inspector-card"><VBox class="inspector-content">
+            <HBox class="kv"><Label class="muted key">Theme</Label><Label class="value-accent">Dark</Label><Label class="value-chip">Light</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Scale</Label><Label class="value">100 · 125 · 150 · 200%</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Motion</Label><Label class="value">Normal / Reduced</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Input</Label><Label class="value">Pointer / Keyboard</Label></HBox>
+          </VBox></Frame>
+          <Label class="rail-section group-gap">API CAPABILITY</Label>
+          <Frame class="inspector-card"><VBox class="inspector-content">
+            <HBox class="chip-row"><Label class="value-accent">ALL 48</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
+            <Label class="tiny">能力标签来自当前 API，不按设计稿虚构。</Label>
+          </VBox></Frame>
+          <Label class="rail-section group-gap">CURRENT RUN</Label>
+          <Frame class="inspector-card"><VBox class="inspector-content">
+            <HBox class="kv"><Label class="muted key">Target</Label><Label class="value">ui_showcase · desktop</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Viewport</Label><Label class="value">1600 × 1000</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Draw Call</Label><Label class="value" bind="metrics.draw-calls"/></HBox>
+            <HBox class="kv"><Label class="muted key">Meshes</Label><Label class="value" bind="metrics.meshes"/></HBox>
+            <HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox>
+            <Label class="warning-note">● 来自 EuiApplication::observe_host_frame</Label>
+          </VBox></Frame>
+          <Label class="rail-section group-gap">EVIDENCE</Label>
+          <Frame class="inspector-card"><VBox class="inspector-content">
+            <HBox class="evidence"><Label class="pass-dot">●</Label><Label class="value">Source inventory</Label><Label class="pass">READY</Label></HBox>
+            <HBox class="evidence"><Label class="pass-dot">●</Label><Label class="value">Desktop interaction</Label><Label class="pass">LIVE</Label></HBox>
+            <HBox class="evidence"><Label class="pending-dot">●</Label><Label class="value">Web interaction</Label><Label class="pending">TODO</Label></HBox>
+            <HBox class="evidence"><Label class="pending-dot">●</Label><Label class="value">Visual review</Label><Label class="pending">MANUAL</Label></HBox>
+          </VBox></Frame>
+          <Button class="primary-action" text="打开第一个组件" on-click="nav-general"/>
+        </VBox>
+      </Frame>
+    </Right>
+    <Center>
+      <Panel class="content-host">
+        <TabView id="page-tabs" class="page-tabs" selected="0">
+          <Tab title="Overview"><Panel class="page-scroll"><VBox class="page">
+            <Frame class="hero"><VBox class="hero-content">
+              <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
+              <Label class="hero-title">EUI Components Showcase</Label>
+              <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
+              <HBox class="hero-chips"><Label class="hero-chip accent">48 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+            </VBox></Frame>
+            <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
+            <UniformGridPanel class="category-grid" columns="3">
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Image</Label><Label class="accent-caption">6 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Dropdown · Tabs</Label><Label class="accent-caption">5 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">10 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover</Label><Label class="danger-pill">4 OVERLAYS</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">13 LAYOUTS</Label></VBox></Frame>
+              <Frame class="category-card composite-card"><VBox class="category-content"><Label class="card-title">eui_components</Label><Label class="muted">应用级组合控件，保持 eui → components → app</Label><HBox class="chip-row"><Label class="value-chip">≡ LogView</Label><Label class="value-chip">⌁ StatOverlay</Label><Label class="value-chip">▦ WorkspaceShell</Label></HBox></VBox></Frame>
+            </UniformGridPanel>
+            <Label class="page-title">关键状态预览</Label>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="value">Button / Input / Selection</Label><Label class="value-accent">Declarative</Label><Label class="value-chip">Rust API</Label></HBox>
+              <Label class="rail-section">BUTTON STATES</Label>
+              <HBox class="demo-row"><Button class="demo-button" text="默认"/><Button class="demo-button hover" text="悬停"/><Button class="demo-button primary" text="主要"/><Button class="demo-button focus" text="聚焦"/><Button class="demo-button disabled" text="禁用"/></HBox>
+              <Label class="rail-section">FORM CONTROLS</Label>
+              <HBox class="demo-row"><TextInput class="demo-input" text="Print String"/><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><Switch class="demo-switch" checked="true"/><Slider class="demo-slider" min="0" max="100" value="62"/><Label class="value">62%</Label></HBox>
+              <HBox class="evidence-row"><Label class="pass-dot">●</Label><Label class="value">Automated</Label><Label class="pass">PASS</Label><Label class="pass-dot">●</Label><Label class="value">Desktop</Label><Label class="pass">RUNNING</Label><Label class="pending-dot">●</Label><Label class="value">Web</Label><Label class="pending">PENDING</Label><Label class="pending-dot">●</Label><Label class="value">Visual</Label><Label class="pending">REVIEW</Label></HBox>
+            </VBox></Frame>
+          </VBox></Panel></Tab>
+
+          <Tab title="Foundations"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">FOUNDATIONS</Label><Label class="hero-title small-title">视觉基础与全局验证矩阵</Label><Label class="hero-subtitle">颜色、字体、间距、圆角、焦点、动效和密度是全部组件的共同约束。</Label>
+            <HBox class="foundation-row"><Label class="swatch canvas">Canvas #0F1318</Label><Label class="swatch surface">Surface #1A1F27</Label><Label class="swatch elevated">Elevated #222A34</Label><Label class="swatch accent-swatch">Accent #3FB2FF</Label></HBox>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Typography</Label><Label class="hero-title small-title">Heading · 26 px / 700</Label><Label class="value">Body · 13 px / regular · E7EDF5</Label><Label class="muted">Caption · 11 px / regular · 93A0B2</Label><Label class="code-label">Code · Rust API / XML / CSS</Label></VBox></Frame>
+            <UniformGridPanel class="foundation-grid" columns="3"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Spacing</Label><Label class="muted">4 · 8 · 12 · 16 · 24 · 32</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Radius</Label><Label class="muted">6 control · 8 card · 10 overlay</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Focus</Label><Label class="muted">2 px Accent ring + 2 px gap</Label></VBox></Frame></UniformGridPanel>
+          </VBox></Panel></Tab>
+
+          <Tab title="General"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">GENERAL · 6 COMPONENTS</Label><Label class="hero-title small-title">通用</Label><Label class="hero-subtitle">Button、Icon、Text、Label、Image 与 Divider。</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Button / Icon / Label · Declarative</Label><HBox class="demo-row"><Button class="demo-button primary" text="Primary" on-click="button-primary"/><Button class="demo-button" text="Default"/><Button class="demo-button danger" text="Danger"/><Icon class="large-icon" svg-path="M4 3 H18 L21 6 V21 H3 V3 Z" view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"/><Label class="value-chip">Label</Label></HBox></VBox></Frame>
+            <GeneralNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Navigation"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">NAVIGATION · 5 COMPONENTS</Label><Label class="hero-title small-title">导航</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Menu / Dropdown / TabView / SegmentedControl</Label><Menu class="horizontal-menu" mode="horizontal" selectable="false"><MenuItem key="components" label="组件"/><MenuItem key="patterns" label="模式"/><SubMenu key="more" label="更多"><MenuItem key="accessibility" label="可访问性"/><MenuItem key="performance" label="性能"/></SubMenu></Menu><HBox class="demo-row"><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><SegmentedControl class="demo-segment" selected="0"><Item text="代码"/><Item text="预览"/><Item text="事件"/></SegmentedControl></HBox><TabView class="nested-tabs" selected="0"><Tab title="Usage"><Label class="value">导航组件保持稳定选中路径。</Label></Tab><Tab title="API"><Label class="value">事件通过 UiFrame 交给应用。</Label></Tab></TabView></VBox></Frame>
+            <NavigationNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">DATA ENTRY · 10 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
+            <DataEntryNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Data Display"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">DATA DISPLAY · 7 COMPONENTS</Label><Label class="hero-title small-title">数据展示</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Badge / ListView / TreeView</Label><HBox class="demo-row"><Badge count="42"><Button class="demo-button" text="Updates"/></Badge><Badge count="100" overflow-count="99"><Button class="demo-button" text="Overflow"/></Badge><Badge status="success" text="Ready"/><Badge status="warning" text="Review"/></HBox><GridPanel class="data-grid"><TreeView class="demo-tree" row="0" column="0"><TreeNode label="eui" expanded="true"><TreeNode label="widgets"/><TreeNode label="layout"/></TreeNode><TreeNode label="eui_components"/></TreeView><ListView class="demo-list" row="0" column="1" selected="inspector"><ListItem key="badge" label="Badge" secondary="display"/><ListItem key="tree" label="TreeView" secondary="display"/><ListItem key="inspector" label="Inspector" secondary="data"/></ListView><Inspector class="demo-inspector" row="0" column="2" title="Inspector" subtitle="当前组件" empty-message="选择组件查看属性"/></GridPanel><Collapse class="demo-collapse" active-keys="states"><CollapseItem key="states" label="Component states" extra="6 states"><VBox class="collapse-body"><Label class="value">default · hover · pressed · focus · disabled · error</Label></VBox></CollapseItem><CollapseItem key="api" label="API coverage"><VBox class="collapse-body"><Label class="value">Declarative / Rust API / Events</Label></VBox></CollapseItem></Collapse></VBox></Frame>
+            <DataDisplayNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Feedback"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 4 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Message、Modal、Popover、Popconfirm 的浮层必须位于场景级绘制顺序。</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Message · Declarative host</Label><HBox class="demo-row"><Button class="demo-button info" text="Info" on-click="message-info"/><Button class="demo-button success" text="Success" on-click="message-success"/><Button class="demo-button warning" text="Warning" on-click="message-warning"/><Button class="demo-button danger" text="Error" on-click="message-error"/></HBox></VBox></Frame>
+            <FeedbackNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Layout"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">LAYOUT &amp; CONTAINER · 13 COMPONENTS</Label><Label class="hero-title small-title">布局与容器</Label><Label class="hero-subtitle">布局类型展示约束、间距和裁剪，不虚构业务外观。</Label>
+            <GridPanel class="layout-grid"><Frame class="layout-card" row="0" column="0"><VBox class="layout-content"><Label class="card-title">HBox / VBox</Label><HBox class="mini-layout"><Label class="layout-cell">A</Label><Label class="layout-cell">B</Label><Label class="layout-cell">C</Label></HBox></VBox></Frame><Frame class="layout-card" row="0" column="1"><VBox class="layout-content"><Label class="card-title">UniformGridPanel</Label><UniformGridPanel class="mini-grid" columns="3"><Label class="layout-cell">1</Label><Label class="layout-cell">2</Label><Label class="layout-cell">3</Label><Label class="layout-cell">4</Label><Label class="layout-cell">5</Label><Label class="layout-cell">6</Label></UniformGridPanel></VBox></Frame><Frame class="layout-card" row="1" column="0"><VBox class="layout-content"><Label class="card-title">Canvas</Label><Canvas class="mini-canvas" content-size="420 120" zoom="1"><Label class="layout-cell">可平移 / 缩放内容</Label></Canvas></VBox></Frame><Frame class="layout-card" row="1" column="1"><VBox class="layout-content"><Label class="card-title">RetainerPanel / FrameContainer</Label><RetainerPanel><Frame class="retainer-frame"><Label class="value">缓存与裁剪验证</Label></Frame></RetainerPanel></VBox></Frame></GridPanel>
+            <LayoutNative/>
+          </VBox></Panel></Tab>
+
+          <Tab title="Composites"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">EUI_COMPONENTS · 3 COMPONENTS</Label><Label class="hero-title small-title">应用级组合控件</Label><Label class="hero-subtitle">复合组件保持真实工作台比例，不压缩成基础控件，也不把产品语义放回 eui。</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">LogView</Label><SizeBox height="132"><LogViewPreview/></SizeBox></VBox></Frame>
+            <Frame class="preview-card"><HBox class="composite-row"><VBox class="stat-column"><Label class="page-title">StatOverlay · live host data</Label><LiveStatOverlay id="live-stat-overlay"/></VBox><VBox class="composite-note"><Label class="card-title">数据来源</Label><Label class="muted">frame_interval_ms</Label><Label class="muted">cpu_frame_ms</Label><Label class="muted">UiRenderStats</Label><Label class="warning-note">禁止模拟 GPU 时间或 FPS</Label></VBox></HBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">EditorWorkspaceShell</Label><WorkspaceShellPreview/></VBox></Frame>
+          </VBox></Panel></Tab>
+
+          <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 45 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption">TODO · not implied by desktop</Label><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><HBox class="kv"><Label class="muted key">Draw calls</Label><Label class="value" bind="metrics.draw-calls"/></HBox><HBox class="kv"><Label class="muted key">Primitive ranges</Label><Label class="value" bind="metrics.meshes"/></HBox><HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox></VBox></Frame>
+          </VBox></Panel></Tab>
+        </TabView>
+        <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
+      </Panel>
+    </Center>
+  </DockPanel>
+</SizeBox>

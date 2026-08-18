@@ -6,8 +6,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme},
@@ -447,9 +451,65 @@ impl TreeView {
     }
 }
 
+fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionValue {
+    id.and_then(|id| {
+        rows.iter()
+            .position(|row| row.id == id)
+            .map(|index| UiActionValue::Selection {
+                index,
+                key: Some(UiSelectionKey::StableId(id)),
+            })
+    })
+    .unwrap_or(UiActionValue::None)
+}
+
 impl Widget for TreeView {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::TreeView
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TreeView::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            layout_requested: event.toggled.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if event.hover_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Highlighted)
+                    .with_value(tree_selection_value(&self.rows, event.hovered)),
+            );
+        }
+        if event.selection_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(tree_selection_value(&self.rows, event.selected)),
+            );
+        }
+        if let Some((id, expanded)) = event.toggled {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
+        output
     }
 
     fn is_focusable(&self) -> bool {

@@ -3,8 +3,14 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 菜单项的唯一标识，使用 `Uuid` 避免冲突。
 pub type MenuItemId = Uuid;
@@ -199,6 +205,50 @@ impl ContextMenu {
 impl Widget for ContextMenu {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::ContextMenu
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ContextMenu::update_interaction(self, interaction);
+        let mut output = WidgetUpdate::default();
+        if let Some(id) = event.highlighted
+            && let Some(index) = self.items.iter().position(|item| item.id == id)
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Highlighted).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                ),
+            );
+        }
+        if let Some(id) = event.selected
+            && let Some(index) = self.items.iter().position(|item| item.id == id)
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                ),
+            );
+        }
+        if event.dismissed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Dismissed));
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {

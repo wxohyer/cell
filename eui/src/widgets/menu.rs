@@ -9,8 +9,14 @@ use std::fmt;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 菜单的排列方式，与常见导航菜单的 horizontal、vertical、inline 对应。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -517,6 +523,51 @@ impl Default for Menu {
 impl Widget for Menu {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Menu
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Menu::update_interaction(self, interaction);
+        let mut output = WidgetUpdate {
+            layout_requested: event.open_changed.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some(key) = event.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.selection_changed
+            && let Some(key) = event.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
     }
 
     fn is_focusable(&self) -> bool {

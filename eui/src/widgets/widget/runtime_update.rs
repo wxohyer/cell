@@ -1,6 +1,6 @@
 //! Type-erased interaction output shared by every retained widget.
 
-use crate::widgets::UiAction;
+use crate::widgets::{CursorIcon, UiAction};
 
 /// Semantic role used by runtime services and compatibility adapters.
 ///
@@ -13,8 +13,11 @@ pub enum WidgetRole {
     Generic,
     Button,
     Checkbox,
+    Collapse,
     RadioButton,
     InputNumber,
+    TimePicker,
+    DatePicker,
     Select,
     SegmentedControl,
     Slider,
@@ -22,6 +25,15 @@ pub enum WidgetRole {
     TextInput,
     Popover,
     Popconfirm,
+    Dropdown,
+    ContextMenu,
+    ColorPicker,
+    Menu,
+    TabView,
+    ListView,
+    TreeView,
+    Window,
+    Modal,
     ScrollView,
 }
 
@@ -31,6 +43,10 @@ pub struct WidgetUpdate {
     pub actions: Vec<UiAction>,
     pub focus_requested: bool,
     pub clipboard_text: Option<String>,
+    /// Requests a second layout pass after interaction changed preferred sizes.
+    pub layout_requested: bool,
+    /// Platform cursor requested by the widget under the current pointer.
+    pub cursor_icon: Option<CursorIcon>,
 }
 
 impl WidgetUpdate {

@@ -4,8 +4,14 @@ use chrono::{Datelike, Local};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 不带时区的公历日期。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -492,6 +498,37 @@ impl Widget for DatePicker {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::DatePicker
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = DatePicker::update_interaction(self, interaction);
+        let action = match event {
+            DatePickerEvent::None => return WidgetUpdate::default(),
+            DatePickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            DatePickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            DatePickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+            DatePickerEvent::Changed(value) => UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Date {
+                    year: value.year(),
+                    month: value.month(),
+                    day: value.day(),
+                }),
+            DatePickerEvent::PanelChanged { year, month } => {
+                UiAction::new(self.id, UiActionKind::ViewChanged)
+                    .with_value(UiActionValue::CalendarPanel { year, month })
+            }
+        };
+        WidgetUpdate::default().with_action(action)
+    }
+
     fn is_focusable(&self) -> bool {
         true
     }

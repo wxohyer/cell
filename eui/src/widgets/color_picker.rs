@@ -6,9 +6,16 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiColorSource,
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
+};
 use crate::{
     frame::Shadow,
+    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -607,6 +614,39 @@ impl Widget for ColorPicker {
         self.id
     }
 
+    fn role(&self) -> WidgetRole {
+        WidgetRole::ColorPicker
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ColorPicker::update_interaction(self, interaction);
+        let action = match event {
+            ColorPickerEvent::None => return WidgetUpdate::default(),
+            ColorPickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            ColorPickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            ColorPickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+            ColorPickerEvent::Changed { color, part } => {
+                UiAction::new(self.id, UiActionKind::ValueChanged).with_value(
+                    UiActionValue::Color {
+                        rgba: color.to_rgba(),
+                        source: Some(color_action_source(part)),
+                    },
+                )
+            }
+            ColorPickerEvent::Completed(color) => UiAction::new(self.id, UiActionKind::Completed)
+                .with_value(UiActionValue::Color {
+                    rgba: color.to_rgba(),
+                    source: None,
+                }),
+        };
+        WidgetUpdate::default().with_action(action)
+    }
+
     fn is_focusable(&self) -> bool {
         self.enabled
     }
@@ -763,6 +803,17 @@ impl Widget for ColorPicker {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+fn color_action_source(part: ColorPickerPart) -> UiColorSource {
+    match part {
+        ColorPickerPart::Palette => UiColorSource::Palette,
+        ColorPickerPart::Hue => UiColorSource::Hue,
+        ColorPickerPart::Alpha => UiColorSource::Alpha,
+        ColorPickerPart::Format => UiColorSource::Format,
+        ColorPickerPart::Preset(index) => UiColorSource::Preset(index),
+        ColorPickerPart::Clear => UiColorSource::Clear,
     }
 }
 

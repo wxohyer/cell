@@ -4,8 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme},
@@ -356,6 +360,58 @@ impl ListView {
 impl Widget for ListView {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::ListView
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ListView::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate::default();
+        if event.hover_changed {
+            let value = event
+                .hovered
+                .and_then(|id| {
+                    self.items
+                        .iter()
+                        .position(|item| item.id == id)
+                        .map(|index| (id, index))
+                })
+                .map_or(UiActionValue::None, |(id, index)| UiActionValue::Item {
+                    index,
+                    id,
+                    key: Some(self.items[index].key.clone()),
+                });
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Highlighted).with_value(value));
+        }
+        if event.selection_changed {
+            let value = event
+                .selected
+                .and_then(|id| {
+                    self.items
+                        .iter()
+                        .position(|item| item.id == id)
+                        .map(|index| (id, index))
+                })
+                .map_or(UiActionValue::None, |(id, index)| UiActionValue::Item {
+                    index,
+                    id,
+                    key: Some(self.items[index].key.clone()),
+                });
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(value));
+        }
+        output
     }
 
     fn is_focusable(&self) -> bool {

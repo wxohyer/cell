@@ -11,15 +11,18 @@
 控件可以通过 `EventContext::stop_propagation` 终止后续传播。
 
 当前 `UiEventKind` 只覆盖 Pointer。Button、Checkbox、RadioButton、Switch、Slider、
-InputNumber、TextInput、Select、Segmented、Popover 与 Popconfirm 已改由
+InputNumber、TextInput、TimePicker、DatePicker、Select、Segmented、Collapse、Dropdown、
+ContextMenu、ColorPicker、Popover、Popconfirm、Window 与 Modal 已改由
 `Widget::update_runtime` 自行更新状态并直接输出 `UiAction`，`ScrollView` 通过
-`Widget::handle_scroll` 消费滚轮；它们不再要求 `UiScene` 按具体类型驱动。其他 Picker、
-列表和复合控件仍由场景的兼容交互分支驱动。控件专用事件数组在迁移期继续保留：已迁移
-控件由 Action 结果生成兼容事件，未迁移控件则由兼容事件生成 Action。这还不是已经完成的
-统一事件路由。
+`Widget::handle_scroll` 消费滚轮；它们不再要求 `UiScene` 按具体类型驱动。`WidgetUpdate`
+还统一回传焦点、剪贴板、交互后二次布局和光标请求。Menu、TabView、ListView 与 TreeView
+也已迁移；List Action 同时保留 index、运行时 UUID 和声明式 key。其余复杂复合控件仍由
+场景的兼容交互分支驱动。控件专用事件数组在迁移期继续保留，已迁移控件由 Action 结果
+生成兼容事件；未迁移控件仍只产生旧事件。这还不是已经完成的统一事件路由。
 
 选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
-InputNumber 和 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义。
+Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与打开来源；InputNumber 和
+Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义。
 Keyboard、Text、IME、Focus 和 Command 接入同一路由的目标与迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 

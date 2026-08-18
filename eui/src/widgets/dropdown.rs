@@ -6,10 +6,16 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::menu::{Menu, MenuEntry, MenuError, MenuEvent};
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::frame::Shadow;
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiOpenSource,
+    menu::{Menu, MenuEntry, MenuError, MenuEvent},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    frame::Shadow,
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 下拉菜单的打开方式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -462,6 +468,66 @@ impl Dropdown {
 impl Widget for Dropdown {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Dropdown
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Dropdown::update_interaction(self, interaction);
+        let mut output = WidgetUpdate::default();
+        if let Some((open, source)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Opened
+                    } else {
+                        UiActionKind::Closed
+                    },
+                )
+                .with_value(UiActionValue::OpenSource(match source {
+                    DropdownOpenSource::Trigger => UiOpenSource::Trigger,
+                    DropdownOpenSource::Menu => UiOpenSource::Content,
+                    DropdownOpenSource::Outside => UiOpenSource::Outside,
+                    DropdownOpenSource::Programmatic => UiOpenSource::Programmatic,
+                })),
+            );
+        }
+        if let Some(key) = event.menu.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.menu.selection_changed
+            && let Some(key) = event.menu.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.menu.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
     }
 
     fn is_focusable(&self) -> bool {

@@ -11,21 +11,23 @@ use std::{
 
 use math::{Rect, UiMesh, Vec2};
 
-use super::action::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+use super::action::{
+    UiAction, UiActionKind, UiActionValue, UiColorSource, UiOpenSource, UiSelectionKey,
+};
 use super::button::ButtonEvent;
 use super::checkbox::CheckboxEvent;
-use super::collapse::{Collapse, CollapseEvent};
-use super::color_picker::{ColorPicker, ColorPickerEvent};
+use super::collapse::CollapseEvent;
+use super::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
 use super::cursor::CursorIcon;
-use super::date_picker::{DatePicker, DatePickerEvent};
-use super::dropdown::{Dropdown, DropdownEvent};
+use super::date_picker::{DatePickerEvent, DateValue};
+use super::dropdown::{Dropdown, DropdownEvent, DropdownOpenSource};
 use super::focus::FocusManager;
 use super::frame_container::FrameContainer;
 use super::input_number::InputNumberEvent;
 use super::inspector::{Inspector, InspectorResponse};
-use super::list::{ListView, ListViewEvent};
-use super::menu::{Menu, MenuEvent};
+use super::list::ListViewEvent;
+use super::menu::MenuEvent;
 use super::message::{Message, MessageEvent};
 use super::modal::{Modal, ModalEvent};
 use super::overlay::{OverlayEntry, OverlayKind, OverlayManager};
@@ -38,10 +40,10 @@ use super::segmented::{SegmentId, SegmentedEvent};
 use super::select::{Select, SelectEvent};
 use super::slider::SliderResponse;
 use super::switch::SwitchEvent;
-use super::tab::{TabEvent, TabView};
+use super::tab::{TabEvent, TabId, TabView};
 use super::text_input::{TextInput, TextInputEvent};
-use super::time_picker::{TimePicker, TimePickerEvent};
-use super::tree::{TreeView, TreeViewEvent};
+use super::time_picker::{TimePickerEvent, TimeValue};
+use super::tree::TreeViewEvent;
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
     UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
@@ -568,9 +570,6 @@ impl UiScene {
         {
             self.dirty = true;
         }
-        let compatibility_actions = collect_compat_actions(&frame);
-        frame.actions.extend(compatibility_actions);
-
         frame.cursor_icon = cursor_icon;
         frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
         frame.timings.layout = layout_elapsed;
@@ -716,66 +715,47 @@ fn widget_path(widget: &dyn Widget, target: WidgetId) -> Option<Vec<WidgetId>> {
     found
 }
 
-fn collect_compat_actions(frame: &UiFrame) -> Vec<UiAction> {
-    let mut actions = Vec::new();
-    for (source, event) in &frame.dropdown_events {
-        if let Some((open, _)) = event.open_changed {
-            actions.push(UiAction::new(
-                *source,
-                if open {
-                    UiActionKind::Opened
-                } else {
-                    UiActionKind::Closed
-                },
-            ));
-        }
-    }
-    for (source, event) in &frame.collapse_events {
-        actions.push(
-            UiAction::new(
-                *source,
-                if event.expanded {
-                    UiActionKind::Expanded
-                } else {
-                    UiActionKind::Collapsed
-                },
-            )
-            .with_value(UiActionValue::Text(event.key.clone())),
-        );
-    }
-    for (source, event) in &frame.modal_events {
-        if matches!(event, ModalEvent::Dismissed) {
-            actions.push(UiAction::new(*source, UiActionKind::Dismissed));
-        }
-    }
-    for (source, event) in &frame.window_events {
-        if event.moved {
-            actions.push(UiAction::new(*source, UiActionKind::Moved));
-        }
-        if event.resized {
-            actions.push(UiAction::new(*source, UiActionKind::Resized));
-        }
-        if let Some(collapsed) = event.collapsed {
-            actions.push(UiAction::new(
-                *source,
-                if collapsed {
-                    UiActionKind::Collapsed
-                } else {
-                    UiActionKind::Expanded
-                },
-            ));
-        }
-        if event.closed {
-            actions.push(UiAction::new(*source, UiActionKind::Closed));
-        }
-    }
-    actions
-}
-
 /// Mirrors unified widget output into the deprecated typed event arrays.
 ///
 /// Compatibility lives at this boundary so migrated widgets and the main scene
 /// traversal stay independent from concrete Rust widget types.
+fn menu_event_from_actions(actions: &[UiAction]) -> MenuEvent {
+    let mut event = MenuEvent::default();
+    for action in actions {
+        match action.kind {
+            UiActionKind::Activated => {
+                if let UiActionValue::Text(key) = &action.value {
+                    event.clicked = Some(key.clone());
+                }
+            }
+            UiActionKind::SelectionChanged => {
+                if let UiActionValue::Text(key) = &action.value {
+                    event.selected = Some(key.clone());
+                    event.selection_changed = true;
+                }
+            }
+            UiActionKind::Expanded | UiActionKind::Collapsed => {
+                if let UiActionValue::Text(key) = &action.value {
+                    event.open_changed = Some((key.clone(), action.kind == UiActionKind::Expanded));
+                }
+            }
+            _ => {}
+        }
+    }
+    event
+}
+
+fn stable_id_from_action(action: &UiAction) -> Option<uuid::Uuid> {
+    match &action.value {
+        UiActionValue::Selection {
+            key: Some(UiSelectionKey::StableId(id)),
+            ..
+        }
+        | UiActionValue::Item { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
 fn append_compat_widget_events(
     role: WidgetRole,
     widget_id: WidgetId,
@@ -879,6 +859,60 @@ fn append_compat_widget_events(
                 frame.input_number_events.push((widget_id, event));
             }
         }
+        WidgetRole::TimePicker => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => TimePickerEvent::Opened,
+                    UiActionKind::Closed => TimePickerEvent::Closed,
+                    UiActionKind::Cleared => TimePickerEvent::Cleared,
+                    UiActionKind::ValueChanged => {
+                        let UiActionValue::Time {
+                            hour,
+                            minute,
+                            second,
+                        } = &action.value
+                        else {
+                            continue;
+                        };
+                        let Some(value) = TimeValue::from_hms(*hour, *minute, *second) else {
+                            continue;
+                        };
+                        TimePickerEvent::Changed(value)
+                    }
+                    _ => continue,
+                };
+                frame.time_picker_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::DatePicker => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => DatePickerEvent::Opened,
+                    UiActionKind::Closed => DatePickerEvent::Closed,
+                    UiActionKind::Cleared => DatePickerEvent::Cleared,
+                    UiActionKind::ValueChanged => {
+                        let UiActionValue::Date { year, month, day } = &action.value else {
+                            continue;
+                        };
+                        let Some(value) = DateValue::from_ymd(*year, *month, *day) else {
+                            continue;
+                        };
+                        DatePickerEvent::Changed(value)
+                    }
+                    UiActionKind::ViewChanged => {
+                        let UiActionValue::CalendarPanel { year, month } = &action.value else {
+                            continue;
+                        };
+                        DatePickerEvent::PanelChanged {
+                            year: *year,
+                            month: *month,
+                        }
+                    }
+                    _ => continue,
+                };
+                frame.date_picker_events.push((widget_id, event));
+            }
+        }
         WidgetRole::Select => {
             for action in &output.actions {
                 let event = match action.kind {
@@ -939,6 +973,203 @@ fn append_compat_widget_events(
                     _ => continue,
                 };
                 frame.popconfirm_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Dropdown => {
+            let mut event = DropdownEvent {
+                menu: menu_event_from_actions(&output.actions),
+                ..DropdownEvent::default()
+            };
+            for action in &output.actions {
+                match action.kind {
+                    UiActionKind::Opened | UiActionKind::Closed => {
+                        let UiActionValue::OpenSource(source) = &action.value else {
+                            continue;
+                        };
+                        event.open_changed = Some((
+                            action.kind == UiActionKind::Opened,
+                            match source {
+                                UiOpenSource::Trigger => DropdownOpenSource::Trigger,
+                                UiOpenSource::Content => DropdownOpenSource::Menu,
+                                UiOpenSource::Outside => DropdownOpenSource::Outside,
+                                UiOpenSource::Programmatic => DropdownOpenSource::Programmatic,
+                            },
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if !event.is_empty() {
+                frame.dropdown_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::ContextMenu => {
+            let mut event = ContextMenuEvent::default();
+            for action in &output.actions {
+                let stable_id = match &action.value {
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::StableId(id)),
+                        ..
+                    } => Some(*id),
+                    _ => None,
+                };
+                match action.kind {
+                    UiActionKind::Highlighted => event.highlighted = stable_id,
+                    UiActionKind::SelectionChanged => event.selected = stable_id,
+                    UiActionKind::Dismissed => event.dismissed = true,
+                    _ => {}
+                }
+            }
+            if event.highlighted.is_some() || event.selected.is_some() || event.dismissed {
+                frame.context_menu_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::ColorPicker => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => ColorPickerEvent::Opened,
+                    UiActionKind::Closed => ColorPickerEvent::Closed,
+                    UiActionKind::Cleared => ColorPickerEvent::Cleared,
+                    UiActionKind::ValueChanged => {
+                        let UiActionValue::Color {
+                            rgba,
+                            source: Some(source),
+                        } = &action.value
+                        else {
+                            continue;
+                        };
+                        ColorPickerEvent::Changed {
+                            color: math::Color32::from_rgba_unmultiplied(
+                                rgba[0], rgba[1], rgba[2], rgba[3],
+                            ),
+                            part: match source {
+                                UiColorSource::Palette => ColorPickerPart::Palette,
+                                UiColorSource::Hue => ColorPickerPart::Hue,
+                                UiColorSource::Alpha => ColorPickerPart::Alpha,
+                                UiColorSource::Format => ColorPickerPart::Format,
+                                UiColorSource::Preset(index) => ColorPickerPart::Preset(*index),
+                                UiColorSource::Clear => ColorPickerPart::Clear,
+                            },
+                        }
+                    }
+                    UiActionKind::Completed => {
+                        let UiActionValue::Color { rgba, .. } = &action.value else {
+                            continue;
+                        };
+                        ColorPickerEvent::Completed(math::Color32::from_rgba_unmultiplied(
+                            rgba[0], rgba[1], rgba[2], rgba[3],
+                        ))
+                    }
+                    _ => continue,
+                };
+                frame.color_picker_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Menu => {
+            let event = menu_event_from_actions(&output.actions);
+            if !event.is_empty() {
+                frame.menu_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::TabView => {
+            for action in &output.actions {
+                let Some(id) = stable_id_from_action(action).map(TabId::from_uuid) else {
+                    continue;
+                };
+                let event = match action.kind {
+                    UiActionKind::SelectionChanged => TabEvent::Selected(id),
+                    UiActionKind::CloseRequested => TabEvent::CloseRequested(id),
+                    _ => continue,
+                };
+                frame.tab_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::ListView => {
+            let mut event = ListViewEvent::default();
+            for action in &output.actions {
+                match action.kind {
+                    UiActionKind::Highlighted => {
+                        event.hovered = stable_id_from_action(action);
+                        event.hover_changed = true;
+                    }
+                    UiActionKind::SelectionChanged => {
+                        event.selected = stable_id_from_action(action);
+                        event.selection_changed = true;
+                    }
+                    _ => {}
+                }
+            }
+            if event.selection_changed || event.hover_changed {
+                frame.list_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::TreeView => {
+            let mut event = TreeViewEvent::default();
+            for action in &output.actions {
+                match action.kind {
+                    UiActionKind::Highlighted => {
+                        event.hovered = stable_id_from_action(action);
+                        event.hover_changed = true;
+                    }
+                    UiActionKind::SelectionChanged => {
+                        event.selected = stable_id_from_action(action);
+                        event.selection_changed = true;
+                    }
+                    UiActionKind::Expanded | UiActionKind::Collapsed => {
+                        if let Some(id) = stable_id_from_action(action) {
+                            event.toggled = Some((id, action.kind == UiActionKind::Expanded));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if event.selection_changed || event.hover_changed || event.toggled.is_some() {
+                frame.tree_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Collapse => {
+            for action in &output.actions {
+                let expanded = match action.kind {
+                    UiActionKind::Expanded => true,
+                    UiActionKind::Collapsed => false,
+                    _ => continue,
+                };
+                let UiActionValue::Expansion { key, active_keys } = &action.value else {
+                    continue;
+                };
+                frame.collapse_events.push((
+                    widget_id,
+                    CollapseEvent {
+                        key: key.clone(),
+                        expanded,
+                        active_keys: active_keys.clone(),
+                    },
+                ));
+            }
+        }
+        WidgetRole::Window => {
+            let mut event = WindowEvent::default();
+            for action in &output.actions {
+                match action.kind {
+                    UiActionKind::Moved => event.moved = true,
+                    UiActionKind::Resized => event.resized = true,
+                    UiActionKind::Collapsed => event.collapsed = Some(true),
+                    UiActionKind::Expanded => event.collapsed = Some(false),
+                    UiActionKind::Closed => event.closed = true,
+                    _ => {}
+                }
+            }
+            if !event.is_empty() {
+                frame.window_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Modal => {
+            if output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Dismissed)
+            {
+                frame.modal_events.push((widget_id, ModalEvent::Dismissed));
             }
         }
         WidgetRole::Generic | WidgetRole::ScrollView => {}
@@ -1012,9 +1243,17 @@ fn update_widget_interactions(
     let is_focused = focused == Some(widget_id);
     let is_focus_visible = is_focused && focus_visible;
     let role = widget.role();
+    let runtime_pointer = if role != WidgetRole::Dropdown
+        || frame.dropdown_overlay_owner.is_none()
+        || frame.dropdown_overlay_owner == Some(widget_id)
+    {
+        pointer
+    } else {
+        None
+    };
     let output = widget.update_runtime(
         WidgetInteraction {
-            pointer,
+            pointer: runtime_pointer,
             focus: is_focused,
             focus_visible: is_focus_visible,
             activate: activate && is_focused,
@@ -1025,6 +1264,10 @@ fn update_widget_interactions(
     );
 
     append_compat_widget_events(role, widget_id, &output, frame);
+    frame.post_interaction_layout |= output.layout_requested;
+    if let Some(icon) = output.cursor_icon {
+        *cursor_icon = Some(icon);
+    }
     if output.focus_requested {
         *focus_request = Some(widget_id);
     }
@@ -1033,19 +1276,7 @@ fn update_widget_interactions(
     }
     frame.actions.extend(output.actions);
 
-    if let Some(collapse) = widget.as_any_mut().downcast_mut::<Collapse>() {
-        if let Some(event) = collapse.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        }) {
-            frame.collapse_events.push((widget_id, event));
-        }
-        frame.post_interaction_layout |=
-            collapse.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
+    if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
         for event in message.advance(frame.motion_delta_seconds) {
             if event != MessageEvent::None {
                 frame.message_events.push((widget_id, event));
@@ -1062,134 +1293,10 @@ fn update_widget_interactions(
                 frame.message_events.push((widget_id, event));
             }
         }
-    } else if let Some(window) = widget.as_any_mut().downcast_mut::<Window>() {
-        let event = window.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !event.is_empty() {
-            frame.window_events.push((widget_id, event));
-        }
-        if let Some(icon) = window.cursor_icon() {
-            *cursor_icon = Some(icon);
-        }
-    } else if let Some(time_picker) = widget.as_any_mut().downcast_mut::<TimePicker>() {
-        let event = time_picker.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != TimePickerEvent::None {
-            frame.time_picker_events.push((widget_id, event));
-        }
-    } else if let Some(date_picker) = widget.as_any_mut().downcast_mut::<DatePicker>() {
-        let event = date_picker.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != DatePickerEvent::None {
-            frame.date_picker_events.push((widget_id, event));
-        }
-    } else if let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() {
-        let dropdown_pointer = if frame.dropdown_overlay_owner.is_none()
-            || frame.dropdown_overlay_owner == Some(widget_id)
-        {
-            pointer
-        } else {
-            None
-        };
-        let event = dropdown.update_interaction(WidgetInteraction {
-            pointer: dropdown_pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !event.is_empty() {
-            frame.dropdown_events.push((widget_id, event));
-        }
-    } else if let Some(context_menu) = widget.as_any_mut().downcast_mut::<ContextMenu>() {
-        if context_menu.is_visible() {
-            let event = context_menu.update_interaction(WidgetInteraction {
-                pointer,
-                focus: is_focused,
-                focus_visible: is_focus_visible,
-                activate: activate && is_focused,
-                text_edit: None,
-            });
-            if event.highlighted.is_some() || event.selected.is_some() || event.dismissed {
-                frame.context_menu_events.push((widget_id, event));
-            }
-        }
-    } else if let Some(color_picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
-        let event = color_picker.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != ColorPickerEvent::None {
-            frame.color_picker_events.push((widget_id, event));
-        }
     } else if let Some(dock) = widget.as_any_mut().downcast_mut::<DockPanel>() {
         if let Some(icon) = dock.update_interaction(pointer) {
             *cursor_icon = Some(icon);
         }
-    } else if let Some(tab_view) = widget.as_any_mut().downcast_mut::<TabView>() {
-        let event = tab_view.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != TabEvent::None {
-            frame.tab_events.push((widget_id, event));
-        }
-    } else if let Some(menu) = widget.as_any_mut().downcast_mut::<Menu>() {
-        let event = menu.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !event.is_empty() {
-            frame.menu_events.push((widget_id, event));
-        }
-    } else if let Some(list_view) = widget.as_any_mut().downcast_mut::<ListView>() {
-        let event = list_view.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event.selection_changed || event.hover_changed {
-            frame.list_events.push((widget_id, event));
-        }
-        list_view.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(tree_view) = widget.as_any_mut().downcast_mut::<TreeView>() {
-        let event = tree_view.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event.selection_changed || event.hover_changed || event.toggled.is_some() {
-            frame.tree_events.push((widget_id, event));
-        }
-        tree_view.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(inspector) = widget.as_any_mut().downcast_mut::<Inspector>() {
         let response = inspector.update_interaction(WidgetInteraction {
             pointer,
@@ -1200,17 +1307,6 @@ fn update_widget_interactions(
         });
         if !response.is_empty() {
             frame.inspector_events.push((widget_id, response));
-        }
-    } else if let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() {
-        let event = modal.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != ModalEvent::None {
-            frame.modal_events.push((widget_id, event));
         }
     }
 
@@ -1785,30 +1881,6 @@ mod tests {
     }
 
     #[test]
-    fn unmigrated_legacy_widget_events_feed_the_unified_action_stream() {
-        let source = Uuid::new_v4();
-        let frame = UiFrame {
-            collapse_events: vec![(
-                source,
-                CollapseEvent {
-                    key: "advanced".to_owned(),
-                    expanded: true,
-                    active_keys: vec!["advanced".to_owned()],
-                },
-            )],
-            ..UiFrame::default()
-        };
-
-        let actions = collect_compat_actions(&frame);
-        assert_eq!(actions.len(), 1);
-        assert_eq!(
-            actions[0],
-            UiAction::new(source, UiActionKind::Expanded)
-                .with_value(UiActionValue::Text("advanced".to_owned()))
-        );
-    }
-
-    #[test]
     fn unified_output_reconstructs_migrated_typed_events() {
         let source = Uuid::new_v4();
         let segment_id = SegmentId::new();
@@ -1874,6 +1946,38 @@ mod tests {
             ),
             &mut frame,
         );
+        append_compat_widget_events(
+            WidgetRole::Collapse,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::Expanded).with_value(
+                    UiActionValue::Expansion {
+                        key: "advanced".to_owned(),
+                        active_keys: vec!["advanced".to_owned()],
+                    },
+                ),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::Window,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Moved),
+                    UiAction::new(source, UiActionKind::Resized),
+                    UiAction::new(source, UiActionKind::Collapsed),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::Modal,
+            source,
+            &WidgetUpdate::default().with_action(UiAction::new(source, UiActionKind::Dismissed)),
+            &mut frame,
+        );
 
         assert_eq!(
             frame.switch_events,
@@ -1896,6 +2000,295 @@ mod tests {
                     id: segment_id,
                     index: 1,
                 }
+            )]
+        );
+        assert_eq!(
+            frame.collapse_events,
+            vec![(
+                source,
+                CollapseEvent {
+                    key: "advanced".to_owned(),
+                    expanded: true,
+                    active_keys: vec!["advanced".to_owned()],
+                },
+            )]
+        );
+        assert_eq!(frame.window_events.len(), 1);
+        let window = &frame.window_events[0].1;
+        assert!(window.moved && window.resized);
+        assert_eq!(window.collapsed, Some(true));
+        assert!(!window.closed);
+        assert_eq!(frame.modal_events, vec![(source, ModalEvent::Dismissed)]);
+    }
+
+    #[test]
+    fn structured_picker_and_popup_actions_reconstruct_typed_events() {
+        let source = Uuid::new_v4();
+        let menu_item = Uuid::new_v4();
+        let mut frame = UiFrame::default();
+
+        append_compat_widget_events(
+            WidgetRole::TimePicker,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Time {
+                    hour: 13,
+                    minute: 30,
+                    second: 56,
+                }),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::DatePicker,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::ValueChanged).with_value(
+                        UiActionValue::Date {
+                            year: 2026,
+                            month: 8,
+                            day: 19,
+                        },
+                    ),
+                    UiAction::new(source, UiActionKind::ViewChanged).with_value(
+                        UiActionValue::CalendarPanel {
+                            year: 2026,
+                            month: 9,
+                        },
+                    ),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::Dropdown,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Opened)
+                        .with_value(UiActionValue::OpenSource(UiOpenSource::Trigger)),
+                    UiAction::new(source, UiActionKind::Activated)
+                        .with_value(UiActionValue::Text("open".to_owned())),
+                    UiAction::new(source, UiActionKind::SelectionChanged)
+                        .with_value(UiActionValue::Text("open".to_owned())),
+                    UiAction::new(source, UiActionKind::Expanded)
+                        .with_value(UiActionValue::Text("more".to_owned())),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::ContextMenu,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Highlighted).with_value(
+                        UiActionValue::Selection {
+                            index: 0,
+                            key: Some(UiSelectionKey::StableId(menu_item)),
+                        },
+                    ),
+                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                        UiActionValue::Selection {
+                            index: 0,
+                            key: Some(UiSelectionKey::StableId(menu_item)),
+                        },
+                    ),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::ColorPicker,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::ValueChanged).with_value(
+                        UiActionValue::Color {
+                            rgba: [12, 34, 56, 78],
+                            source: Some(UiColorSource::Preset(2)),
+                        },
+                    ),
+                    UiAction::new(source, UiActionKind::Completed).with_value(
+                        UiActionValue::Color {
+                            rgba: [12, 34, 56, 78],
+                            source: None,
+                        },
+                    ),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+
+        assert_eq!(
+            frame.time_picker_events,
+            vec![(
+                source,
+                TimePickerEvent::Changed(TimeValue::from_hms(13, 30, 56).unwrap()),
+            )]
+        );
+        assert_eq!(
+            frame.date_picker_events,
+            vec![
+                (
+                    source,
+                    DatePickerEvent::Changed(DateValue::from_ymd(2026, 8, 19).unwrap()),
+                ),
+                (
+                    source,
+                    DatePickerEvent::PanelChanged {
+                        year: 2026,
+                        month: 9,
+                    },
+                ),
+            ]
+        );
+        assert_eq!(frame.dropdown_events.len(), 1);
+        let dropdown = &frame.dropdown_events[0].1;
+        assert_eq!(
+            dropdown.open_changed,
+            Some((true, DropdownOpenSource::Trigger))
+        );
+        assert_eq!(dropdown.menu.clicked.as_deref(), Some("open"));
+        assert_eq!(dropdown.menu.selected.as_deref(), Some("open"));
+        assert!(dropdown.menu.selection_changed);
+        assert_eq!(dropdown.menu.open_changed, Some(("more".to_owned(), true)));
+        assert_eq!(frame.context_menu_events.len(), 1);
+        let context = &frame.context_menu_events[0].1;
+        assert_eq!(context.highlighted, Some(menu_item));
+        assert_eq!(context.selected, Some(menu_item));
+        assert_eq!(frame.color_picker_events.len(), 2);
+        assert_eq!(
+            frame.color_picker_events[0].1,
+            ColorPickerEvent::Changed {
+                color: Color32::from_rgba_unmultiplied(12, 34, 56, 78),
+                part: ColorPickerPart::Preset(2),
+            }
+        );
+        assert_eq!(
+            frame.color_picker_events[1].1,
+            ColorPickerEvent::Completed(Color32::from_rgba_unmultiplied(12, 34, 56, 78))
+        );
+    }
+
+    #[test]
+    fn structured_navigation_actions_reconstruct_typed_events() {
+        let source = Uuid::new_v4();
+        let tab = TabId::new();
+        let list_item = Uuid::new_v4();
+        let tree_node = Uuid::new_v4();
+        let mut frame = UiFrame::default();
+
+        append_compat_widget_events(
+            WidgetRole::Menu,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Activated)
+                        .with_value(UiActionValue::Text("open".to_owned())),
+                    UiAction::new(source, UiActionKind::SelectionChanged)
+                        .with_value(UiActionValue::Text("open".to_owned())),
+                    UiAction::new(source, UiActionKind::Expanded)
+                        .with_value(UiActionValue::Text("more".to_owned())),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::TabView,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 1,
+                        key: Some(UiSelectionKey::StableId(tab.as_uuid())),
+                    },
+                ),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::ListView,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Highlighted).with_value(
+                        UiActionValue::Item {
+                            index: 2,
+                            id: list_item,
+                            key: Some("inspector".to_owned()),
+                        },
+                    ),
+                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                        UiActionValue::Item {
+                            index: 2,
+                            id: list_item,
+                            key: Some("inspector".to_owned()),
+                        },
+                    ),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::TreeView,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                        UiActionValue::Selection {
+                            index: 0,
+                            key: Some(UiSelectionKey::StableId(tree_node)),
+                        },
+                    ),
+                    UiAction::new(source, UiActionKind::Collapsed).with_value(
+                        UiActionValue::Selection {
+                            index: 0,
+                            key: Some(UiSelectionKey::StableId(tree_node)),
+                        },
+                    ),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+
+        assert_eq!(frame.menu_events.len(), 1);
+        let menu = &frame.menu_events[0].1;
+        assert_eq!(menu.clicked.as_deref(), Some("open"));
+        assert_eq!(menu.selected.as_deref(), Some("open"));
+        assert!(menu.selection_changed);
+        assert_eq!(menu.open_changed, Some(("more".to_owned(), true)));
+        assert_eq!(frame.tab_events, vec![(source, TabEvent::Selected(tab))]);
+        assert_eq!(
+            frame.list_events,
+            vec![(
+                source,
+                ListViewEvent {
+                    selected: Some(list_item),
+                    hovered: Some(list_item),
+                    selection_changed: true,
+                    hover_changed: true,
+                },
+            )]
+        );
+        assert_eq!(
+            frame.tree_events,
+            vec![(
+                source,
+                TreeViewEvent {
+                    selected: Some(tree_node),
+                    toggled: Some((tree_node, false)),
+                    selection_changed: true,
+                    ..TreeViewEvent::default()
+                },
             )]
         );
     }

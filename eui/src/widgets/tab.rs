@@ -5,10 +5,17 @@ use uuid::Uuid;
 
 use crate::{
     layout::container::{ContainerStyle, draw_container_background},
+    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
 };
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, estimate_text_size};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
+};
 
 /// 选项卡的唯一标识。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,6 +30,14 @@ impl Default for TabId {
 impl TabId {
     pub fn new() -> Self {
         Self(Uuid::new_v4())
+    }
+
+    pub const fn as_uuid(self) -> Uuid {
+        self.0
+    }
+
+    pub const fn from_uuid(id: Uuid) -> Self {
+        Self(id)
     }
 }
 
@@ -401,6 +416,37 @@ impl Default for TabView {
 impl Widget for TabView {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::TabView
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TabView::update_interaction(self, interaction);
+        let (kind, id) = match event {
+            TabEvent::None => return WidgetUpdate::default(),
+            TabEvent::Selected(id) => (UiActionKind::SelectionChanged, id),
+            TabEvent::CloseRequested(id) => (UiActionKind::CloseRequested, id),
+        };
+        let Some(index) = self.pages.iter().position(|page| page.id() == id) else {
+            return WidgetUpdate::default();
+        };
+        WidgetUpdate {
+            actions: vec![
+                UiAction::new(self.id, kind).with_value(UiActionValue::Selection {
+                    index,
+                    key: Some(UiSelectionKey::StableId(id.as_uuid())),
+                }),
+            ],
+            layout_requested: kind == UiActionKind::SelectionChanged,
+            ..WidgetUpdate::default()
+        }
     }
 
     fn is_focusable(&self) -> bool {

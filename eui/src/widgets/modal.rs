@@ -3,11 +3,14 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{
-    EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-    WidgetInteraction, WidgetRef,
+use super::{
+    UiAction, UiActionKind,
+    widget::{
+        EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
+        WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate,
+    },
 };
-use crate::renderer::Renderer;
+use crate::{motion::MotionTheme, renderer::Renderer};
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug)]
@@ -133,6 +136,24 @@ impl Modal {
 impl Widget for Modal {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Modal
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        match Modal::update_interaction(self, interaction) {
+            ModalEvent::None => WidgetUpdate::default(),
+            ModalEvent::Dismissed => {
+                WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed))
+            }
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

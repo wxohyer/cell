@@ -3,10 +3,14 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::cursor::CursorIcon;
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::{
+    UiAction, UiActionKind,
+    cursor::CursorIcon,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
 use crate::frame::Shadow;
 use crate::layout::Panel;
+use crate::motion::MotionTheme;
 use crate::renderer::{Renderer, StrokeStyle};
 
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
@@ -912,6 +916,49 @@ impl Window {
 impl Widget for Window {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Window
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Window::update_interaction(self, interaction);
+        let mut output = WidgetUpdate {
+            cursor_icon: self.cursor_icon(),
+            ..WidgetUpdate::default()
+        };
+        if event.moved {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Moved));
+        }
+        if event.resized {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized));
+        }
+        if let Some(collapsed) = event.collapsed {
+            output.actions.push(UiAction::new(
+                self.id,
+                if collapsed {
+                    UiActionKind::Collapsed
+                } else {
+                    UiActionKind::Expanded
+                },
+            ));
+        }
+        if event.closed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Closed));
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {

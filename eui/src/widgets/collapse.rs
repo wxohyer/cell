@@ -12,9 +12,11 @@ use crate::{
 };
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, estimate_text_size,
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetRole,
+        WidgetUpdate, estimate_text_size,
     },
 };
 
@@ -633,6 +635,38 @@ impl Collapse {
 impl Widget for Collapse {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Collapse
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Collapse::update_interaction(self, interaction);
+        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            layout_requested,
+            ..WidgetUpdate::default()
+        };
+        if let Some(event) = event {
+            let kind = if event.expanded {
+                UiActionKind::Expanded
+            } else {
+                UiActionKind::Collapsed
+            };
+            output.actions.push(UiAction::new(self.id, kind).with_value(
+                UiActionValue::Expansion {
+                    key: event.key,
+                    active_keys: event.active_keys,
+                },
+            ));
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {

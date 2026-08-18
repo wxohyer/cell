@@ -5,8 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 /// 无日期的时分秒值。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -700,6 +706,32 @@ impl TimePicker {
 impl Widget for TimePicker {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::TimePicker
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TimePicker::update_interaction(self, interaction);
+        let action = match event {
+            TimePickerEvent::None => return WidgetUpdate::default(),
+            TimePickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            TimePickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            TimePickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+            TimePickerEvent::Changed(value) => UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Time {
+                    hour: value.hour(),
+                    minute: value.minute(),
+                    second: value.second(),
+                }),
+        };
+        WidgetUpdate::default().with_action(action)
     }
 
     fn is_focusable(&self) -> bool {

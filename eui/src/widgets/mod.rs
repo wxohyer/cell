@@ -49,7 +49,9 @@ pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
-pub use action::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+pub use action::{
+    UiAction, UiActionKind, UiActionValue, UiColorSource, UiOpenSource, UiSelectionKey,
+};
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,

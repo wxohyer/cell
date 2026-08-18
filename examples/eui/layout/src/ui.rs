@@ -97,9 +97,11 @@ impl EuiApplication for LayoutDemo {
         self.declarative.runtime_mut()
     }
 
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.declarative.resize(size);
-        self.declarative.runtime_mut().update(size)
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {

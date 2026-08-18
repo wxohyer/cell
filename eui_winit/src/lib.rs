@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use eui::{CursorIcon, UiFrame, UiRuntime};
-use input::{InputConfig, InputFrame, InputManager};
+use input::{InputConfig, InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
 pub use render::UiDebugMode;
 use render::{
@@ -124,8 +124,8 @@ pub trait EuiApplication: 'static {
         None
     }
 
-    fn update(&mut self, size: Vec2) -> UiFrame {
-        self.runtime_mut().update(size)
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
+        self.runtime_mut().update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput;
@@ -282,21 +282,29 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        let input = self.input.next_frame_with_delta(delta);
+        let mut input = self.input.next_frame_with_delta(delta);
+        if input.ui().paste_requested()
+            && let Some(text) = self.read_clipboard()
+        {
+            input.ui_mut().supply_paste_text(text);
+        }
         self.update_ui(&input);
     }
 
     fn update_ui(&mut self, input: &InputFrame) {
-        input.ui().apply(self.app.runtime_mut());
         self.app.process_input(input, self.logical_size);
         if let Some(text) = self.app.take_clipboard_text() {
             self.write_clipboard(text);
         }
 
-        let frame = self.app.update(self.logical_size);
+        let frame = self.app.update(input.ui(), self.logical_size);
         let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
+        let clipboard_text = frame.clipboard_text.clone();
         let animations_active = frame.animations_active;
+        if let Some(text) = clipboard_text {
+            self.write_clipboard(text);
+        }
         let output = self.app.process_frame(frame, self.logical_size);
         self.animations_active = animations_active || self.app.needs_continuous_redraw();
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
@@ -324,6 +332,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
         #[cfg(target_arch = "wasm32")]
         let _ = text;
+    }
+
+    fn read_clipboard(&mut self) -> Option<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.clipboard
+                .as_mut()
+                .and_then(|clipboard| clipboard.get_text().ok())
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
     }
 
     fn apply_cursor(&mut self, cursor: Option<CursorIcon>) {

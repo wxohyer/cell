@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas};
-use math::{Color32, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
+use math::{Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
+use std::ops::Range;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
     IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
@@ -182,6 +183,7 @@ pub struct UiMeshRenderer {
     vertex_buffer_capacity: u64,
     index_buffer_capacity: u64,
     primitive_ranges: Vec<UiPrimitiveRange>,
+    draw_ranges: Vec<Range<u32>>,
     num_vertices: u32,
     num_indices: u32,
     viewport: (u32, u32),
@@ -609,6 +611,7 @@ impl UiMeshRenderer {
             vertex_buffer_capacity: 0,
             index_buffer_capacity: 0,
             primitive_ranges: Vec::new(),
+            draw_ranges: Vec::new(),
             num_vertices: 0,
             num_indices: 0,
             viewport,
@@ -799,6 +802,7 @@ impl UiMeshRenderer {
             self.num_vertices = 0;
             self.num_indices = 0;
             self.primitive_ranges.clear();
+            self.draw_ranges.clear();
             return;
         }
 
@@ -808,6 +812,7 @@ impl UiMeshRenderer {
         }
 
         let mut indices = mesh.indices.clone();
+        let geometry_index_count = indices.len() as u32;
         let mut primitive_ranges = mesh.primitive_ranges().to_vec();
         let mut base_index = vertices.len() as u32;
         for glyph in &mesh.glyphs {
@@ -870,6 +875,25 @@ impl UiMeshRenderer {
         );
 
         self.primitive_ranges = primitive_ranges;
+        self.draw_ranges = if mesh.draw_ranges().is_empty() {
+            (!indices.is_empty())
+                .then_some(0..indices.len() as u32)
+                .into_iter()
+                .collect()
+        } else {
+            mesh.draw_ranges()
+                .iter()
+                .filter_map(|range| {
+                    let (start, count) = match range.kind {
+                        UiDrawKind::Geometry => (range.start, range.count),
+                        UiDrawKind::Glyph => {
+                            (geometry_index_count + range.start * 6, range.count * 6)
+                        }
+                    };
+                    (count > 0).then_some(start..start + count)
+                })
+                .collect()
+        };
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
     }
@@ -879,15 +903,16 @@ impl UiMeshRenderer {
     /// Call this only after a successful render. `includes_grid` must match the
     /// render entry point used for that frame.
     pub fn current_frame_stats(&self, includes_grid: bool) -> UiRenderStats {
-        ui_render_stats(
-            self.debug_mode,
-            self.wireframe_supported,
+        ui_render_stats(UiRenderPlanStats {
+            mode: self.debug_mode,
+            wireframe_supported: self.wireframe_supported,
             includes_grid,
-            self.vertex_buffer.is_some() && self.index_buffer.is_some(),
-            self.num_vertices,
-            self.num_indices,
-            &self.primitive_ranges,
-        )
+            buffers_ready: self.vertex_buffer.is_some() && self.index_buffer.is_some(),
+            vertices: self.num_vertices,
+            indices: self.num_indices,
+            primitive_ranges: &self.primitive_ranges,
+            draw_range_count: self.draw_ranges.len(),
+        })
     }
 
     pub fn render_to_surface(
@@ -999,7 +1024,9 @@ impl UiMeshRenderer {
             pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            for range in &self.draw_ranges {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
         }
     }
 
@@ -1045,42 +1072,47 @@ impl UiMeshRenderer {
     }
 }
 
-fn ui_render_stats(
+struct UiRenderPlanStats<'a> {
     mode: UiDebugMode,
     wireframe_supported: bool,
     includes_grid: bool,
     buffers_ready: bool,
     vertices: u32,
     indices: u32,
-    primitive_ranges: &[UiPrimitiveRange],
-) -> UiRenderStats {
-    let mut draw_calls = u64::from(includes_grid);
+    primitive_ranges: &'a [UiPrimitiveRange],
+    draw_range_count: usize,
+}
+
+fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
+    let mut draw_calls = u64::from(plan.includes_grid);
     let mut submitted_indices = 0_u64;
-    if buffers_ready && indices > 0 {
-        match mode {
+    if plan.buffers_ready && plan.indices > 0 {
+        match plan.mode {
             UiDebugMode::Normal => {
-                draw_calls += 1;
-                submitted_indices += u64::from(indices);
+                draw_calls += plan.draw_range_count as u64;
+                submitted_indices += u64::from(plan.indices);
             }
             UiDebugMode::Wireframe => {
-                draw_calls += primitive_ranges.len() as u64;
-                submitted_indices += primitive_ranges
+                draw_calls += plan.primitive_ranges.len() as u64;
+                submitted_indices += plan
+                    .primitive_ranges
                     .iter()
                     .map(|range| u64::from(range.index_count))
                     .sum::<u64>();
             }
             UiDebugMode::Overlay => {
-                draw_calls += 1;
-                submitted_indices += u64::from(indices);
-                if wireframe_supported {
-                    draw_calls += primitive_ranges.len() as u64;
-                    submitted_indices += primitive_ranges
+                draw_calls += plan.draw_range_count as u64;
+                submitted_indices += u64::from(plan.indices);
+                if plan.wireframe_supported {
+                    draw_calls += plan.primitive_ranges.len() as u64;
+                    submitted_indices += plan
+                        .primitive_ranges
                         .iter()
                         .map(|range| u64::from(range.index_count))
                         .sum::<u64>();
                 } else {
                     draw_calls += 1;
-                    submitted_indices += u64::from(indices);
+                    submitted_indices += u64::from(plan.indices);
                 }
             }
         }
@@ -1088,10 +1120,10 @@ fn ui_render_stats(
 
     UiRenderStats {
         draw_calls,
-        vertices: u64::from(vertices),
-        indices: u64::from(indices),
-        primitive_ranges: primitive_ranges.len() as u64,
-        submitted_triangles: submitted_indices / 3 + u64::from(includes_grid),
+        vertices: u64::from(plan.vertices),
+        indices: u64::from(plan.indices),
+        primitive_ranges: plan.primitive_ranges.len() as u64,
+        submitted_triangles: submitted_indices / 3 + u64::from(plan.includes_grid),
     }
 }
 
@@ -1126,7 +1158,10 @@ fn buffer_capacity(required: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, buffer_capacity, ui_render_stats};
+    use super::{
+        UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats, buffer_capacity,
+        ui_render_stats,
+    };
 
     #[test]
     fn dynamic_buffer_capacity_grows_geometrically() {
@@ -1150,15 +1185,27 @@ mod tests {
             },
         ];
 
-        let normal = ui_render_stats(UiDebugMode::Normal, true, false, true, 12, 18, &ranges);
+        let stats = |mode, includes_grid| {
+            ui_render_stats(UiRenderPlanStats {
+                mode,
+                wireframe_supported: true,
+                includes_grid,
+                buffers_ready: true,
+                vertices: 12,
+                indices: 18,
+                primitive_ranges: &ranges,
+                draw_range_count: 1,
+            })
+        };
+        let normal = stats(UiDebugMode::Normal, false);
         assert_eq!(normal.draw_calls, 1);
         assert_eq!(normal.submitted_triangles, 6);
 
-        let wireframe = ui_render_stats(UiDebugMode::Wireframe, true, false, true, 12, 18, &ranges);
+        let wireframe = stats(UiDebugMode::Wireframe, false);
         assert_eq!(wireframe.draw_calls, 2);
         assert_eq!(wireframe.submitted_triangles, 6);
 
-        let overlay = ui_render_stats(UiDebugMode::Overlay, true, true, true, 12, 18, &ranges);
+        let overlay = stats(UiDebugMode::Overlay, true);
         assert_eq!(overlay.draw_calls, 4);
         assert_eq!(overlay.submitted_triangles, 13);
     }

@@ -51,6 +51,8 @@ pub use font::{FontAtlas, FontId, SharedFontAtlas};
 pub use frame::{Frame, Margin, Shadow};
 /// UI 图片图集相关的类型。
 pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, UiTextureAtlas};
+/// Canonical platform-independent input frame consumed by [`UiRuntime`].
+pub use input::UiInputFrame;
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, TransitionSpec};
 /// 渲染器与描边样式。

@@ -216,12 +216,16 @@ pub(crate) fn dynamic_chip(index: usize) -> Label {
         format!("Item {index:02}"),
         LabelStyle {
             text_color: TEXT,
-            background: Some(if index % 3 == 0 {
+            background: Some(if index.is_multiple_of(3) {
                 Color32::from_rgb(31, 67, 83)
             } else {
                 Color32::from_rgb(35, 43, 53)
             }),
-            border_color: Some(if index % 3 == 0 { ACCENT } else { BORDER }),
+            border_color: Some(if index.is_multiple_of(3) {
+                ACCENT
+            } else {
+                BORDER
+            }),
             padding: Vec2::new(12.0, 8.0),
             font_size: 11.0,
             min_size: Some(Vec2::new(70.0 + (index % 4) as f32 * 26.0, 32.0)),
@@ -556,12 +560,14 @@ fn build_workspace_shell() -> WidgetRef {
             )),
         )
     };
-    let mut style = EditorWorkspaceShellStyle::default();
-    style.preferred_size = Vec2::new(920.0, 330.0);
-    style.left_width = 180.0;
-    style.right_width = 220.0;
-    style.compact_left_width = 160.0;
-    style.compact_right_width = 190.0;
+    let style = EditorWorkspaceShellStyle {
+        preferred_size: Vec2::new(920.0, 330.0),
+        left_width: 180.0,
+        right_width: 220.0,
+        compact_left_width: 160.0,
+        compact_right_width: 190.0,
+        ..EditorWorkspaceShellStyle::default()
+    };
     let shell = EditorWorkspaceShell::new(
         pane("Library", "组件树\nGeneral\nData Entry\nFeedback"),
         pane("Preview", "EditorWorkspaceShell 中央预览区"),

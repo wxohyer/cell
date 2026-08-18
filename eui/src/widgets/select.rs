@@ -429,10 +429,11 @@ impl Select {
 
         if let Some(edit) = interaction.text_edit.as_ref() {
             self.apply_search_edit(edit);
-            if edit.submit && self.open {
-                if let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled()) {
-                    return self.commit(index);
-                }
+            if edit.submit
+                && self.open
+                && let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled())
+            {
+                return self.commit(index);
             }
         }
 
@@ -619,6 +620,16 @@ impl Widget for Select {
             },
             self.style.font_size,
         );
+    }
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Select, bounds)
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_select_popup(self, renderer);
     }
 
     fn is_dirty(&self) -> bool {

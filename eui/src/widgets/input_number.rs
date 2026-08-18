@@ -450,7 +450,7 @@ impl InputNumber {
                 self.dirty = true;
             }
 
-            if pointer.pressed && !matches!(self.active, Some(_)) {
+            if pointer.pressed && self.active.is_none() {
                 self.active = region;
                 if matches!(region, Some(InputRegion::Field)) && !self.read_only {
                     self.dragging = true;
@@ -466,19 +466,18 @@ impl InputNumber {
             }
 
             if pointer.released {
-                if let Some(active_region) = self.active {
-                    if let Some(hit_region) = region
-                        && active_region == hit_region
-                    {
-                        if let InputRegion::Increment = active_region {
-                            if let Some(event) = self.adjust_by_step(1.0) {
-                                result = event;
-                            }
-                        } else if let InputRegion::Decrement = active_region {
-                            if let Some(event) = self.adjust_by_step(-1.0) {
-                                result = event;
-                            }
+                if let Some(active_region) = self.active
+                    && let Some(hit_region) = region
+                    && active_region == hit_region
+                {
+                    if let InputRegion::Increment = active_region {
+                        if let Some(event) = self.adjust_by_step(1.0) {
+                            result = event;
                         }
+                    } else if let InputRegion::Decrement = active_region
+                        && let Some(event) = self.adjust_by_step(-1.0)
+                    {
+                        result = event;
                     }
                 }
                 self.active = None;
@@ -700,21 +699,25 @@ impl Widget for InputNumber {
                 renderer,
                 self.increment_bounds,
                 true,
-                self.hovered == Some(InputRegion::Increment),
-                self.active == Some(InputRegion::Increment),
                 &self.style,
-                self.motion.hover(),
-                self.motion.press(),
+                SpinnerInteraction {
+                    hovered: self.hovered == Some(InputRegion::Increment),
+                    pressed: self.active == Some(InputRegion::Increment),
+                    hover_amount: self.motion.hover(),
+                    press_amount: self.motion.press(),
+                },
             );
             draw_spinner_button(
                 renderer,
                 self.decrement_bounds,
                 false,
-                self.hovered == Some(InputRegion::Decrement),
-                self.active == Some(InputRegion::Decrement),
                 &self.style,
-                self.motion.hover(),
-                self.motion.press(),
+                SpinnerInteraction {
+                    hovered: self.hovered == Some(InputRegion::Decrement),
+                    pressed: self.active == Some(InputRegion::Decrement),
+                    hover_amount: self.motion.hover(),
+                    press_amount: self.motion.press(),
+                },
             );
         }
 
@@ -851,30 +854,39 @@ impl Widget for InputNumber {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SpinnerInteraction {
+    hovered: bool,
+    pressed: bool,
+    hover_amount: f32,
+    press_amount: f32,
+}
+
 fn draw_spinner_button(
     renderer: &mut Renderer,
     rect: Rect,
     increment: bool,
-    hovered: bool,
-    pressed: bool,
     style: &InputNumberStyle,
-    hover_amount: f32,
-    press_amount: f32,
+    interaction: SpinnerInteraction,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    let background = if hovered {
+    let background = if interaction.hovered {
         lerp_color(
             style.spinner_background,
             style.spinner_hover_background,
-            hover_amount,
+            interaction.hover_amount,
         )
     } else {
         style.spinner_background
     };
-    let background = if pressed {
-        lerp_color(background, style.spinner_pressed_background, press_amount)
+    let background = if interaction.pressed {
+        lerp_color(
+            background,
+            style.spinner_pressed_background,
+            interaction.press_amount,
+        )
     } else {
         background
     };

@@ -263,6 +263,9 @@ impl InputManager {
                 self.ui.modifiers_changed(modifiers.state());
             }
             WindowEvent::Ime(Ime::Commit(text)) => self.ui.commit_text(text),
+            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+                self.ui.preedit_text(text, *cursor);
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let position = Vec2::new(
                     position.x as f32 / self.pointer_scale_factor,
@@ -324,6 +327,7 @@ impl InputManager {
                 }
             }
             WindowEvent::Focused(false) => self.focus_lost(),
+            WindowEvent::Focused(true) => self.ui.focus_gained(),
             _ => {}
         }
         false

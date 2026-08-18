@@ -8,7 +8,7 @@ cell_core = { workspace = true }
 anyhow = { workspace = true }
 env_logger = { workspace = true }
 eui = { path = "../eui" }
-input = { path = "../input", default-features = false, features = ["eui"] }
+input = { path = "../input", default-features = false }
 log = { workspace = true }
 math = { path = "../math" }
 pollster = { workspace = true }

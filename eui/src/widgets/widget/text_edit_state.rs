@@ -19,4 +19,10 @@ pub struct TextEditState {
     pub select_all: bool,
     /// 是否提交当前文本内容（通常对应 Enter）。
     pub submit: bool,
+    /// Current IME composition. This is visual state and is not committed text.
+    pub preedit: Option<String>,
+    /// Copies the current selection to the platform clipboard.
+    pub copy: bool,
+    /// Copies and removes the current selection.
+    pub cut: bool,
 }

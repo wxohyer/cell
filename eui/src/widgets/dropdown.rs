@@ -527,6 +527,16 @@ impl Widget for Dropdown {
         draw_trigger_chevron(renderer, self.trigger_bounds, text_color, &self.style);
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Dropdown, bounds)
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render_popup(renderer);
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty || self.menu.is_dirty()
     }

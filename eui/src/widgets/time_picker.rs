@@ -667,19 +667,17 @@ impl TimePicker {
 
         if self.open {
             self.hovered = self.hit_test_item(pointer.position);
-            if just_released {
-                if let Some(item) = self.hovered {
-                    self.set_draft_item(item);
-                    if !self.need_confirm {
-                        let event = self.commit_draft();
-                        self.open = false;
-                        self.update_popup_bounds();
-                        self.hovered = None;
-                        self.dirty = true;
-                        return event.unwrap_or(TimePickerEvent::Closed);
-                    }
-                    return TimePickerEvent::None;
+            if just_released && let Some(item) = self.hovered {
+                self.set_draft_item(item);
+                if !self.need_confirm {
+                    let event = self.commit_draft();
+                    self.open = false;
+                    self.update_popup_bounds();
+                    self.hovered = None;
+                    self.dirty = true;
+                    return event.unwrap_or(TimePickerEvent::Closed);
                 }
+                return TimePickerEvent::None;
             }
         }
         TimePickerEvent::None
@@ -802,6 +800,19 @@ impl Widget for TimePicker {
             self.style.font_size,
             None,
         );
+    }
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::TimePicker,
+                bounds,
+            )
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_time_picker_popup(self, renderer);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

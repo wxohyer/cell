@@ -717,6 +717,19 @@ impl Widget for ColorPicker {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::ColorPicker,
+                bounds,
+            )
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_color_picker_popup(self, renderer);
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty
     }

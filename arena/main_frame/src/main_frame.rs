@@ -188,13 +188,9 @@ impl MainFrameApplication for MainFrameLayout {
         self.runtime.image_atlas()
     }
 
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(&mut self.runtime);
-    }
-
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         self.sync_root_size(size);
-        self.runtime.update(size)
+        self.runtime.update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {

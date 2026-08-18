@@ -16,11 +16,11 @@
 | `cell_console` | `cell_core` |
 | `math`、`blueprint`、`cell_perf` | `cell_core` |
 | `db` | `cell_core`、`cell_id`、`cell_permission`、`cell_storage` |
-| `eui` | `cell_core`、`animation`、`math` |
+| `eui` | `animation`、`input`、`math` |
 | `eui_components` | `eui`、`math` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
 | `editor` | `cell_core`、`blueprint`、`math` |
-| `input` | `cell_core`、`math`；可选 `eui` |
+| `input` | `cell_core`、`math` |
 | `render` | `cell_core`、`math`、`eui`、`input` |
 | `animation` | `cell_core`、`math`；可选 glTF 资产导入不改变内部 crate 依赖 |
 | `app/*`、`arena/*`、`examples/*` | 直接依赖 `cell_core`，并按目标装配其它模块 |
@@ -65,7 +65,7 @@ cargo metadata --no-deps --format-version 1
 - 平台专属依赖放入对应的 target dependency 表。
 - Markdown 不重复记录精确第三方版本；版本事实只保存在 Cargo manifest 和锁文件。
 
-## 已知例外
+## EUI 输入边界
 
-`input` 通过 feature 可选依赖 `eui`，用于提供集成适配器。任何扩展都应先评估适配器
-是否应放到独立集成 crate 或应用组合层。
+`input` 不依赖 `eui`。平台事件先在 `input` 中归一化为 `UiInputFrame`，再由 `eui` 或
+其它消费者读取；窗口循环、剪贴板和 GPU surface 仍由 `eui_winit` 等组合层拥有。

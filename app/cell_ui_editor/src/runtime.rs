@@ -29,8 +29,7 @@ pub trait CellUiEditorApplication {
         Self: Sized;
     fn font_atlas(&self) -> eui::SharedFontAtlas;
     fn image_atlas(&self) -> eui::SharedImageAtlas;
-    fn apply_input(&mut self, input: &UiInputFrame);
-    fn update(&mut self, size: Vec2) -> eui::UiFrame;
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> eui::UiFrame;
     fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> ProcessedUiFrame;
     fn prepare_benchmark(&mut self, _scenario: &str) {}
     fn benchmark_step(&mut self, _scenario: &str, _sequence: u64) -> BenchmarkStep {
@@ -193,11 +192,10 @@ impl<'a, U: CellUiEditorApplication> State<'a, U> {
     }
     fn update_ui(&mut self, mut timer: Option<&mut FrameTimer>) {
         let started = Instant::now();
-        self.ui.apply_input(self.last_input.ui());
         record_stage(&mut timer, "input.apply", started);
 
         let started = Instant::now();
-        let frame = self.ui.update(self.logical_size);
+        let frame = self.ui.update(self.last_input.ui(), self.logical_size);
         record_stage(&mut timer, "ui.update", started);
         if let Some(timer) = timer.as_deref_mut() {
             timer.stage_duration("ui.layout", frame.timings.layout);

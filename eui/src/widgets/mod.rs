@@ -2,6 +2,7 @@
 //!
 //! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
+pub mod action;
 pub mod badge;
 pub mod button;
 pub mod checkbox;
@@ -12,6 +13,7 @@ pub mod cursor;
 pub mod date_picker;
 pub mod divider;
 pub mod dropdown;
+pub mod focus;
 pub mod frame_container;
 pub mod icon;
 pub mod image;
@@ -22,6 +24,7 @@ pub mod list;
 pub mod menu;
 pub mod message;
 pub mod modal;
+pub mod overlay;
 pub mod popconfirm;
 pub mod popover;
 pub mod progress_bar;
@@ -46,6 +49,7 @@ pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
+pub use action::{UiAction, UiActionKind, UiActionValue};
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,
@@ -66,6 +70,7 @@ pub use divider::{Divider, DividerOrientation, DividerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };
+pub use focus::{FocusManager, FocusOrigin};
 pub use frame_container::FrameContainer;
 pub use icon::{Icon, IconStyle};
 pub use image::{
@@ -88,6 +93,10 @@ pub use message::{
     MessageStyle,
 };
 pub use modal::{Modal, ModalEvent, ModalStyle};
+pub use overlay::{
+    OverlayDescriptor, OverlayDismissPolicy, OverlayEntry, OverlayKind, OverlayLayer,
+    OverlayManager, OverlayPointerPolicy,
+};
 pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
 pub use popover::{Popover, PopoverEvent, PopoverStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};

@@ -603,6 +603,19 @@ impl Widget for DatePicker {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::DatePicker,
+                bounds,
+            )
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_date_picker_popup(self, renderer);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -830,7 +843,7 @@ impl Default for DatePickerStyle {
 }
 
 fn is_leap_year(year: u16) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 fn days_in_month(year: u16, month: u8) -> u8 {

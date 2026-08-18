@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas};
-use math::{Color32, UiMesh, Vec2, Vertex};
+use math::{Color32, UiDrawKind, UiMesh, Vec2, Vertex};
+use std::ops::Range;
 use wgpu::util::DeviceExt;
 
 pub struct UiRenderer {
@@ -8,6 +9,7 @@ pub struct UiRenderer {
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
     num_indices: u32,
+    draw_ranges: Vec<Range<u32>>,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
     font_bind_group_layout: wgpu::BindGroupLayout,
@@ -247,6 +249,7 @@ impl UiRenderer {
             vertex_buffer: None,
             index_buffer: None,
             num_indices: 0,
+            draw_ranges: Vec::new(),
             uniform_buffer,
             uniform_bind_group,
             font_bind_group_layout: font_layout,
@@ -423,6 +426,7 @@ impl UiRenderer {
         }
 
         let mut indices = mesh.indices.clone();
+        let geometry_index_count = indices.len() as u32;
         let mut base_index = vertices.len() as u32;
         for glyph in &mesh.glyphs {
             let min = glyph.min;
@@ -464,6 +468,7 @@ impl UiRenderer {
             self.vertex_buffer = None;
             self.index_buffer = None;
             self.num_indices = 0;
+            self.draw_ranges.clear();
             return;
         }
 
@@ -481,6 +486,22 @@ impl UiRenderer {
 
         self.vertex_buffer = Some(vertex_buffer);
         self.index_buffer = Some(index_buffer);
+        self.draw_ranges = if mesh.draw_ranges().is_empty() {
+            std::iter::once(0..indices.len() as u32).collect()
+        } else {
+            mesh.draw_ranges()
+                .iter()
+                .filter_map(|range| {
+                    let (start, count) = match range.kind {
+                        UiDrawKind::Geometry => (range.start, range.count),
+                        UiDrawKind::Glyph => {
+                            (geometry_index_count + range.start * 6, range.count * 6)
+                        }
+                    };
+                    (count > 0).then_some(start..start + count)
+                })
+                .collect()
+        };
         self.num_indices = indices.len() as u32;
     }
 
@@ -498,7 +519,9 @@ impl UiRenderer {
         {
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            for range in &self.draw_ranges {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
         }
     }
 }

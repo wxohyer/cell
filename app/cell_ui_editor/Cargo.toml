@@ -14,6 +14,6 @@ pollster = { workspace = true }
 blueprint = { path = "../../blueprint" }
 cell_perf = { path = "../../perf" }
 eui = { path = "../../eui" }
-input = { path = "../../input", default-features = false, features = ["eui"] }
+input = { path = "../../input", default-features = false }
 math = { path = "../../math" }
 render = { path = "../../render" }

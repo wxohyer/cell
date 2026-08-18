@@ -2,7 +2,7 @@ use std::any::Any;
 
 use math::{Rect, Vec2};
 
-use crate::{renderer::Renderer, style::Theme};
+use crate::{renderer::Renderer, style::Theme, widgets::overlay::OverlayDescriptor};
 
 use super::{event_context::EventContext, ui_event::UiEvent, widget_id::WidgetId};
 
@@ -44,6 +44,14 @@ pub trait Widget: Any {
     fn bounds(&self) -> Rect;
     /// 将绘制命令写入渲染器。
     fn render(&self, renderer: &mut Renderer);
+    /// Describes a visible portal/overlay owned by this widget, if any.
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        None
+    }
+    /// Paints the detached overlay portion. Inline widgets keep `render` separate.
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render(renderer);
+    }
     /// 控件当前是否需要重新生成几何。
     fn is_dirty(&self) -> bool;
     /// Describes invalidation owned by this node, excluding descendants.

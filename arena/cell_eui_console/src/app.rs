@@ -623,12 +623,12 @@ impl EuiApplication for CellEuiConsole {
         self.pending_clipboard_text.take()
     }
 
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         if let Some(root) = self.widget_mut::<SizeBox>(self.root_size) {
             root.set_width(Some(size.x));
             root.set_height(Some(size.y));
         }
-        self.runtime.update(size)
+        self.runtime.update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {

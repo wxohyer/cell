@@ -642,6 +642,23 @@ impl Widget for Message {
 
     fn render(&self, _renderer: &mut Renderer) {}
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.overlay_bounds()
+            .map(|bounds| super::overlay::OverlayDescriptor {
+                kind: super::overlay::OverlayKind::Message,
+                bounds,
+                pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::Timeout,
+                focus_scope: false,
+                portal: false,
+                creates_stacking_context: false,
+            })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        Message::render_overlay(self, renderer);
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty
     }

@@ -103,6 +103,11 @@ WindowEvent ── handle_window_event ─┬─> UiInputCollector
 `next_frame` 是唯一帧边界。宿主应在同一应用帧内先投递全部事件，再调用一次该方法，
 并把返回的同一份 `InputFrame` 交给所有消费者。
 
+`UiInputFrame` 是平台无关的 UI 子快照，统一包含逻辑像素指针/滚动、帧时间、焦点导航、
+修饰键、窗口焦点、文本提交、IME preedit、光标编辑和 Copy/Cut/Paste 请求。剪贴板内容
+由更高层宿主在看到 Paste 请求后通过 `supply_paste_text` 注入，因此 `input` 不依赖 EUI
+或桌面剪贴板实现。IME preedit 与 commit 分开保存，消费者不得把 preedit 提前写入值。
+
 ## Priority、consume 与同名 Action
 
 每个底层事件的调度规则是：

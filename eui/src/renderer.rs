@@ -6,6 +6,7 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
     SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
 };
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::widgets::Widget;
@@ -38,6 +39,8 @@ pub struct Renderer<'a> {
     images: Option<&'a UiTextureAtlas>,
     clip_stack: Vec<Rect>,
     widget_capture: Option<WidgetCapture>,
+    portal_owners: HashSet<Uuid>,
+    forced_portal_root: Option<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +86,8 @@ impl<'a> Renderer<'a> {
             images,
             clip_stack: Vec::new(),
             widget_capture: None,
+            portal_owners: HashSet::new(),
+            forced_portal_root: None,
         }
     }
 
@@ -97,7 +102,24 @@ impl<'a> Renderer<'a> {
 
     /// Paints one widget while recording which generated geometry belongs to it.
     pub fn render_widget(&mut self, widget: &dyn Widget) {
+        if self.portal_owners.contains(&widget.id()) && self.forced_portal_root != Some(widget.id())
+        {
+            return;
+        }
         self.render_widget_part(widget, |renderer| widget.render(renderer));
+    }
+
+    /// Configures widgets whose paint must be deferred to the global overlay pass.
+    pub(crate) fn set_portal_owners(&mut self, owners: impl IntoIterator<Item = Uuid>) {
+        self.portal_owners.clear();
+        self.portal_owners.extend(owners);
+    }
+
+    /// Paints one deferred portal root while continuing to defer nested portals.
+    pub(crate) fn render_portal_widget(&mut self, widget: &dyn Widget) {
+        let previous = self.forced_portal_root.replace(widget.id());
+        self.render_widget(widget);
+        self.forced_portal_root = previous;
     }
 
     pub(crate) fn render_widget_part(

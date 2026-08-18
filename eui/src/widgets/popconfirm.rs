@@ -214,6 +214,18 @@ impl Widget for Popconfirm {
         self.draw_button(renderer, self.confirm_bounds, &self.confirm_text, true);
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.visible.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::Popconfirm,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::OutsidePointer,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -8,11 +8,17 @@
 
 ## 当前自动化基线
 
-2026-08-18 第一阶段建立基线时：
+2026-08-18 内核运行时重构后的当前基线：
 
-- `cargo test -p eui`：150 项通过；
+- `cargo test -p eui`：163 项通过；
+- `cargo test -p input`：44 项通过；
+- `cargo test -p math`：101 项单元测试和 3 项公开 API 测试通过；
+- `cargo test -p render --lib`：26 项通过；
 - `cargo test -p eui_components`：7 项通过；
-- `cargo test -p ui_showcase`：作为 Showcase 路由和首帧几何基线；
+- `cargo test -p ui_showcase`：6 项通过，覆盖路由、首帧、浮层命令和容器增删；
+- 相关七个包执行 `cargo clippy --all-targets -- -D warnings`；
+- `input`、`eui`、`eui_components`、`eui_winit`、`ui_showcase` 执行
+  `wasm32-unknown-unknown` 编译检查；
 - `cargo fmt --all -- --check`、`python3 scripts/check_docs.py` 与 `git diff --check`：作为提交前
   静态门槛。
 

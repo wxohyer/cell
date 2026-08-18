@@ -1001,7 +1001,7 @@ fn generate_cube_skybox_mesh(device: &wgpu::Device) -> Result<SkyboxMesh> {
 }
 
 fn load_enviro_dome_mesh(device: &wgpu::Device, path: &Path) -> Result<SkyboxMesh> {
-    let (document, buffers, _images) = gltf::import(&path)
+    let (document, buffers, _images) = gltf::import(path)
         .with_context(|| format!("无法加载 EnviroDome 模型：{}", path.display()))?;
 
     let mesh = document

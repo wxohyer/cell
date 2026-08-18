@@ -25,6 +25,7 @@ pub struct TextInput {
     bounds: Rect,
     field_bounds: Rect,
     cursor: usize,
+    preedit: String,
     selection_anchor: Option<usize>,
     pointer_selecting: bool,
     focused: bool,
@@ -65,6 +66,7 @@ impl TextInput {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cursor: 0,
+            preedit: String::new(),
             selection_anchor: None,
             pointer_selecting: false,
             focused: false,
@@ -109,6 +111,10 @@ impl TextInput {
 
     pub fn cursor(&self) -> usize {
         self.cursor
+    }
+
+    pub fn preedit(&self) -> &str {
+        &self.preedit
     }
 
     pub fn is_focused(&self) -> bool {
@@ -291,6 +297,9 @@ impl TextInput {
 
         if self.focused != interaction.focus {
             self.focused = interaction.focus;
+            if !self.focused {
+                self.preedit.clear();
+            }
             self.dirty = true;
         }
         if self.focus_visible != interaction.focus_visible {
@@ -299,13 +308,31 @@ impl TextInput {
         }
 
         if self.focused
-            && !self.read_only
             && let Some(edit) = interaction.text_edit
         {
+            if let Some(preedit) = edit.preedit.as_ref()
+                && self.preedit != *preedit
+            {
+                self.preedit.clone_from(preedit);
+                self.dirty = true;
+            }
             if edit.select_all {
                 self.select_all();
             }
+            if edit.copy || edit.cut {
+                event.clipboard_text = self
+                    .selection_range()
+                    .map(|selection| self.text[selection].to_owned());
+            }
+            if self.read_only {
+                return event;
+            }
+            if edit.cut && self.delete_selection() {
+                event.changed = true;
+                self.dirty = true;
+            }
             if let Some(mut insert) = edit.insert {
+                self.preedit.clear();
                 if !self.multiline {
                     insert.retain(|ch| ch != '\n');
                 }
@@ -657,14 +684,20 @@ impl Widget for TextInput {
         let available_width = (self.field_bounds.width() - padding.x * 2.0).max(1.0);
 
         let mut text_layout = None;
+        let composition = (!self.preedit.is_empty()).then(|| {
+            let mut text = self.text.clone();
+            text.insert_str(self.cursor, &self.preedit);
+            text
+        });
+        let visual_text = composition.as_deref().unwrap_or(&self.text);
 
-        if self.text.is_empty() {
+        if visual_text.is_empty() {
             if let Some(placeholder) = self.placeholder.as_deref() {
                 let layout = self.layout_text_at_field(renderer, placeholder, available_width);
                 renderer.draw_text_layout(&layout, placeholder_color);
             }
         } else {
-            let layout = self.layout_text_at_field(renderer, &self.text, available_width);
+            let layout = self.layout_text_at_field(renderer, visual_text, available_width);
             if self.focused
                 && let Some(selection) = self.selection_range()
             {
@@ -690,6 +723,23 @@ impl Widget for TextInput {
                 );
             }
             renderer.draw_text_layout(&layout, text_color);
+            if !self.preedit.is_empty() {
+                let before =
+                    self.layout_text_at_field(renderer, &self.text[..self.cursor], available_width);
+                let through_preedit = self.layout_text_at_field(
+                    renderer,
+                    &visual_text[..self.cursor + self.preedit.len()],
+                    available_width,
+                );
+                let start_x = layout_end_x(&before, layout.bounds.min.x);
+                let end_x = layout_end_x(&through_preedit, layout.bounds.min.x);
+                let y = (layout.bounds.max.y + 1.0).min(self.field_bounds.max.y - padding.y);
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(start_x, y), Vec2::new(end_x, y + 1.0)),
+                    Some(self.style.caret_color),
+                    None,
+                );
+            }
             text_layout = Some(layout);
         }
 
@@ -697,8 +747,9 @@ impl Widget for TextInput {
             let text_layout = text_layout.unwrap_or_else(|| {
                 self.layout_text_at_field(renderer, &self.text, available_width)
             });
-            let prefix = &self.text[..self.cursor];
-            let prefix_layout = self.layout_text_at_field(renderer, prefix, available_width);
+            let mut prefix = self.text[..self.cursor].to_owned();
+            prefix.push_str(&self.preedit);
+            let prefix_layout = self.layout_text_at_field(renderer, &prefix, available_width);
 
             // 字形四边形只描述实际墨迹，空格等字符没有四边形。光标位置必须使用
             // 逻辑排版宽度，否则输入尾随空格后光标不会前进。
@@ -853,11 +904,12 @@ impl Default for TextInputStyle {
 }
 
 /// 文本输入控件在一帧内产生的事件信息。
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
     pub changed: bool,
     pub submitted: bool,
     pub focus_requested: bool,
+    pub clipboard_text: Option<String>,
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -913,6 +965,38 @@ mod tests {
         assert!(event.changed);
         assert_eq!(input.text(), "新内容");
         assert!(input.selection_range().is_none());
+    }
+
+    #[test]
+    fn copy_cut_and_ime_preedit_keep_clipboard_and_committed_text_separate() {
+        let mut input = TextInput::new();
+        input.set_text("hello");
+
+        let copied = input.update_interaction(WidgetInteraction {
+            focus: true,
+            text_edit: Some(TextEditState {
+                select_all: true,
+                copy: true,
+                preedit: Some("拼音".into()),
+                ..TextEditState::default()
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert_eq!(copied.clipboard_text.as_deref(), Some("hello"));
+        assert_eq!(input.text(), "hello");
+        assert_eq!(input.preedit(), "拼音");
+
+        let cut = input.update_interaction(WidgetInteraction {
+            focus: true,
+            text_edit: Some(TextEditState {
+                cut: true,
+                ..TextEditState::default()
+            }),
+            ..WidgetInteraction::default()
+        });
+        assert_eq!(cut.clipboard_text.as_deref(), Some("hello"));
+        assert!(cut.changed);
+        assert_eq!(input.text(), "");
     }
 
     fn render_caret(input: &TextInput) -> Rect {

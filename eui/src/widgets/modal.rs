@@ -183,6 +183,18 @@ impl Widget for Modal {
         renderer.render_widget(self.content.as_ref());
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.visible.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::Modal,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::ModalBackground,
+            focus_scope: true,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+
     fn is_dirty(&self) -> bool {
         if self.visible {
             self.dirty || self.content.is_dirty()

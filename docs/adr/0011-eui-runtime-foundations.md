@@ -14,6 +14,10 @@ EUI 已经提供布局、主题、声明式构建和大量基础控件，但输�
 本 ADR 记录 EUI 内核演进必须遵守的目标约束。状态为 Accepted 表示目标架构已经采纳，
 不表示下述机制已经全部实现；当前能力仍以源码、crate README 和验证结果为准。
 
+截至 2026-08-18，单帧输入依赖方向、FocusManager/Modal scope、统一 Action 兼容流、
+OverlayManager/Portal 以及 UiMesh 保序绘制区段已经实现。事件路由去除内置控件 downcast、
+Widget Descriptor 全面替换 Builder match，以及 measure/arrange 布局收敛仍在迁移中。
+
 ## 决策
 
 ### 单一输入边界

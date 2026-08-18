@@ -338,15 +338,14 @@ impl CellUiEditorApplication for UiEditor {
     fn image_atlas(&self) -> eui::SharedImageAtlas {
         self.declarative.runtime().image_atlas()
     }
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(self.declarative.runtime_mut());
-    }
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         if (size - self.size).length_squared() > f32::EPSILON {
             self.size = size;
             self.declarative.resize(size);
         }
-        self.declarative.runtime_mut().update(size)
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
     }
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> ProcessedUiFrame {
         let mut rebuild = false;

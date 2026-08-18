@@ -10,7 +10,10 @@
 
 - 基于 preferred size 与父级可用尺寸的保留式布局和逻辑像素坐标；
 - 捕获、目标、冒泡三阶段指针事件；
-- 指针捕获、焦点、滚动和文本输入；
+- 指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
+- 统一 `OverlayManager`，让绘制、命中阻断和 Modal 焦点读取同一浮层栈；
+- 保序 `UiMesh` 绘制区段，正确交错几何、图片、文字与 Portal 浮层；
+- 控件无关的 `UiAction` 应用输出流，并保留 typed event 兼容入口；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；

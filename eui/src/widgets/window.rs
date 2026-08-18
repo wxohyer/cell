@@ -1003,6 +1003,18 @@ impl Widget for Window {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.open.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::Window,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::Manual,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+
     fn is_dirty(&self) -> bool {
         if self.dirty {
             return true;

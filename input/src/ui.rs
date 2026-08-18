@@ -1,5 +1,3 @@
-#[cfg(feature = "eui")]
-use eui::UiRuntime;
 use math::Vec2;
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -9,6 +7,20 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 pub enum UiFocusNavigation {
     Next,
     Previous,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct UiModifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UiImePreedit {
+    pub text: String,
+    pub cursor: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,65 +44,15 @@ pub struct UiInputFrame {
     move_to_end: bool,
     select_all: bool,
     copy: bool,
+    cut: bool,
+    paste: bool,
+    paste_text: Option<String>,
+    modifiers: UiModifiers,
+    window_focused: Option<bool>,
+    ime_preedit: Option<UiImePreedit>,
 }
 
 impl UiInputFrame {
-    #[cfg(feature = "eui")]
-    pub fn apply(&self, runtime: &mut UiRuntime) {
-        runtime.advance_time(self.delta_seconds);
-        match (self.pointer_left, self.pointer_position) {
-            (true, _) => runtime.pointer_left(),
-            (_, Some(position)) => runtime.pointer_moved(position),
-            _ => {}
-        }
-
-        if self.pointer_pressed {
-            runtime.pointer_pressed();
-        }
-        if self.pointer_released {
-            runtime.pointer_released();
-        }
-        if self.scroll_delta.length_squared() > f32::EPSILON {
-            runtime.scroll(self.scroll_delta);
-        }
-        if self.activate {
-            runtime.activate();
-        }
-        for navigation in &self.focus_navigation {
-            match navigation {
-                UiFocusNavigation::Next => runtime.focus_next(),
-                UiFocusNavigation::Previous => runtime.focus_previous(),
-            }
-        }
-        if self.submit_text {
-            runtime.submit_text();
-        }
-        if !self.inserted_text.is_empty() {
-            runtime.insert_text(&self.inserted_text);
-        }
-        for _ in 0..self.backspace {
-            runtime.backspace();
-        }
-        for _ in 0..self.delete {
-            runtime.delete();
-        }
-        for _ in 0..self.move_left {
-            runtime.move_left();
-        }
-        for _ in 0..self.move_right {
-            runtime.move_right();
-        }
-        if self.move_to_start {
-            runtime.move_to_start();
-        }
-        if self.move_to_end {
-            runtime.move_to_end();
-        }
-        if self.select_all {
-            runtime.select_all();
-        }
-    }
-
     pub fn pointer_pressed(&self) -> bool {
         self.pointer_pressed
     }
@@ -167,6 +129,34 @@ impl UiInputFrame {
     pub fn copy_requested(&self) -> bool {
         self.copy
     }
+
+    pub fn cut_requested(&self) -> bool {
+        self.cut
+    }
+
+    pub fn paste_requested(&self) -> bool {
+        self.paste
+    }
+
+    pub fn paste_text(&self) -> Option<&str> {
+        self.paste_text.as_deref()
+    }
+
+    pub fn supply_paste_text(&mut self, text: impl Into<String>) {
+        self.paste_text = Some(text.into());
+    }
+
+    pub fn modifiers(&self) -> UiModifiers {
+        self.modifiers
+    }
+
+    pub fn window_focused(&self) -> Option<bool> {
+        self.window_focused
+    }
+
+    pub fn ime_preedit(&self) -> Option<&UiImePreedit> {
+        self.ime_preedit.as_ref()
+    }
 }
 
 // Collector that accumulates input events for the UI system.
@@ -190,7 +180,11 @@ pub struct UiInputCollector {
     move_to_end: bool,
     select_all: bool,
     copy: bool,
+    cut: bool,
+    paste: bool,
     modifiers: ModifiersState,
+    window_focused: Option<bool>,
+    ime_preedit: Option<UiImePreedit>,
 }
 
 impl UiInputCollector {
@@ -235,6 +229,18 @@ impl UiInputCollector {
             && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("c"))
         {
             self.copy = true;
+            return;
+        }
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("x"))
+        {
+            self.cut = true;
+            return;
+        }
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("v"))
+        {
+            self.paste = true;
             return;
         }
         if let Some(text) = &event.text {
@@ -294,9 +300,23 @@ impl UiInputCollector {
         self.pointer_down = false;
         self.pointer_pressed = false;
         self.pointer_left = true;
+        self.window_focused = Some(false);
+        self.ime_preedit = None;
+    }
+
+    pub fn focus_gained(&mut self) {
+        self.window_focused = Some(true);
+    }
+
+    pub fn preedit_text(&mut self, text: &str, cursor: Option<(usize, usize)>) {
+        self.ime_preedit = Some(UiImePreedit {
+            text: text.to_owned(),
+            cursor,
+        });
     }
 
     pub fn commit_text(&mut self, text: &str) {
+        self.ime_preedit = Some(UiImePreedit::default());
         self.push_text(text);
     }
 
@@ -334,6 +354,17 @@ impl UiInputCollector {
             move_to_end: self.move_to_end,
             select_all: self.select_all,
             copy: self.copy,
+            cut: self.cut,
+            paste: self.paste,
+            paste_text: None,
+            modifiers: UiModifiers {
+                shift: self.modifiers.shift_key(),
+                control: self.modifiers.control_key(),
+                alt: self.modifiers.alt_key(),
+                command: self.modifiers.super_key(),
+            },
+            window_focused: self.window_focused.take(),
+            ime_preedit: self.ime_preedit.take(),
         };
         self.pointer_left = false;
         self.pointer_pressed = false;
@@ -349,6 +380,8 @@ impl UiInputCollector {
         self.move_to_end = false;
         self.select_all = false;
         self.copy = false;
+        self.cut = false;
+        self.paste = false;
         frame
     }
 
@@ -441,5 +474,37 @@ mod tests {
 
         assert!(collector.next_frame(None).copy_requested());
         assert!(!collector.next_frame(None).copy_requested());
+    }
+
+    #[test]
+    fn ime_preedit_and_window_focus_are_transient_without_committing_text() {
+        let mut collector = UiInputCollector::default();
+        collector.focus_gained();
+        collector.preedit_text("拼音", Some((0, 6)));
+
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.window_focused(), Some(true));
+        assert_eq!(frame.ime_preedit().unwrap().text, "拼音");
+        assert!(frame.inserted_text().is_empty());
+
+        let next = collector.next_frame(None);
+        assert_eq!(next.window_focused(), None);
+        assert!(next.ime_preedit().is_none());
+    }
+
+    #[test]
+    fn cut_and_paste_requests_are_emitted_once_and_paste_data_is_supplied_later() {
+        let mut collector = UiInputCollector {
+            cut: true,
+            paste: true,
+            ..UiInputCollector::default()
+        };
+        let mut frame = collector.next_frame(None);
+        assert!(frame.cut_requested());
+        assert!(frame.paste_requested());
+        frame.supply_paste_text("clipboard");
+        assert_eq!(frame.paste_text(), Some("clipboard"));
+        assert!(!collector.next_frame(None).cut_requested());
+        assert!(!collector.next_frame(None).paste_requested());
     }
 }

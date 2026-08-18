@@ -34,6 +34,7 @@
 | Enter / Space / Escape | 只作用于当前焦点或活动 FocusScope，不触发背景控件 |
 | 文本与 IME | Preedit 不提前写入值，Commit 写入一次，caret 位置提供给平台层 |
 | Copy/Paste/Cut | 编辑命令只发送给当前可编辑焦点，read-only 控件不改变 |
+| 拖动中窗口失焦/指针离开 | 捕获目标收到 Pointer Cancel，pressed/dragging 清零且不触发提交 |
 
 ## 图层与焦点矩阵
 

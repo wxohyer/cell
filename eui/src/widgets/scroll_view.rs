@@ -502,6 +502,16 @@ impl ScrollView {
                     self.dirty = true;
                 }
             }
+            PointerEventKind::Cancel => {
+                let vertical_changed = self.vertical_scrollbar.cancel_interaction();
+                let horizontal_changed = self.horizontal_scrollbar.cancel_interaction();
+                if vertical_changed || horizontal_changed {
+                    self.dirty = true;
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
         }
     }
 

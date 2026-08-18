@@ -6,6 +6,8 @@ pub enum PointerEventKind {
     Down,
     Up,
     Move,
+    /// The active pointer stream ended without a matching pointer-up.
+    Cancel,
 }
 
 /// 指针事件负载，描述鼠标或触摸的细节。

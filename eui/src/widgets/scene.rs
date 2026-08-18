@@ -537,10 +537,24 @@ impl UiScene {
             }
             self.last_pointer_position = Some(pointer.position);
         } else {
-            self.last_pointer_position = None;
-            if !input.pointer_pressed {
-                self.pointer_capture = None;
+            if !input.pointer_pressed
+                && let Some(path) = self.pointer_capture.take()
+            {
+                let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
+                dispatch_pointer_event_on_path(
+                    self.root_mut(),
+                    PointerState {
+                        position,
+                        pressed: false,
+                        released: false,
+                    },
+                    PointerEventKind::Cancel,
+                    &path,
+                    &mut frame,
+                );
+                frame.pointer_capture_request = None;
             }
+            self.last_pointer_position = None;
         }
 
         if input.scroll_delta.length_squared() > f32::EPSILON {
@@ -2817,6 +2831,7 @@ mod tests {
                 }
                 PointerEventKind::Move => ctx.request_paint(),
                 PointerEventKind::Up => ctx.release_pointer(),
+                PointerEventKind::Cancel => ctx.release_pointer(),
             }
         }
 
@@ -2903,6 +2918,38 @@ mod tests {
                 PointerEventKind::Up,
             ]
         );
+        assert!(scene.pointer_capture.is_none());
+    }
+
+    #[test]
+    fn missing_pointer_cancels_capture_before_clearing_the_path() {
+        let pointer_events = Rc::new(RefCell::new(Vec::new()));
+        let probe = EventOutputProbe {
+            leaf: TestLeaf::new(),
+            pointer_events: pointer_events.clone(),
+            layout_count: Rc::new(Cell::new(0)),
+        };
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.push(probe);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+        scene.update(
+            Vec2::new(120.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+        assert!(pointer_events.borrow().contains(&PointerEventKind::Cancel));
         assert!(scene.pointer_capture.is_none());
     }
 

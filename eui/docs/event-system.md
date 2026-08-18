@@ -12,7 +12,8 @@
 `UiAction`，请求焦点、指针捕获/释放、Paint/Layout 失效，并返回光标或剪贴板输出；Scene
 按传播顺序合并结果，同一种单值请求以后到的处理器为准。
 
-`UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer/Wheel
+`UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer 包含
+Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up 的情况下结束。Pointer/Wheel
 沿命中路径传播；键盘、文字、输入法和编辑命令沿当前焦点路径传播；FocusOut/FocusIn
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
@@ -44,8 +45,9 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 窗口拖动等操作即使移出原命中区域也应继续收到事件，并在结束时可靠释放捕获。
 
 事件处理器使用 `capture_pointer` 和 `release_pointer` 明确管理捕获；pointer up 后 Scene
-还会无条件释放，防止异常路径留下悬挂捕获。迁移期对尚未显式请求的 pointer down 保留
-自动捕获命中路径的兼容回退，新控件不应依赖该回退。
+还会无条件释放。窗口失焦、指针离开宿主或输入源消失时，Scene 会先沿捕获路径分发
+Pointer Cancel，再清空路径，让控件结束 pressed/dragging 状态。迁移期对尚未显式请求的
+pointer down 保留自动捕获命中路径的兼容回退，新控件不应依赖该回退。
 
 ## 焦点与文本
 

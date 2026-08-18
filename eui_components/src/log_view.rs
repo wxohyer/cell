@@ -513,7 +513,13 @@ impl Widget for LogView {
                 ctx.release_pointer();
                 ctx.request_paint();
             }
-            PointerEventKind::Move | PointerEventKind::Up => {}
+            PointerEventKind::Cancel if self.pointer_selecting => {
+                self.pointer_selecting = false;
+                self.dirty = true;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+            PointerEventKind::Move | PointerEventKind::Up | PointerEventKind::Cancel => {}
         }
     }
 }
@@ -521,6 +527,7 @@ impl Widget for LogView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::PointerEvent;
 
     fn row(sequence: u64) -> LogEntry {
         LogEntry::new(sequence, LogKind::Info, format!("row {sequence}"))
@@ -562,5 +569,31 @@ mod tests {
         view.select_all();
 
         assert_eq!(view.selected_text().as_deref(), Some("first  ·  second"));
+    }
+
+    #[test]
+    fn pointer_cancel_ends_selection_drag_without_clearing_selection() {
+        let mut view = LogView::new();
+        view.set_rows([row(1)]);
+        view.pointer_selecting = true;
+        view.selection_anchor = Some(TextPosition { row: 0, byte: 0 });
+        view.selection_head = Some(TextPosition { row: 0, byte: 2 });
+        let view_id = view.id();
+        let path = [view_id];
+        let cancel = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Cancel,
+                position: Vec2::ZERO,
+                pressed: false,
+            }),
+            target: view_id,
+        };
+
+        let mut ctx = EventContext::new(UiEventPhase::Target, view_id, view_id, &path);
+        view.handle_event(&mut ctx, &cancel);
+
+        assert!(!view.pointer_selecting);
+        assert!(view.selection_anchor.is_some());
+        assert!(view.selection_head.is_some());
     }
 }

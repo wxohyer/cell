@@ -29,7 +29,8 @@ Pointer、Wheel、Key、Text、IME、Focus 与 Command 共享 Capture/Target/Bub
 Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优先命中、浮层 viewport、IME
 光标矩形和活动/全部子节点遍历；因此 Scene 的生产路径不需要识别具体控件 Rust 类型。
 尚未迁移的拖动控件暂时保留 pointer down 自动捕获的兼容回退；显式 `EventContext`
-捕获是新控件的权威入口，pointer up 始终由 Scene 兜底释放。
+捕获是新控件的权威入口。pointer up 始终由 Scene 兜底释放；若指针流异常结束，Scene
+先向捕获目标发送 Pointer Cancel，再清理捕获路径和控件瞬态状态。
 统一事件内核的后续迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 

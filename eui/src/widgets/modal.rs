@@ -300,6 +300,10 @@ impl Widget for Modal {
                         self.background_pressed = false;
                     }
                 }
+                PointerEventKind::Cancel => {
+                    self.background_pressed = false;
+                    ctx.release_pointer();
+                }
             }
         }
     }

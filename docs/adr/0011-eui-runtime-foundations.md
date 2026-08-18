@@ -25,7 +25,8 @@ ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级
 浮层 viewport、IME 光标和隐藏页面查找也已改为 Widget 协议，Scene 生产路径不再依赖具体
 控件 downcast。`EventContext` 已统一承载 Action、焦点、指针捕获、失效、光标与剪贴板输出，
 Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；尚未迁移的拖动控件保留
-pointer down 自动捕获兼容回退。声明式内置构造和默认 binding 已进入统一 Registry。
+pointer down 自动捕获兼容回退。指针流异常终止会分发 Pointer Cancel，已迁移控件据此
+清除 pressed/dragging 状态。声明式内置构造和默认 binding 已进入统一 Registry。
 完整 Widget Descriptor schema、聚合 `WidgetInteraction` 的退出，以及 measure/arrange
 布局收敛仍在迁移中。
 

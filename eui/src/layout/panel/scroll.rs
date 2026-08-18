@@ -55,4 +55,40 @@ impl ScrollbarState {
         self.thumb_pressed = false;
         self.thumb_drag_anchor = 0.0;
     }
+
+    /// Clears transient pointer state while preserving laid-out track geometry.
+    pub fn cancel_interaction(&mut self) -> bool {
+        let changed =
+            self.thumb_hovered || self.thumb_pressed || self.thumb_drag_anchor.abs() > f32::EPSILON;
+        self.thumb_hovered = false;
+        self.thumb_pressed = false;
+        self.thumb_drag_anchor = 0.0;
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_interaction_preserves_geometry_and_clears_transient_state() {
+        let track = Rect::from_min_max(math::Vec2::ZERO, math::Vec2::new(10.0, 100.0));
+        let thumb = Rect::from_min_max(math::Vec2::ZERO, math::Vec2::new(10.0, 20.0));
+        let mut state = ScrollbarState {
+            track: Some(track),
+            thumb: Some(thumb),
+            thumb_hovered: true,
+            thumb_pressed: true,
+            thumb_drag_anchor: 4.0,
+        };
+
+        assert!(state.cancel_interaction());
+        assert_eq!(state.track, Some(track));
+        assert_eq!(state.thumb, Some(thumb));
+        assert!(!state.thumb_hovered);
+        assert!(!state.thumb_pressed);
+        assert_eq!(state.thumb_drag_anchor, 0.0);
+        assert!(!state.cancel_interaction());
+    }
 }

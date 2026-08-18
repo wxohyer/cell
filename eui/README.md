@@ -8,7 +8,7 @@
 
 ## 当前能力
 
-- measure/arrange 两阶段布局与逻辑像素坐标；
+- 基于 preferred size 与父级可用尺寸的保留式布局和逻辑像素坐标；
 - 捕获、目标、冒泡三阶段指针事件；
 - 指针捕获、焦点、滚动和文本输入；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
@@ -46,6 +46,8 @@ cargo run -p eui_test
 
 - [架构与帧生命周期](docs/architecture.md)
 - [事件系统](docs/event-system.md)
+- [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [复合控件参考](docs/components.md)
 - [EUI Widgets 示例](../examples/eui/widgets/README.md)
+- [统一输入、事件、图层与焦点内核 ADR](../docs/adr/0011-eui-runtime-foundations.md)

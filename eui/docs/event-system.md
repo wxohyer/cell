@@ -10,6 +10,11 @@
 
 控件可以通过 `EventContext::stop_propagation` 终止后续传播。
 
+当前 `UiEventKind` 只覆盖 Pointer。Button、Picker、文本编辑等内置控件仍由场景的兼容
+交互分支驱动，并通过 `UiFrame` 的控件专用事件数组输出；这不是已经完成的统一事件模型。
+Keyboard、Text、IME、Focus 和 Command 接入同一路由的目标与迁移约束见
+[ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
+
 ## 指针捕获
 
 Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Slider、Scrollbar、

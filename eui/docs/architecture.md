@@ -11,19 +11,22 @@ render 负责 GPU 资源与提交。
 归一化输入
     -> 命中测试与事件传播
     -> Widget 状态更新
-    -> measure
-    -> arrange
+    -> preferred size 计算
+    -> 按父级可用尺寸布局
     -> 绘制描述与 UiMesh
     -> render 提交
 ```
 
 Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化跳过布局，只重建
-绘制网格；尺寸或结构变化会重新布局当前活动树。容器通过统一的 `visit_children` 协议
-暴露活动子节点，场景的交互更新、帧需求聚合和浮层遍历不再维护容器类型清单。
+绘制网格；尺寸或结构变化会重新布局当前活动树。容器通过 `visit_children` 暴露活动
+子节点，但当前命中测试、交互更新和浮层收集仍保留具体控件分支。统一事件、图层和焦点
+内核的目标约束与兼容路径见
+[ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
-场景按普通内容、Picker/Dropdown popup、`Window`、Popover/Popconfirm/ContextMenu、
-`Modal`、`Message` 的顺序合成浮层。每个高层浮层会剔除其覆盖范围内的低层字形，且
-指针只分发给当前最高浮层路径；临时浮层的外部点击用于关闭浮层，不会穿透并激活背景控件。
+当前场景按普通内容、Picker/Dropdown popup、`Window`、Popover/Popconfirm/ContextMenu、
+`Modal`、`Message` 的顺序合成已接入场景的浮层。每个高层浮层会剔除其覆盖范围内的低层
+字形，且指针只分发给当前最高浮层路径；这属于迁移前兼容实现，不是最终的全局 Overlay
+Manager。尚未迁移的控件不得据此声称具有相同的裁剪与堆叠保证。
 
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。
 
@@ -50,7 +53,8 @@ Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于�
 ## 与其他模块协作
 
 - `math`：提供几何、颜色、描边、Path 和 UI mesh 类型。
-- `input`：可选适配器把输入帧应用到 `UiRuntime`。
+- `input`：当前通过可选适配器把输入帧逐项应用到 `UiRuntime`；目标依赖方向和单帧入口见
+  ADR-0011。
 - `render`：消费 EUI 产生的网格与绘制状态。
 - `eui_winit`：为桌面 EUI 应用复用事件循环、InputFrame、帧调度、IME 和 GPU 提交。
 - `app/*`：拥有业务状态同步；特殊平台生命周期可继续由应用组合根负责。

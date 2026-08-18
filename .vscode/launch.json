@@ -5,6 +5,20 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Debug executable 'ui_showcase'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=ui_showcase",
+                    "--package=ui_showcase"
+                ]
+            },
+            "args": []
+        },
+        
+        {
             "name": "Debug executable 'layout'",
             "type": "lldb",
             "request": "launch",

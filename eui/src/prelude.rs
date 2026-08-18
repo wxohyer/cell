@@ -17,32 +17,4 @@ pub use crate::style::{
     FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
 };
 
-pub use crate::widgets::{
-    Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
-    BadgeStatus, BadgeStyle, Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas,
-    CanvasTransform, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual, Collapse,
-    CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize, CollapseStyle,
-    CollapseTrigger, ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContextMenu,
-    ContextMenuEvent, ContextMenuStyle, CursorIcon, DatePicker, DatePickerEvent, DatePickerStyle,
-    DateValue, DetailsPanel, Divider, DividerOrientation, DividerStyle, DockItem, DockPanel,
-    DockPanelStyle, DockRegion, DockSize, Dropdown, DropdownEvent, DropdownOpenSource,
-    DropdownPlacement, DropdownStyle, DropdownTrigger, FrameContainer, GridPanel, HBox, Icon,
-    IconStyle, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection, ImageFit,
-    ImageNineSlice, ImageSource, ImageStyle, ImageTiling, InputNumber, InputNumberEvent,
-    InputNumberStyle, Inspector, InspectorCategory, InspectorEvent, InspectorProperty,
-    InspectorResponse, InspectorStyle, InspectorValue, Label, LabelStyle, ListItem, ListItemId,
-    ListView, ListViewEvent, ListViewStyle, Menu, MenuEntry, MenuError, MenuEvent, MenuItem,
-    MenuItemId, MenuMode, MenuStyle, Message, MessageCloseReason, MessageConfig, MessageEvent,
-    MessageId, MessageItem, MessageKind, MessageStyle, Modal, ModalEvent, ModalStyle,
-    NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Panel, PointerState, Popconfirm,
-    PopconfirmEvent, PopconfirmStyle, Popover, PopoverEvent, PopoverStyle, ProgressBar,
-    ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel,
-    RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
-    SegmentedEvent, SegmentedStyle, Select, SelectEvent, SelectStyle, SizeBox, Slider,
-    SliderResponse, SliderStyle, Switch, SwitchEvent, SwitchStyle, TabEvent, TabId, TabPage,
-    TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle,
-    TimePicker, TimePickerEvent, TimePickerStyle, TimeValue, TreeNode, TreeNodeId, TreeView,
-    TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget,
-    WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, Window, WindowEvent, WindowStyle,
-    WrapBox,
-};
+pub use crate::widget_api::*;

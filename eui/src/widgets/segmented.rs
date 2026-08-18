@@ -4,8 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
@@ -26,6 +30,14 @@ impl Default for SegmentId {
 impl SegmentId {
     pub fn new() -> Self {
         SegmentId(Uuid::new_v4())
+    }
+
+    pub fn as_uuid(self) -> Uuid {
+        self.0
+    }
+
+    pub fn from_uuid(value: Uuid) -> Self {
+        Self(value)
     }
 }
 
@@ -327,6 +339,31 @@ impl Widget for SegmentedControl {
 
     fn is_focusable(&self) -> bool {
         self.enabled && !self.segments.is_empty()
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::SegmentedControl
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = SegmentedControl::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        match event {
+            SegmentedEvent::None => WidgetUpdate::default(),
+            SegmentedEvent::SelectionChanged { id, index } => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id.as_uuid())),
+                    },
+                ),
+            ),
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

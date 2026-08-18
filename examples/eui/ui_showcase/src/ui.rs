@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, Collapse, DatePickerEvent, DeclarativeError, DeclarativeUi,
-    FontAtlas, Message, MessageConfig, MessageEvent, MessageKind, ModalEvent, PopconfirmEvent,
-    PopoverEvent, TabView, TimePickerEvent, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry,
-    WidgetId, WrapBox,
+    BuildOutput, Collapse, DatePickerEvent, DeclarativeError, DeclarativeUi, FontAtlas, Message,
+    MessageConfig, MessageEvent, MessageKind, ModalEvent, PopconfirmEvent, PopoverEvent, TabView,
+    TimePickerEvent, UiActionKind, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
+    WrapBox,
 };
 use eui_components::{ActiveStatGroups, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
@@ -441,9 +441,12 @@ impl EuiApplication for UiShowcase {
             changed |= self.sync_search_route();
         }
 
-        for (widget, event) in &frame.button_events {
-            if matches!(event, ButtonEvent::Clicked)
-                && let Some(command) = self.declarative.command_for(*widget).map(str::to_owned)
+        for action in &frame.actions {
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
             {
                 changed |= self.execute(&command);
             }

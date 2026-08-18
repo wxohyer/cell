@@ -19,8 +19,9 @@ render 负责 GPU 资源与提交。
 
 Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化跳过布局，只重建
 绘制网格；尺寸或结构变化会重新布局当前活动树。容器通过 `visit_children` 暴露活动
-子节点。当前命中测试和内置控件交互更新仍保留具体控件兼容分支；统一事件内核的后续
-迁移约束见
+子节点。基础输入、选择、按钮和轻量反馈浮层已使用 Widget 级运行时协议，`ScrollView`
+也通过该协议消费滚轮；Picker、列表和复杂复合控件的交互更新仍保留具体控件兼容分支。
+统一事件内核的后续迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
 `OverlayManager` 是 Popup、`Window`、Popover/Popconfirm/ContextMenu、`Modal` 和
@@ -33,6 +34,10 @@ Window/Modal 内的 Popup 排在所属表面之上，但整个上下文仍低于
 阶段绘制一次。
 
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。
+
+声明式 XML 的内置标签和应用自定义标签统一由 `WidgetFactoryRegistry` 查询。内置注册项
+同时声明默认绑定属性，构建器不再维护独立的 tag match 和 binding tag match。当前注册
+描述只覆盖构造和默认绑定；完整属性、样式、Action 与 child/slot schema 仍在迁移。
 
 ## Mesh 诊断快照
 

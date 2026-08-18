@@ -11,9 +11,9 @@ use std::{
 
 use math::{Rect, UiMesh, Vec2};
 
-use super::action::{UiAction, UiActionKind, UiActionValue};
-use super::button::{Button, ButtonEvent};
-use super::checkbox::{Checkbox, CheckboxEvent};
+use super::action::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+use super::button::ButtonEvent;
+use super::checkbox::CheckboxEvent;
 use super::collapse::{Collapse, CollapseEvent};
 use super::color_picker::{ColorPicker, ColorPickerEvent};
 use super::context_menu::{ContextMenu, ContextMenuEvent};
@@ -22,29 +22,30 @@ use super::date_picker::{DatePicker, DatePickerEvent};
 use super::dropdown::{Dropdown, DropdownEvent};
 use super::focus::FocusManager;
 use super::frame_container::FrameContainer;
-use super::input_number::{InputNumber, InputNumberEvent};
+use super::input_number::InputNumberEvent;
 use super::inspector::{Inspector, InspectorResponse};
 use super::list::{ListView, ListViewEvent};
 use super::menu::{Menu, MenuEvent};
 use super::message::{Message, MessageEvent};
 use super::modal::{Modal, ModalEvent};
 use super::overlay::{OverlayEntry, OverlayKind, OverlayManager};
-use super::popconfirm::{Popconfirm, PopconfirmEvent};
-use super::popover::{Popover, PopoverEvent};
-use super::radio_button::{RadioButton, RadioButtonEvent};
+use super::popconfirm::PopconfirmEvent;
+use super::popover::PopoverEvent;
+use super::radio_button::RadioButtonEvent;
 use super::retainer::RetainerPanel;
 use super::scroll_view::ScrollView;
-use super::segmented::{SegmentedControl, SegmentedEvent};
+use super::segmented::{SegmentId, SegmentedEvent};
 use super::select::{Select, SelectEvent};
-use super::slider::{Slider, SliderResponse};
-use super::switch::{Switch, SwitchEvent};
+use super::slider::SliderResponse;
+use super::switch::SwitchEvent;
 use super::tab::{TabEvent, TabView};
 use super::text_input::{TextInput, TextInputEvent};
 use super::time_picker::{TimePicker, TimePickerEvent};
 use super::tree::{TreeView, TreeViewEvent};
 use super::widget::{
     EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
+    WidgetUpdate,
 };
 use super::window::{Window, WindowEvent};
 use crate::export::UiMeshSnapshot;
@@ -567,7 +568,8 @@ impl UiScene {
         {
             self.dirty = true;
         }
-        frame.actions = collect_compat_actions(self.root(), &frame);
+        let compatibility_actions = collect_compat_actions(&frame);
+        frame.actions.extend(compatibility_actions);
 
         frame.cursor_icon = cursor_icon;
         frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
@@ -714,83 +716,8 @@ fn widget_path(widget: &dyn Widget, target: WidgetId) -> Option<Vec<WidgetId>> {
     found
 }
 
-fn collect_compat_actions(root: &dyn Widget, frame: &UiFrame) -> Vec<UiAction> {
+fn collect_compat_actions(frame: &UiFrame) -> Vec<UiAction> {
     let mut actions = Vec::new();
-    for (source, event) in &frame.button_events {
-        let kind = match event {
-            ButtonEvent::None => continue,
-            ButtonEvent::Pressed => UiActionKind::Pressed,
-            ButtonEvent::Released => UiActionKind::Released,
-            ButtonEvent::Clicked => UiActionKind::Activated,
-        };
-        actions.push(UiAction::new(*source, kind));
-    }
-    for (source, response) in &frame.slider_events {
-        if response.drag_started {
-            actions.push(UiAction::new(*source, UiActionKind::Pressed));
-        }
-        if response.changed {
-            actions.push(
-                UiAction::new(*source, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Number(f64::from(response.value))),
-            );
-        }
-        if response.drag_ended {
-            actions.push(UiAction::new(*source, UiActionKind::Released));
-        }
-    }
-    for (source, event) in &frame.checkbox_events {
-        if let CheckboxEvent::Changed(value) = event {
-            actions.push(
-                UiAction::new(*source, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(*value)),
-            );
-        }
-    }
-    for (source, event) in &frame.switch_events {
-        if let SwitchEvent::Toggled(value) = event {
-            actions.push(
-                UiAction::new(*source, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(*value)),
-            );
-        }
-    }
-    for (source, event) in &frame.radio_button_events {
-        if matches!(event, RadioButtonEvent::Selected) {
-            actions.push(UiAction::new(*source, UiActionKind::SelectionChanged));
-        }
-    }
-    for (source, event) in &frame.segmented_events {
-        if let SegmentedEvent::SelectionChanged { index, .. } = event {
-            actions.push(
-                UiAction::new(*source, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Index(*index)),
-            );
-        }
-    }
-    for (source, event) in &frame.input_number_events {
-        let value = match event {
-            InputNumberEvent::None => continue,
-            InputNumberEvent::Changed(value)
-            | InputNumberEvent::Incremented(value)
-            | InputNumberEvent::Decremented(value) => *value,
-        };
-        actions.push(
-            UiAction::new(*source, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Number(value)),
-        );
-    }
-    for (source, event) in &frame.select_events {
-        let action = match event {
-            SelectEvent::None => continue,
-            SelectEvent::Opened => UiAction::new(*source, UiActionKind::Opened),
-            SelectEvent::Closed => UiAction::new(*source, UiActionKind::Closed),
-            SelectEvent::Changed(index) => UiAction::new(*source, UiActionKind::SelectionChanged)
-                .with_value(UiActionValue::Index(*index)),
-            SelectEvent::Cleared => UiAction::new(*source, UiActionKind::ValueChanged),
-        };
-        actions.push(action);
-    }
     for (source, event) in &frame.dropdown_events {
         if let Some((open, _)) = event.open_changed {
             actions.push(UiAction::new(
@@ -815,38 +742,6 @@ fn collect_compat_actions(root: &dyn Widget, frame: &UiFrame) -> Vec<UiAction> {
             )
             .with_value(UiActionValue::Text(event.key.clone())),
         );
-    }
-    for (source, event) in &frame.text_input_events {
-        if event.changed {
-            let text = find_widget(root, *source)
-                .and_then(|widget| widget.as_any().downcast_ref::<TextInput>())
-                .map(|input| input.text().to_owned())
-                .unwrap_or_default();
-            actions.push(
-                UiAction::new(*source, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Text(text)),
-            );
-        }
-        if event.submitted {
-            actions.push(UiAction::new(*source, UiActionKind::Submitted));
-        }
-    }
-    for (source, event) in &frame.popover_events {
-        let kind = match event {
-            PopoverEvent::None => continue,
-            PopoverEvent::Opened => UiActionKind::Opened,
-            PopoverEvent::Closed => UiActionKind::Closed,
-        };
-        actions.push(UiAction::new(*source, kind));
-    }
-    for (source, event) in &frame.popconfirm_events {
-        let kind = match event {
-            PopconfirmEvent::None => continue,
-            PopconfirmEvent::Opened => UiActionKind::Opened,
-            PopconfirmEvent::Confirmed => UiActionKind::Activated,
-            PopconfirmEvent::Cancelled | PopconfirmEvent::Closed => UiActionKind::Closed,
-        };
-        actions.push(UiAction::new(*source, kind));
     }
     for (source, event) in &frame.modal_events {
         if matches!(event, ModalEvent::Dismissed) {
@@ -875,6 +770,179 @@ fn collect_compat_actions(root: &dyn Widget, frame: &UiFrame) -> Vec<UiAction> {
         }
     }
     actions
+}
+
+/// Mirrors unified widget output into the deprecated typed event arrays.
+///
+/// Compatibility lives at this boundary so migrated widgets and the main scene
+/// traversal stay independent from concrete Rust widget types.
+fn append_compat_widget_events(
+    role: WidgetRole,
+    widget_id: WidgetId,
+    output: &WidgetUpdate,
+    frame: &mut UiFrame,
+) {
+    match role {
+        WidgetRole::Button => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Pressed => ButtonEvent::Pressed,
+                    UiActionKind::Released => ButtonEvent::Released,
+                    UiActionKind::Activated => ButtonEvent::Clicked,
+                    _ => continue,
+                };
+                frame.button_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::TextInput => {
+            let event = TextInputEvent {
+                changed: output
+                    .actions
+                    .iter()
+                    .any(|action| action.kind == UiActionKind::ValueChanged),
+                submitted: output
+                    .actions
+                    .iter()
+                    .any(|action| action.kind == UiActionKind::Submitted),
+                focus_requested: output.focus_requested,
+                clipboard_text: output.clipboard_text.clone(),
+            };
+            if event.changed
+                || event.submitted
+                || event.focus_requested
+                || event.clipboard_text.is_some()
+            {
+                frame.text_input_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Checkbox => {
+            for action in &output.actions {
+                if action.kind == UiActionKind::ValueChanged
+                    && let UiActionValue::Bool(value) = &action.value
+                {
+                    frame
+                        .checkbox_events
+                        .push((widget_id, CheckboxEvent::Changed(*value)));
+                }
+            }
+        }
+        WidgetRole::RadioButton => {
+            if output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::SelectionChanged)
+            {
+                frame
+                    .radio_button_events
+                    .push((widget_id, RadioButtonEvent::Selected));
+            }
+        }
+        WidgetRole::Switch => {
+            for action in &output.actions {
+                if action.kind == UiActionKind::ValueChanged
+                    && let UiActionValue::Bool(value) = &action.value
+                {
+                    frame
+                        .switch_events
+                        .push((widget_id, SwitchEvent::Toggled(*value)));
+                }
+            }
+        }
+        WidgetRole::Slider => {
+            let mut response = SliderResponse::default();
+            for action in &output.actions {
+                if let UiActionValue::Number(value) = &action.value {
+                    response.value = *value as f32;
+                }
+                match action.kind {
+                    UiActionKind::Pressed => response.drag_started = true,
+                    UiActionKind::ValueChanged => response.changed = true,
+                    UiActionKind::Released => response.drag_ended = true,
+                    _ => {}
+                }
+            }
+            if response.changed || response.drag_started || response.drag_ended {
+                frame.slider_events.push((widget_id, response));
+            }
+        }
+        WidgetRole::InputNumber => {
+            for action in &output.actions {
+                let UiActionValue::Number(value) = &action.value else {
+                    continue;
+                };
+                let event = match action.kind {
+                    UiActionKind::ValueChanged => InputNumberEvent::Changed(*value),
+                    UiActionKind::Incremented => InputNumberEvent::Incremented(*value),
+                    UiActionKind::Decremented => InputNumberEvent::Decremented(*value),
+                    _ => continue,
+                };
+                frame.input_number_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Select => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => SelectEvent::Opened,
+                    UiActionKind::Closed => SelectEvent::Closed,
+                    UiActionKind::Cleared => SelectEvent::Cleared,
+                    UiActionKind::SelectionChanged => {
+                        let index = match &action.value {
+                            UiActionValue::Selection { index, .. }
+                            | UiActionValue::Index(index) => *index,
+                            _ => continue,
+                        };
+                        SelectEvent::Changed(index)
+                    }
+                    _ => continue,
+                };
+                frame.select_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::SegmentedControl => {
+            for action in &output.actions {
+                if action.kind != UiActionKind::SelectionChanged {
+                    continue;
+                }
+                let UiActionValue::Selection {
+                    index,
+                    key: Some(UiSelectionKey::StableId(id)),
+                } = &action.value
+                else {
+                    continue;
+                };
+                frame.segmented_events.push((
+                    widget_id,
+                    SegmentedEvent::SelectionChanged {
+                        id: SegmentId::from_uuid(*id),
+                        index: *index,
+                    },
+                ));
+            }
+        }
+        WidgetRole::Popover => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => PopoverEvent::Opened,
+                    UiActionKind::Closed => PopoverEvent::Closed,
+                    _ => continue,
+                };
+                frame.popover_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Popconfirm => {
+            for action in &output.actions {
+                let event = match action.kind {
+                    UiActionKind::Opened => PopconfirmEvent::Opened,
+                    UiActionKind::Confirmed => PopconfirmEvent::Confirmed,
+                    UiActionKind::Cancelled => PopconfirmEvent::Cancelled,
+                    UiActionKind::Closed => PopconfirmEvent::Closed,
+                    _ => continue,
+                };
+                frame.popconfirm_events.push((widget_id, event));
+            }
+        }
+        WidgetRole::Generic | WidgetRole::ScrollView => {}
+    }
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
@@ -943,6 +1011,27 @@ fn update_widget_interactions(
     };
     let is_focused = focused == Some(widget_id);
     let is_focus_visible = is_focused && focus_visible;
+    let role = widget.role();
+    let output = widget.update_runtime(
+        WidgetInteraction {
+            pointer,
+            focus: is_focused,
+            focus_visible: is_focus_visible,
+            activate: activate && is_focused,
+            text_edit: if is_focused { text_edit.cloned() } else { None },
+        },
+        frame.motion_delta_seconds,
+        frame.motion_theme,
+    );
+
+    append_compat_widget_events(role, widget_id, &output, frame);
+    if output.focus_requested {
+        *focus_request = Some(widget_id);
+    }
+    if let Some(text) = output.clipboard_text {
+        frame.clipboard_text = Some(text);
+    }
+    frame.actions.extend(output.actions);
 
     if let Some(collapse) = widget.as_any_mut().downcast_mut::<Collapse>() {
         if let Some(event) = collapse.update_interaction(WidgetInteraction {
@@ -956,123 +1045,6 @@ fn update_widget_interactions(
         }
         frame.post_interaction_layout |=
             collapse.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-        let event = button.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != ButtonEvent::None {
-            frame.button_events.push((widget_id, event));
-        }
-        button.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(checkbox) = widget.as_any_mut().downcast_mut::<Checkbox>() {
-        let event = checkbox.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != CheckboxEvent::None {
-            frame.checkbox_events.push((widget_id, event));
-        }
-        checkbox.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
-        let response = slider.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if response.changed || response.drag_started || response.drag_ended {
-            frame.slider_events.push((widget_id, response));
-        }
-        slider.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(radio) = widget.as_any_mut().downcast_mut::<RadioButton>() {
-        let event = radio.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if event != RadioButtonEvent::None {
-            frame.radio_button_events.push((widget_id, event));
-        }
-        radio.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(segmented) = widget.as_any_mut().downcast_mut::<SegmentedControl>() {
-        let event = segmented.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !matches!(event, SegmentedEvent::None) {
-            frame.segmented_events.push((widget_id, event));
-        }
-        segmented.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(switch) = widget.as_any_mut().downcast_mut::<Switch>() {
-        let event = switch.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !matches!(event, SwitchEvent::None) {
-            frame.switch_events.push((widget_id, event));
-        }
-        switch.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(input_number) = widget.as_any_mut().downcast_mut::<InputNumber>() {
-        let event = input_number.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: if is_focused { text_edit.cloned() } else { None },
-        });
-        if !matches!(event, InputNumberEvent::None) {
-            frame.input_number_events.push((widget_id, event));
-        }
-        input_number.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
-    } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
-        let event = select.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: if is_focused { text_edit.cloned() } else { None },
-        });
-        if !matches!(event, SelectEvent::None) {
-            frame.select_events.push((widget_id, event));
-        }
-    } else if let Some(popover) = widget.as_any_mut().downcast_mut::<Popover>() {
-        let event = popover.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !matches!(event, PopoverEvent::None) {
-            frame.popover_events.push((widget_id, event));
-        }
-    } else if let Some(popconfirm) = widget.as_any_mut().downcast_mut::<Popconfirm>() {
-        let event = popconfirm.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: None,
-        });
-        if !matches!(event, PopconfirmEvent::None) {
-            frame.popconfirm_events.push((widget_id, event));
-        }
     } else if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
         for event in message.advance(frame.motion_delta_seconds) {
             if event != MessageEvent::None {
@@ -1104,29 +1076,6 @@ fn update_widget_interactions(
         if let Some(icon) = window.cursor_icon() {
             *cursor_icon = Some(icon);
         }
-    } else if let Some(text_input) = widget.as_any_mut().downcast_mut::<TextInput>() {
-        let event = text_input.update_interaction(WidgetInteraction {
-            pointer,
-            focus: is_focused,
-            focus_visible: is_focus_visible,
-            activate: activate && is_focused,
-            text_edit: if is_focused { text_edit.cloned() } else { None },
-        });
-        let focus_requested = event.focus_requested;
-        if let Some(text) = event.clipboard_text.clone() {
-            frame.clipboard_text = Some(text);
-        }
-        if event.changed
-            || event.submitted
-            || event.focus_requested
-            || event.clipboard_text.is_some()
-        {
-            frame.text_input_events.push((widget_id, event));
-        }
-        if focus_requested {
-            *focus_request = Some(widget_id);
-        }
-        text_input.advance_motion(frame.motion_delta_seconds, frame.motion_theme);
     } else if let Some(time_picker) = widget.as_any_mut().downcast_mut::<TimePicker>() {
         let event = time_picker.update_interaction(WidgetInteraction {
             pointer,
@@ -1413,13 +1362,13 @@ fn scroll_at_position(root: &mut dyn Widget, position: Vec2, delta: Vec2) -> boo
         let Some(widget) = find_widget_mut(root, id) else {
             continue;
         };
-        if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>()
-            && panel.scroll_by(delta)
-        {
+        if widget.handle_scroll(delta) {
             return true;
         }
-        if let Some(scroll) = widget.as_any_mut().downcast_mut::<ScrollView>()
-            && scroll.scroll_by(delta)
+        // Panel still owns a legacy scroll implementation. It will migrate to
+        // `Widget::handle_scroll` when Panel and ScrollView share one viewport core.
+        if let Some(panel) = widget.as_any_mut().downcast_mut::<Panel>()
+            && panel.scroll_by(delta)
         {
             return true;
         }
@@ -1790,7 +1739,9 @@ mod tests {
     use crate::renderer::Renderer;
     use crate::{
         style::ThemeMode,
-        widgets::{ButtonStyle, DropdownTrigger, MenuEntry, widget::WidgetRef},
+        widgets::{
+            Button, ButtonStyle, Checkbox, DropdownTrigger, MenuEntry, Popover, widget::WidgetRef,
+        },
     };
     use math::{Color32, Rect, Vec2};
     use uuid::Uuid;
@@ -1834,21 +1785,164 @@ mod tests {
     }
 
     #[test]
-    fn legacy_widget_events_feed_the_unified_action_stream() {
-        let root = Panel::new();
+    fn unmigrated_legacy_widget_events_feed_the_unified_action_stream() {
         let source = Uuid::new_v4();
         let frame = UiFrame {
-            button_events: vec![(source, ButtonEvent::Clicked)],
-            checkbox_events: vec![(source, CheckboxEvent::Changed(true))],
+            collapse_events: vec![(
+                source,
+                CollapseEvent {
+                    key: "advanced".to_owned(),
+                    expanded: true,
+                    active_keys: vec!["advanced".to_owned()],
+                },
+            )],
             ..UiFrame::default()
         };
 
-        let actions = collect_compat_actions(&root, &frame);
-        assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0], UiAction::new(source, UiActionKind::Activated));
+        let actions = collect_compat_actions(&frame);
+        assert_eq!(actions.len(), 1);
         assert_eq!(
-            actions[1],
-            UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
+            actions[0],
+            UiAction::new(source, UiActionKind::Expanded)
+                .with_value(UiActionValue::Text("advanced".to_owned()))
+        );
+    }
+
+    #[test]
+    fn unified_output_reconstructs_migrated_typed_events() {
+        let source = Uuid::new_v4();
+        let segment_id = SegmentId::new();
+        let mut frame = UiFrame::default();
+
+        append_compat_widget_events(
+            WidgetRole::Switch,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true)),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::Slider,
+            source,
+            &WidgetUpdate {
+                actions: vec![
+                    UiAction::new(source, UiActionKind::Pressed)
+                        .with_value(UiActionValue::Number(0.25)),
+                    UiAction::new(source, UiActionKind::ValueChanged)
+                        .with_value(UiActionValue::Number(0.75)),
+                    UiAction::new(source, UiActionKind::Released)
+                        .with_value(UiActionValue::Number(0.75)),
+                ],
+                ..WidgetUpdate::default()
+            },
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::InputNumber,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::Incremented)
+                    .with_value(UiActionValue::Number(8.0)),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::Select,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 3,
+                        key: Some(UiSelectionKey::Text("stable-option".to_owned())),
+                    },
+                ),
+            ),
+            &mut frame,
+        );
+        append_compat_widget_events(
+            WidgetRole::SegmentedControl,
+            source,
+            &WidgetUpdate::default().with_action(
+                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 1,
+                        key: Some(UiSelectionKey::StableId(segment_id.as_uuid())),
+                    },
+                ),
+            ),
+            &mut frame,
+        );
+
+        assert_eq!(
+            frame.switch_events,
+            vec![(source, SwitchEvent::Toggled(true))]
+        );
+        assert_eq!(frame.slider_events.len(), 1);
+        let response = frame.slider_events[0].1;
+        assert!(response.drag_started && response.changed && response.drag_ended);
+        assert!((response.value - 0.75).abs() <= f32::EPSILON);
+        assert_eq!(
+            frame.input_number_events,
+            vec![(source, InputNumberEvent::Incremented(8.0))]
+        );
+        assert_eq!(frame.select_events, vec![(source, SelectEvent::Changed(3))]);
+        assert_eq!(
+            frame.segmented_events,
+            vec![(
+                source,
+                SegmentedEvent::SelectionChanged {
+                    id: segment_id,
+                    index: 1,
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn checkbox_scene_emits_one_action_and_one_compatibility_event() {
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        let checkbox_id = root.push(Checkbox::new("Protocol"));
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(200.0, 80.0), UiInput::default());
+        let position = Vec2::new(12.0, 12.0);
+
+        scene.update(
+            Vec2::new(200.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            Vec2::new(200.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(
+            frame.checkbox_events,
+            vec![(checkbox_id, CheckboxEvent::Changed(true))]
+        );
+        assert_eq!(
+            frame.actions,
+            vec![
+                UiAction::new(checkbox_id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true))
+            ]
         );
     }
 
@@ -2381,6 +2475,14 @@ mod tests {
                 .button_events
                 .contains(&(button_id, ButtonEvent::Pressed))
         );
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.source == button_id)
+                .collect::<Vec<_>>(),
+            vec![&UiAction::new(button_id, UiActionKind::Pressed)]
+        );
         assert!(
             frame.ui_events.iter().any(|record| {
                 record.widget == button_id && record.phase == UiEventPhase::Target
@@ -2563,6 +2665,88 @@ mod tests {
         fn default() -> Self {
             Self::new()
         }
+    }
+
+    struct ProtocolLeaf(TestLeaf);
+
+    impl Widget for ProtocolLeaf {
+        fn id(&self) -> WidgetId {
+            self.0.id()
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            self.0.preferred_size()
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.0.layout(origin, max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.0.bounds()
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            self.0.render(renderer);
+        }
+
+        fn is_dirty(&self) -> bool {
+            self.0.is_dirty()
+        }
+
+        fn mark_clean(&mut self) {
+            self.0.mark_clean();
+        }
+
+        fn update_runtime(
+            &mut self,
+            interaction: WidgetInteraction,
+            _delta_seconds: f32,
+            _motion_theme: MotionTheme,
+        ) -> super::super::widget::WidgetUpdate {
+            if interaction.pointer.is_some_and(|pointer| pointer.pressed) {
+                super::super::widget::WidgetUpdate::default()
+                    .with_action(UiAction::new(self.id(), UiActionKind::Custom))
+            } else {
+                super::super::widget::WidgetUpdate::default()
+            }
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn custom_widget_emits_actions_without_scene_type_registration() {
+        let leaf = ProtocolLeaf(TestLeaf::new());
+        let leaf_id = leaf.id();
+        let mut root = Panel::new();
+        root.push(leaf);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+        let frame = scene.update(
+            Vec2::new(120.0, 80.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(20.0, 20.0),
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(
+            frame.actions,
+            vec![UiAction::new(leaf_id, UiActionKind::Custom)]
+        );
     }
 
     struct CountingContainer {

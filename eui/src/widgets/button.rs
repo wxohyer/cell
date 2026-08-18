@@ -4,8 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind,
     visual::lerp_color,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -244,6 +248,27 @@ impl Widget for Button {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Button
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Button::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let kind = match event {
+            ButtonEvent::None => return WidgetUpdate::default(),
+            ButtonEvent::Pressed => UiActionKind::Pressed,
+            ButtonEvent::Released => UiActionKind::Released,
+            ButtonEvent::Clicked => UiActionKind::Activated,
+        };
+        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
     }
 
     fn preferred_size(&self) -> Vec2 {

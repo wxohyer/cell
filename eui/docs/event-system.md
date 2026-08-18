@@ -10,9 +10,16 @@
 
 控件可以通过 `EventContext::stop_propagation` 终止后续传播。
 
-当前 `UiEventKind` 只覆盖 Pointer。Button、Picker、文本编辑等内置控件仍由场景的兼容
-交互分支驱动。`UiFrame::actions` 已提供控件无关的 `UiAction` 输出，控件专用事件数组在
-迁移期继续保留并作为 Action 兼容来源；这还不是已经完成的统一事件路由。
+当前 `UiEventKind` 只覆盖 Pointer。Button、Checkbox、RadioButton、Switch、Slider、
+InputNumber、TextInput、Select、Segmented、Popover 与 Popconfirm 已改由
+`Widget::update_runtime` 自行更新状态并直接输出 `UiAction`，`ScrollView` 通过
+`Widget::handle_scroll` 消费滚轮；它们不再要求 `UiScene` 按具体类型驱动。其他 Picker、
+列表和复合控件仍由场景的兼容交互分支驱动。控件专用事件数组在迁移期继续保留：已迁移
+控件由 Action 结果生成兼容事件，未迁移控件则由兼容事件生成 Action。这还不是已经完成的
+统一事件路由。
+
+选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
+InputNumber 和 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义。
 Keyboard、Text、IME、Focus 和 Command 接入同一路由的目标与迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
 
@@ -36,5 +43,7 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 
 ## 滚动
 
-`UiRuntime::scroll` 接收逻辑像素滚动量，优先滚动指针下最内层可滚动容器。平台层
-负责把鼠标滚轮和触控板事件转换为统一输入。
+`UiRuntime::scroll` 接收逻辑像素滚动量，沿命中路径从内向外调用
+`Widget::handle_scroll`，由第一个实际改变偏移的控件消费。平台层负责把鼠标滚轮和触控板
+事件转换为统一输入。`Panel` 的旧滚动能力仍保留兼容分支，待布局容器与 `ScrollView`
+共用唯一视口实现后移除。

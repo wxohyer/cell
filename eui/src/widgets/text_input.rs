@@ -6,8 +6,9 @@ use std::ops::Range;
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate},
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme},
@@ -555,6 +556,38 @@ impl Widget for TextInput {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::TextInput
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TextInput::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            focus_requested: event.focus_requested,
+            clipboard_text: event.clipboard_text,
+            ..WidgetUpdate::default()
+        };
+        if event.changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text(self.text.clone())),
+            );
+        }
+        if event.submitted {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Text(self.text.clone())),
+            );
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {

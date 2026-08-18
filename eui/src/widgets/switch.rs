@@ -4,8 +4,9 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate},
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
@@ -231,6 +232,27 @@ impl Widget for Switch {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Switch
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Switch::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        match event {
+            SwitchEvent::None => WidgetUpdate::default(),
+            SwitchEvent::Toggled(value) => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(value)),
+            ),
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

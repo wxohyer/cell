@@ -14,9 +14,12 @@ EUI 已经提供布局、主题、声明式构建和大量基础控件，但输�
 本 ADR 记录 EUI 内核演进必须遵守的目标约束。状态为 Accepted 表示目标架构已经采纳，
 不表示下述机制已经全部实现；当前能力仍以源码、crate README 和验证结果为准。
 
-截至 2026-08-18，单帧输入依赖方向、FocusManager/Modal scope、统一 Action 兼容流、
-OverlayManager/Portal 以及 UiMesh 保序绘制区段已经实现。事件路由去除内置控件 downcast、
-Widget Descriptor 全面替换 Builder match，以及 measure/arrange 布局收敛仍在迁移中。
+截至 2026-08-19，单帧输入依赖方向、FocusManager/Modal scope、统一 Action 兼容流、
+OverlayManager/Portal 以及 UiMesh 保序绘制区段已经实现。Button、Checkbox、RadioButton、
+Switch、Slider、InputNumber、TextInput、Select、Segmented、Popover、Popconfirm 与
+ScrollView 已迁移到 Widget 级运行时协议；声明式内置构造和默认 binding 已进入统一
+Registry。其余内置控件交互去除 downcast、完整 Widget Descriptor schema，以及
+measure/arrange 布局收敛仍在迁移中。
 
 ## 决策
 
@@ -75,12 +78,12 @@ Widget Descriptor 全面替换 Builder match，以及 measure/arrange 布局收�
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 先迁移 Button、TextInput、ScrollView |
+| `update_widget_interactions` 具体类型链 | `Widget::event` + `EventRouter` | 基础输入、选择、按钮、轻量反馈浮层和 ScrollView 已迁移；继续迁移 Picker、列表与复杂复合控件 |
 | `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |
 | Panel 与 ScrollView 两套滚动 | StackPanel + 唯一 ScrollView | 保留 Panel 兼容构造器 |
-| Builder 标签 match 与绑定 downcast | Widget Descriptor Registry | 内置控件先注册，最后关闭旧分支 |
+| Builder 标签 match 与绑定 downcast | Widget Descriptor Registry | 内置构造和默认 binding 已注册；继续补齐属性、样式、Action、slot schema |
 
 ## 质量门槛
 

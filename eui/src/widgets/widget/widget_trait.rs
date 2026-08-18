@@ -2,9 +2,17 @@ use std::any::Any;
 
 use math::{Rect, Vec2};
 
-use crate::{renderer::Renderer, style::Theme, widgets::overlay::OverlayDescriptor};
+use crate::{
+    motion::MotionTheme, renderer::Renderer, style::Theme, widgets::overlay::OverlayDescriptor,
+};
 
-use super::{event_context::EventContext, ui_event::UiEvent, widget_id::WidgetId};
+use super::{
+    event_context::EventContext,
+    interaction::WidgetInteraction,
+    runtime_update::{WidgetRole, WidgetUpdate},
+    ui_event::UiEvent,
+    widget_id::WidgetId,
+};
 
 /// The minimum work required to make a widget's current state visible.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -74,6 +82,23 @@ pub trait Widget: Any {
     }
     /// Whether this node participates in sequential keyboard focus navigation.
     fn is_focusable(&self) -> bool {
+        false
+    }
+    /// Semantic role consumed by runtime services without concrete downcasts.
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Generic
+    }
+    /// Advances retained interaction state and emits widget-independent output.
+    fn update_runtime(
+        &mut self,
+        _interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Applies a logical-pixel scroll delta when this widget can consume it.
+    fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         false
     }
     /// Applies runtime theme roles owned by this widget.

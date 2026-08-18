@@ -3,8 +3,14 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PopoverEvent {
@@ -166,6 +172,24 @@ impl Popover {
 impl Widget for Popover {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Popover
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let kind = match Popover::update_interaction(self, interaction) {
+            PopoverEvent::None => return WidgetUpdate::default(),
+            PopoverEvent::Opened => UiActionKind::Opened,
+            PopoverEvent::Closed => UiActionKind::Closed,
+        };
+        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
     }
 
     fn preferred_size(&self) -> Vec2 {

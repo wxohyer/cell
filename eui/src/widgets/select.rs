@@ -6,11 +6,16 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{
-    TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size,
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    widget::{
+        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
+        WidgetUpdate, estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
+    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -518,6 +523,34 @@ impl Widget for Select {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Select
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Select::update_interaction(self, interaction);
+        let action = match event {
+            SelectEvent::None => return WidgetUpdate::default(),
+            SelectEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            SelectEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            SelectEvent::Changed(index) => {
+                let key = self
+                    .options
+                    .get(index)
+                    .map(|option| UiSelectionKey::Text(option.value.clone()));
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Selection { index, key })
+            }
+            SelectEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+        };
+        WidgetUpdate::default().with_action(action)
     }
 
     fn preferred_size(&self) -> Vec2 {

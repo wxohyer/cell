@@ -4,8 +4,9 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate},
 };
 use crate::{
     frame::Shadow,
@@ -251,6 +252,38 @@ impl Widget for Slider {
 
     fn is_focusable(&self) -> bool {
         true
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Slider
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let response = Slider::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let value = || UiActionValue::Number(f64::from(self.value));
+        let mut output = WidgetUpdate::default();
+        if response.drag_started {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Pressed).with_value(value()));
+        }
+        if response.changed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::ValueChanged).with_value(value()));
+        }
+        if response.drag_ended {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Released).with_value(value()));
+        }
+        output
     }
 
     fn preferred_size(&self) -> Vec2 {

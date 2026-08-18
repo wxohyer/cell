@@ -4,9 +4,11 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size,
+        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
+        WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -543,6 +545,28 @@ impl Widget for InputNumber {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::InputNumber
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = InputNumber::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        let (kind, value) = match event {
+            InputNumberEvent::None => return WidgetUpdate::default(),
+            InputNumberEvent::Changed(value) => (UiActionKind::ValueChanged, value),
+            InputNumberEvent::Incremented(value) => (UiActionKind::Incremented, value),
+            InputNumberEvent::Decremented(value) => (UiActionKind::Decremented, value),
+        };
+        WidgetUpdate::default()
+            .with_action(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)))
     }
 
     fn preferred_size(&self) -> Vec2 {

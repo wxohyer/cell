@@ -32,15 +32,37 @@ use crate::{
 use super::{DeclarativeError, ResolvedStyle, StyleSheet, UiDocument, UiElement};
 
 type Factory = dyn Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
+type BuiltinFactory =
+    for<'a> fn(&mut Builder<'a>, &UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
 
-/// 应用按 XML 标签名注册的自定义叶子控件工厂。
-#[derive(Default)]
+#[derive(Clone, Copy)]
+struct BuiltinFactoryDescriptor {
+    build: BuiltinFactory,
+    default_binding: Option<BindingProperty>,
+}
+
+/// XML 标签到控件构造器的统一注册表。
+///
+/// 内置控件和应用自定义叶子控件共用同一个查询入口；内置描述还携带默认
+/// 绑定属性，避免构建器、绑定器分别维护重复的标签列表。
 pub struct WidgetFactoryRegistry {
-    factories: HashMap<String, Box<Factory>>,
+    builtins: HashMap<&'static str, BuiltinFactoryDescriptor>,
+    custom: HashMap<String, Box<Factory>>,
+}
+
+impl Default for WidgetFactoryRegistry {
+    fn default() -> Self {
+        let mut registry = Self {
+            builtins: HashMap::new(),
+            custom: HashMap::new(),
+        };
+        registry.register_builtins();
+        registry
+    }
 }
 
 impl WidgetFactoryRegistry {
-    /// 把 XML 自定义标签注册到具体 Widget 的构造函数。
+    /// Creates a registry containing every EUI built-in descriptor.
     pub fn new() -> Self {
         Self::default()
     }
@@ -49,18 +71,94 @@ impl WidgetFactoryRegistry {
     where
         F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
     {
-        self.factories.insert(tag.into(), Box::new(factory));
+        self.custom.insert(tag.into(), Box::new(factory));
     }
 
-    fn build(
+    /// Returns whether a built-in or custom factory owns this tag.
+    pub fn contains(&self, tag: &str) -> bool {
+        self.builtins.contains_key(tag) || self.custom.contains_key(tag)
+    }
+
+    fn builtin(&self, tag: &str) -> Option<BuiltinFactoryDescriptor> {
+        self.builtins.get(tag).copied()
+    }
+
+    fn build_custom(
         &self,
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Option<WidgetRef>, DeclarativeError> {
-        self.factories
+        self.custom
             .get(&element.tag)
             .map(|factory| factory(element, style))
             .transpose()
+    }
+
+    fn add_builtin(
+        &mut self,
+        tag: &'static str,
+        default_binding: Option<BindingProperty>,
+        build: BuiltinFactory,
+    ) {
+        self.builtins.insert(
+            tag,
+            BuiltinFactoryDescriptor {
+                build,
+                default_binding,
+            },
+        );
+    }
+
+    fn register_builtins(&mut self) {
+        use BindingProperty::{Checked, Selected, Text, Value};
+
+        macro_rules! builtin {
+            ($tag:literal, $binding:expr, $method:ident) => {
+                self.add_builtin($tag, $binding, |builder, element, style| {
+                    Ok(Box::new(builder.$method(element, style)?))
+                });
+            };
+        }
+
+        builtin!("Panel", None, build_panel);
+        builtin!("DockPanel", None, build_dock);
+        builtin!("VBox", None, build_vbox);
+        builtin!("HBox", None, build_hbox);
+        builtin!("GridPanel", None, build_grid);
+        builtin!("UniformGridPanel", None, build_uniform_grid);
+        builtin!("SizeBox", None, build_size_box);
+        builtin!("Frame", None, build_frame);
+        builtin!("FrameContainer", None, build_frame);
+        self.add_builtin("Retainer", None, |builder, element, _| {
+            Ok(Box::new(builder.build_retainer(element)?))
+        });
+        self.add_builtin("RetainerPanel", None, |builder, element, _| {
+            Ok(Box::new(builder.build_retainer(element)?))
+        });
+        builtin!("Canvas", None, build_canvas);
+        builtin!("Button", Some(Text), build_button);
+        builtin!("Badge", Some(Value), build_badge);
+        builtin!("BadgeRibbon", None, build_badge_ribbon);
+        builtin!("Label", Some(Text), build_label);
+        builtin!("Icon", None, build_icon);
+        builtin!("InputNumber", Some(Value), build_input_number);
+        builtin!("TextInput", Some(Text), build_text_input);
+        builtin!("TimePicker", Some(Text), build_time_picker);
+        builtin!("DatePicker", Some(Text), build_date_picker);
+        builtin!("Select", Some(Text), build_select);
+        builtin!("ColorPicker", Some(Text), build_color_picker);
+        builtin!("Message", None, build_message);
+        builtin!("Collapse", None, build_collapse);
+        builtin!("Dropdown", None, build_dropdown);
+        builtin!("Menu", None, build_menu);
+        builtin!("ListView", None, build_list_view);
+        builtin!("TreeView", None, build_tree_view);
+        builtin!("Inspector", None, build_inspector);
+        builtin!("DetailsPanel", None, build_inspector);
+        builtin!("TabView", None, build_tab_view);
+        builtin!("SegmentedControl", Some(Selected), build_segmented);
+        builtin!("Slider", Some(Value), build_slider);
+        builtin!("Switch", Some(Checked), build_switch);
     }
 }
 
@@ -425,45 +523,21 @@ impl Builder<'_> {
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let style = self.styles.resolve(element)?;
-        let widget: WidgetRef = match element.tag.as_str() {
-            "Panel" => Box::new(self.build_panel(element, &style)?),
-            "DockPanel" => Box::new(self.build_dock(element, &style)?),
-            "VBox" => Box::new(self.build_vbox(element, &style)?),
-            "HBox" => Box::new(self.build_hbox(element, &style)?),
-            "GridPanel" => Box::new(self.build_grid(element, &style)?),
-            "UniformGridPanel" => Box::new(self.build_uniform_grid(element, &style)?),
-            "SizeBox" => Box::new(self.build_size_box(element, &style)?),
-            "Frame" | "FrameContainer" => Box::new(self.build_frame(element, &style)?),
-            "Retainer" | "RetainerPanel" => Box::new(self.build_retainer(element)?),
-            "Canvas" => Box::new(self.build_canvas(element, &style)?),
-            "Button" => Box::new(self.build_button(element, &style)?),
-            "Badge" => Box::new(self.build_badge(element, &style)?),
-            "BadgeRibbon" => Box::new(self.build_badge_ribbon(element, &style)?),
-            "Label" => Box::new(self.build_label(element, &style)?),
-            "Icon" => Box::new(self.build_icon(element, &style)?),
-            "InputNumber" => Box::new(self.build_input_number(element, &style)?),
-            "TextInput" => Box::new(self.build_text_input(element, &style)?),
-            "TimePicker" => Box::new(self.build_time_picker(element, &style)?),
-            "DatePicker" => Box::new(self.build_date_picker(element, &style)?),
-            "Select" => Box::new(self.build_select(element, &style)?),
-            "ColorPicker" => Box::new(self.build_color_picker(element, &style)?),
-            "Message" => Box::new(self.build_message(element, &style)?),
-            "Collapse" => Box::new(self.build_collapse(element, &style)?),
-            "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
-            "Menu" => Box::new(self.build_menu(element, &style)?),
-            "ListView" => Box::new(self.build_list_view(element, &style)?),
-            "TreeView" => Box::new(self.build_tree_view(element, &style)?),
-            "Inspector" | "DetailsPanel" => Box::new(self.build_inspector(element, &style)?),
-            "TabView" => Box::new(self.build_tab_view(element, &style)?),
-            "SegmentedControl" => Box::new(self.build_segmented(element, &style)?),
-            "Slider" => Box::new(self.build_slider(element, &style)?),
-            "Switch" => Box::new(self.build_switch(element, &style)?),
-            _ => self
-                .factories
-                .build(element, &style)?
-                .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?,
-        };
-        self.register_metadata(element, widget.id(), default_binding_property(&element.tag))?;
+        let (widget, default_binding) =
+            if let Some(descriptor) = self.factories.builtin(&element.tag) {
+                (
+                    (descriptor.build)(self, element, &style)?,
+                    descriptor.default_binding,
+                )
+            } else {
+                (
+                    self.factories
+                        .build_custom(element, &style)?
+                        .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?,
+                    None,
+                )
+            };
+        self.register_metadata(element, widget.id(), default_binding)?;
         Ok(widget)
     }
 
@@ -2815,17 +2889,6 @@ fn apply_button_style(
     Ok(())
 }
 
-fn default_binding_property(tag: &str) -> Option<BindingProperty> {
-    match tag {
-        "Label" | "Button" | "TextInput" | "TimePicker" | "DatePicker" | "Select"
-        | "ColorPicker" => Some(BindingProperty::Text),
-        "InputNumber" | "Slider" | "Badge" => Some(BindingProperty::Value),
-        "Switch" => Some(BindingProperty::Checked),
-        "SegmentedControl" => Some(BindingProperty::Selected),
-        _ => None,
-    }
-}
-
 fn only_child(element: &UiElement) -> Result<&UiElement, DeclarativeError> {
     if element.children.len() != 1 {
         return Err(build_error(
@@ -3306,6 +3369,24 @@ mod tests {
         size_box.set_child(output.take_root());
         root.push(size_box);
         UiScene::with_font(root, FontAtlas::default())
+    }
+
+    #[test]
+    fn registry_owns_builtin_and_custom_widget_descriptors() {
+        let mut registry = WidgetFactoryRegistry::new();
+        assert!(registry.contains("Panel"));
+        assert!(registry.contains("Button"));
+        assert!(registry.contains("DetailsPanel"));
+        assert!(!registry.contains("ProductCard"));
+
+        registry.register("ProductCard", |_, _| Ok(Box::new(Label::new("Product"))));
+        assert!(registry.contains("ProductCard"));
+
+        let output = UiDocument::parse("<ProductCard id=\"card\"/>")
+            .unwrap()
+            .build(&StyleSheet::default(), &registry)
+            .unwrap();
+        assert!(output.id("card").is_some());
     }
 
     #[test]

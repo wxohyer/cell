@@ -3,8 +3,14 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind,
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PopconfirmEvent {
@@ -163,6 +169,26 @@ impl Popconfirm {
 impl Widget for Popconfirm {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Popconfirm
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let kind = match Popconfirm::update_interaction(self, interaction) {
+            PopconfirmEvent::None => return WidgetUpdate::default(),
+            PopconfirmEvent::Opened => UiActionKind::Opened,
+            PopconfirmEvent::Confirmed => UiActionKind::Confirmed,
+            PopconfirmEvent::Cancelled => UiActionKind::Cancelled,
+            PopconfirmEvent::Closed => UiActionKind::Closed,
+        };
+        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
     }
 
     fn preferred_size(&self) -> Vec2 {

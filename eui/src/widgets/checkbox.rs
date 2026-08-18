@@ -4,8 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -254,6 +258,27 @@ impl Widget for Checkbox {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn role(&self) -> WidgetRole {
+        WidgetRole::Checkbox
+    }
+
+    fn update_runtime(
+        &mut self,
+        interaction: WidgetInteraction,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Checkbox::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        match event {
+            CheckboxEvent::None => WidgetUpdate::default(),
+            CheckboxEvent::Changed(value) => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(value)),
+            ),
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

@@ -56,7 +56,9 @@ pub use collapse::{
     Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,
     CollapseStyle, CollapseTrigger,
 };
-pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
+pub use color_picker::{
+    ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle,
+};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use date_picker::{DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
@@ -97,7 +99,7 @@ pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedStyle,
 };
-pub use select::{Select, SelectEvent, SelectStyle};
+pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
 pub use slider::{Slider, SliderResponse, SliderStyle};
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
 pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};

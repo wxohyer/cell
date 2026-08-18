@@ -1,10 +1,59 @@
-//! 下拉选择控件及其展开、选择和关闭事件。
+//! 精简的单值下拉选择器。
+//!
+//! 核心只负责稳定选项、单选、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
+//! `SelectOption` 和弹层协议之上扩展，不进入当前最小契约。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{
+    TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size,
+};
+use crate::{
+    frame::Shadow,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
+
+/// Select 的一条稳定选项。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectOption {
+    value: String,
+    label: String,
+    disabled: bool,
+}
+
+impl SelectOption {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            disabled: false,
+        }
+    }
+
+    pub fn from_label(label: impl Into<String>) -> Self {
+        let label = label.into();
+        Self::new(label.clone(), label)
+    }
+
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SelectEvent {
@@ -13,57 +62,105 @@ pub enum SelectEvent {
     Opened,
     Closed,
     Changed(usize),
+    Cleared,
 }
 
 #[derive(Clone, Debug)]
 pub struct Select {
     id: WidgetId,
-    bounds: Rect,
-    dropdown_bounds: Rect,
-    option_bounds: Vec<Rect>,
+    field_bounds: Rect,
+    popup_bounds: Rect,
+    clear_bounds: Rect,
+    option_bounds: Vec<(usize, Rect)>,
+    available_bounds: Option<Rect>,
     style: SelectStyle,
-    options: Vec<String>,
+    options: Vec<SelectOption>,
     selected: Option<usize>,
     open: bool,
+    enabled: bool,
+    allow_clear: bool,
+    show_search: bool,
+    search_query: String,
+    highlighted: Option<usize>,
     hovered: Option<usize>,
     pointer_down: bool,
+    focused: bool,
+    focus_visible: bool,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for Select {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl Select {
+    /// 兼容最简字符串列表的构造入口；字符串同时作为 value 与 label。
     pub fn new(options: Vec<String>) -> Self {
-        let mut select = Self::with_style(SelectStyle::default());
-        select.set_options(options);
-        select
+        Self::themed(
+            options.into_iter().map(SelectOption::from_label).collect(),
+            SelectStyle::default(),
+            true,
+        )
+    }
+
+    pub fn from_options(options: Vec<SelectOption>) -> Self {
+        Self::themed(options, SelectStyle::default(), true)
     }
 
     pub fn with_style(style: SelectStyle) -> Self {
+        Self::themed(Vec::new(), style, false)
+    }
+
+    fn themed(options: Vec<SelectOption>, style: SelectStyle, theme_managed: bool) -> Self {
+        let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         Self {
             id: Uuid::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            dropdown_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            field_bounds: zero,
+            popup_bounds: zero,
+            clear_bounds: zero,
             option_bounds: Vec::new(),
+            available_bounds: None,
             style,
-            options: Vec::new(),
+            options,
             selected: None,
             open: false,
+            enabled: true,
+            allow_clear: false,
+            show_search: false,
+            search_query: String::new(),
+            highlighted: None,
             hovered: None,
             pointer_down: false,
+            focused: false,
+            focus_visible: false,
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
+    pub fn options(&self) -> &[SelectOption] {
+        &self.options
+    }
+
     pub fn set_options(&mut self, options: Vec<String>) {
+        self.set_option_items(options.into_iter().map(SelectOption::from_label).collect());
+    }
+
+    pub fn set_option_items(&mut self, options: Vec<SelectOption>) {
+        let selected_value = self.value().map(str::to_owned);
         self.options = options;
-        if let Some(selected) = self.selected
-            && selected >= self.options.len()
-        {
-            self.selected = None;
-        }
-        self.option_bounds.resize(
-            self.options.len(),
-            Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-        );
+        self.selected = selected_value.as_deref().and_then(|value| {
+            self.options
+                .iter()
+                .position(|option| option.value == value && !option.disabled)
+        });
+        self.refresh_filtered_geometry();
+        self.layout_dirty = true;
         self.dirty = true;
     }
 
@@ -71,15 +168,102 @@ impl Select {
         self.selected
     }
 
+    pub fn value(&self) -> Option<&str> {
+        self.selected
+            .and_then(|index| self.options.get(index))
+            .map(SelectOption::value)
+    }
+
+    pub fn selected_option(&self) -> Option<&SelectOption> {
+        self.selected.and_then(|index| self.options.get(index))
+    }
+
     pub fn set_selected(&mut self, index: Option<usize>) {
+        let index = index.filter(|index| {
+            self.options
+                .get(*index)
+                .is_some_and(|option| !option.disabled)
+        });
         if self.selected != index {
             self.selected = index;
             self.dirty = true;
         }
     }
 
+    pub fn set_value(&mut self, value: Option<&str>) {
+        let selected = value.and_then(|value| {
+            self.options
+                .iter()
+                .position(|option| option.value == value && !option.disabled)
+        });
+        self.set_selected(selected);
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            if !enabled {
+                self.set_open(false);
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_allow_clear(&mut self, allow_clear: bool) {
+        if self.allow_clear != allow_clear {
+            self.allow_clear = allow_clear;
+            self.dirty = true;
+        }
+    }
+
+    pub fn allow_clear(&self) -> bool {
+        self.allow_clear
+    }
+
+    pub fn set_show_search(&mut self, show_search: bool) {
+        if self.show_search != show_search {
+            self.show_search = show_search;
+            if !show_search {
+                self.search_query.clear();
+            }
+            self.refresh_filtered_geometry();
+            self.dirty = true;
+        }
+    }
+
+    pub fn show_search(&self) -> bool {
+        self.show_search
+    }
+
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub fn set_open(&mut self, open: bool) {
+        let open = open && self.enabled;
+        if self.open != open {
+            self.open = open;
+            self.hovered = None;
+            if open {
+                self.highlighted = self
+                    .selected
+                    .filter(|index| self.option_is_visible_and_enabled(*index))
+                    .or_else(|| self.first_visible_enabled());
+            } else {
+                self.search_query.clear();
+                self.highlighted = None;
+            }
+            self.refresh_filtered_geometry();
+            self.dirty = true;
+        }
     }
 
     pub fn style(&self) -> &SelectStyle {
@@ -87,147 +271,242 @@ impl Select {
     }
 
     pub fn style_mut(&mut self) -> &mut SelectStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
-    fn update_dropdown_bounds(&mut self) {
+    pub fn set_available_bounds(&mut self, bounds: Rect) {
+        if self.available_bounds != Some(bounds) {
+            self.available_bounds = Some(bounds);
+            self.update_popup_bounds();
+        }
+    }
+
+    pub fn popup_bounds(&self) -> Option<Rect> {
+        self.open.then_some(self.popup_bounds)
+    }
+
+    fn filtered_indices(&self) -> Vec<usize> {
+        let query = self.search_query.trim().to_lowercase();
+        self.options
+            .iter()
+            .enumerate()
+            .filter_map(|(index, option)| {
+                (query.is_empty()
+                    || option.label.to_lowercase().contains(&query)
+                    || option.value.to_lowercase().contains(&query))
+                .then_some(index)
+            })
+            .collect()
+    }
+
+    fn first_visible_enabled(&self) -> Option<usize> {
+        self.filtered_indices()
+            .into_iter()
+            .find(|index| !self.options[*index].disabled)
+    }
+
+    fn option_is_visible_and_enabled(&self, index: usize) -> bool {
+        self.filtered_indices().contains(&index)
+            && self
+                .options
+                .get(index)
+                .is_some_and(|option| !option.disabled)
+    }
+
+    fn update_popup_bounds(&mut self) {
         if !self.open {
-            self.dropdown_bounds = Rect::from_min_max(self.bounds.max, self.bounds.max);
+            self.popup_bounds = Rect::from_min_max(self.field_bounds.max, self.field_bounds.max);
+            self.option_bounds.clear();
             return;
         }
-        let height = self.style.option_height * self.options.len() as f32;
-        let dropdown = Rect::from_min_max(
-            Vec2::new(
-                self.bounds.min.x,
-                self.bounds.max.y + self.style.dropdown_offset,
-            ),
-            Vec2::new(
-                self.bounds.max.x,
-                self.bounds.max.y + self.style.dropdown_offset + height,
-            ),
+        let row_count = self.filtered_indices().len().max(1);
+        let width = self.style.popup_width.max(self.field_bounds.width());
+        let height = self.style.popup_padding.y * 2.0 + self.style.option_height * row_count as f32;
+        let mut min = Vec2::new(
+            self.field_bounds.min.x,
+            self.field_bounds.max.y + self.style.popup_gap,
         );
-        if self.dropdown_bounds != dropdown {
-            self.dropdown_bounds = dropdown;
-            self.dirty = true;
+        if let Some(viewport) = self.available_bounds {
+            if min.y + height > viewport.max.y
+                && self.field_bounds.min.y - self.style.popup_gap - height >= viewport.min.y
+            {
+                min.y = self.field_bounds.min.y - self.style.popup_gap - height;
+            }
+            min.x = min
+                .x
+                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
         }
-        self.update_option_bounds();
+        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
+        self.refresh_filtered_geometry();
     }
 
-    fn update_option_bounds(&mut self) {
-        let mut current_min = Vec2::new(self.dropdown_bounds.min.x, self.dropdown_bounds.min.y);
-        for rect in &mut self.option_bounds {
-            let next = Rect::from_min_max(
-                current_min,
+    fn refresh_filtered_geometry(&mut self) {
+        if !self.open {
+            self.option_bounds.clear();
+            return;
+        }
+        let indices = self.filtered_indices();
+        self.option_bounds.clear();
+        let mut y = self.popup_bounds.min.y + self.style.popup_padding.y;
+        for index in indices {
+            let rect = Rect::from_min_max(
+                Vec2::new(self.popup_bounds.min.x + self.style.popup_padding.x, y),
                 Vec2::new(
-                    self.dropdown_bounds.max.x,
-                    current_min.y + self.style.option_height,
+                    self.popup_bounds.max.x - self.style.popup_padding.x,
+                    y + self.style.option_height,
                 ),
             );
-            if *rect != next {
-                *rect = next;
-                self.dirty = true;
-            }
-            current_min.y += self.style.option_height;
+            self.option_bounds.push((index, rect));
+            y += self.style.option_height;
         }
     }
 
-    fn hit_test(&self, position: Vec2) -> Option<usize> {
-        for (index, rect) in self.option_bounds.iter().enumerate() {
-            if rect_contains(*rect, position) {
-                return Some(index);
-            }
+    fn hit_option(&self, position: Vec2) -> Option<usize> {
+        self.option_bounds
+            .iter()
+            .find_map(|(index, rect)| rect_contains(*rect, position).then_some(*index))
+    }
+
+    fn apply_search_edit(&mut self, edit: &TextEditState) -> bool {
+        if !self.show_search || !self.open {
+            return false;
         }
-        None
+        let before = self.search_query.clone();
+        for _ in 0..edit.backspace {
+            self.search_query.pop();
+        }
+        if edit.delete > 0 {
+            self.search_query.clear();
+        }
+        if let Some(insert) = &edit.insert {
+            self.search_query.push_str(insert);
+        }
+        if self.search_query == before {
+            return false;
+        }
+        self.update_popup_bounds();
+        self.highlighted = self.first_visible_enabled();
+        self.dirty = true;
+        true
+    }
+
+    fn clear_selection(&mut self) -> SelectEvent {
+        if self.selected.take().is_some() {
+            self.dirty = true;
+            SelectEvent::Cleared
+        } else {
+            SelectEvent::None
+        }
+    }
+
+    fn commit(&mut self, index: usize) -> SelectEvent {
+        if self.options.get(index).is_none_or(|option| option.disabled) {
+            return SelectEvent::None;
+        }
+        let changed = self.selected != Some(index);
+        self.selected = Some(index);
+        self.set_open(false);
+        if changed {
+            SelectEvent::Changed(index)
+        } else {
+            SelectEvent::Closed
+        }
     }
 
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SelectEvent {
-        let mut event = SelectEvent::None;
-        if let Some(pointer) = interaction.pointer {
-            let just_pressed = pointer.pressed && !self.pointer_down;
-            let just_released = pointer.released;
-            self.pointer_down = pointer.pressed;
+        if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
+            self.focused = interaction.focus;
+            self.focus_visible = interaction.focus_visible;
+            self.dirty = true;
+        }
+        if !self.enabled {
+            self.pointer_down = interaction.pointer.is_some_and(|pointer| pointer.pressed);
+            return SelectEvent::None;
+        }
 
-            let in_field = rect_contains(self.bounds, pointer.position);
-            let hovered_index = self.hit_test(pointer.position);
-
-            if just_pressed {
-                if in_field {
-                    self.open = !self.open;
-                    self.update_dropdown_bounds();
-                    if !self.open && self.hovered.take().is_some() {
-                        self.dirty = true;
-                    }
-                    self.dirty = true;
-                    event = if self.open {
-                        SelectEvent::Opened
-                    } else {
-                        SelectEvent::Closed
-                    };
-                } else if self.open {
-                    if let Some(index) = hovered_index {
-                        if self.hovered != Some(index) {
-                            self.hovered = Some(index);
-                            self.dirty = true;
-                        }
-                    } else {
-                        self.open = false;
-                        self.update_dropdown_bounds();
-                        self.dirty = true;
-                        event = SelectEvent::Closed;
-                    }
+        if let Some(edit) = interaction.text_edit.as_ref() {
+            self.apply_search_edit(edit);
+            if edit.submit && self.open {
+                if let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled()) {
+                    return self.commit(index);
                 }
-            }
-
-            if self.open {
-                if self.hovered != hovered_index {
-                    self.hovered = hovered_index;
-                    self.dirty = true;
-                }
-            } else if self.hovered.take().is_some() {
-                self.dirty = true;
-            }
-
-            if just_released && self.open {
-                if let Some(index) = hovered_index {
-                    if Some(index) != self.selected {
-                        self.selected = Some(index);
-                        self.dirty = true;
-                        event = SelectEvent::Changed(index);
-                    }
-                    self.open = false;
-                    self.update_dropdown_bounds();
-                    if self.hovered.take().is_some() {
-                        self.dirty = true;
-                    }
-                    self.dirty = true;
-                    if matches!(event, SelectEvent::None) {
-                        event = SelectEvent::Closed;
-                    }
-                } else if !in_field {
-                    self.open = false;
-                    self.update_dropdown_bounds();
-                    if self.hovered.take().is_some() {
-                        self.dirty = true;
-                    }
-                    self.dirty = true;
-                    event = SelectEvent::Closed;
-                }
-            }
-        } else {
-            if self.open {
-                if self.hovered.take().is_some() {
-                    self.dirty = true;
-                }
-            } else if self.hovered.take().is_some() {
-                self.dirty = true;
-            }
-            if self.pointer_down {
-                self.pointer_down = false;
             }
         }
 
-        event
+        if interaction.activate && self.focused {
+            if self.open {
+                if let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled()) {
+                    return self.commit(index);
+                }
+                self.set_open(false);
+                return SelectEvent::Closed;
+            }
+            self.set_open(true);
+            return SelectEvent::Opened;
+        }
+
+        let Some(pointer) = interaction.pointer else {
+            self.pointer_down = false;
+            if self.hovered.take().is_some() {
+                self.dirty = true;
+            }
+            return SelectEvent::None;
+        };
+        let just_pressed = pointer.pressed && !self.pointer_down;
+        let just_released = pointer.released;
+        self.pointer_down = pointer.pressed;
+        let in_field = rect_contains(self.field_bounds, pointer.position);
+        let in_popup = self.open && rect_contains(self.popup_bounds, pointer.position);
+        let hovered = self.hit_option(pointer.position);
+        if self.hovered != hovered {
+            self.hovered = hovered;
+            if hovered.is_some_and(|index| !self.options[index].disabled) {
+                self.highlighted = hovered;
+            }
+            self.dirty = true;
+        }
+
+        if just_pressed {
+            if self.allow_clear
+                && self.selected.is_some()
+                && rect_contains(self.clear_bounds, pointer.position)
+            {
+                return self.clear_selection();
+            }
+            if in_field {
+                let open = !self.open;
+                self.set_open(open);
+                return if open {
+                    SelectEvent::Opened
+                } else {
+                    SelectEvent::Closed
+                };
+            }
+            if self.open && !in_popup {
+                self.set_open(false);
+                return SelectEvent::Closed;
+            }
+        }
+        if just_released
+            && self.open
+            && let Some(index) = hovered
+        {
+            return self.commit(index);
+        }
+        SelectEvent::None
+    }
+
+    fn display_text(&self) -> (&str, Color32) {
+        if self.open && self.show_search && !self.search_query.is_empty() {
+            (&self.search_query, self.style.text_color)
+        } else if let Some(option) = self.selected_option() {
+            (option.label(), self.style.text_color)
+        } else {
+            (&self.style.placeholder, self.style.placeholder_color)
+        }
     }
 }
 
@@ -237,7 +516,7 @@ impl Widget for Select {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -246,88 +525,126 @@ impl Widget for Select {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
+            self.style.size.x.min(max_size.x.max(0.0)),
+            self.style.size.y.min(max_size.y.max(0.0)),
         );
-        let new_bounds = Rect::from_min_max(origin, origin + size);
-        if self.bounds != new_bounds {
-            self.bounds = new_bounds;
+        let bounds = Rect::from_min_max(origin, origin + size);
+        if self.field_bounds != bounds {
+            self.field_bounds = bounds;
+            self.layout_dirty = true;
             self.dirty = true;
         }
-        self.update_dropdown_bounds();
+        self.clear_bounds = Rect::from_min_max(
+            Vec2::new(
+                self.field_bounds.max.x - self.style.action_width * 2.0,
+                self.field_bounds.min.y,
+            ),
+            Vec2::new(
+                self.field_bounds.max.x - self.style.action_width,
+                self.field_bounds.max.y,
+            ),
+        );
+        self.update_popup_bounds();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
-        if self.open {
-            Rect::from_min_max(self.bounds.min, self.dropdown_bounds.max)
-        } else {
-            self.bounds
-        }
+        self.field_bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        let background = if self.enabled {
+            self.style.background
+        } else {
+            self.style.disabled_background
+        };
+        let border = if self.focus_visible && self.enabled {
+            self.style.focus_border
+        } else {
+            self.style.border
+        };
         renderer.draw_rounded_rect(
-            self.bounds,
+            self.field_bounds,
             self.style.corner_radii,
-            Some(self.style.background_color),
-            self.style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width)),
+            Some(background),
+            Some(StrokeStyle::new(border, self.style.border_width)),
         );
-
-        let selected_text = self
-            .selected
-            .and_then(|index| self.options.get(index))
-            .cloned()
-            .unwrap_or_else(|| self.style.placeholder.clone());
-        let text_size = estimate_text_size(&selected_text, self.style.font_size);
+        let (text, color) = self.display_text();
+        let text_color = if self.enabled {
+            color
+        } else {
+            self.style.disabled_text_color
+        };
         let origin = Vec2::new(
-            self.bounds.min.x + self.style.padding.x,
-            self.bounds.min.y + (self.bounds.height() - text_size.y) * 0.5,
+            self.field_bounds.min.x + self.style.padding.x,
+            self.field_bounds.min.y + (self.field_bounds.height() - self.style.font_size) * 0.5,
         );
+        let action_space = self.style.action_width
+            * if self.allow_clear && self.selected.is_some() {
+                2.0
+            } else {
+                1.0
+            };
         renderer.draw_text(
             origin,
-            &selected_text,
-            self.style.text_color,
+            text,
+            text_color,
             self.style.font_size,
-            None,
+            Some((self.field_bounds.width() - self.style.padding.x * 2.0 - action_space).max(0.0)),
         );
-
-        if self.open {
-            renderer.draw_rounded_rect(
-                self.dropdown_bounds,
-                CornerRadii::same(self.style.corner_radii.bottom_left),
-                Some(self.style.dropdown_background_color),
-                Some(StrokeStyle::new(
-                    self.style.dropdown_border_color,
-                    self.style.border_width,
-                )),
+        if self.allow_clear && self.selected.is_some() && self.enabled {
+            draw_centered(
+                renderer,
+                self.clear_bounds,
+                "×",
+                self.style.icon_color,
+                self.style.font_size + 2.0,
             );
+        }
+        let arrow = Rect::from_min_max(
+            Vec2::new(
+                self.field_bounds.max.x - self.style.action_width,
+                self.field_bounds.min.y,
+            ),
+            self.field_bounds.max,
+        );
+        draw_centered(
+            renderer,
+            arrow,
+            if self.open { "⌃" } else { "⌄" },
+            if self.enabled {
+                self.style.icon_color
+            } else {
+                self.style.disabled_text_color
+            },
+            self.style.font_size,
+        );
+    }
 
-            for (index, rect) in self.option_bounds.iter().enumerate() {
-                let hovered = self.hovered == Some(index);
-                let fill = if hovered {
-                    self.style.option_hover_background
-                } else {
-                    self.style.dropdown_background_color
-                };
-                renderer.draw_rect(*rect, Some(fill), None);
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
 
-                if let Some(option) = self.options.get(index) {
-                    let text_size = estimate_text_size(option, self.style.font_size);
-                    let origin = Vec2::new(
-                        rect.min.x + self.style.padding.x,
-                        rect.min.y + (rect.height() - text_size.y) * 0.5,
-                    );
-                    renderer.draw_text(
-                        origin,
-                        option,
-                        self.style.text_color,
-                        self.style.font_size,
-                        None,
-                    );
-                }
-            }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = SelectStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
         }
     }
 
@@ -338,13 +655,76 @@ impl Widget for Select {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
 
-    fn is_dirty(&self) -> bool {
-        self.dirty
+/// 由 Scene 在普通内容之后绘制，避免 Popup 被父容器裁剪。
+pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) {
+    if !select.open {
+        return;
     }
-
-    fn mark_clean(&mut self) {
-        self.dirty = false;
+    renderer.draw_rounded_rect_with_shadow(
+        select.popup_bounds,
+        select.style.popup_corner_radii,
+        Some(select.style.popup_background),
+        Some(StrokeStyle::new(
+            select.style.popup_border,
+            select.style.border_width,
+        )),
+        Some(select.style.popup_shadow),
+    );
+    if select.option_bounds.is_empty() {
+        draw_centered(
+            renderer,
+            select.popup_bounds,
+            &select.style.empty_text,
+            select.style.placeholder_color,
+            select.style.font_size,
+        );
+        return;
+    }
+    for (index, rect) in &select.option_bounds {
+        let option = &select.options[*index];
+        let selected = select.selected == Some(*index);
+        let highlighted = select.highlighted == Some(*index) || select.hovered == Some(*index);
+        let background = if selected {
+            select.style.selected_background
+        } else if highlighted && !option.disabled {
+            select.style.hover_background
+        } else {
+            select.style.popup_background
+        };
+        renderer.draw_rounded_rect(
+            *rect,
+            select.style.option_corner_radii,
+            Some(background),
+            None,
+        );
+        let color = if option.disabled {
+            select.style.disabled_text_color
+        } else {
+            select.style.text_color
+        };
+        let origin = Vec2::new(
+            rect.min.x + select.style.option_padding.x,
+            rect.min.y + (rect.height() - select.style.font_size) * 0.5,
+        );
+        renderer.draw_text(
+            origin,
+            option.label(),
+            color,
+            select.style.font_size,
+            Some((rect.width() - select.style.option_padding.x * 2.0 - 20.0).max(0.0)),
+        );
+        if selected {
+            let check = Rect::from_min_max(Vec2::new(rect.max.x - 24.0, rect.min.y), rect.max);
+            draw_centered(
+                renderer,
+                check,
+                "✓",
+                select.style.accent_color,
+                select.style.font_size,
+            );
+        }
     }
 }
 
@@ -352,39 +732,97 @@ impl Widget for Select {
 pub struct SelectStyle {
     pub size: Vec2,
     pub padding: Vec2,
+    pub action_width: f32,
     pub font_size: f32,
-    pub text_color: Color32,
     pub placeholder: String,
-    pub background_color: Color32,
-    pub border_color: Option<Color32>,
+    pub empty_text: String,
+    pub background: Color32,
+    pub disabled_background: Color32,
+    pub border: Color32,
+    pub focus_border: Color32,
     pub border_width: f32,
     pub corner_radii: CornerRadii,
-    pub dropdown_background_color: Color32,
-    pub dropdown_border_color: Color32,
-    pub dropdown_offset: f32,
+    pub text_color: Color32,
+    pub placeholder_color: Color32,
+    pub disabled_text_color: Color32,
+    pub icon_color: Color32,
+    pub accent_color: Color32,
+    pub popup_width: f32,
+    pub popup_gap: f32,
+    pub popup_padding: Vec2,
+    pub popup_background: Color32,
+    pub popup_border: Color32,
+    pub popup_corner_radii: CornerRadii,
+    pub popup_shadow: Shadow,
     pub option_height: f32,
-    pub option_hover_background: Color32,
+    pub option_padding: Vec2,
+    pub option_corner_radii: CornerRadii,
+    pub hover_background: Color32,
+    pub selected_background: Color32,
+}
+
+impl SelectStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let [mr, mg, mb, _] = theme.palette.muted.to_rgba();
+        let [ar, ag, ab, _] = theme.palette.accent.to_rgba();
+        Self {
+            size: Vec2::new(220.0, theme.metrics.control_height),
+            padding: Vec2::new(11.0, 0.0),
+            action_width: 28.0,
+            font_size: 13.0,
+            placeholder: "请选择".to_string(),
+            empty_text: "暂无数据".to_string(),
+            background: theme.palette.field,
+            disabled_background: theme.palette.surface,
+            border: theme.palette.border,
+            focus_border: theme.palette.accent,
+            border_width: 1.0,
+            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
+            text_color: theme.palette.text,
+            placeholder_color: theme.palette.muted,
+            disabled_text_color: Color32::from_rgba_unmultiplied(mr, mg, mb, 120),
+            icon_color: theme.palette.muted,
+            accent_color: theme.palette.accent,
+            popup_width: 0.0,
+            popup_gap: 4.0,
+            popup_padding: Vec2::new(4.0, 4.0),
+            popup_background: theme.palette.elevated,
+            popup_border: theme.palette.border,
+            popup_corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
+            popup_shadow: theme.frames.visuals.window.shadow,
+            option_height: 32.0,
+            option_padding: Vec2::new(8.0, 0.0),
+            option_corner_radii: CornerRadii::same(5.0),
+            hover_background: Color32::from_rgba_unmultiplied(ar, ag, ab, 24),
+            selected_background: Color32::from_rgba_unmultiplied(ar, ag, ab, 38),
+        }
+    }
 }
 
 impl Default for SelectStyle {
     fn default() -> Self {
-        Self {
-            size: Vec2::new(200.0, 36.0),
-            padding: Vec2::new(12.0, 0.0),
-            font_size: 16.0,
-            text_color: Color32::from_rgb(220, 224, 235),
-            placeholder: "请选择".to_string(),
-            background_color: Color32::from_rgb(36, 38, 48),
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
-            border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
-            dropdown_background_color: Color32::from_rgb(40, 42, 52),
-            dropdown_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 25),
-            dropdown_offset: 6.0,
-            option_height: 32.0,
-            option_hover_background: Color32::from_rgb(58, 60, 72),
-        }
+        Self::from_theme(&Theme::default())
     }
+}
+
+fn draw_centered(
+    renderer: &mut Renderer<'_>,
+    rect: Rect,
+    text: &str,
+    color: Color32,
+    font_size: f32,
+) {
+    let measured = estimate_text_size(text, font_size);
+    renderer.draw_text(
+        Vec2::new(
+            rect.min.x + (rect.width() - measured.x) * 0.5,
+            rect.min.y + (rect.height() - measured.y) * 0.5,
+        ),
+        text,
+        color,
+        font_size,
+        None,
+    );
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -394,14 +832,56 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn stable_value_survives_option_reordering() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("desktop", "Desktop"),
+            SelectOption::new("web", "Web"),
+        ]);
+        select.set_value(Some("web"));
+        select.set_option_items(vec![
+            SelectOption::new("web", "Browser"),
+            SelectOption::new("desktop", "Desktop"),
+        ]);
+        assert_eq!(select.value(), Some("web"));
+        assert_eq!(
+            select.selected_option().map(SelectOption::label),
+            Some("Browser")
+        );
+    }
+
+    #[test]
+    fn disabled_option_cannot_be_selected() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("ready", "Ready"),
+            SelectOption::new("soon", "Soon").with_disabled(true),
+        ]);
+        select.set_selected(Some(1));
+        assert_eq!(select.selected(), None);
+    }
+
+    #[test]
+    fn search_filters_by_label_and_value() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("desktop", "桌面端"),
+            SelectOption::new("web", "浏览器"),
+        ]);
+        select.set_show_search(true);
+        select.set_open(true);
+        select.apply_search_edit(&TextEditState {
+            insert: Some("web".into()),
+            ..Default::default()
+        });
+        assert_eq!(select.filtered_indices(), vec![1]);
+    }
 
     #[test]
     fn select_opens_only_once_per_press() {
         let mut select = Select::new(vec!["A".into()]);
-        select.layout(Vec2::ZERO, Vec2::new(120.0, 36.0));
-
-        let first_press = WidgetInteraction {
+        select.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+        let pressed = WidgetInteraction {
             pointer: Some(PointerState {
                 position: Vec2::new(10.0, 10.0),
                 pressed: true,
@@ -409,18 +889,11 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(select.update_interaction(first_press), SelectEvent::Opened);
-        assert!(select.is_open());
-
-        let held_press = WidgetInteraction {
-            pointer: Some(PointerState {
-                position: Vec2::new(10.0, 10.0),
-                pressed: true,
-                released: false,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(select.update_interaction(held_press), SelectEvent::None);
+        assert_eq!(
+            select.update_interaction(pressed.clone()),
+            SelectEvent::Opened
+        );
+        assert_eq!(select.update_interaction(pressed), SelectEvent::None);
         assert!(select.is_open());
     }
 }

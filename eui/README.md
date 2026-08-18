@@ -15,7 +15,7 @@
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
-- Badge、Button、Text、Icon、Panel、Menu、Dropdown、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
+- Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
 - 声明式 EUI XML/CSS 构建；
 - 由 `math` 提供几何、颜色和 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。

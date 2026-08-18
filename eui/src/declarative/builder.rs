@@ -19,13 +19,13 @@ use crate::{
     widgets::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
         BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
-        CollapseSize, CollapseTrigger, DatePicker, DateValue, Dropdown, DropdownPlacement,
-        DropdownTrigger, FrameContainer, Icon, InputNumber, InputNumberEvent, Inspector,
-        InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
-        MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent, Slider, Switch,
-        SwitchEvent, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle,
-        UiFrame, UiScene, WidgetId, WidgetRef,
+        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Dropdown,
+        DropdownPlacement, DropdownTrigger, FrameContainer, Icon, InputNumber, InputNumberEvent,
+        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
+        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
+        NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
+        Select, SelectOption, Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker,
+        TimeValue, TreeNode, TreeView, TreeViewStyle, UiFrame, UiScene, WidgetId, WidgetRef,
     },
 };
 
@@ -197,6 +197,18 @@ impl BuildOutput {
                     {
                         picker.set_value(DateValue::parse(&text));
                         changed = true;
+                    } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
+                        let value = (!text.is_empty()).then_some(text.as_str());
+                        if select.value() != value {
+                            select.set_value(value);
+                            changed = true;
+                        }
+                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
+                        let value = parse_bound_color(&text);
+                        if picker.value() != value {
+                            picker.set_value(value);
+                            changed = true;
+                        }
                     }
                 }
                 BindingProperty::Value => {
@@ -330,6 +342,29 @@ impl BuildOutput {
                 .unwrap_or_default();
             changed |= self.store_value(*widget, UiValue::Text(text), values);
         }
+        for (widget, event) in &frame.select_events {
+            let text = match event {
+                crate::widgets::SelectEvent::Changed(_) => scene
+                    .widget(*widget)
+                    .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+                    .and_then(Select::value)
+                    .unwrap_or_default()
+                    .to_string(),
+                crate::widgets::SelectEvent::Cleared => String::new(),
+                _ => continue,
+            };
+            changed |= self.store_value(*widget, UiValue::Text(text), values);
+        }
+        for (widget, event) in &frame.color_picker_events {
+            let text = match event {
+                crate::widgets::ColorPickerEvent::Changed { color, .. } => {
+                    format_bound_color(*color)
+                }
+                crate::widgets::ColorPickerEvent::Cleared => String::new(),
+                _ => continue,
+            };
+            changed |= self.store_value(*widget, UiValue::Text(text), values);
+        }
         changed
     }
 
@@ -410,6 +445,8 @@ impl Builder<'_> {
             "TextInput" => Box::new(self.build_text_input(element, &style)?),
             "TimePicker" => Box::new(self.build_time_picker(element, &style)?),
             "DatePicker" => Box::new(self.build_date_picker(element, &style)?),
+            "Select" => Box::new(self.build_select(element, &style)?),
+            "ColorPicker" => Box::new(self.build_color_picker(element, &style)?),
             "Message" => Box::new(self.build_message(element, &style)?),
             "Collapse" => Box::new(self.build_collapse(element, &style)?),
             "Dropdown" => Box::new(self.build_dropdown(element, &style)?),
@@ -1691,6 +1728,264 @@ impl Builder<'_> {
         Ok(picker)
     }
 
+    fn build_select(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Select, DeclarativeError> {
+        let mut values = HashSet::new();
+        let mut options = Vec::with_capacity(element.children.len());
+        for child in &element.children {
+            if child.tag != "Option" {
+                return Err(build_error(child, "Select children must use <Option>"));
+            }
+            let value = child
+                .attribute("value")
+                .ok_or_else(|| build_error(child, "Option requires a value"))?;
+            if !values.insert(value.to_string()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate Select option value '{value}'"),
+                ));
+            }
+            let label = child
+                .attribute("label")
+                .or_else(|| (!child.text.trim().is_empty()).then_some(child.text.trim()))
+                .unwrap_or(value);
+            options.push(
+                SelectOption::new(value, label)
+                    .with_disabled(bool_attribute(child, "disabled")?.unwrap_or(false)),
+            );
+        }
+        let mut select = Select::from_options(options);
+        if let Some(value) = property(element, style, "value") {
+            select.set_value(Some(value));
+            if select.value().is_none() {
+                return Err(build_error(
+                    element,
+                    format!("Select value '{value}' does not match an enabled option"),
+                ));
+            }
+        }
+        select.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(false));
+        select.set_show_search(bool_property(element, style, "show-search")?.unwrap_or(false));
+        select.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            select.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder",
+                "placeholder-color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-width",
+                "popup-background",
+                "popup-border-color",
+                "option-height",
+                "hover-background",
+                "selected-background",
+                "accent-color",
+            ],
+        ) {
+            let target = select.style_mut();
+            if let Some(value) = number(element, style, "width")? {
+                target.size.x = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "height")? {
+                target.size.y = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = property(element, style, "placeholder") {
+                target.placeholder = value.to_string();
+            }
+            if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+                target.placeholder_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.focus_border = value;
+            }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+                target.popup_border = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = color(element, style, "selected-background")?.flatten() {
+                target.selected_background = value;
+            }
+            if let Some(value) = color(element, style, "accent-color")?.flatten() {
+                target.accent_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = number(element, style, "popup-width")? {
+                target.popup_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "option-height")? {
+                target.option_height = value.max(1.0);
+            }
+        }
+        Ok(select)
+    }
+
+    fn build_color_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ColorPicker, DeclarativeError> {
+        if !element.children.is_empty() {
+            return Err(build_error(
+                element,
+                "ColorPicker does not accept child elements",
+            ));
+        }
+        let mut picker = ColorPicker::new();
+        if let Some(value) = property(element, style, "value") {
+            let color = parse_color(value, element, "value")?.ok_or_else(|| {
+                build_error(element, "ColorPicker value must be a concrete color")
+            })?;
+            picker.set_color(color);
+        }
+        if let Some(value) = property(element, style, "format") {
+            picker.set_format(match value.to_ascii_lowercase().as_str() {
+                "hex" => ColorFormat::Hex,
+                "rgb" => ColorFormat::Rgb,
+                "hsb" => ColorFormat::Hsb,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        format!("ColorPicker format must be hex, rgb, or hsb, got '{value}'"),
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "presets") {
+            let presets = value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| {
+                    parse_color(value, element, "presets")?.ok_or_else(|| {
+                        build_error(element, "ColorPicker presets must be concrete colors")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            picker.set_presets(presets);
+        }
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(false));
+        picker.set_show_alpha(!bool_property(element, style, "disabled-alpha")?.unwrap_or(false));
+        picker.set_show_text(bool_property(element, style, "show-text")?.unwrap_or(true));
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "corner-radius",
+                "popup-width",
+                "popup-background",
+                "popup-border-color",
+                "accent-color",
+                "palette-height",
+            ],
+        ) {
+            let target = picker.style_mut();
+            if let Some(value) = number(element, style, "width")? {
+                target.trigger_size.x = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "height")? {
+                target.trigger_size.y = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.trigger_background = value;
+            }
+            if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+                target.disabled_background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.focus_border = value;
+            }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+                target.popup_border = value;
+            }
+            if let Some(value) = color(element, style, "accent-color")?.flatten() {
+                target.accent_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.trigger_corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = number(element, style, "popup-width")? {
+                target.popup_width = value.max(120.0);
+            }
+            if let Some(value) = number(element, style, "palette-height")? {
+                target.palette_height = value.max(60.0);
+            }
+        }
+        Ok(picker)
+    }
+
     fn build_message(
         &self,
         element: &UiElement,
@@ -2522,9 +2817,8 @@ fn apply_button_style(
 
 fn default_binding_property(tag: &str) -> Option<BindingProperty> {
     match tag {
-        "Label" | "Button" | "TextInput" | "TimePicker" | "DatePicker" => {
-            Some(BindingProperty::Text)
-        }
+        "Label" | "Button" | "TextInput" | "TimePicker" | "DatePicker" | "Select"
+        | "ColorPicker" => Some(BindingProperty::Text),
         "InputNumber" | "Slider" | "Badge" => Some(BindingProperty::Value),
         "Switch" => Some(BindingProperty::Checked),
         "SegmentedControl" => Some(BindingProperty::Selected),
@@ -2904,6 +3198,38 @@ fn parse_color(
             parse(6..8)?,
         ))),
         _ => Err(build_error(element, format!("invalid color '{value}'"))),
+    }
+}
+
+fn parse_bound_color(value: &str) -> Option<Color32> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let hex = value.strip_prefix('#')?;
+    let component = |start: usize| u8::from_str_radix(&hex[start..start + 2], 16).ok();
+    match hex.len() {
+        6 => Some(Color32::from_rgb(
+            component(0)?,
+            component(2)?,
+            component(4)?,
+        )),
+        8 => Some(Color32::from_rgba_unmultiplied(
+            component(0)?,
+            component(2)?,
+            component(4)?,
+            component(6)?,
+        )),
+        _ => None,
+    }
+}
+
+fn format_bound_color(color: Color32) -> String {
+    let [r, g, b, a] = color.to_rgba();
+    if a < 255 {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}")
     }
 }
 
@@ -3543,5 +3869,64 @@ mod tests {
         assert_eq!(icon.style().size, 24.0);
         let mesh = scene.render(Vec2::new(80.0, 80.0));
         assert!(!mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn builds_select_with_stable_values_search_and_disabled_option() {
+        let mut output = build(
+            r#"
+            <Select id="target" value="web" allow-clear="true" show-search="true"
+                    bind="build.target">
+              <Option value="desktop" label="桌面端"/>
+              <Option value="web" label="浏览器"/>
+              <Option value="soon" label="即将支持" disabled="true"/>
+            </Select>
+            "#,
+        );
+        let id = output.id("target").unwrap();
+        let mut scene = scene_from(&mut output);
+        let select = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+            .unwrap();
+        assert_eq!(select.value(), Some("web"));
+        assert!(select.show_search());
+        assert!(select.allow_clear());
+        assert!(select.options()[2].is_disabled());
+
+        let values = BTreeMap::from([("build.target".into(), UiValue::Text("desktop".into()))]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let select = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+            .unwrap();
+        assert_eq!(select.value(), Some("desktop"));
+    }
+
+    #[test]
+    fn builds_color_picker_with_compact_public_options() {
+        let mut output = build(
+            r##"<ColorPicker id="accent" value="#1677FF80" format="rgb"
+                 allow-clear="true" disabled-alpha="false" show-text="true"
+                 presets="#1677FF,#58D88B,#F2B84B" bind="theme.accent"/>"##,
+        );
+        let id = output.id("accent").unwrap();
+        let mut scene = scene_from(&mut output);
+        let picker = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+            .unwrap();
+        assert_eq!(picker.format(), ColorFormat::Rgb);
+        assert_eq!(picker.presets().len(), 3);
+        assert!(picker.allow_clear());
+        assert_eq!(picker.color().to_rgba()[3], 0x80);
+
+        let values = BTreeMap::from([("theme.accent".into(), UiValue::Text("#EB5D64".into()))]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let picker = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+            .unwrap();
+        assert_eq!(picker.color(), Color32::from_rgb(0xeb, 0x5d, 0x64));
     }
 }

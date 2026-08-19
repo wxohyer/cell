@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<Panel class="showcase-layer-root">
 <SizeBox id="showcase-root" class="showcase-root" width="1600" height="1000">
   <DockPanel class="app-shell">
     <Top size="52">
@@ -33,7 +34,9 @@
           <Label id="status-label" class="status-text" bind="status.text"/>
           <SizeBox width="100" height="1"/>
           <Label class="status-text">eui + eui_components</Label>
-          <SizeBox width="520" height="1"/>
+          <SizeBox width="360" height="1"/>
+          <Button class="status-console" text=">_ Console [`]" on-click="toggle-console"/>
+          <Label class="status-policy" bind="runtime.frame-policy"/>
           <Label class="status-text" bind="runtime.platform"/>
           <Label class="status-text">Dark / Compact</Label>
           <Label class="status-text" bind="runtime.viewport"/>
@@ -240,3 +243,5 @@
     </Center>
   </DockPanel>
 </SizeBox>
+<ConsoleDrawer id="runtime-console"/>
+</Panel>

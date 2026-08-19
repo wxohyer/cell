@@ -2,8 +2,8 @@
 
 > 状态：`cell_core::control` 已提供稳定设置/命令 ID、来源层和版本化设置快照；正式
 > `cell_console` 已实现会话目标、Core 脱敏输入历史、导航、容量限制、输出、搜索、过滤
-> 和本地补全适配，`arena/console` 已接入。`arena/cell_eui_console` 已建立桌面 EUI
-> 验证入口；正式可复用的 EUI 适配器和远程适配器尚未建立。
+> 和本地补全适配，`arena/console` 已接入。`eui_components::ConsoleDrawer` 已提供正式、
+> 服务无关的 EUI Console 表现组件，`ui_showcase` 已接入；远程适配器尚未建立。
 
 Console 是系统设置、观测状态和注册命令的交互前端，不拥有控制语义。根目录
 `console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接
@@ -49,9 +49,15 @@ flowchart LR
 
 ## 本地前端
 
-当前 `arena/console` 是消费正式 `cell_console` 的终端适配器和运行验证入口。EUI Console
-由应用使用 EUI 基础控件组合，提供 Overlay 和底部面板两种形态，包括输入、补全、历史、
-变量树、详情、任务进度、权限拒绝和连接状态。
+当前 `arena/console` 是消费正式 `cell_console` 的终端适配器和运行验证入口。正式 EUI
+表现使用 `eui_components::ConsoleDrawer`，由应用把 `ConsoleLine` 投影为 `LogEntry`，并把
+提交事件交回 `ConsoleSession`。组件通过 Overlay Manager 进入 `CustomWindow` 层，不持有
+`ControlService`。变量树、详情和多目标连接仍属于完整 Console 工作区，而不是底部抽屉
+的强制组成部分。
+
+`eui_control::UiFrameControl` 注册 `ui.frame <status|fixed FPS|max|dirty>`。它是
+Control 到宿主帧策略的正式适配器；命令权限、历史与分发仍由 Core 负责，真正的 deadline、
+前后台节流和 dirty 休眠由 `render::FrameScheduler` 执行。
 
 `arena/cell_eui_console` 还验证 `stat fps` 和 `stat drawcalls` 会话命令。统计值来自 Host
 和 Renderer 的真实帧快照，并以 Core 只读 observed 变量暴露；`stat` 只切换当前会话

@@ -18,6 +18,7 @@
 | `db` | `cell_core`、`cell_id`、`cell_permission`、`cell_storage` |
 | `eui` | `animation`、`input`、`math` |
 | `eui_components` | `eui`、`math` |
+| `eui_control` | `cell_core`、`render` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
 | `editor` | `cell_core`、`blueprint`、`math` |
 | `input` | `cell_core`、`math` |
@@ -46,6 +47,8 @@ cargo metadata --no-deps --format-version 1
 - 正式 crate 不依赖 `app/*` 或 `arena/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。
+- `eui_control` 是可选的 Control/宿主策略适配层；允许依赖 `cell_core` 和 `render`，
+  但 `render`、`eui` 和 `eui_winit` 不得反向依赖它。
 - 应用层负责选择 feature 和具体适配器。
 - 新增跨 crate 边时，必须在本页说明责任归属和替代方案。
 - 需要权限判定的模块依赖 `cell_permission`；纯算法或纯数据模块不为满足形式统一而

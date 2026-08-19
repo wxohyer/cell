@@ -1,12 +1,18 @@
 use std::collections::BTreeMap;
 
+use cell_console::{ConsoleLineKind, ConsoleSession};
+use cell_core::control::{ControlService, Permission, Principal};
 use eui::{
     BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Dropdown, FontAtlas, FontRequest,
     Message, MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime,
     UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
 };
-use eui_components::{ActiveStatGroups, StatOverlay, StatSnapshot};
+use eui_components::{
+    ActiveStatGroups, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind, StatOverlay, StatSnapshot,
+};
+use eui_control::{FramePolicy, UiFrameControl};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
+use input::{InputConfig, InputFrame};
 use math::{Color32, Vec2};
 
 use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, register_factories};
@@ -45,6 +51,7 @@ struct ShowcaseIds {
     dynamic_wrap_preview: WidgetId,
     floating_window_stage: WidgetId,
     live_stat_overlay: WidgetId,
+    console_drawer: WidgetId,
 }
 
 pub struct UiShowcase {
@@ -56,6 +63,12 @@ pub struct UiShowcase {
     layout_item_serial: usize,
     layout_compact_spacing: bool,
     last_viewport: Option<(u32, u32)>,
+    control: ControlService,
+    console_session: ConsoleSession,
+    console_principal: Principal,
+    console_ids: ConsoleDrawerIds,
+    console_restore_focus: Option<WidgetId>,
+    frame_control: UiFrameControl,
 }
 
 impl UiShowcase {
@@ -100,6 +113,28 @@ impl UiShowcase {
         );
         let ids = ShowcaseIds::from_output(declarative.output())
             .expect("showcase document is missing required ids");
+        let console_ids = declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.console_drawer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ConsoleDrawer>()
+                    .map(ConsoleDrawer::ids)
+            })
+            .flatten()
+            .expect("runtime-console must remain a ConsoleDrawer");
+        let frame_control = UiFrameControl::default();
+        let mut control = ControlService::default();
+        frame_control
+            .register(control.registry_mut())
+            .expect("standard UI frame command must be valid");
+        let console_principal = Principal::local("ui-showcase", Permission::Admin);
+        let mut console_session = ConsoleSession::default();
+        console_session.push_event("Cell Runtime Console 已连接 · ui_showcase / local");
+        console_session
+            .push_event("可用帧命令：ui.frame fixed <fps> · ui.frame max · ui.frame dirty");
+        console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
             declarative,
             ids,
@@ -109,6 +144,12 @@ impl UiShowcase {
             layout_item_serial: 6,
             layout_compact_spacing: false,
             last_viewport: None,
+            control,
+            console_session,
+            console_principal,
+            console_ids,
+            console_restore_focus: None,
+            frame_control,
         };
         showcase
             .declarative
@@ -121,6 +162,8 @@ impl UiShowcase {
                     .expect("platform-dropdown must remain a Dropdown")
                     .set_label(PLATFORM_LABEL);
             });
+        showcase.sync_frame_policy_labels();
+        showcase.sync_console_output();
         showcase
     }
 
@@ -133,6 +176,147 @@ impl UiShowcase {
 
     fn set_status(&mut self, message: impl Into<String>) {
         self.set_model_text("status.text", message);
+    }
+
+    fn with_console_drawer_mut<R>(
+        &mut self,
+        visitor: impl FnOnce(&mut ConsoleDrawer) -> R,
+    ) -> Option<R> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.console_drawer, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ConsoleDrawer>()
+                    .map(visitor)
+            })
+            .flatten()
+    }
+
+    fn console_open(&self) -> bool {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.console_drawer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ConsoleDrawer>()
+                    .is_some_and(ConsoleDrawer::is_open)
+            })
+            .unwrap_or(false)
+    }
+
+    fn set_console_open(&mut self, open: bool) -> bool {
+        if self.console_open() == open {
+            return false;
+        }
+        if open {
+            self.console_restore_focus = self.declarative.runtime().scene().focused_widget();
+        }
+        self.with_console_drawer_mut(|drawer| drawer.set_open(open));
+        if open {
+            self.declarative
+                .runtime_mut()
+                .focus_widget(self.console_ids.command);
+            self.set_status("Console::Opened · ` 关闭 · 输入 ui.frame status 查看绘制策略");
+        } else {
+            if let Some(previous) = self.console_restore_focus.take() {
+                self.declarative.runtime_mut().focus_widget(previous);
+            }
+            self.set_status("Console::Closed · 已恢复之前的焦点");
+        }
+        true
+    }
+
+    fn toggle_console(&mut self) -> bool {
+        self.set_console_open(!self.console_open())
+    }
+
+    fn console_command_text(&self) -> String {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.console_drawer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ConsoleDrawer>()
+                    .map(|drawer| drawer.command_text().to_owned())
+            })
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    fn console_search_text(&self) -> String {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.console_drawer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ConsoleDrawer>()
+                    .map(|drawer| drawer.search_text().to_owned())
+            })
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    fn sync_console_output(&mut self) -> bool {
+        let rows = self
+            .console_session
+            .output()
+            .map(|line| {
+                let kind = match line.kind {
+                    ConsoleLineKind::Input => LogKind::Command,
+                    ConsoleLineKind::Success => LogKind::Success,
+                    ConsoleLineKind::Pending => LogKind::Pending,
+                    ConsoleLineKind::Error => LogKind::Error,
+                    ConsoleLineKind::Event => LogKind::Info,
+                };
+                LogEntry::new(line.sequence, kind, line.text.clone()).with_progress(line.progress)
+            })
+            .collect::<Vec<_>>();
+        self.with_console_drawer_mut(|drawer| drawer.set_rows(rows))
+            .is_some()
+    }
+
+    fn sync_console_filter(&mut self) -> bool {
+        let query = self.console_search_text();
+        self.with_console_drawer_mut(|drawer| drawer.set_filter(query, Vec::new()))
+            .is_some()
+    }
+
+    fn submit_console(&mut self, line: impl Into<String>) -> bool {
+        let line = line.into();
+        let line = line.trim();
+        if line.is_empty() {
+            return false;
+        }
+        if line.eq_ignore_ascii_case("clear") {
+            self.console_session.clear_output();
+            self.console_session
+                .record_frontend_command("clear", Ok("Console 输出已清空".to_owned()));
+        } else {
+            self.console_session.submit_local(
+                &mut self.control,
+                self.console_principal.clone(),
+                line.to_owned(),
+            );
+        }
+        self.with_console_drawer_mut(|drawer| drawer.set_command_text(String::new()));
+        self.sync_frame_policy_labels();
+        self.sync_console_output();
+        self.set_status(format!("Console::Executed · {line}"));
+        true
+    }
+
+    fn sync_frame_policy_labels(&mut self) {
+        let label = frame_policy_label(self.frame_control.policy());
+        self.set_model_text("runtime.frame-policy", label.clone());
+        self.with_console_drawer_mut(|drawer| {
+            drawer.set_target_label("ui_showcase · local");
+            drawer.set_policy_label(label);
+        });
     }
 
     fn navigate(&mut self, page: usize, label: &str) -> bool {
@@ -284,6 +468,7 @@ impl UiShowcase {
 
     fn execute(&mut self, command: &str) -> bool {
         match command {
+            "toggle-console" => self.toggle_console(),
             "nav-overview" => self.navigate(0, "Overview"),
             "nav-foundations" => self.navigate(1, "Foundations"),
             "nav-general" => self.navigate(2, "General"),
@@ -511,8 +696,32 @@ impl EuiApplication for UiShowcase {
         self.declarative.runtime_mut()
     }
 
-    fn needs_continuous_redraw(&self) -> bool {
-        true
+    fn input_config() -> InputConfig {
+        InputConfig::from_ron_str(
+            r#"(
+                contexts: [(
+                    name: "showcase-console",
+                    priority: 1000,
+                    enabled: true,
+                    actions: [
+                        (name: "toggle-console", consume: true, bindings: [(type: "keyboard", key: "Backquote")]),
+                    ],
+                )],
+            )"#,
+        )
+        .expect("showcase console input config must remain valid")
+    }
+
+    fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        if input.just_triggered("toggle-console") {
+            self.toggle_console();
+        } else if self.console_open() && input.ui().cancel_requested() {
+            self.set_console_open(false);
+        }
+    }
+
+    fn frame_policy(&self) -> FramePolicy {
+        self.frame_control.policy()
     }
 
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
@@ -526,6 +735,15 @@ impl EuiApplication for UiShowcase {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.root, |widget| {
+                if let Some(root) = widget.as_any_mut().downcast_mut::<eui::SizeBox>() {
+                    root.set_width(Some(size.x));
+                    root.set_height(Some(size.y));
+                }
+            });
         self.declarative
             .runtime_mut()
             .update_with_input(size, input)
@@ -548,6 +766,23 @@ impl EuiApplication for UiShowcase {
         self.pending_model_sync = false;
         if bindings_changed {
             changed |= self.sync_search_route();
+        }
+
+        let search_changed = frame.actions.iter().any(|action| {
+            action.source == self.console_ids.search && action.kind == UiActionKind::ValueChanged
+        });
+        if search_changed {
+            changed |= self.sync_console_filter();
+        }
+        let command_submitted = frame.actions.iter().find_map(|action| {
+            (action.source == self.console_ids.command && action.kind == UiActionKind::Submitted)
+                .then(|| match &action.value {
+                    UiActionValue::Text(text) => text.clone(),
+                    _ => self.console_command_text(),
+                })
+        });
+        if let Some(command) = command_submitted {
+            changed |= self.submit_console(command);
         }
 
         for action in &frame.actions {
@@ -766,6 +1001,10 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             UiValue::Text("waiting for host".into()),
         ),
         (
+            "runtime.frame-policy".into(),
+            UiValue::Text("Fixed 60 FPS".into()),
+        ),
+        (
             "runtime.font-family".into(),
             UiValue::Text("resolving".into()),
         ),
@@ -817,7 +1056,16 @@ impl ShowcaseIds {
             dynamic_wrap_preview: id("dynamic-wrap-preview")?,
             floating_window_stage: id("floating-window-stage")?,
             live_stat_overlay: id("live-stat-overlay")?,
+            console_drawer: id("runtime-console")?,
         })
+    }
+}
+
+fn frame_policy_label(policy: FramePolicy) -> String {
+    match policy {
+        FramePolicy::Dirty => "Dirty only".to_owned(),
+        FramePolicy::Fixed { frames_per_second } => format!("Fixed {frames_per_second} FPS"),
+        FramePolicy::Max => "Max FPS".to_owned(),
     }
 }
 
@@ -863,6 +1111,13 @@ mod tests {
             scene
                 .with_widget(showcase.ids.dynamic_wrap_preview, |widget| {
                     widget.as_any().is::<WrapBox>()
+                })
+                .unwrap_or(false)
+        );
+        assert!(
+            scene
+                .with_widget(showcase.ids.console_drawer, |widget| {
+                    widget.as_any().is::<ConsoleDrawer>()
                 })
                 .unwrap_or(false)
         );
@@ -931,6 +1186,26 @@ mod tests {
         let mut showcase = UiShowcase::build();
         let mesh = showcase.declarative.runtime_mut().render(INITIAL_SIZE);
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn console_toggles_and_executes_standard_frame_commands() {
+        let mut showcase = UiShowcase::build();
+        assert!(!showcase.console_open());
+        assert!(showcase.execute("toggle-console"));
+        assert!(showcase.console_open());
+
+        assert!(showcase.submit_console("ui.frame fixed 30"));
+        assert_eq!(showcase.frame_control.policy(), FramePolicy::fixed(30));
+        assert!(showcase.submit_console("ui.frame max"));
+        assert_eq!(showcase.frame_control.policy(), FramePolicy::Max);
+        assert!(showcase.submit_console("ui.frame dirty"));
+        assert_eq!(showcase.frame_control.policy(), FramePolicy::Dirty);
+        assert!(
+            showcase.console_session.output().any(|line| {
+                line.kind == ConsoleLineKind::Success && line.text.contains("dirty")
+            })
+        );
     }
 
     #[test]

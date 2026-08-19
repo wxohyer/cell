@@ -1,4 +1,5 @@
 Label { font-family: system-ui, sans-serif; }
+.showcase-layer-root { padding: 0; spacing: 0; background: #0f1318; border-color: none; }
 .showcase-root { padding: 0; background: #0c1015; }
 .app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-hit-extend: 4; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
 .chrome-frame { padding: 0; background: #171c23; border-color: #303a46; border-width: 1; }
@@ -15,6 +16,8 @@ Label { font-family: system-ui, sans-serif; }
 .statusbar { padding: 2 12; spacing: 12; background: #111820; border-color: none; }
 .status-dot { color: #3fb2ff; font-size: 10; padding: 1 0; }
 .status-text { color: #7e8a9a; font-size: 9; padding: 1 0; min-width: 110; }
+.status-console { width: 106; height: 20; padding: 2 7; color: #d7e8f7; background: #1d5c82; hover-background: #2879a9; border-color: none; corner-radius: 0; font-size: 9; }
+.status-policy { color: #8fd2ff; font-size: 9; padding: 2 6; min-width: 76; }
 
 .sidebar-frame { padding: 0; background: #151a21; border-color: none; border-width: 0; }
 .sidebar { padding: 14 10; spacing: 4; background: #151a21; border-color: none; }

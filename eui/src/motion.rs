@@ -99,6 +99,34 @@ pub struct SelectionPositionMotion {
     value: Transition<f32>,
 }
 
+/// Reversible 0..1 channel for drawers, sheets, and other overlay surfaces.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverlayMotion {
+    value: Transition<f32>,
+}
+
+impl OverlayMotion {
+    pub fn value(&self) -> f32 {
+        self.value.value()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.value.is_active()
+    }
+
+    pub fn update(&mut self, visible: bool, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let before = self.value();
+        let spec = theme.spec(visible, theme.overlay, theme.overlay);
+        retarget(&mut self.value, visible, spec);
+        self.value.advance(delta_seconds);
+        before != self.value()
+    }
+
+    pub fn snap_to(&mut self, visible: bool) {
+        self.value.snap_to(progress_target(visible));
+    }
+}
+
 impl SelectionMotion {
     pub fn value(&self) -> f32 {
         self.value.value()

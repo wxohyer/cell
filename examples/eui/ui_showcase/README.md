@@ -27,6 +27,23 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`。
 
+## Runtime Console
+
+按反引号键 `` ` ``，或点击底部状态栏的 `Console`，会从状态栏上方向上展开 Runtime
+Console。再次按 `` ` `` 或 Escape 关闭并恢复之前的焦点。控制台复用正式
+`ConsoleSession` 历史/输出模型和 Core 命令分发，不执行操作系统 Shell。
+
+```text
+ui.frame status
+ui.frame fixed 30
+ui.frame fixed 60
+ui.frame max
+ui.frame dirty
+clear
+```
+
+`fixed` 和 `max` 持续绘制；`dirty` 只在输入、失效和动画期间绘制，空闲时停止请求新帧。
+
 ## 分层
 
 - `ui/showcase.eui.xml`：产品壳、导航、分类页和当前声明式控件示例；

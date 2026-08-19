@@ -9,12 +9,12 @@ use std::sync::Arc;
 use eui::{CursorIcon, UiFrame, UiRuntime};
 use input::{InputConfig, InputFrame, InputManager, UiInputFrame};
 use math::{UiMesh, Vec2};
-pub use render::UiDebugMode;
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
     core::bootstrap::{RenderBootstrap, initialize, resize_surface},
     frame_time_seconds, surface_error_action,
 };
+pub use render::{FramePolicy, UiDebugMode};
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
@@ -112,6 +112,14 @@ pub trait EuiApplication: 'static {
         false
     }
 
+    /// Selects the host's foreground redraw policy.
+    ///
+    /// Dirty mode remains animation-aware: EUI transitions and explicit
+    /// continuous work temporarily drive frames and return to sleep when idle.
+    fn frame_policy(&self) -> FramePolicy {
+        FramePolicy::Dirty
+    }
+
     /// Selects the UI renderer's diagnostic presentation mode.
     fn ui_debug_mode(&self) -> UiDebugMode {
         UiDebugMode::Normal
@@ -173,6 +181,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     if scheduler.is_active() {
                         match state.render() {
                             Ok(_) => {
+                                scheduler.set_frame_policy(state.app.frame_policy());
                                 scheduler.set_continuous_redraw(state.animations_active);
                             }
                             Err(error) => match surface_error_action(&error) {
@@ -224,7 +233,7 @@ mod web {
     use super::*;
     use winit::{
         application::ApplicationHandler,
-        event_loop::{ActiveEventLoop, EventLoop},
+        event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
         platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys},
         window::WindowId,
     };
@@ -326,6 +335,7 @@ mod web {
                     if self.scheduler.is_active() {
                         match state.render() {
                             Ok(_) => {
+                                self.scheduler.set_frame_policy(state.app.frame_policy());
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
                             }
@@ -350,7 +360,16 @@ mod web {
             if let Some(state) = self.state.borrow().as_ref() {
                 self.scheduler.request_redraw_if_due(&state.window);
             }
-            event_loop.set_control_flow(self.scheduler.control_flow());
+            // Browser event loops do not reliably wake a suspended wasm task
+            // for `WaitUntil` deadlines. Polling here is implemented by winit
+            // through the browser animation-frame loop; the scheduler above
+            // still gates actual redraw requests to the selected fixed rate.
+            // A truly idle dirty-only policy keeps using `Wait`.
+            let control_flow = match self.scheduler.control_flow() {
+                ControlFlow::Wait => ControlFlow::Wait,
+                ControlFlow::Poll | ControlFlow::WaitUntil(_) => ControlFlow::Poll,
+            };
+            event_loop.set_control_flow(control_flow);
         }
     }
 

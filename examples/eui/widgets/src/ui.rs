@@ -1,9 +1,8 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, ColorPickerEvent, DatePickerEvent, DeclarativeError, DeclarativeUi,
-    FontAtlas, Message, MessageConfig, MessageEvent, MessageKind, SelectEvent, TimePickerEvent,
-    UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Message, MessageConfig, MessageKind,
+    UiActionKind, UiActionValue, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -47,15 +46,12 @@ impl WidgetsDemo {
         Self::new_with_size(INITIAL_SIZE)
     }
 
-    fn new_with_size(size: Vec2) -> Self {
+    fn new_with_size(_size: Vec2) -> Self {
         let declarative = DeclarativeUi::new(
             WIDGETS_XML,
             WIDGETS_CSS,
             &WidgetFactoryRegistry::new(),
             default_view_model(),
-            "widgets-root",
-            "WidgetsExample",
-            size,
             Color32::from_rgb(16, 20, 27),
             FontAtlas::default(),
         )
@@ -71,20 +67,29 @@ impl WidgetsDemo {
             .insert("status.text".into(), UiValue::Text(message.into()));
     }
 
-    fn feedback_message_mut(&mut self) -> Option<&mut Message> {
+    fn with_feedback_message(&mut self, mut apply: impl FnMut(&mut Message)) -> bool {
+        let mut changed = false;
         self.declarative
             .runtime_mut()
             .scene_mut()
-            .widget_mut(self.ids.feedback_message)
-            .and_then(|widget| widget.as_any_mut().downcast_mut::<Message>())
+            .with_widget_mut(self.ids.feedback_message, |widget| {
+                if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
+                    apply(message);
+                    changed = true;
+                }
+            });
+        changed
     }
 
     fn show_feedback_message(&mut self, message: impl Into<String>, kind: MessageKind) -> bool {
-        let Some(message_widget) = self.feedback_message_mut() else {
-            return false;
-        };
-        message_widget.open(MessageConfig::new(message, kind).closable(true));
-        true
+        let message_text = message.into();
+        if !self.with_feedback_message(|message_widget| {
+            message_widget.open(MessageConfig::new(message_text.clone(), kind).closable(true));
+        }) {
+            false
+        } else {
+            true
+        }
     }
 
     fn execute(&mut self, command: &str) -> bool {
@@ -141,33 +146,36 @@ impl WidgetsDemo {
                 changed
             }
             "message-loading" => {
-                let Some(message) = self.feedback_message_mut() else {
+                if !self.with_feedback_message(|message| {
+                    message.open(
+                        MessageConfig::new("蓝图资源编译中…", MessageKind::Loading)
+                            .persistent()
+                            .with_key("compile"),
+                    );
+                }) {
                     return false;
                 };
-                message.open(
-                    MessageConfig::new("蓝图资源编译中…", MessageKind::Loading)
-                        .persistent()
-                        .with_key("compile"),
-                );
                 self.set_status("已触发可更新的 Loading 消息");
                 true
             }
             "message-update" => {
-                let Some(message) = self.feedback_message_mut() else {
+                if !self.with_feedback_message(|message| {
+                    message.open(
+                        MessageConfig::new("蓝图资源编译完成", MessageKind::Success)
+                            .with_key("compile"),
+                    );
+                }) {
                     return false;
                 };
-                message.open(
-                    MessageConfig::new("蓝图资源编译完成", MessageKind::Success)
-                        .with_key("compile"),
-                );
                 self.set_status("已按 key 更新 Loading → Success");
                 true
             }
             "message-destroy" => {
-                let Some(message) = self.feedback_message_mut() else {
+                if !self.with_feedback_message(|message| {
+                    message.destroy(None);
+                }) {
                     return false;
                 };
-                message.destroy(None);
                 self.set_status("已关闭全部 Message");
                 true
             }
@@ -193,7 +201,6 @@ impl EuiApplication for WidgetsDemo {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        self.declarative.resize(size);
         self.declarative
             .runtime_mut()
             .update_with_input(size, input)
@@ -202,134 +209,77 @@ impl EuiApplication for WidgetsDemo {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
 
-        for (widget, event) in &frame.button_events {
-            if matches!(event, ButtonEvent::Clicked)
-                && let Some(command) = self.declarative.command_for(*widget).map(str::to_owned)
+        for action in &frame.actions {
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self.declarative.command_for(action.source).map(str::to_owned)
             {
                 changed |= self.execute(&command);
+                continue;
             }
-        }
 
-        for (_widget, event) in &frame.menu_events {
-            if let Some(key) = &event.clicked {
-                self.set_status(format!("菜单点击：{key}"));
-                changed = true;
-            }
-        }
-
-        for (_widget, event) in &frame.dropdown_events {
-            if let Some(key) = &event.menu.clicked {
-                self.declarative
-                    .view_model_mut()
-                    .insert("widgets.dropdown".into(), UiValue::Text(key.clone()));
-                self.set_status(format!("下拉选择：{key}"));
-                changed = true;
-            }
-        }
-
-        for (_widget, event) in &frame.time_picker_events {
-            match event {
-                TimePickerEvent::Opened => {
-                    self.set_status("时间面板已打开");
+            match (&action.kind, &action.value) {
+                (UiActionKind::Activated, UiActionValue::Text(key)) => {
+                    self.set_status(format!("菜单点击：{key}"));
                     changed = true;
                 }
-                TimePickerEvent::Changed(value) => {
-                    self.set_status(format!(
-                        "时间选择：{:02}:{:02}:{:02}",
-                        value.hour(),
-                        value.minute(),
-                        value.second()
-                    ));
+                (UiActionKind::SelectionChanged, UiActionValue::Selection { index, .. }) => {
+                    self.set_status(format!("Select 已选择第 {} 项", index + 1));
                     changed = true;
                 }
-                TimePickerEvent::Cleared => {
-                    self.set_status("时间已清除");
+                (UiActionKind::SelectionChanged, UiActionValue::Text(key)) => {
+                    self.declarative
+                        .view_model_mut()
+                        .insert("widgets.dropdown".into(), UiValue::Text(key.clone()));
+                    self.set_status(format!("下拉选择：{key}"));
                     changed = true;
                 }
-                _ => {}
-            }
-        }
-
-        for (_widget, event) in &frame.date_picker_events {
-            match event {
-                DatePickerEvent::Opened => {
-                    self.set_status("日期面板已打开");
+                (UiActionKind::ValueChanged, UiActionValue::Time { hour, minute, second }) => {
+                    self.set_status(format!("时间选择：{hour:02}:{minute:02}:{second:02}"));
                     changed = true;
                 }
-                DatePickerEvent::Changed(value) => {
-                    self.set_status(format!(
-                        "日期选择：{:04}-{:02}-{:02}",
-                        value.year(),
-                        value.month(),
-                        value.day()
-                    ));
+                (UiActionKind::ValueChanged, UiActionValue::Date { year, month, day }) => {
+                    self.set_status(format!("日期选择：{year:04}-{month:02}-{day:02}"));
                     changed = true;
                 }
-                DatePickerEvent::Cleared => {
-                    self.set_status("日期已清除");
-                    changed = true;
-                }
-                _ => {}
-            }
-        }
-
-        for (_widget, event) in &frame.select_events {
-            match event {
-                SelectEvent::Opened => self.set_status("Select 已打开，可直接输入筛选"),
-                SelectEvent::Changed(index) => {
-                    self.set_status(format!("Select 已选择第 {} 项", index + 1))
-                }
-                SelectEvent::Cleared => self.set_status("Select 已清除"),
-                SelectEvent::None | SelectEvent::Closed => continue,
-            }
-            changed = true;
-        }
-
-        for (_widget, event) in &frame.color_picker_events {
-            match event {
-                ColorPickerEvent::Opened => self.set_status("ColorPicker 面板已打开"),
-                ColorPickerEvent::Changed { color, .. } | ColorPickerEvent::Completed(color) => {
-                    let [r, g, b, a] = color.to_rgba();
+                (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+                    let [r, g, b, a] = *rgba;
                     self.set_status(format!("颜色：#{r:02X}{g:02X}{b:02X}{a:02X}"));
+                    changed = true;
                 }
-                ColorPickerEvent::Cleared => self.set_status("颜色已清除"),
-                ColorPickerEvent::None | ColorPickerEvent::Closed => continue,
-            }
-            changed = true;
-        }
-
-        for (_widget, event) in &frame.tree_events {
-            if event.selected.is_some() || event.toggled.is_some() {
-                self.set_status("树形节点已更新");
-                changed = true;
-            }
-        }
-
-        for (_widget, event) in &frame.list_events {
-            if event.selection_changed {
-                self.set_status("列表选择已更新");
-                changed = true;
-            }
-        }
-
-        for (_widget, event) in &frame.message_events {
-            match event {
-                MessageEvent::Closed { reason, .. } => {
+                (UiActionKind::Opened, _) => {
+                    self.set_status("面板已打开");
+                    changed = true;
+                }
+                (UiActionKind::Cleared, _) => {
+                    self.set_status("已清除");
+                    changed = true;
+                }
+                (UiActionKind::Closed, UiActionValue::Message { reason, .. }) => {
                     self.set_status(format!("Message 已关闭 · {reason:?}"));
                     changed = true;
                 }
-                MessageEvent::Clicked { .. } => {
+                (UiActionKind::Activated, UiActionValue::Message { .. }) => {
                     self.set_status("Message 已点击");
                     changed = true;
                 }
-                MessageEvent::None | MessageEvent::Opened { .. } => {}
+                (
+                    UiActionKind::Expanded | UiActionKind::Collapsed,
+                    UiActionValue::Expansion { key, .. },
+                ) => {
+                    let state = if action.kind == UiActionKind::Expanded {
+                        "展开"
+                    } else {
+                        "收起"
+                    };
+                    self.set_status(format!("Collapse {state}：{key}"));
+                    changed = true;
+                }
+                (UiActionKind::SelectionChanged, UiActionValue::Item { .. }) => {
+                    self.set_status("列表选择已更新");
+                    changed = true;
+                }
+                _ => {}
             }
-        }
-
-        for (_widget, event) in &frame.collapse_events {
-            let state = if event.expanded { "展开" } else { "收起" };
-            self.set_status(format!("Collapse {}：{}", state, event.key));
-            changed = true;
         }
 
         let mesh_changed = changed || frame.mesh_changed;

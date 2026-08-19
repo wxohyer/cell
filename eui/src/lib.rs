@@ -59,7 +59,7 @@ pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, UiTextureAtlas};
 /// Canonical platform-independent input frame consumed by [`UiRuntime`].
 pub use input::UiInputFrame;
 /// UI 交互缓动的公共类型。
-pub use motion::{InteractionMotion, MotionTheme, TransitionSpec};
+pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。
 pub use renderer::{Renderer, StrokeStyle};
 /// UI 运行时入口。

@@ -11,6 +11,12 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
 声明并从 `InputFrame` 查询。
 
+`EuiApplication::frame_policy` 提供三种前台绘制策略：`Dirty`、`Fixed { fps }` 和 `Max`。
+Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干净后进入事件等待；固定帧率
+使用单调时钟推进 deadline；Max 只在前台活动窗口使用最大速率，失焦窗口仍按后台帧率
+节流。应用可以通过 `eui_control::UiFrameControl` 将这些策略注册成统一的 `ui.frame`
+Control 命令。
+
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
@@ -21,7 +27,7 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 - `input` 是全部平台输入的适配和语义化入口；
 - `render` 负责 GPU surface 和 EUI mesh 提交；
 - `eui_winit` 只组合上述正式模块，不拥有应用业务状态；
-- Web 生命周期暂不由本 crate 提供。
+- Desktop 与 Web 共用相同 `FramePolicy` 语义；Web 由浏览器事件循环决定 Max 的实际上限。
 
 ## 验证
 

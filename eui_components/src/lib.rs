@@ -4,11 +4,13 @@
 //! not own application services, commands, persistence, platform event loops,
 //! or GPU submission.
 
+mod console_drawer;
 mod editor_workspace;
 mod log_view;
 mod stat_overlay;
 mod theme;
 
+pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };

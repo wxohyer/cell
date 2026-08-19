@@ -9,7 +9,8 @@
 
 - `digital`、`axis1d`、`axis2d` 三种 Action；
 - 键盘、鼠标键、纵向滚轮、二维滚动、指针位移、触控板捏合/旋转/滑动共 8 类 Binding；
-- 可启停且有优先级的 Context，以及阻止事件下传的 `consume`；
+- 可启停且有优先级的 Context，以及同时阻止低优先级 Action 和 EUI 文本注入的
+  `consume`（适合全局快捷键）；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
 - Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标，以及包含

@@ -38,6 +38,8 @@
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - GPU 提交由 `render` 或应用 runtime 完成。
 - 日志视图、编辑器工作区壳和统计面板等产品级组合控件由 `eui_components` 提供。
+- Console、帧率命令和宿主调度策略不进入基础 Widget 层；复合表现位于
+  `eui_components`，Control 适配位于 `eui_control`。
 
 声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。它统一负责
 XML/CSS 构建与绑定同步；文档根可以是任意 Widget，`UiScene` 会直接按当前视口安排根节点，

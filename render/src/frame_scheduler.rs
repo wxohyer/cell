@@ -14,6 +14,34 @@ pub enum ActivityTransition {
 
 const DEFAULT_BACKGROUND_FPS: u32 = 10;
 
+/// Foreground redraw policy selected by an application at runtime.
+///
+/// Dirty mode sleeps while the widget tree is idle, fixed mode continuously
+/// redraws at a bounded cadence, and max mode redraws as quickly as the active
+/// platform event loop permits. Unfocused windows remain background-throttled.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FramePolicy {
+    #[default]
+    Dirty,
+    Fixed {
+        frames_per_second: u32,
+    },
+    Max,
+}
+
+impl FramePolicy {
+    pub const fn fixed(frames_per_second: u32) -> Self {
+        Self::Fixed { frames_per_second }
+    }
+
+    pub const fn frames_per_second(self) -> Option<u32> {
+        match self {
+            Self::Fixed { frames_per_second } => Some(frames_per_second),
+            Self::Dirty | Self::Max => None,
+        }
+    }
+}
+
 /// Returns a monotonic timestamp in seconds on desktop and WebAssembly.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn frame_time_seconds() -> f64 {
@@ -37,7 +65,8 @@ pub fn frame_time_seconds() -> f64 {
 /// GPU work only while a window is occluded or the application is suspended.
 #[derive(Debug)]
 pub struct FrameScheduler {
-    foreground_interval: f64,
+    policy: FramePolicy,
+    animation_interval: f64,
     background_interval: f64,
     next_frame_seconds: f64,
     focused: bool,
@@ -54,12 +83,15 @@ impl Default for FrameScheduler {
 
 impl FrameScheduler {
     pub fn new(target_fps: u32) -> Self {
-        Self::with_background_fps(target_fps, DEFAULT_BACKGROUND_FPS)
+        let mut scheduler = Self::with_background_fps(target_fps, DEFAULT_BACKGROUND_FPS);
+        scheduler.policy = FramePolicy::fixed(target_fps);
+        scheduler
     }
 
     pub fn with_background_fps(target_fps: u32, background_fps: u32) -> Self {
         Self {
-            foreground_interval: 1.0 / target_fps.max(1) as f64,
+            policy: FramePolicy::Dirty,
+            animation_interval: 1.0 / target_fps.max(1) as f64,
             background_interval: 1.0 / background_fps.max(1) as f64,
             next_frame_seconds: frame_time_seconds(),
             focused: true,
@@ -76,6 +108,17 @@ impl FrameScheduler {
     /// Returns whether foreground frame pacing is currently selected.
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    pub fn frame_policy(&self) -> FramePolicy {
+        self.policy
+    }
+
+    pub fn set_frame_policy(&mut self, policy: FramePolicy) {
+        if self.policy != policy {
+            self.policy = policy;
+            self.next_frame_seconds = frame_time_seconds();
+        }
     }
 
     /// Controls whether the scheduler should keep producing frames while the
@@ -105,21 +148,28 @@ impl FrameScheduler {
     }
 
     pub fn control_flow(&self) -> ControlFlow {
-        if self.is_active() && self.continuous_redraw {
+        if !self.is_active() || !self.drives_frames() {
+            ControlFlow::Wait
+        } else if self.focused && self.policy == FramePolicy::Max {
+            ControlFlow::Poll
+        } else {
             let wait_seconds = (self.next_frame_seconds - frame_time_seconds()).max(0.0);
             ControlFlow::wait_duration(Duration::from_secs_f64(wait_seconds))
-        } else {
-            ControlFlow::Wait
         }
     }
 
     /// Requests one frame when its deadline is reached. The next deadline is
     /// advanced before returning so repeated `AboutToWait` events cannot spin.
     pub fn request_redraw_if_due(&mut self, window: &Window) -> bool {
-        if !self.is_active() || !self.continuous_redraw {
+        if !self.is_active() || !self.drives_frames() {
             return false;
         }
         let now = frame_time_seconds();
+        if self.focused && self.policy == FramePolicy::Max {
+            self.next_frame_seconds = now;
+            window.request_redraw();
+            return true;
+        }
         if now < self.next_frame_seconds {
             return false;
         }
@@ -142,11 +192,18 @@ impl FrameScheduler {
     }
 
     fn current_frame_interval(&self) -> f64 {
-        if self.focused {
-            self.foreground_interval
-        } else {
+        if !self.focused {
             self.background_interval
+        } else {
+            match self.policy {
+                FramePolicy::Fixed { frames_per_second } => 1.0 / frames_per_second.max(1) as f64,
+                FramePolicy::Dirty | FramePolicy::Max => self.animation_interval,
+            }
         }
+    }
+
+    fn drives_frames(&self) -> bool {
+        self.continuous_redraw || self.policy != FramePolicy::Dirty
     }
 
     fn update_activity(&mut self, update: impl FnOnce(&mut Self)) -> ActivityTransition {
@@ -227,7 +284,7 @@ mod tests {
 
     #[test]
     fn event_driven_mode_waits_until_continuous_work_resumes() {
-        let mut scheduler = FrameScheduler::default();
+        let mut scheduler = FrameScheduler::with_background_fps(60, 10);
         scheduler.set_continuous_redraw(false);
         assert!(!scheduler.continuous_redraw());
         assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
@@ -235,5 +292,32 @@ mod tests {
         scheduler.set_continuous_redraw(true);
         assert!(scheduler.continuous_redraw());
         assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
+
+    #[test]
+    fn fixed_policy_drives_frames_without_widget_animation() {
+        let mut scheduler = FrameScheduler::with_background_fps(60, 10);
+        scheduler.set_continuous_redraw(false);
+        scheduler.set_frame_policy(FramePolicy::fixed(30));
+        assert_eq!(scheduler.current_frame_interval(), 1.0 / 30.0);
+        assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
+
+    #[test]
+    fn max_policy_polls_only_while_focused() {
+        let mut scheduler = FrameScheduler::with_background_fps(60, 10);
+        scheduler.set_continuous_redraw(false);
+        scheduler.set_frame_policy(FramePolicy::Max);
+        assert_eq!(scheduler.control_flow(), ControlFlow::Poll);
+        scheduler.set_focused(false);
+        assert_ne!(scheduler.control_flow(), ControlFlow::Poll);
+    }
+
+    #[test]
+    fn dirty_policy_sleeps_after_transient_work_finishes() {
+        let mut scheduler = FrameScheduler::with_background_fps(60, 10);
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
     }
 }

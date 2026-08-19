@@ -251,13 +251,21 @@ impl InputManager {
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
-                self.ui.keyboard_input(event);
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    return self.handle_input_event(InputEvent::Keyboard {
+                let consumed = if let PhysicalKey::Code(key) = event.physical_key {
+                    self.handle_input_event(InputEvent::Keyboard {
                         key,
                         state: event.state,
-                    });
+                    })
+                } else {
+                    false
+                };
+                // A consuming action is a global/application shortcut. Do not let
+                // the same key press leak into the focused text editor after the
+                // shortcut changes focus (for example, ` opening a console).
+                if !consumed {
+                    self.ui.keyboard_input(event);
                 }
+                return consumed;
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.ui.modifiers_changed(modifiers.state());

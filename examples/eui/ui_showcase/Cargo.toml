@@ -9,9 +9,13 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = { workspace = true }
+cell_console = { workspace = true }
+cell_core = { workspace = true }
 eui = { path = "../../../eui" }
 eui_components = { path = "../../../eui_components" }
+eui_control = { workspace = true }
 eui_winit = { workspace = true }
+input = { path = "../../../input" }
 math = { path = "../../../math" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

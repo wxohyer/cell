@@ -12,6 +12,7 @@ members = [
     "editor",
     "eui",
     "eui_components",
+    "eui_control",
     "eui_winit",
     "animation",
     "core",
@@ -38,6 +39,7 @@ cell_permission = { path = "permission" }
 cell_storage = { path = "storage" }
 cell_core = { path = "core" }
 cell_console = { path = "console" }
+eui_control = { path = "eui_control" }
 anyhow = "1.0.104"
 arboard = { version = "3.6.1", default-features = false }
 ahash = "0.8.12"

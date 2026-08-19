@@ -4,6 +4,9 @@
 EUI。它负责窗口和 surface 生命周期、逐帧 `InputFrame`、逻辑像素转换、帧调度、
 cursor、IME、字体/图片 atlas 同步与网格提交。
 
+窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
+保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
+
 应用实现 `EuiApplication`，只接收语义输入快照和 EUI `UiFrame`。原始
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
 声明并从 `InputFrame` 查询。

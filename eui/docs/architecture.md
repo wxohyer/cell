@@ -34,6 +34,13 @@ Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦�
 `UiScene::semantics_tree` 从同一状态生成平台无关的 `SemanticsNode` 层级，隐藏/折叠节点不
 进入快照，enabled、focused、bounds 与角色/名称/值保持同帧一致。平台宿主只负责把该树
 映射到操作系统的 accessibility API，不重新推断控件类型。
+场景根保存为通用 `WidgetRef`，普通 Rust 根可直接传给构造函数，声明式或插件生成的动态根
+使用 `from_boxed*` 构造函数；Scene 始终以视口紧约束安排根节点。声明式运行时不再要求根
+`SizeBox`、约定 ID 或按类型缩放，背景只通过零边距 `FrameContainer` 组合。
+
+窗口激活状态由平台输入的 `UiInputFrame::window_focused` 进入 Scene。窗口失焦时保留逻辑
+Widget 焦点以便恢复，但隐藏键盘焦点视觉、暂停 IME 定位，并在 Semantics Tree 中撤销
+focused 标记；重新激活后向原节点恢复焦点视觉与 IME，不由宿主保存第二份焦点状态。
 
 Pointer、Wheel、Key、Text、IME、Focus 与 Command 共享 Capture/Target/Bubble 路由。
 Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优先命中、浮层 viewport、IME
@@ -48,6 +55,8 @@ Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优�
 `OverlayManager` 是 Popup、`Window`、Popover/Popconfirm/ContextMenu、`Modal` 和
 `Message` 的权威浮层栈。每个条目记录 owner、边界、指针策略、关闭策略、焦点作用域和
 堆叠上下文路径；绘制顺序、最高层命中阻断和 Modal FocusScope 都读取同一份栈。
+Scene 在普通树布局完成后把完整 viewport 传给每个浮层 owner；Modal 必须据此重新安排
+全屏遮罩，不能沿用父容器的局部 bounds，否则侧栏、Inspector 等兄弟区域会漏出交互。
 Window/Modal 内的 Popup 排在所属表面之上，但整个上下文仍低于后打开的同级表面。
 outside-click 与 Escape 由管理器选中最上层合格 owner，再调用 Widget 的通用关闭协议；
 关闭按压保持阻断，不能在同一事务中点击到底层。Modal scope 打开后自动获得初始焦点，

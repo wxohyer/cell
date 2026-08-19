@@ -40,7 +40,8 @@
 - 日志视图、编辑器工作区壳和统计面板等产品级组合控件由 `eui_components` 提供。
 
 声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。它统一负责
-XML/CSS 构建、绑定同步以及根 `SizeBox` 随窗口尺寸更新；需要保留构建性能数据的应用
+XML/CSS 构建与绑定同步；文档根可以是任意 Widget，`UiScene` 会直接按当前视口安排根节点，
+不要求业务 XML 提供指定 ID 或 `SizeBox`，也不通过 downcast 处理窗口缩放。需要保留构建性能数据的应用
 可通过 profiled 构造函数观察 `xml_parse`、`css_parse`、`widget_build`、`root_setup`、
 `resource_setup` 和 `scene_bindings` 阶段。
 

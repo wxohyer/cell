@@ -13,5 +13,5 @@ pub use builder::{
     WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use document::{DeclarativeError, UiDocument, UiElement};
-pub use runtime::{DeclarativeBuildStage, DeclarativeUi};
+pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};
 pub use style_sheet::{ResolvedStyle, StyleSheet};

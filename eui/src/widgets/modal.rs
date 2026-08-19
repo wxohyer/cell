@@ -203,6 +203,12 @@ impl Widget for Modal {
         })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.visible {
+            self.arrange(viewport);
+        }
+    }
+
     fn dismiss_overlay(
         &mut self,
         reason: super::overlay::OverlayDismissReason,

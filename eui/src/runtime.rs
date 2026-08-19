@@ -222,6 +222,7 @@ impl UiRuntime {
                 scroll_delta: input.scroll_delta(),
                 delta_seconds: input.delta_seconds(),
                 modifiers: input.modifiers(),
+                window_focused: input.window_focused(),
             },
         )
     }
@@ -252,6 +253,7 @@ impl UiRuntime {
                 scroll_delta: self.scroll_delta,
                 delta_seconds: self.delta_seconds,
                 modifiers: UiModifiers::default(),
+                window_focused: None,
             },
         );
 

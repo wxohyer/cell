@@ -6,8 +6,8 @@
 
 pub use crate::declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
-    DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
-    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet, UiBinding, UiDocument,
+    UiElement, UiValue, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use crate::frame::{Frame, Margin, Shadow};
 pub use crate::motion::{InteractionMotion, MotionTheme, TransitionSpec};

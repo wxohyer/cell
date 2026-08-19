@@ -48,6 +48,12 @@ Kernel 2 第一批立即执行：
   downcast 链，并允许自定义复合工厂通过受限上下文构建子树。
 - Scene 输出统一 Semantics Tree；主题进入运行时前校验尺寸与对比度；动态字体加载返回错误，
   默认字体在构建期验证 LFS/SFNT 结构，不把资源错误推迟到应用启动。
+- Scene 根改为通用 Widget；声明式运行时删除指定根 ID、根 `SizeBox` 和 resize downcast，
+  视口布局由 Scene 统一负责。
+- `UiRuntime` 消费规范化的窗口激活状态；失焦期间逻辑焦点保留，但焦点视觉、Semantics
+  focused 标记与 IME 输出暂停，重新激活后统一恢复。
+- Modal 在 Scene 的 overlay preparation 阶段按完整 viewport 重新布局，遮罩、命中阻断和
+  FocusScope 不再受声明位置的父容器 bounds 限制。
 - Overlay 关闭策略改为可组合状态，outside-click/Escape 由全局栈选择 owner 并通过
   `Widget::dismiss_overlay` 提交；Focus scope 使用节点索引完成初始焦点、约束和恢复；
 - `input::UiInputFrame` 增加平台无关的瞬时 cancel 请求，Scene 不解析原始 Escape 键。

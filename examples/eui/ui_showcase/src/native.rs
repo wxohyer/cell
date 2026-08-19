@@ -18,33 +18,34 @@ const ACCENT: Color32 = Color32::from_rgb(63, 178, 255);
 const SURFACE: Color32 = Color32::from_rgb(26, 31, 39);
 const BORDER: Color32 = Color32::from_rgb(58, 69, 83);
 
-pub fn register_factories(registry: &mut WidgetFactoryRegistry) {
-    registry.register("GeneralNative", |_, _| factory(build_general_native()));
+pub fn register_factories(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
+    registry.register("GeneralNative", |_, _| factory(build_general_native()))?;
     registry.register(
         "NavigationNative",
         |_, _| factory(build_navigation_native()),
-    );
-    registry.register("DataEntryNative", |_, _| factory(build_data_entry_native()));
+    )?;
+    registry.register("DataEntryNative", |_, _| factory(build_data_entry_native()))?;
     registry.register("DataDisplayNative", |_, _| {
         factory(build_data_display_native())
-    });
-    registry.register("LayoutNative", |_, _| factory(build_layout_native()));
+    })?;
+    registry.register("LayoutNative", |_, _| factory(build_layout_native()))?;
     registry.register("FeedbackOverlayStage", |_, _| {
         factory(Box::new(FeedbackOverlayStage::new()))
-    });
+    })?;
     registry.register("DynamicWrapPreview", |_, _| {
         factory(Box::new(build_dynamic_wrap_preview()))
-    });
+    })?;
     registry.register("FloatingWindowStage", |_, _| {
         factory(Box::new(FloatingWindowStage::new()))
-    });
-    registry.register("LogViewPreview", |_, _| factory(build_log_view()));
+    })?;
+    registry.register("LogViewPreview", |_, _| factory(build_log_view()))?;
     registry.register("LiveStatOverlay", |_, _| {
         factory(Box::new(StatOverlay::new()))
-    });
+    })?;
     registry.register("WorkspaceShellPreview", |_, _| {
         factory(build_workspace_shell())
-    });
+    })?;
+    Ok(())
 }
 
 fn factory(widget: WidgetRef) -> Result<WidgetRef, DeclarativeError> {

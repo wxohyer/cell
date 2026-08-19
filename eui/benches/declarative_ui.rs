@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use eui::{Panel, StyleSheet, UiDocument, UiRuntime, UiScene, WidgetFactoryRegistry};
+use eui::{StyleSheet, UiDocument, UiRuntime, UiScene, WidgetFactoryRegistry};
 use math::Vec2;
 
 const SIZES: [usize; 3] = [100, 1_000, 10_000];
@@ -99,9 +99,7 @@ fn bench_layout_and_mesh(criterion: &mut Criterion) {
                     let mut output = document
                         .build(&styles, &WidgetFactoryRegistry::new())
                         .unwrap();
-                    let mut root = Panel::new();
-                    root.add_child(output.take_root());
-                    UiRuntime::new(UiScene::new(root))
+                    UiRuntime::new(UiScene::from_boxed(output.take_root()))
                 },
                 |mut runtime| runtime.update(black_box(Vec2::new(1440.0, 860.0))),
                 BatchSize::SmallInput,

@@ -22,19 +22,18 @@ use super::widget::{
     EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
     SemanticsNode, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase,
     UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
-    Widget, WidgetId, WidgetInvalidation, WidgetState, WidgetUpdate,
+    Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetState, WidgetUpdate,
 };
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::image::{SharedImageAtlas, UiTextureAtlas};
-use crate::layout::Panel;
 use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
 use crate::style::{Theme, ThemeValidationError};
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
-    root: Panel,
+    root: WidgetRef,
     widget_index: WidgetTreeIndex,
     widget_index_dirty: bool,
     font: SharedFontAtlas,
@@ -48,6 +47,7 @@ pub struct UiScene {
     pointer_capture: Option<Vec<WidgetId>>,
     pointer_hover_path: Vec<WidgetId>,
     theme: Theme,
+    window_focused: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +156,8 @@ pub struct UiInput {
     pub delta_seconds: f32,
     /// Modifier snapshot attached to semantic key events.
     pub modifiers: UiModifiers,
+    /// Transient platform-window activation change for this frame.
+    pub window_focused: Option<bool>,
 }
 
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
@@ -205,8 +207,17 @@ pub struct UiEventRecord {
 
 impl UiScene {
     /// 使用默认字体创建场景
-    pub fn new(root: Panel) -> Self {
-        Self::with_shared_resources(
+    pub fn new(root: impl Widget + 'static) -> Self {
+        Self::from_boxed_with_shared_resources(
+            Box::new(root),
+            FontAtlas::default_shared(),
+            UiTextureAtlas::default_shared(),
+        )
+    }
+
+    /// Creates a scene from a dynamically built root widget.
+    pub fn from_boxed(root: WidgetRef) -> Self {
+        Self::from_boxed_with_shared_resources(
             root,
             FontAtlas::default_shared(),
             UiTextureAtlas::default_shared(),
@@ -214,8 +225,17 @@ impl UiScene {
     }
 
     /// 传入独立字体实例创建场景
-    pub fn with_font(root: Panel, font: FontAtlas) -> Self {
-        Self::with_shared_resources(
+    pub fn with_font(root: impl Widget + 'static, font: FontAtlas) -> Self {
+        Self::from_boxed_with_shared_resources(
+            Box::new(root),
+            Rc::new(RefCell::new(font)),
+            UiTextureAtlas::default_shared(),
+        )
+    }
+
+    /// Creates a scene from a dynamically built root and an independent font atlas.
+    pub fn from_boxed_with_font(root: WidgetRef, font: FontAtlas) -> Self {
+        Self::from_boxed_with_shared_resources(
             root,
             Rc::new(RefCell::new(font)),
             UiTextureAtlas::default_shared(),
@@ -223,13 +243,31 @@ impl UiScene {
     }
 
     /// 传入共享字体（常用于多场景共用）
-    pub fn with_shared_font(root: Panel, font: SharedFontAtlas) -> Self {
-        Self::with_shared_resources(root, font, UiTextureAtlas::default_shared())
+    pub fn with_shared_font(root: impl Widget + 'static, font: SharedFontAtlas) -> Self {
+        Self::from_boxed_with_shared_resources(
+            Box::new(root),
+            font,
+            UiTextureAtlas::default_shared(),
+        )
+    }
+
+    /// Creates a scene from a dynamically built root and a shared font atlas.
+    pub fn from_boxed_with_shared_font(root: WidgetRef, font: SharedFontAtlas) -> Self {
+        Self::from_boxed_with_shared_resources(root, font, UiTextureAtlas::default_shared())
     }
 
     /// 同时传入字体与图片图集，实现资源共用。
     pub fn with_shared_resources(
-        root: Panel,
+        root: impl Widget + 'static,
+        font: SharedFontAtlas,
+        images: SharedImageAtlas,
+    ) -> Self {
+        Self::from_boxed_with_shared_resources(Box::new(root), font, images)
+    }
+
+    /// Creates a scene from a dynamically built root and shared resource atlases.
+    pub fn from_boxed_with_shared_resources(
+        root: WidgetRef,
         font: SharedFontAtlas,
         images: SharedImageAtlas,
     ) -> Self {
@@ -249,23 +287,24 @@ impl UiScene {
             pointer_capture: None,
             pointer_hover_path: Vec::new(),
             theme,
+            window_focused: true,
         };
-        apply_theme_to_tree(&mut scene.root, &theme);
+        apply_theme_to_tree(scene.root.as_mut(), &theme);
         scene.rebuild_widget_index();
         scene
     }
 
-    pub fn root(&self) -> &Panel {
-        &self.root
+    pub fn root(&self) -> &dyn Widget {
+        self.root.as_ref()
     }
 
-    pub fn root_mut(&mut self) -> &mut Panel {
+    pub fn root_mut(&mut self) -> &mut dyn Widget {
         self.widget_index_dirty = true;
-        &mut self.root
+        self.root.as_mut()
     }
 
     fn rebuild_widget_index(&mut self) {
-        self.widget_index = WidgetTreeIndex::build(&self.root);
+        self.widget_index = WidgetTreeIndex::build(self.root.as_ref());
         self.widget_index_dirty = false;
     }
 
@@ -295,7 +334,12 @@ impl UiScene {
     }
 
     pub fn is_focus_visible(&self) -> bool {
-        self.focus.is_visible()
+        self.window_focused && self.focus.is_visible()
+    }
+
+    /// Whether the platform window currently owns activation.
+    pub fn is_window_focused(&self) -> bool {
+        self.window_focused
     }
 
     /// Returns the authoritative back-to-front overlay stack for the last frame.
@@ -308,7 +352,10 @@ impl UiScene {
     /// Hidden and collapsed widgets are omitted. The snapshot uses the same
     /// visibility, enabled and focus state as hit testing and keyboard routing.
     pub fn semantics_tree(&self) -> Option<SemanticsNode> {
-        build_semantics_tree(self.root(), self.focus.current())
+        build_semantics_tree(
+            self.root(),
+            self.window_focused.then(|| self.focus.current()).flatten(),
+        )
     }
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
@@ -345,7 +392,7 @@ impl UiScene {
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), ThemeValidationError> {
         theme.validate()?;
         self.theme = theme;
-        apply_theme_to_tree(&mut self.root, &theme);
+        apply_theme_to_tree(self.root.as_mut(), &theme);
         self.dirty = true;
         Ok(())
     }
@@ -384,9 +431,9 @@ impl UiScene {
             .flatten();
         self.widget_index_dirty = true;
         if let Some(path) = path {
-            return visit_widget_mut_on_path(&mut self.root, &path, visitor);
+            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
         }
-        visit_widget_mut(&mut self.root, id, visitor)
+        visit_widget_mut(self.root.as_mut(), id, visitor)
     }
 
     // Unit tests are being migrated to callback-scoped access. Keep this
@@ -398,7 +445,7 @@ impl UiScene {
 
     #[cfg(test)]
     pub(crate) fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
-        find_widget_mut_for_test(&mut self.root, id)
+        find_widget_mut_for_test(self.root.as_mut(), id)
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
@@ -408,18 +455,18 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let needs_layout = size_changed || tree_invalidation(&self.root).needs_layout();
+        let needs_layout = size_changed || tree_invalidation(self.root.as_ref()).needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
         }
         if needs_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         self.rebuild_widget_index();
-        self.overlays = collect_overlay_manager(&self.root);
+        self.overlays = collect_overlay_manager(self.root.as_ref());
         self.render_after_layout()
     }
 
@@ -430,26 +477,26 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        if size_changed || tree_invalidation(&self.root).needs_layout() {
+        if size_changed || tree_invalidation(self.root.as_ref()).needs_layout() {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
             self.last_size = Some(size);
         }
         self.rebuild_widget_index();
-        self.overlays = collect_overlay_manager(&self.root);
+        self.overlays = collect_overlay_manager(self.root.as_ref());
 
         let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
         let mut renderer = Renderer::new_with_widget_capture(&mut font, Some(&*images));
         renderer.set_portal_owners(portal_owners(&self.overlays));
         renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
-        renderer.render_widget(&self.root);
+        renderer.render_widget(self.root.as_ref());
         renderer.pop_clip();
 
         for entry in self.overlays.entries() {
-            visit_widget(&self.root, entry.owner, |widget| {
+            visit_widget(self.root.as_ref(), entry.owner, |widget| {
                 renderer.render_widget_part(widget, |renderer| {
-                    render_overlay_entry(&self.root, entry, renderer)
+                    render_overlay_entry(self.root.as_ref(), entry, renderer)
                 });
             });
         }
@@ -468,24 +515,32 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        let mut window_focus_changed = None;
+        if let Some(window_focused) = input.window_focused
+            && self.window_focused != window_focused
+        {
+            self.window_focused = window_focused;
+            window_focus_changed = Some(window_focused);
+            self.dirty = true;
+        }
         let layout_started = Instant::now();
         // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let needs_layout = size_changed || tree_invalidation(&self.root).needs_layout();
+        let needs_layout = size_changed || tree_invalidation(self.root.as_ref()).needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
         }
         if needs_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         self.rebuild_widget_index();
-        self.overlays = collect_overlay_manager(&self.root);
+        self.overlays = collect_overlay_manager(self.root.as_ref());
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
 
@@ -575,9 +630,25 @@ impl UiScene {
             motion_delta_seconds: input.delta_seconds,
             motion_theme: self.theme.motion,
             focused_widget: self.focus.current(),
-            focus_visible: self.focus.is_visible(),
+            focus_visible: self.is_focus_visible(),
             ..UiFrame::default()
         };
+        if let Some(window_focused) = window_focus_changed {
+            let logical_focus = self.focus.current();
+            let (previous, current) = if window_focused {
+                (None, logical_focus)
+            } else {
+                (logical_focus, None)
+            };
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                previous,
+                current,
+                self.focus.origin(),
+                &mut frame,
+            );
+        }
         if input.pointer_pressed
             && let Some(position) = input.pointer.map(|pointer| pointer.position)
             && let Some(entry) = self
@@ -586,7 +657,7 @@ impl UiScene {
                 .cloned()
         {
             self.dirty |= dismiss_overlay_entry(
-                &mut self.root,
+                self.root.as_mut(),
                 &self.widget_index,
                 &entry,
                 OverlayDismissReason::OutsidePointer,
@@ -596,7 +667,7 @@ impl UiScene {
         let current_focus = self.focus.current();
         let focus_origin = self.focus.origin();
         dispatch_focus_transition(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             announced_focus,
             current_focus,
@@ -739,9 +810,10 @@ impl UiScene {
         }
 
         self.dirty |= commit_event_focus_request(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             &mut self.focus,
+            self.window_focused,
             &mut announced_focus,
             &mut frame,
         );
@@ -752,7 +824,7 @@ impl UiScene {
                 .cloned()
                 .is_some_and(|entry| {
                     dismiss_overlay_entry(
-                        &mut self.root,
+                        self.root.as_mut(),
                         &self.widget_index,
                         &entry,
                         OverlayDismissReason::Escape,
@@ -766,7 +838,7 @@ impl UiScene {
 
         let focused_id = self.focus.current();
         dispatch_semantic_input_events(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             focused_id,
             &input,
@@ -775,9 +847,10 @@ impl UiScene {
         );
 
         self.dirty |= commit_event_focus_request(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             &mut self.focus,
+            self.window_focused,
             &mut announced_focus,
             &mut frame,
         );
@@ -785,9 +858,10 @@ impl UiScene {
         advance_widget_frames(self.root_mut(), &mut frame);
         frame.animations_active = tree_needs_frame(self.root());
         self.dirty |= commit_event_focus_request(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             &mut self.focus,
+            self.window_focused,
             &mut announced_focus,
             &mut frame,
         );
@@ -797,7 +871,7 @@ impl UiScene {
         let post_interaction_layout_started = Instant::now();
         if frame.post_interaction_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
+            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
         if frame.post_interaction_layout || self.widget_index_dirty {
@@ -807,7 +881,7 @@ impl UiScene {
             self.dirty = true;
         }
         layout_elapsed += post_interaction_layout_started.elapsed();
-        self.overlays = collect_overlay_manager(&self.root);
+        self.overlays = collect_overlay_manager(self.root.as_ref());
         let visible_modals_after_interaction = self.overlays.focus_scopes().collect::<Vec<_>>();
         let scope_changed = self
             .focus
@@ -818,7 +892,7 @@ impl UiScene {
         }
         let settled_focus = self.focus.current();
         dispatch_focus_transition(
-            &mut self.root,
+            self.root.as_mut(),
             &self.widget_index,
             announced_focus,
             settled_focus,
@@ -826,20 +900,23 @@ impl UiScene {
             &mut frame,
         );
         frame.focused_widget = settled_focus;
-        frame.focus_visible = self.focus.is_visible();
-        frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
+        frame.focus_visible = self.is_focus_visible();
+        frame.mesh_changed = self.dirty || tree_invalidation(self.root.as_ref()).needs_paint();
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
         let mesh_started = Instant::now();
         frame.mesh = self.render_after_layout();
         frame.timings.mesh = mesh_started.elapsed();
-        frame.ime_position = self.focused_text_input_caret_position();
+        frame.ime_position = self
+            .window_focused
+            .then(|| self.focused_text_input_caret_position())
+            .flatten();
         frame
     }
 
     fn render_after_layout(&mut self) -> UiMesh {
         let mut font = self.font.borrow_mut();
-        if tree_invalidation(&self.root).needs_paint() {
+        if tree_invalidation(self.root.as_ref()).needs_paint() {
             self.dirty = true;
         }
         if !self.dirty {
@@ -853,12 +930,12 @@ impl UiScene {
         if let Some(size) = self.last_size {
             renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
         }
-        renderer.render_widget(&self.root);
+        renderer.render_widget(self.root.as_ref());
         if viewport_clipped {
             renderer.pop_clip();
         }
         for entry in self.overlays.entries() {
-            render_overlay_entry(&self.root, entry, &mut renderer);
+            render_overlay_entry(self.root.as_ref(), entry, &mut renderer);
         }
 
         let mesh = renderer.into_mesh();
@@ -1168,6 +1245,7 @@ fn commit_event_focus_request(
     root: &mut dyn Widget,
     index: &WidgetTreeIndex,
     focus: &mut FocusManager,
+    window_focused: bool,
     announced_focus: &mut Option<WidgetId>,
     frame: &mut UiFrame,
 ) -> bool {
@@ -1192,7 +1270,7 @@ fn commit_event_focus_request(
     );
     *announced_focus = current_focus;
     frame.focused_widget = current_focus;
-    frame.focus_visible = focus.is_visible();
+    frame.focus_visible = window_focused && focus.is_visible();
     changed
 }
 
@@ -1748,7 +1826,7 @@ mod tests {
         style::ThemeMode,
         widgets::{
             Button, ButtonStyle, Checkbox, ColorPicker, Dropdown, DropdownTrigger, MenuEntry,
-            Modal, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage, TabView,
+            Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage, TabView,
             TextInput, UiActionKind, UiActionValue, VBox,
             widget::{WidgetInteraction, WidgetRef},
         },
@@ -2096,6 +2174,7 @@ mod tests {
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
                 modifiers: UiModifiers::default(),
+                window_focused: None,
             },
         );
 
@@ -2145,6 +2224,7 @@ mod tests {
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
                 modifiers: UiModifiers::default(),
+                window_focused: None,
             },
         );
 
@@ -2195,6 +2275,7 @@ mod tests {
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
                 modifiers: UiModifiers::default(),
+                window_focused: None,
             },
         );
 
@@ -2297,7 +2378,15 @@ mod tests {
         }
         let mut scene = UiScene::new(root);
         scene.update(Vec2::new(160.0, 100.0), UiInput::default());
-        assert_eq!(scene.root().vertical_scroll_offset(), 0.0);
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Panel>()
+                .unwrap()
+                .vertical_scroll_offset(),
+            0.0
+        );
 
         scene.update(
             Vec2::new(160.0, 100.0),
@@ -2311,7 +2400,15 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(scene.root().vertical_scroll_offset() > 0.0);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Panel>()
+                .unwrap()
+                .vertical_scroll_offset()
+                > 0.0
+        );
     }
 
     #[test]
@@ -2547,6 +2644,73 @@ mod tests {
         assert!(button.enabled);
         assert!(button.focused);
         assert!(tree.find(hidden_modal_id).is_none());
+    }
+
+    #[test]
+    fn modal_overlay_is_arranged_against_the_scene_viewport_not_its_parent_stage() {
+        let modal = Modal::new(Box::new(Button::new("Confirm")));
+        let modal_id = modal.id();
+        let mut local_stage = SizeBox::new().with_child(modal);
+        local_stage.set_width(Some(180.0));
+        local_stage.set_height(Some(90.0));
+        let mut root = Panel::new();
+        root.add_child(Box::new(local_stage));
+        let mut scene = UiScene::new(root);
+        let viewport = Vec2::new(640.0, 360.0);
+
+        scene.render(viewport);
+
+        let bounds = scene
+            .with_widget(modal_id, Widget::bounds)
+            .expect("visible modal remains in the scene index");
+        assert_eq!(bounds, Rect::from_min_max(Vec2::ZERO, viewport));
+        assert_eq!(scene.overlay_manager().entries().len(), 1);
+        assert_eq!(scene.overlay_manager().entries()[0].bounds, bounds);
+    }
+
+    #[test]
+    fn window_focus_suspends_visual_semantic_and_ime_focus_without_losing_target() {
+        let input = TextInput::new();
+        let input_id = input.id();
+        let mut root = Panel::new();
+        root.add_child(Box::new(input));
+        let mut scene = UiScene::new(root);
+        scene.request_focus_next();
+        let active = scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+        assert_eq!(scene.focused_widget(), Some(input_id));
+        assert!(scene.is_focus_visible());
+        assert!(active.ime_position.is_some());
+
+        let inactive = scene.update(
+            Vec2::new(320.0, 180.0),
+            UiInput {
+                window_focused: Some(false),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(scene.focused_widget(), Some(input_id));
+        assert!(!scene.is_window_focused());
+        assert!(!scene.is_focus_visible());
+        assert!(inactive.ime_position.is_none());
+        assert!(
+            !scene
+                .semantics_tree()
+                .unwrap()
+                .find(input_id)
+                .unwrap()
+                .focused
+        );
+
+        let restored = scene.update(
+            Vec2::new(320.0, 180.0),
+            UiInput {
+                window_focused: Some(true),
+                ..UiInput::default()
+            },
+        );
+        assert!(scene.is_focus_visible());
+        assert!(restored.ime_position.is_some());
     }
 
     #[test]

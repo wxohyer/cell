@@ -41,9 +41,9 @@ pub mod widgets;
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
-    DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
-    WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry,
+    DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet, UiBinding, UiDocument,
+    UiElement, UiValue, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy,
+    WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。

@@ -1,9 +1,8 @@
 //! 时间选择框：输入框与时分秒浮层面板。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
@@ -138,6 +137,7 @@ pub struct TimePicker {
     id: WidgetId,
     bounds: Rect,
     popup_bounds: Rect,
+    available_bounds: Option<Rect>,
     field_bounds: Rect,
     clear_bounds: Rect,
     confirm_bounds: Rect,
@@ -176,6 +176,7 @@ impl TimePicker {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             popup_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            available_bounds: None,
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             clear_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             confirm_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -362,6 +363,13 @@ impl TimePicker {
         self.open.then_some(self.popup_bounds)
     }
 
+    pub fn set_available_bounds(&mut self, bounds: Rect) {
+        if self.available_bounds != Some(bounds) {
+            self.available_bounds = Some(bounds);
+            self.update_popup_bounds();
+        }
+    }
+
     fn visible_columns(&self) -> Vec<TimeColumn> {
         let mut columns = vec![TimeColumn::Hour, TimeColumn::Minute];
         if self.format.contains('s') {
@@ -431,13 +439,19 @@ impl TimePicker {
         let height = self.style.popup_padding.y * 2.0
             + self.style.row_height * self.style.visible_rows as f32
             + footer;
-        self.popup_bounds = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x, self.bounds.max.y + self.style.popup_gap),
-            Vec2::new(
-                self.bounds.min.x + width.max(self.bounds.width()),
-                self.bounds.max.y + self.style.popup_gap + height,
-            ),
-        );
+        let width = width.max(self.bounds.width());
+        let mut min = Vec2::new(self.bounds.min.x, self.bounds.max.y + self.style.popup_gap);
+        if let Some(viewport) = self.available_bounds {
+            if min.y + height > viewport.max.y
+                && self.bounds.min.y - self.style.popup_gap - height >= viewport.min.y
+            {
+                min.y = self.bounds.min.y - self.style.popup_gap - height;
+            }
+            min.x = min
+                .x
+                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+        }
+        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         self.confirm_bounds = Rect::from_min_max(
             Vec2::new(
                 self.popup_bounds.max.x - self.style.confirm_width - self.style.popup_padding.x,
@@ -867,6 +881,10 @@ impl Widget for TimePicker {
         Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
     fn render_overlay(&self, renderer: &mut Renderer) {
         render_time_picker_popup(self, renderer);
     }
@@ -1109,6 +1127,18 @@ mod tests {
             TimePickerEvent::Changed(_)
         ));
         assert!(!picker.is_open());
+    }
+
+    #[test]
+    fn popup_stays_inside_available_bounds_near_right_edge() {
+        let mut picker = TimePicker::new();
+        picker.layout(Vec2::new(760.0, 40.0), Vec2::new(190.0, 36.0));
+        picker.set_open(true);
+        picker.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(900.0, 600.0)));
+
+        let popup = picker.popup_bounds().unwrap();
+        assert!(popup.max.x <= 900.0);
+        assert!(popup.min.x < picker.field_bounds.min.x);
     }
 
     #[test]

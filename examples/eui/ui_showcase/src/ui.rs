@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, FontAtlas, Message, MessageConfig,
-    MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiValue,
+    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Dropdown, FontAtlas, Message,
+    MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiValue,
     WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{ActiveStatGroups, StatOverlay, StatSnapshot};
@@ -16,11 +16,28 @@ const SHOWCASE_CSS: &str = include_str!("../ui/showcase.eui.css");
 #[cfg(test)]
 const INITIAL_SIZE: Vec2 = Vec2::new(1600.0, 1000.0);
 const METRIC_REFRESH_MS: f64 = 250.0;
+#[cfg(not(target_arch = "wasm32"))]
+const PLATFORM_LABEL: &str = "Desktop";
+#[cfg(target_arch = "wasm32")]
+const PLATFORM_LABEL: &str = "Web";
+#[cfg(not(target_arch = "wasm32"))]
+const PLATFORM_TARGET: &str = "ui_showcase · desktop";
+#[cfg(target_arch = "wasm32")]
+const PLATFORM_TARGET: &str = "ui_showcase · web";
+#[cfg(not(target_arch = "wasm32"))]
+const WEB_STATE: &str = "PENDING";
+#[cfg(target_arch = "wasm32")]
+const WEB_STATE: &str = "LIVE";
+#[cfg(not(target_arch = "wasm32"))]
+const WEB_RUNTIME_CAPTION: &str = "TODO · not implied by desktop";
+#[cfg(target_arch = "wasm32")]
+const WEB_RUNTIME_CAPTION: &str = "RUNNING · served browser interaction";
 
 #[derive(Clone, Copy)]
 struct ShowcaseIds {
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
+    platform_dropdown: WidgetId,
     sidebar_navigation: WidgetId,
     page_tabs: WidgetId,
     feedback_message: WidgetId,
@@ -38,6 +55,7 @@ pub struct UiShowcase {
     last_search_query: String,
     layout_item_serial: usize,
     layout_compact_spacing: bool,
+    last_viewport: Option<(u32, u32)>,
 }
 
 impl UiShowcase {
@@ -60,7 +78,7 @@ impl UiShowcase {
         .expect("failed to build Cell EUI Showcase");
         let ids = ShowcaseIds::from_output(declarative.output())
             .expect("showcase document is missing required ids");
-        Self {
+        let mut showcase = Self {
             declarative,
             ids,
             metric_elapsed_ms: 0.0,
@@ -68,7 +86,20 @@ impl UiShowcase {
             last_search_query: String::new(),
             layout_item_serial: 6,
             layout_compact_spacing: false,
-        }
+            last_viewport: None,
+        };
+        showcase
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(showcase.ids.platform_dropdown, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Dropdown>()
+                    .expect("platform-dropdown must remain a Dropdown")
+                    .set_label(PLATFORM_LABEL);
+            });
+        showcase
     }
 
     fn set_model_text(&mut self, path: &str, value: impl Into<String>) {
@@ -127,7 +158,9 @@ impl UiShowcase {
                 }
             },
         );
-        self.set_status(format!("已打开 {label} · Desktop / Dark / Compact"));
+        self.set_status(format!(
+            "已打开 {label} · {PLATFORM_LABEL} / Dark / Compact"
+        ));
         true
     }
 
@@ -477,6 +510,17 @@ impl EuiApplication for UiShowcase {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        let viewport = (
+            size.x.round().max(0.0) as u32,
+            size.y.round().max(0.0) as u32,
+        );
+        if self.last_viewport != Some(viewport) {
+            self.last_viewport = Some(viewport);
+            self.set_model_text(
+                "runtime.viewport",
+                format!("{} × {}", viewport.0, viewport.1),
+            );
+        }
         let bindings_changed = self.declarative.capture_bindings(&frame);
         let mut changed = bindings_changed || self.pending_model_sync;
         self.pending_model_sync = false;
@@ -688,6 +732,23 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.progress".into(), UiValue::Number(62.0)),
         ("layout.item-count".into(), UiValue::Text("6 items".into())),
         (
+            "runtime.platform".into(),
+            UiValue::Text(PLATFORM_LABEL.into()),
+        ),
+        (
+            "runtime.target".into(),
+            UiValue::Text(PLATFORM_TARGET.into()),
+        ),
+        (
+            "runtime.viewport".into(),
+            UiValue::Text("waiting for host".into()),
+        ),
+        ("runtime.web-state".into(), UiValue::Text(WEB_STATE.into())),
+        (
+            "runtime.web-runtime-caption".into(),
+            UiValue::Text(WEB_RUNTIME_CAPTION.into()),
+        ),
+        (
             "metrics.draw-calls".into(),
             UiValue::Text("waiting for host".into()),
         ),
@@ -701,7 +762,9 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ),
         (
             "status.text".into(),
-            UiValue::Text("Design implementation · waiting for desktop visual review".into()),
+            UiValue::Text(format!(
+                "Design implementation · {PLATFORM_LABEL} runtime ready"
+            )),
         ),
     ])
 }
@@ -716,6 +779,7 @@ impl ShowcaseIds {
         };
         Ok(Self {
             root: id("showcase-root")?,
+            platform_dropdown: id("platform-dropdown")?,
             sidebar_navigation: id("sidebar-navigation")?,
             page_tabs: id("page-tabs")?,
             feedback_message: id("feedback-message")?,

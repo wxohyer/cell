@@ -20,7 +20,7 @@
           <Dropdown class="toolbar-dropdown narrow" label="100%" trigger="click">
             <MenuItem key="100" label="100%"/><MenuItem key="125" label="125%"/><MenuItem key="150" label="150%"/><MenuItem key="200" label="200%"/>
           </Dropdown>
-          <Dropdown class="toolbar-dropdown" label="Desktop" trigger="click">
+          <Dropdown id="platform-dropdown" class="toolbar-dropdown" label="Desktop" trigger="click">
             <MenuItem key="desktop" label="Desktop"/><MenuItem key="web" label="Web"/>
           </Dropdown>
         </HBox>
@@ -34,9 +34,9 @@
           <SizeBox width="100" height="1"/>
           <Label class="status-text">eui + eui_components</Label>
           <SizeBox width="520" height="1"/>
-          <Label class="status-text">Desktop</Label>
+          <Label class="status-text" bind="runtime.platform"/>
           <Label class="status-text">Dark / Compact</Label>
-          <Label class="status-text">1600 × 1000</Label>
+          <Label class="status-text" bind="runtime.viewport"/>
         </HBox>
       </Frame>
     </Bottom>
@@ -102,8 +102,8 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">CURRENT RUN</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="kv"><Label class="muted key">Target</Label><Label class="value">ui_showcase · desktop</Label></HBox>
-            <HBox class="kv"><Label class="muted key">Viewport</Label><Label class="value">1600 × 1000</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Target</Label><Label class="value" bind="runtime.target"/></HBox>
+            <HBox class="kv"><Label class="muted key">Viewport</Label><Label class="value" bind="runtime.viewport"/></HBox>
             <HBox class="kv"><Label class="muted key">Draw Call</Label><Label class="value" bind="metrics.draw-calls"/></HBox>
             <HBox class="kv"><Label class="muted key">Meshes</Label><Label class="value" bind="metrics.meshes"/></HBox>
             <HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox>
@@ -113,7 +113,7 @@
           <Frame class="inspector-card"><VBox class="inspector-content">
             <HBox class="evidence"><Label class="pass-dot">●</Label><Label class="value">Source inventory</Label><Label class="pass">READY</Label></HBox>
             <HBox class="evidence"><Label class="pass-dot">●</Label><Label class="value">Desktop interaction</Label><Label class="pass">LIVE</Label></HBox>
-            <HBox class="evidence"><Label class="pending-dot">●</Label><Label class="value">Web interaction</Label><Label class="pending">TODO</Label></HBox>
+            <HBox class="evidence"><Label class="pending-dot">●</Label><Label class="value">Web interaction</Label><Label class="pending" bind="runtime.web-state"/></HBox>
             <HBox class="evidence"><Label class="pending-dot">●</Label><Label class="value">Visual review</Label><Label class="pending">MANUAL</Label></HBox>
           </VBox></Frame>
           <Button class="primary-action" text="打开第一个组件" on-click="nav-general"/>
@@ -147,7 +147,7 @@
               <HBox class="demo-row"><Button class="demo-button" text="默认"/><Button class="demo-button hover" text="悬停"/><Button class="demo-button primary" text="主要"/><Button class="demo-button focus" text="聚焦"/><Button class="demo-button disabled" text="禁用"/></HBox>
               <Label class="rail-section">FORM CONTROLS</Label>
               <HBox class="demo-row"><TextInput class="demo-input" text="Print String"/><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><Switch class="demo-switch" checked="true"/><Slider class="demo-slider" min="0" max="100" value="62"/><Label class="value">62%</Label></HBox>
-              <HBox class="evidence-row"><Label class="pass-dot">●</Label><Label class="value">Automated</Label><Label class="pass">PASS</Label><Label class="pass-dot">●</Label><Label class="value">Desktop</Label><Label class="pass">RUNNING</Label><Label class="pending-dot">●</Label><Label class="value">Web</Label><Label class="pending">PENDING</Label><Label class="pending-dot">●</Label><Label class="value">Visual</Label><Label class="pending">REVIEW</Label></HBox>
+              <HBox class="evidence-row"><Label class="pass-dot">●</Label><Label class="value">Automated</Label><Label class="pass">PASS</Label><Label class="pass-dot">●</Label><Label class="value">Desktop</Label><Label class="pass">RUNNING</Label><Label class="pending-dot">●</Label><Label class="value">Web</Label><Label class="pending" bind="runtime.web-state"/><Label class="pending-dot">●</Label><Label class="value">Visual</Label><Label class="pending">REVIEW</Label></HBox>
             </VBox></Frame>
           </VBox></Panel></Tab>
 
@@ -229,7 +229,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 45 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption">TODO · not implied by desktop</Label><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 45 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><HBox class="kv"><Label class="muted key">Draw calls</Label><Label class="value" bind="metrics.draw-calls"/></HBox><HBox class="kv"><Label class="muted key">Primitive ranges</Label><Label class="value" bind="metrics.meshes"/></HBox><HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox></VBox></Frame>
           </VBox></Panel></Tab>
         </TabView>

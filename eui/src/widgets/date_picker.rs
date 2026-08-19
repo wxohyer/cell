@@ -85,6 +85,7 @@ pub struct DatePicker {
     id: WidgetId,
     field_bounds: Rect,
     popup_bounds: Rect,
+    available_bounds: Option<Rect>,
     clear_bounds: Rect,
     previous_year_bounds: Rect,
     previous_month_bounds: Rect,
@@ -126,6 +127,7 @@ impl DatePicker {
             id: Uuid::new_v4(),
             field_bounds: zero,
             popup_bounds: zero,
+            available_bounds: None,
             clear_bounds: zero,
             previous_year_bounds: zero,
             previous_month_bounds: zero,
@@ -284,6 +286,13 @@ impl DatePicker {
         self.open.then_some(self.popup_bounds)
     }
 
+    pub fn set_available_bounds(&mut self, bounds: Rect) {
+        if self.available_bounds != Some(bounds) {
+            self.available_bounds = Some(bounds);
+            self.update_popup_bounds();
+        }
+    }
+
     fn date_is_enabled(&self, value: DateValue) -> bool {
         self.min_date.is_none_or(|min| value >= min) && self.max_date.is_none_or(|max| value <= max)
     }
@@ -303,16 +312,21 @@ impl DatePicker {
             } else {
                 0.0
             };
-        self.popup_bounds = Rect::from_min_max(
-            Vec2::new(
-                self.field_bounds.min.x,
-                self.field_bounds.max.y + self.style.popup_gap,
-            ),
-            Vec2::new(
-                self.field_bounds.min.x + width,
-                self.field_bounds.max.y + self.style.popup_gap + height,
-            ),
+        let mut min = Vec2::new(
+            self.field_bounds.min.x,
+            self.field_bounds.max.y + self.style.popup_gap,
         );
+        if let Some(viewport) = self.available_bounds {
+            if min.y + height > viewport.max.y
+                && self.field_bounds.min.y - self.style.popup_gap - height >= viewport.min.y
+            {
+                min.y = self.field_bounds.min.y - self.style.popup_gap - height;
+            }
+            min.x = min
+                .x
+                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+        }
+        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         let header = self.header_bounds();
         let button_width = 28.0;
         self.previous_year_bounds = Rect::from_min_max(
@@ -671,6 +685,10 @@ impl Widget for DatePicker {
         }
         self.set_open(false);
         Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
     }
 
     fn render_overlay(&self, renderer: &mut Renderer) {
@@ -1087,6 +1105,18 @@ mod tests {
         assert!(!picker.date_is_enabled(DateValue::from_ymd(2026, 8, 9).unwrap()));
         assert!(picker.date_is_enabled(DateValue::from_ymd(2026, 8, 15).unwrap()));
         assert!(!picker.date_is_enabled(DateValue::from_ymd(2026, 8, 21).unwrap()));
+    }
+
+    #[test]
+    fn popup_stays_inside_available_bounds_near_right_edge() {
+        let mut picker = DatePicker::new();
+        picker.layout(Vec2::new(760.0, 40.0), Vec2::new(190.0, 36.0));
+        picker.set_open(true);
+        picker.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(900.0, 600.0)));
+
+        let popup = picker.popup_bounds().unwrap();
+        assert!(popup.max.x <= 900.0);
+        assert!(popup.min.x < picker.field_bounds.min.x);
     }
 
     #[test]

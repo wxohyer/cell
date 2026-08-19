@@ -1,6 +1,7 @@
-use std::{collections::BTreeMap, time::Duration, time::Instant};
+use std::collections::BTreeMap;
 
 use math::Color32;
+use web_time::{Duration, Instant};
 
 use crate::{
     FontAtlas, Frame, FrameContainer, SharedFontAtlas, SharedImageAtlas, UiFrame, UiRuntime,

@@ -7,16 +7,16 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 use input::UiModifiers;
 use math::{Rect, UiMesh, Vec2};
+use web_time::{Duration, Instant};
 
 use super::action::UiAction;
 use super::cursor::CursorIcon;
 use super::focus::{FocusManager, FocusOrigin};
-use super::overlay::{OverlayDismissReason, OverlayEntry, OverlayManager};
+use super::overlay::{OverlayDismissReason, OverlayEntry, OverlayKind, OverlayManager};
 use super::widget::event_context::EventOutput;
 use super::widget::{
     EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
@@ -462,7 +462,8 @@ impl UiScene {
         }
         if needs_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
         }
         self.rebuild_widget_index();
@@ -479,7 +480,8 @@ impl UiScene {
             .unwrap_or(true);
         if size_changed || tree_invalidation(self.root.as_ref()).needs_layout() {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.last_size = Some(size);
         }
         self.rebuild_widget_index();
@@ -536,7 +538,8 @@ impl UiScene {
         }
         if needs_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
         }
         self.rebuild_widget_index();
@@ -871,7 +874,8 @@ impl UiScene {
         let post_interaction_layout_started = Instant::now();
         if frame.post_interaction_layout {
             self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
-            prepare_overlays(self.root.as_mut(), Rect::from_min_max(Vec2::ZERO, size));
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
         }
         if frame.post_interaction_layout || self.widget_index_dirty {
@@ -952,10 +956,33 @@ impl UiScene {
     }
 }
 
-/// Supplies the authoritative scene viewport to every active overlay owner.
-fn prepare_overlays(widget: &mut dyn Widget, viewport: Rect) {
-    widget.prepare_overlay(viewport);
-    widget.visit_children_mut(&mut |child| prepare_overlays(child, viewport));
+/// Supplies every overlay owner with the closest active content viewport.
+///
+/// Popup geometry stays inside scroll, tab, panel, window, and modal content
+/// regions instead of crossing sibling dock surfaces. Modal and message layers
+/// deliberately retain the full scene viewport.
+fn prepare_overlays(widget: &mut dyn Widget, scene_viewport: Rect, inherited_viewport: Rect) {
+    let owner_viewport = match widget.overlay_descriptor().map(|overlay| overlay.kind) {
+        Some(OverlayKind::Modal | OverlayKind::CustomModal)
+        | Some(OverlayKind::Message | OverlayKind::CustomMessage) => scene_viewport,
+        _ => inherited_viewport,
+    };
+    widget.prepare_overlay(owner_viewport);
+
+    let child_viewport = widget
+        .hit_test_children_clip()
+        .map(|clip| intersect_rect(inherited_viewport, clip))
+        .unwrap_or(inherited_viewport);
+    widget.visit_children_mut(&mut |child| prepare_overlays(child, scene_viewport, child_viewport));
+}
+
+fn intersect_rect(left: Rect, right: Rect) -> Rect {
+    let min = Vec2::new(left.min.x.max(right.min.x), left.min.y.max(right.min.y));
+    let max = Vec2::new(
+        left.max.x.min(right.max.x).max(min.x),
+        left.max.y.min(right.max.y).max(min.y),
+    );
+    Rect::from_min_max(min, max)
 }
 
 fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
@@ -3303,7 +3330,37 @@ mod tests {
         )));
         assert_eq!(
             *prepared_viewport.borrow(),
-            Some(Rect::from_min_max(Vec2::ZERO, Vec2::new(320.0, 180.0)))
+            Some(Rect::from_min_max(
+                Vec2::new(12.0, 12.0),
+                Vec2::new(308.0, 168.0),
+            ))
+        );
+    }
+
+    #[test]
+    fn clipped_container_scopes_descendant_overlay_viewport() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let prepared_viewport = Rc::new(RefCell::new(None));
+        let probe = EventProbe::new(events, prepared_viewport.clone());
+        let mut scroll = ScrollView::with_content(Box::new(probe));
+        scroll.set_padding(Vec2::splat(12.0));
+        let scroll_id = scroll.id();
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.push(scroll);
+        let mut scene = UiScene::new(root);
+
+        scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+        let expected = scene
+            .widget(scroll_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ScrollView>())
+            .map(ScrollView::viewport_rect)
+            .unwrap();
+        assert_eq!(*prepared_viewport.borrow(), Some(expected));
+        assert_ne!(
+            expected,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(320.0, 180.0))
         );
     }
 

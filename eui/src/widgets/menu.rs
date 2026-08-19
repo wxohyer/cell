@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::{
     motion::MotionTheme,
@@ -523,10 +523,6 @@ impl Default for Menu {
 impl Widget for Menu {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Menu
     }
 
     fn update_runtime(

@@ -8,7 +8,7 @@ use crate::{
         modal::Modal,
         widget::{
             EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
-            UiEventPhase, Widget, WidgetEventMode, WidgetId, WidgetRef,
+            UiEventPhase, Widget, WidgetId, WidgetRef,
         },
     },
 };
@@ -406,10 +406,6 @@ impl Panel {
 impl Widget for Panel {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn preferred_size(&self) -> Vec2 {

@@ -3,15 +3,19 @@ use std::any::Any;
 use math::{Rect, Vec2};
 
 use crate::{
-    motion::MotionTheme, renderer::Renderer, style::Theme, widgets::overlay::OverlayDescriptor,
+    motion::MotionTheme,
+    renderer::Renderer,
+    style::Theme,
+    widgets::overlay::{OverlayDescriptor, OverlayDismissReason},
 };
 
 use super::{
+    PointerEventKind, UiEventPhase,
     event_context::EventContext,
     interaction::WidgetInteraction,
-    runtime_update::{WidgetEventMode, WidgetRole, WidgetUpdate},
+    runtime_update::WidgetUpdate,
     state::{FocusPolicy, WidgetSemantics, WidgetState, WidgetVisibility},
-    ui_event::UiEvent,
+    ui_event::{UiEvent, UiEventKind},
     widget_id::WidgetId,
 };
 
@@ -107,6 +111,12 @@ pub trait Widget: Any {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         None
     }
+    /// Applies a dismissal selected by the global Overlay Manager.
+    ///
+    /// Returning `None` means this widget does not own a dismissible overlay.
+    fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
+        None
+    }
     /// Paints the detached overlay portion. Inline widgets keep `render` separate.
     fn render_overlay(&self, renderer: &mut Renderer) {
         self.render(renderer);
@@ -194,14 +204,6 @@ pub trait Widget: Any {
     fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
         false
     }
-    /// Semantic role consumed by runtime services without concrete downcasts.
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Generic
-    }
-    /// Chooses native routed events or the per-event legacy adapter.
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::LegacyInteraction
-    }
     /// Advances retained interaction state and emits widget-independent output.
     fn update_runtime(
         &mut self,
@@ -224,8 +226,25 @@ pub trait Widget: Any {
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    /// 处理从 UI 场景分发的事件，默认实现为空。
-    fn handle_event(&mut self, _ctx: &mut EventContext<'_>, _event: &UiEvent) {}
+    /// Handles one routed event. Controls still using `update_runtime` are
+    /// adapted here while their state machines migrate; Scene has no legacy branch.
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+        }
+        if let Some(interaction) =
+            WidgetInteraction::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let update = self.update_runtime(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
+    }
 }
 
 /// 简化 Box<dyn Widget> 的类型别名。

@@ -98,6 +98,7 @@ pub enum UiOpenSource {
     Trigger,
     Content,
     Outside,
+    Escape,
     Programmatic,
 }
 

@@ -39,3 +39,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0009：Console 作为 Control 前端](0009-console-control-frontend.md)
 - [ADR-0010：区分编辑工程、交换归档与发布包](0010-project-container-formats.md)
 - [ADR-0011：统一 EUI 输入、事件、图层与焦点内核](0011-eui-runtime-foundations.md)
+- [ADR-0012：EUI Kernel 2 采用破坏式核心迁移](0012-eui-kernel-2-breaking-migration.md)

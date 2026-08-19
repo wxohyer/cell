@@ -8,7 +8,6 @@ pub mod button;
 pub mod checkbox;
 pub mod collapse;
 pub mod color_picker;
-mod compat_events;
 pub mod context_menu;
 pub mod cursor;
 pub mod date_picker;
@@ -99,8 +98,8 @@ pub use message::{
 };
 pub use modal::{Modal, ModalEvent, ModalStyle};
 pub use overlay::{
-    OverlayDescriptor, OverlayDismissPolicy, OverlayEntry, OverlayKind, OverlayLayer,
-    OverlayManager, OverlayPointerPolicy,
+    OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry, OverlayKind,
+    OverlayLayer, OverlayManager, OverlayPointerPolicy,
 };
 pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
 pub use popover::{Popover, PopoverEvent, PopoverStyle};
@@ -122,13 +121,12 @@ pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
 pub use widget::{
+    CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
+};
+pub use widget::{
     EventContext, LayoutConstraints, PointerCaptureRequest, PointerEvent, PointerEventKind,
     PointerState, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase,
     UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
-    Widget, WidgetEventMode, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
-    WidgetRole, WidgetUpdate,
+    Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};
-pub use widget::{
-    CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
-};

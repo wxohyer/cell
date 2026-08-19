@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     cursor::CursorIcon,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::frame::Shadow;
 use crate::layout::Panel;
@@ -918,10 +918,6 @@ impl Widget for Window {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Window
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -1056,7 +1052,7 @@ impl Widget for Window {
             kind: super::overlay::OverlayKind::Window,
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::Manual,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
             focus_scope: false,
             portal: true,
             creates_stacking_context: true,

@@ -11,7 +11,7 @@ use super::switch::{Switch, SwitchEvent, SwitchStyle};
 use super::text_input::{TextInput, TextInputStyle};
 use super::{
     UiAction, UiActionKind, UiActionValue, UiPropertyValue,
-    widget::{TextEditState, Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate},
+    widget::{TextEditState, Widget, WidgetId, WidgetInteraction, WidgetUpdate},
 };
 use crate::{
     motion::MotionTheme,
@@ -420,10 +420,6 @@ impl Inspector {
 impl Widget for Inspector {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Inspector
     }
 
     fn update_runtime(

@@ -9,8 +9,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
-        estimate_text_size,
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -466,10 +465,6 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
 impl Widget for TreeView {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::TreeView
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

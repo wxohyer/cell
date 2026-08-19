@@ -60,10 +60,57 @@ pub enum OverlayPointerPolicy {
     BlockAll,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OverlayDismissPolicy {
+    pub outside_pointer: bool,
+    pub escape: bool,
+    pub modal_background: bool,
+    pub timeout: bool,
+}
+
+impl OverlayDismissPolicy {
+    pub const MANUAL: Self = Self {
+        outside_pointer: false,
+        escape: false,
+        modal_background: false,
+        timeout: false,
+    };
+
+    pub const POPUP: Self = Self {
+        outside_pointer: true,
+        escape: true,
+        modal_background: false,
+        timeout: false,
+    };
+
+    pub const MODAL: Self = Self {
+        outside_pointer: false,
+        escape: true,
+        modal_background: true,
+        timeout: false,
+    };
+
+    pub const TIMEOUT: Self = Self {
+        outside_pointer: false,
+        escape: false,
+        modal_background: false,
+        timeout: true,
+    };
+
+    pub fn dismisses(self, reason: OverlayDismissReason) -> bool {
+        match reason {
+            OverlayDismissReason::OutsidePointer => self.outside_pointer,
+            OverlayDismissReason::Escape => self.escape,
+            OverlayDismissReason::ModalBackground => self.modal_background,
+            OverlayDismissReason::Timeout => self.timeout,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OverlayDismissPolicy {
-    Manual,
+pub enum OverlayDismissReason {
     OutsidePointer,
+    Escape,
     ModalBackground,
     Timeout,
 }
@@ -99,7 +146,7 @@ impl OverlayDescriptor {
             kind,
             bounds,
             pointer_policy: OverlayPointerPolicy::BlockAll,
-            dismiss_policy: OverlayDismissPolicy::OutsidePointer,
+            dismiss_policy: OverlayDismissPolicy::POPUP,
             focus_scope: false,
             portal: false,
             creates_stacking_context: false,
@@ -219,6 +266,29 @@ impl OverlayManager {
             .filter(|entry| entry.focus_scope)
             .map(|entry| entry.owner)
     }
+
+    /// Returns the topmost overlay eligible for Escape dismissal.
+    pub fn topmost_escape_dismissible(&self) -> Option<&OverlayEntry> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.dismiss_policy.dismisses(OverlayDismissReason::Escape))
+    }
+
+    /// Returns the topmost outside-pointer overlay only when the pointer is
+    /// outside that overlay. A click inside a nested/topmost overlay never
+    /// dismisses a lower parent overlay.
+    pub fn topmost_outside_pointer_dismissible(&self, position: Vec2) -> Option<&OverlayEntry> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry
+                    .dismiss_policy
+                    .dismisses(OverlayDismissReason::OutsidePointer)
+            })
+            .filter(|entry| !rect_contains(entry.bounds, position))
+    }
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -240,7 +310,7 @@ mod tests {
             bounds,
             &[],
             OverlayPointerPolicy::BlockWithin,
-            OverlayDismissPolicy::Manual,
+            OverlayDismissPolicy::MANUAL,
             false,
         );
         let popup = overlays.register(
@@ -249,7 +319,7 @@ mod tests {
             bounds,
             &first_window,
             OverlayPointerPolicy::BlockAll,
-            OverlayDismissPolicy::OutsidePointer,
+            OverlayDismissPolicy::POPUP,
             false,
         );
         let later_window = overlays.register(
@@ -258,7 +328,7 @@ mod tests {
             bounds,
             &[],
             OverlayPointerPolicy::BlockWithin,
-            OverlayDismissPolicy::Manual,
+            OverlayDismissPolicy::MANUAL,
             false,
         );
         overlays.finish();
@@ -267,5 +337,43 @@ mod tests {
         assert!(popup < later_window);
         assert_eq!(overlays.entries()[1].kind, OverlayKind::Dropdown);
         assert_eq!(overlays.entries()[2].kind, OverlayKind::Window);
+    }
+
+    #[test]
+    fn nested_popup_inside_click_does_not_dismiss_its_parent() {
+        let parent_bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(200.0));
+        let child_bounds = Rect::from_min_max(Vec2::splat(40.0), Vec2::splat(120.0));
+        let mut overlays = OverlayManager::default();
+        let context = overlays.register(
+            Uuid::new_v4(),
+            OverlayKind::Popover,
+            parent_bounds,
+            &[],
+            OverlayPointerPolicy::BlockAll,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        overlays.register(
+            Uuid::new_v4(),
+            OverlayKind::Popconfirm,
+            child_bounds,
+            &context,
+            OverlayPointerPolicy::BlockAll,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        overlays.finish();
+
+        assert!(
+            overlays
+                .topmost_outside_pointer_dismissible(Vec2::splat(80.0))
+                .is_none()
+        );
+        assert_eq!(
+            overlays
+                .topmost_outside_pointer_dismissible(Vec2::splat(180.0))
+                .map(|entry| entry.kind),
+            Some(OverlayKind::Popconfirm)
+        );
     }
 }

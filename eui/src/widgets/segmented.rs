@@ -7,8 +7,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
-        estimate_text_size,
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -341,8 +341,19 @@ impl Widget for SegmentedControl {
         self.enabled && !self.segments.is_empty()
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::SegmentedControl
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TabList,
+            value: self
+                .selected
+                .and_then(|index| self.segments.get(index))
+                .map(|segment| segment.label.clone()),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

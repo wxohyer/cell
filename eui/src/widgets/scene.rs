@@ -5,7 +5,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -14,42 +14,16 @@ use input::UiModifiers;
 use math::{Rect, UiMesh, Vec2};
 
 use super::action::UiAction;
-use super::button::ButtonEvent;
-use super::checkbox::CheckboxEvent;
-use super::collapse::CollapseEvent;
-use super::color_picker::ColorPickerEvent;
-use super::compat_events::append_compat_widget_events;
-use super::context_menu::ContextMenuEvent;
 use super::cursor::CursorIcon;
-use super::date_picker::DatePickerEvent;
-use super::dropdown::DropdownEvent;
 use super::focus::{FocusManager, FocusOrigin};
-use super::input_number::InputNumberEvent;
-use super::inspector::InspectorResponse;
-use super::list::ListViewEvent;
-use super::menu::MenuEvent;
-use super::message::MessageEvent;
-use super::modal::ModalEvent;
-use super::overlay::{OverlayEntry, OverlayManager};
-use super::popconfirm::PopconfirmEvent;
-use super::popover::PopoverEvent;
-use super::radio_button::RadioButtonEvent;
-use super::segmented::SegmentedEvent;
-use super::select::SelectEvent;
-use super::slider::SliderResponse;
-use super::switch::SwitchEvent;
-use super::tab::TabEvent;
-use super::text_input::TextInputEvent;
-use super::time_picker::TimePickerEvent;
-use super::tree::TreeViewEvent;
+use super::overlay::{OverlayDismissReason, OverlayEntry, OverlayManager};
 use super::widget::event_context::EventOutput;
 use super::widget::{
     EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
     TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
-    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget,
-    WidgetEventMode, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
+    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId,
+    WidgetInvalidation, WidgetState, WidgetUpdate,
 };
-use super::window::WindowEvent;
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
 use crate::image::{SharedImageAtlas, UiTextureAtlas};
@@ -61,6 +35,8 @@ use crate::style::Theme;
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
     root: Panel,
+    widget_index: WidgetTreeIndex,
+    widget_index_dirty: bool,
     font: SharedFontAtlas,
     images: SharedImageAtlas,
     focus: FocusManager,
@@ -74,12 +50,101 @@ pub struct UiScene {
     theme: Theme,
 }
 
+#[derive(Clone, Debug)]
+struct IndexedWidget {
+    path: Vec<WidgetId>,
+    state: WidgetState,
+    document_order: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct WidgetTreeIndex {
+    active: HashMap<WidgetId, IndexedWidget>,
+    all_paths: HashMap<WidgetId, Vec<WidgetId>>,
+    duplicates: HashSet<WidgetId>,
+}
+
+impl WidgetTreeIndex {
+    fn build(root: &dyn Widget) -> Self {
+        fn collect_active(
+            widget: &dyn Widget,
+            path: &mut Vec<WidgetId>,
+            next_order: &mut usize,
+            index: &mut WidgetTreeIndex,
+        ) {
+            path.push(widget.id());
+            let entry = IndexedWidget {
+                path: path.clone(),
+                state: widget.widget_state(),
+                document_order: *next_order,
+            };
+            *next_order = next_order.saturating_add(1);
+            if index.active.insert(widget.id(), entry).is_some() {
+                index.duplicates.insert(widget.id());
+            }
+            widget.visit_children(&mut |child| collect_active(child, path, next_order, index));
+            path.pop();
+        }
+
+        fn collect_all(widget: &dyn Widget, path: &mut Vec<WidgetId>, index: &mut WidgetTreeIndex) {
+            path.push(widget.id());
+            if index.all_paths.insert(widget.id(), path.clone()).is_some() {
+                index.duplicates.insert(widget.id());
+            }
+            widget.visit_all_children(&mut |child| collect_all(child, path, index));
+            path.pop();
+        }
+
+        let mut index = Self::default();
+        collect_active(root, &mut Vec::new(), &mut 0, &mut index);
+        collect_all(root, &mut Vec::new(), &mut index);
+        index
+    }
+
+    fn active_path(&self, id: WidgetId) -> Option<&[WidgetId]> {
+        (!self.duplicates.contains(&id))
+            .then(|| self.active.get(&id).map(|entry| entry.path.as_slice()))
+            .flatten()
+    }
+
+    fn all_path(&self, id: WidgetId) -> Option<&[WidgetId]> {
+        (!self.duplicates.contains(&id))
+            .then(|| self.all_paths.get(&id).map(Vec::as_slice))
+            .flatten()
+    }
+
+    fn active_state(&self, id: WidgetId) -> Option<&WidgetState> {
+        (!self.duplicates.contains(&id))
+            .then(|| self.active.get(&id).map(|entry| &entry.state))
+            .flatten()
+    }
+
+    fn focus_order(&self, scope: Option<WidgetId>) -> Vec<WidgetId> {
+        let mut entries = self
+            .active
+            .values()
+            .filter(|entry| {
+                entry.state.accepts_tab_focus()
+                    && entry.state.tab_index >= 0
+                    && scope.is_none_or(|scope| entry.path.contains(&scope))
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|entry| {
+            let group = usize::from(entry.state.tab_index == 0);
+            (group, entry.state.tab_index, entry.document_order)
+        });
+        entries.into_iter().map(|entry| entry.state.id).collect()
+    }
+}
+
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
 #[derive(Clone, Debug, Default)]
 pub struct UiInput {
     pub pointer: Option<PointerState>,
     pub pointer_pressed: bool,
     pub activate: bool,
+    /// Semantic cancellation request, normally produced by Escape.
+    pub cancel: bool,
     pub text_edit: Option<TextEditState>,
     /// Logical-pixel scroll delta. Positive values move content right/down.
     pub scroll_delta: Vec2,
@@ -99,36 +164,10 @@ pub struct UiFrame {
     pub animations_active: bool,
     /// CPU timings for the main retained-UI phases in this update.
     pub timings: UiFrameTimings,
-    /// Widget-independent application output. Legacy typed arrays below remain
-    /// available during migration and are the compatibility source for this stream.
+    /// Widget-independent application output consumed by application commands.
     pub actions: Vec<UiAction>,
-    pub button_events: Vec<(WidgetId, ButtonEvent)>,
-    pub slider_events: Vec<(WidgetId, SliderResponse)>,
-    pub checkbox_events: Vec<(WidgetId, CheckboxEvent)>,
-    pub radio_button_events: Vec<(WidgetId, RadioButtonEvent)>,
-    pub segmented_events: Vec<(WidgetId, SegmentedEvent)>,
-    pub switch_events: Vec<(WidgetId, SwitchEvent)>,
-    pub input_number_events: Vec<(WidgetId, InputNumberEvent)>,
-    pub select_events: Vec<(WidgetId, SelectEvent)>,
-    pub popover_events: Vec<(WidgetId, PopoverEvent)>,
-    pub popconfirm_events: Vec<(WidgetId, PopconfirmEvent)>,
-    pub message_events: Vec<(WidgetId, MessageEvent)>,
-    pub color_picker_events: Vec<(WidgetId, ColorPickerEvent)>,
-    pub collapse_events: Vec<(WidgetId, CollapseEvent)>,
-    pub text_input_events: Vec<(WidgetId, TextInputEvent)>,
-    pub time_picker_events: Vec<(WidgetId, TimePickerEvent)>,
-    pub date_picker_events: Vec<(WidgetId, DatePickerEvent)>,
-    pub context_menu_events: Vec<(WidgetId, ContextMenuEvent)>,
-    pub dropdown_events: Vec<(WidgetId, DropdownEvent)>,
     /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
     blocking_overlay_path: Vec<WidgetId>,
-    pub window_events: Vec<(WidgetId, WindowEvent)>,
-    pub modal_events: Vec<(WidgetId, ModalEvent)>,
-    pub list_events: Vec<(WidgetId, ListViewEvent)>,
-    pub menu_events: Vec<(WidgetId, MenuEvent)>,
-    pub tree_events: Vec<(WidgetId, TreeViewEvent)>,
-    pub inspector_events: Vec<(WidgetId, InspectorResponse)>,
-    pub tab_events: Vec<(WidgetId, TabEvent)>,
     pub ui_events: Vec<UiEventRecord>,
     pub cursor_icon: Option<CursorIcon>,
     pub ime_position: Option<Vec2>,
@@ -138,7 +177,6 @@ pub struct UiFrame {
     motion_theme: MotionTheme,
     focused_widget: Option<WidgetId>,
     focus_visible: bool,
-    legacy_pointer_updates: HashSet<WidgetId>,
     post_interaction_layout: bool,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
@@ -194,6 +232,8 @@ impl UiScene {
         let theme = Theme::default();
         let mut scene = Self {
             root,
+            widget_index: WidgetTreeIndex::default(),
+            widget_index_dirty: true,
             font,
             images,
             focus: FocusManager::default(),
@@ -207,6 +247,7 @@ impl UiScene {
             theme,
         };
         apply_theme_to_tree(&mut scene.root, &theme);
+        scene.rebuild_widget_index();
         scene
     }
 
@@ -215,7 +256,18 @@ impl UiScene {
     }
 
     pub fn root_mut(&mut self) -> &mut Panel {
+        self.widget_index_dirty = true;
         &mut self.root
+    }
+
+    fn rebuild_widget_index(&mut self) {
+        self.widget_index = WidgetTreeIndex::build(&self.root);
+        self.widget_index_dirty = false;
+    }
+
+    /// Duplicate IDs make routed paths ambiguous and are rejected by scene services.
+    pub fn duplicate_widget_ids(&self) -> impl Iterator<Item = WidgetId> + '_ {
+        self.widget_index.duplicates.iter().copied()
     }
 
     /// Queues one forward keyboard-focus step for the next scene update.
@@ -293,6 +345,14 @@ impl UiScene {
         id: WidgetId,
         visitor: impl FnOnce(&dyn Widget) -> R,
     ) -> Option<R> {
+        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
+            return None;
+        }
+        if !self.widget_index_dirty
+            && let Some(path) = self.widget_index.all_path(id)
+        {
+            return visit_widget_on_path(self.root(), path, visitor);
+        }
         visit_widget(self.root(), id, visitor)
     }
 
@@ -302,6 +362,16 @@ impl UiScene {
         id: WidgetId,
         visitor: impl FnOnce(&mut dyn Widget) -> R,
     ) -> Option<R> {
+        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
+            return None;
+        }
+        let path = (!self.widget_index_dirty)
+            .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
+            .flatten();
+        self.widget_index_dirty = true;
+        if let Some(path) = path {
+            return visit_widget_mut_on_path(&mut self.root, &path, visitor);
+        }
         visit_widget_mut(&mut self.root, id, visitor)
     }
 
@@ -334,6 +404,7 @@ impl UiScene {
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
+        self.rebuild_widget_index();
         self.overlays = collect_overlay_manager(&self.root);
         self.render_after_layout()
     }
@@ -350,6 +421,7 @@ impl UiScene {
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.last_size = Some(size);
         }
+        self.rebuild_widget_index();
         self.overlays = collect_overlay_manager(&self.root);
 
         let mut font = self.font.borrow_mut();
@@ -398,6 +470,7 @@ impl UiScene {
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
+        self.rebuild_widget_index();
         self.overlays = collect_overlay_manager(&self.root);
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
@@ -407,24 +480,29 @@ impl UiScene {
         if self.focus.sync_modal_scopes(&visible_modals) {
             self.dirty = true;
         }
-        if self.focus.validate(&self.root) {
+        if settle_focus(&mut self.focus, &self.widget_index) {
             self.dirty = true;
         }
 
         let blocking_overlay_path = input
             .pointer
             .and_then(|pointer| {
-                blocking_overlay_path_from_manager(self.root(), &self.overlays, pointer.position)
+                blocking_overlay_path_from_manager(
+                    self.root(),
+                    &self.widget_index,
+                    &self.overlays,
+                    pointer.position,
+                )
             })
             .unwrap_or_default();
 
         if input.pointer_pressed {
             if !blocking_overlay_path.is_empty() {
-                let candidate = blocking_overlay_path
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|id| widget_accepts_pointer_focus(self.root(), *id));
+                let candidate = blocking_overlay_path.iter().rev().copied().find(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_some_and(WidgetState::accepts_pointer_focus)
+                });
                 if self.focus.accepts_path(&blocking_overlay_path)
                     && (candidate.is_some() || self.focus.active_scope().is_none())
                     && self.focus.set_pointer_focus(candidate)
@@ -436,11 +514,11 @@ impl UiScene {
                     .pointer
                     .and_then(|pointer| hit_test_path(self.root(), pointer.position))
                     .unwrap_or_default();
-                let candidate = hit_path
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|id| widget_accepts_pointer_focus(self.root(), *id));
+                let candidate = hit_path.iter().rev().copied().find(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_some_and(WidgetState::accepts_pointer_focus)
+                });
                 if self.focus.accepts_path(&hit_path)
                     && (candidate.is_some() || self.focus.active_scope().is_none())
                     && self.focus.set_pointer_focus(candidate)
@@ -455,7 +533,7 @@ impl UiScene {
             let direction = pending_focus_traversal.signum();
             for _ in 0..pending_focus_traversal.unsigned_abs() {
                 let next = navigate_focus(
-                    self.root(),
+                    &self.widget_index,
                     self.focus.current(),
                     direction,
                     self.focus.active_scope(),
@@ -466,11 +544,14 @@ impl UiScene {
         }
 
         if let Some(requested) = self.focus.take_request()
-            && self.with_widget(requested, |widget| {
-                widget.widget_state().accepts_programmatic_focus()
-            }) == Some(true)
-            && widget_path(self.root(), requested)
-                .is_some_and(|path| self.focus.accepts_path(&path))
+            && self
+                .widget_index
+                .active_state(requested)
+                .is_some_and(WidgetState::accepts_programmatic_focus)
+            && self
+                .widget_index
+                .active_path(requested)
+                .is_some_and(|path| self.focus.accepts_path(path))
         {
             self.dirty |= self.focus.set_programmatic_focus(Some(requested));
         }
@@ -483,10 +564,26 @@ impl UiScene {
             focus_visible: self.focus.is_visible(),
             ..UiFrame::default()
         };
+        if input.pointer_pressed
+            && let Some(position) = input.pointer.map(|pointer| pointer.position)
+            && let Some(entry) = self
+                .overlays
+                .topmost_outside_pointer_dismissible(position)
+                .cloned()
+        {
+            self.dirty |= dismiss_overlay_entry(
+                &mut self.root,
+                &self.widget_index,
+                &entry,
+                OverlayDismissReason::OutsidePointer,
+                &mut frame,
+            );
+        }
         let current_focus = self.focus.current();
         let focus_origin = self.focus.origin();
         dispatch_focus_transition(
-            self.root_mut(),
+            &mut self.root,
+            &self.widget_index,
             announced_focus,
             current_focus,
             focus_origin,
@@ -522,8 +619,6 @@ impl UiScene {
                 );
                 self.pointer_capture = match frame.pointer_capture_request.take() {
                     Some(request) => pointer_capture_path(&path, request),
-                    // Legacy widgets cannot request capture through EventContext yet.
-                    None if path_has_legacy_widget(self.root(), &path) => Some(path),
                     None => None,
                 };
             }
@@ -548,7 +643,9 @@ impl UiScene {
                 .last_pointer_position
                 .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                 .unwrap_or(true);
-            if moved {
+            // Down/Up already carry the current pointer position. Do not synthesize
+            // a redundant Move in the same input transaction.
+            if moved && !input.pointer_pressed && !pointer.released {
                 let path = self
                     .pointer_capture
                     .clone()
@@ -629,23 +726,43 @@ impl UiScene {
 
         self.dirty |= commit_event_focus_request(
             &mut self.root,
+            &self.widget_index,
             &mut self.focus,
             &mut announced_focus,
             &mut frame,
         );
 
+        let cancel_consumed = if input.cancel {
+            self.overlays
+                .topmost_escape_dismissible()
+                .cloned()
+                .is_some_and(|entry| {
+                    dismiss_overlay_entry(
+                        &mut self.root,
+                        &self.widget_index,
+                        &entry,
+                        OverlayDismissReason::Escape,
+                        &mut frame,
+                    )
+                })
+        } else {
+            false
+        };
+        self.dirty |= cancel_consumed;
+
         let focused_id = self.focus.current();
         dispatch_semantic_input_events(
-            self.root_mut(),
+            &mut self.root,
+            &self.widget_index,
             focused_id,
-            input.activate,
-            input.text_edit.as_ref(),
-            input.modifiers,
+            &input,
+            input.cancel && !cancel_consumed,
             &mut frame,
         );
 
         self.dirty |= commit_event_focus_request(
             &mut self.root,
+            &self.widget_index,
             &mut self.focus,
             &mut announced_focus,
             &mut frame,
@@ -655,6 +772,7 @@ impl UiScene {
         frame.animations_active = tree_needs_frame(self.root());
         self.dirty |= commit_event_focus_request(
             &mut self.root,
+            &self.widget_index,
             &mut self.focus,
             &mut announced_focus,
             &mut frame,
@@ -668,18 +786,33 @@ impl UiScene {
             prepare_overlays(&mut self.root, Rect::from_min_max(Vec2::ZERO, size));
             self.dirty = true;
         }
+        if frame.post_interaction_layout || self.widget_index_dirty {
+            self.rebuild_widget_index();
+        }
         if frame.event_paint_requested {
             self.dirty = true;
         }
         layout_elapsed += post_interaction_layout_started.elapsed();
         self.overlays = collect_overlay_manager(&self.root);
         let visible_modals_after_interaction = self.overlays.focus_scopes().collect::<Vec<_>>();
-        if self
+        let scope_changed = self
             .focus
-            .sync_modal_scopes(&visible_modals_after_interaction)
-        {
+            .sync_modal_scopes(&visible_modals_after_interaction);
+        let focus_changed = settle_focus(&mut self.focus, &self.widget_index);
+        if scope_changed || focus_changed {
             self.dirty = true;
         }
+        let settled_focus = self.focus.current();
+        dispatch_focus_transition(
+            &mut self.root,
+            &self.widget_index,
+            announced_focus,
+            settled_focus,
+            self.focus.origin(),
+            &mut frame,
+        );
+        frame.focused_widget = settled_focus;
+        frame.focus_visible = self.focus.is_visible();
         frame.mesh_changed = self.dirty || tree_invalidation(&self.root).needs_paint();
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
@@ -774,6 +907,7 @@ fn portal_owners(overlays: &OverlayManager) -> impl Iterator<Item = WidgetId> + 
 
 fn blocking_overlay_path_from_manager(
     root: &dyn Widget,
+    index: &WidgetTreeIndex,
     overlays: &OverlayManager,
     position: Vec2,
 ) -> Option<Vec<WidgetId>> {
@@ -782,24 +916,8 @@ fn blocking_overlay_path_from_manager(
     if hit_path.contains(&owner) {
         Some(hit_path)
     } else {
-        widget_path(root, owner)
+        index.active_path(owner).map(<[_]>::to_vec)
     }
-}
-
-fn widget_path(widget: &dyn Widget, target: WidgetId) -> Option<Vec<WidgetId>> {
-    if widget.id() == target {
-        return Some(vec![target]);
-    }
-    let mut found = None;
-    widget.visit_children(&mut |child| {
-        if found.is_none()
-            && let Some(mut path) = widget_path(child, target)
-        {
-            path.insert(0, widget.id());
-            found = Some(path);
-        }
-    });
-    found
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
@@ -840,16 +958,16 @@ fn append_overlay_layer(base: &mut UiMesh, layer: UiMesh, _bounds: &[Rect]) {
 #[cfg(test)]
 fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
     let overlays = collect_overlay_manager(widget);
-    blocking_overlay_path_from_manager(widget, &overlays, position)
+    let index = WidgetTreeIndex::build(widget);
+    blocking_overlay_path_from_manager(widget, &index, &overlays, position)
 }
 
 /// Advances animation/timer state independently from routed input delivery.
 fn advance_widget_frames(widget: &mut dyn Widget, frame: &mut UiFrame) {
     let widget_id = widget.id();
-    let role = widget.role();
     let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
 
-    merge_widget_update(frame, output, role, widget_id);
+    merge_widget_update(frame, output, widget_id);
 
     widget.visit_children_mut(&mut |child| advance_widget_frames(child, frame));
 }
@@ -863,6 +981,32 @@ fn visit_widget<R>(
     let mut result = None;
     visit_widget_inner(widget, id, &mut visitor, &mut result);
     result
+}
+
+fn visit_widget_on_path<R>(
+    widget: &dyn Widget,
+    path: &[WidgetId],
+    visitor: impl FnOnce(&dyn Widget) -> R,
+) -> Option<R> {
+    if path.first().copied() != Some(widget.id()) {
+        return None;
+    }
+    visit_widget_on_path_inner(widget, path, 0, visitor)
+}
+
+fn visit_widget_on_path_inner<R>(
+    widget: &dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    visitor: impl FnOnce(&dyn Widget) -> R,
+) -> Option<R> {
+    if depth + 1 == path.len() {
+        return Some(visitor(widget));
+    }
+    with_all_child(widget, path[depth + 1], |child| {
+        visit_widget_on_path_inner(child, path, depth + 1, visitor)
+    })
+    .flatten()
 }
 
 fn visit_widget_inner<R, F>(
@@ -895,6 +1039,32 @@ fn visit_widget_mut<R>(
     let mut result = None;
     visit_widget_mut_inner(widget, id, &mut visitor, &mut result);
     result
+}
+
+fn visit_widget_mut_on_path<R>(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    visitor: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    if path.first().copied() != Some(widget.id()) {
+        return None;
+    }
+    visit_widget_mut_on_path_inner(widget, path, 0, visitor)
+}
+
+fn visit_widget_mut_on_path_inner<R>(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    visitor: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    if depth + 1 == path.len() {
+        return Some(visitor(widget));
+    }
+    with_all_child_mut(widget, path[depth + 1], |child| {
+        visit_widget_mut_on_path_inner(child, path, depth + 1, visitor)
+    })
+    .flatten()
 }
 
 fn visit_widget_mut_inner<R, F>(
@@ -949,8 +1119,7 @@ fn find_widget_mut_for_test(widget: &mut dyn Widget, id: WidgetId) -> Option<&mu
     let mut found = None;
     widget.visit_all_children_mut(&mut |child| {
         if found.is_none() {
-            found =
-                find_widget_mut_for_test(child, id).map(|widget| widget as *mut dyn Widget);
+            found = find_widget_mut_for_test(child, id).map(|widget| widget as *mut dyn Widget);
         }
     });
     found.map(|widget| {
@@ -960,46 +1129,32 @@ fn find_widget_mut_for_test(widget: &mut dyn Widget, id: WidgetId) -> Option<&mu
     })
 }
 
-fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
-    if widget.id() == id {
-        return widget.widget_state().accepts_programmatic_focus();
-    }
-    let mut focusable = false;
-    widget.visit_children(&mut |child| {
-        if !focusable {
-            focusable = widget_is_focusable(child, id);
-        }
-    });
-    focusable
-}
-
-fn widget_accepts_pointer_focus(widget: &dyn Widget, id: WidgetId) -> bool {
-    if widget.id() == id {
-        return widget.widget_state().accepts_pointer_focus();
-    }
-    let mut focusable = false;
-    widget.visit_children(&mut |child| {
-        if !focusable {
-            focusable = widget_accepts_pointer_focus(child, id);
-        }
-    });
-    focusable
-}
-
 fn commit_event_focus_request(
     root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
     focus: &mut FocusManager,
     announced_focus: &mut Option<WidgetId>,
     frame: &mut UiFrame,
 ) -> bool {
     let changed = frame.event_focus_request.take().is_some_and(|requested| {
-        let accepted = widget_path(root, requested).is_some_and(|path| focus.accepts_path(&path));
+        let accepted = index
+            .active_path(requested)
+            .is_some_and(|path| focus.accepts_path(path));
         accepted
-            && widget_is_focusable(root, requested)
+            && index
+                .active_state(requested)
+                .is_some_and(WidgetState::accepts_programmatic_focus)
             && focus.set_programmatic_focus(Some(requested))
     });
     let current_focus = focus.current();
-    dispatch_focus_transition(root, *announced_focus, current_focus, focus.origin(), frame);
+    dispatch_focus_transition(
+        root,
+        index,
+        *announced_focus,
+        current_focus,
+        focus.origin(),
+        frame,
+    );
     *announced_focus = current_focus;
     frame.focused_widget = current_focus;
     frame.focus_visible = focus.is_visible();
@@ -1007,28 +1162,12 @@ fn commit_event_focus_request(
 }
 
 fn navigate_focus(
-    root: &dyn Widget,
+    index: &WidgetTreeIndex,
     current: Option<WidgetId>,
     direction: i8,
     scope: Option<WidgetId>,
 ) -> Option<WidgetId> {
-    let mut focusable = Vec::new();
-    let mut document_order = 0usize;
-    if let Some(scope) = scope {
-        visit_widget(root, scope, |navigation_root| {
-            collect_focusable_widgets(navigation_root, &mut document_order, &mut focusable)
-        });
-    } else {
-        collect_focusable_widgets(root, &mut document_order, &mut focusable);
-    }
-    focusable.sort_by_key(|(tab_index, order, _)| {
-        let group = usize::from(*tab_index == 0);
-        (group, *tab_index, *order)
-    });
-    let focusable = focusable
-        .into_iter()
-        .map(|(_, _, id)| id)
-        .collect::<Vec<_>>();
+    let focusable = index.focus_order(scope);
     if focusable.is_empty() {
         return None;
     }
@@ -1045,19 +1184,23 @@ fn navigate_focus(
     Some(focusable[next_index])
 }
 
-fn collect_focusable_widgets(
-    widget: &dyn Widget,
-    document_order: &mut usize,
-    output: &mut Vec<(i32, usize, WidgetId)>,
-) {
-    let state = widget.widget_state();
-    if state.accepts_tab_focus() && state.tab_index >= 0 {
-        output.push((state.tab_index, *document_order, state.id));
-    }
-    *document_order = document_order.saturating_add(1);
-    widget.visit_children(&mut |child| {
-        collect_focusable_widgets(child, document_order, output)
+fn settle_focus(focus: &mut FocusManager, index: &WidgetTreeIndex) -> bool {
+    let current_is_valid = focus.current().is_none_or(|current| {
+        index
+            .active_state(current)
+            .is_some_and(WidgetState::accepts_programmatic_focus)
+            && index
+                .active_path(current)
+                .is_some_and(|path| focus.accepts_path(path))
     });
+    let mut changed = focus.validate_current(current_is_valid);
+    if focus.current().is_none()
+        && let Some(scope) = focus.active_scope()
+    {
+        let initial = navigate_focus(index, None, 1, Some(scope));
+        changed |= focus.set_programmatic_focus(initial);
+    }
+    changed
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1135,6 +1278,7 @@ fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> b
 
 fn dispatch_focus_transition(
     root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
     previous: Option<WidgetId>,
     current: Option<WidgetId>,
     origin: FocusOrigin,
@@ -1144,7 +1288,7 @@ fn dispatch_focus_transition(
         return;
     }
     if let Some(previous) = previous
-        && let Some(path) = widget_path(root, previous)
+        && let Some(path) = index.active_path(previous)
     {
         let event = UiEvent {
             kind: UiEventKind::Focus(UiFocusEvent {
@@ -1153,10 +1297,10 @@ fn dispatch_focus_transition(
             }),
             target: previous,
         };
-        dispatch_event_along_path(root, &path, &event, frame);
+        dispatch_event_along_path(root, path, &event, frame);
     }
     if let Some(current) = current
-        && let Some(path) = widget_path(root, current)
+        && let Some(path) = index.active_path(current)
     {
         let event = UiEvent {
             kind: UiEventKind::Focus(UiFocusEvent {
@@ -1165,21 +1309,29 @@ fn dispatch_focus_transition(
             }),
             target: current,
         };
-        dispatch_event_along_path(root, &path, &event, frame);
+        dispatch_event_along_path(root, path, &event, frame);
     }
 }
 
 fn dispatch_semantic_input_events(
     root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
     focused: Option<WidgetId>,
-    activate: bool,
-    text_edit: Option<&TextEditState>,
-    modifiers: UiModifiers,
+    input: &UiInput,
+    cancel: bool,
     frame: &mut UiFrame,
 ) {
     let target = focused.unwrap_or_else(|| root.id());
-    let path = widget_path(root, target).unwrap_or_else(|| vec![root.id()]);
-    for kind in semantic_input_events(activate, text_edit, modifiers) {
+    let path = index
+        .active_path(target)
+        .map(<[_]>::to_vec)
+        .unwrap_or_else(|| vec![root.id()]);
+    for kind in semantic_input_events(
+        input.activate,
+        cancel,
+        input.text_edit.as_ref(),
+        input.modifiers,
+    ) {
         let event = UiEvent { kind, target };
         dispatch_event_along_path(root, &path, &event, frame);
     }
@@ -1187,6 +1339,7 @@ fn dispatch_semantic_input_events(
 
 fn semantic_input_events(
     activate: bool,
+    cancel: bool,
     text_edit: Option<&TextEditState>,
     modifiers: UiModifiers,
 ) -> Vec<UiEventKind> {
@@ -1196,6 +1349,9 @@ fn semantic_input_events(
         events.push(key_event(UiKey::Enter, 1, modifiers));
     } else if activate {
         events.push(key_event(UiKey::Space, 1, modifiers));
+    }
+    if cancel {
+        events.push(key_event(UiKey::Escape, 1, modifiers));
     }
     let Some(edit) = text_edit else {
         return events;
@@ -1277,10 +1433,18 @@ fn dispatch_capture_phase(
         return false;
     }
 
-    let mut ctx = EventContext::new(UiEventPhase::Capture, event.target, widget.id(), path);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Capture,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.role(), widget.id());
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
@@ -1321,11 +1485,18 @@ fn dispatch_target_phase(
         return false;
     }
 
-    let mut ctx = EventContext::new(UiEventPhase::Target, event.target, widget.id(), path);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Target,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.role(), widget.id());
-    dispatch_legacy_event(widget, event, frame);
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
@@ -1358,11 +1529,18 @@ fn dispatch_bubble_phase(
         return halted;
     }
 
-    let mut ctx = EventContext::new(UiEventPhase::Bubble, event.target, widget.id(), path);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Bubble,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
     widget.handle_event(&mut ctx, event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.role(), widget.id());
-    dispatch_legacy_event(widget, event, frame);
+    merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
@@ -1372,20 +1550,7 @@ fn dispatch_bubble_phase(
     propagation_stopped
 }
 
-fn merge_event_output(
-    frame: &mut UiFrame,
-    output: EventOutput,
-    role: WidgetRole,
-    widget_id: WidgetId,
-) {
-    let compatibility = super::widget::WidgetUpdate {
-        actions: output.actions.clone(),
-        focus_requested: output.focus_request == Some(widget_id),
-        clipboard_text: output.clipboard_text.clone(),
-        layout_requested: output.invalidation.needs_layout(),
-        cursor_icon: output.cursor_icon,
-    };
-    append_compat_widget_events(role, widget_id, &compatibility, frame);
+fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {
         frame.event_focus_request = Some(requested);
@@ -1406,147 +1571,29 @@ fn merge_event_output(
     }
 }
 
-fn dispatch_legacy_event(widget: &mut dyn Widget, event: &UiEvent, frame: &mut UiFrame) {
-    if widget.event_mode() != WidgetEventMode::LegacyInteraction {
-        return;
-    }
-    if let UiEventKind::Pointer(pointer) = &event.kind {
-        match pointer.kind {
-            PointerEventKind::Enter => return,
-            PointerEventKind::Down | PointerEventKind::Up | PointerEventKind::Cancel => {
-                frame.legacy_pointer_updates.insert(widget.id());
-            }
-            PointerEventKind::Move if !frame.legacy_pointer_updates.insert(widget.id()) => return,
-            PointerEventKind::Move | PointerEventKind::Leave => {}
-        }
-    }
-    let interaction = legacy_interaction_for_event(widget.id(), event, frame);
-    let output = widget.update_runtime(interaction, 0.0, frame.motion_theme);
-    merge_widget_update(frame, output, widget.role(), widget.id());
-}
-
-fn legacy_interaction_for_event(
-    widget_id: WidgetId,
-    event: &UiEvent,
-    frame: &UiFrame,
-) -> WidgetInteraction {
-    let mut interaction = WidgetInteraction {
-        focus: frame.focused_widget == Some(widget_id),
-        focus_visible: frame.focused_widget == Some(widget_id) && frame.focus_visible,
-        ..WidgetInteraction::default()
-    };
-    match &event.kind {
-        UiEventKind::Pointer(pointer) => match pointer.kind {
-            PointerEventKind::Enter | PointerEventKind::Down | PointerEventKind::Move => {
-                interaction.pointer = Some(PointerState {
-                    position: pointer.position,
-                    pressed: pointer.pressed || pointer.kind == PointerEventKind::Down,
-                    released: false,
-                });
-            }
-            PointerEventKind::Up => {
-                interaction.pointer = Some(PointerState {
-                    position: pointer.position,
-                    pressed: false,
-                    released: true,
-                });
-            }
-            PointerEventKind::Leave | PointerEventKind::Cancel => {}
-        },
-        UiEventKind::Key(key) => match key.key {
-            UiKey::Enter => {
-                interaction.text_edit = Some(TextEditState {
-                    submit: true,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::Space => interaction.activate = true,
-            UiKey::Backspace => {
-                interaction.text_edit = Some(TextEditState {
-                    backspace: key.repeat_count as usize,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::Delete => {
-                interaction.text_edit = Some(TextEditState {
-                    delete: key.repeat_count as usize,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::ArrowLeft => {
-                interaction.text_edit = Some(TextEditState {
-                    move_left: key.repeat_count as usize,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::ArrowRight => {
-                interaction.text_edit = Some(TextEditState {
-                    move_right: key.repeat_count as usize,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::Home => {
-                interaction.text_edit = Some(TextEditState {
-                    move_to_start: true,
-                    ..TextEditState::default()
-                });
-            }
-            UiKey::End => {
-                interaction.text_edit = Some(TextEditState {
-                    move_to_end: true,
-                    ..TextEditState::default()
-                });
-            }
-        },
-        UiEventKind::Text(text) => {
-            interaction.text_edit = Some(TextEditState {
-                insert: Some(text.text.clone()),
-                ..TextEditState::default()
-            });
-        }
-        UiEventKind::Ime(ime) => {
-            interaction.text_edit = Some(TextEditState {
-                preedit: Some(ime.preedit.clone()),
-                preedit_cursor: ime.cursor,
-                ..TextEditState::default()
-            });
-        }
-        UiEventKind::Command(command) => {
-            interaction.text_edit = Some(match command.command {
-                UiCommand::SelectAll => TextEditState {
-                    select_all: true,
-                    ..TextEditState::default()
-                },
-                UiCommand::Copy => TextEditState {
-                    copy: true,
-                    ..TextEditState::default()
-                },
-                UiCommand::Cut => TextEditState {
-                    cut: true,
-                    ..TextEditState::default()
-                },
-                UiCommand::Paste => TextEditState {
-                    paste: command.text.clone(),
-                    ..TextEditState::default()
-                },
-            });
-        }
-        UiEventKind::Focus(focus) => {
-            interaction.focus = focus.kind == UiFocusEventKind::In;
-            interaction.focus_visible = interaction.focus && focus.origin == FocusOrigin::Keyboard;
-        }
-        UiEventKind::Wheel(_) => {}
-    }
-    interaction
-}
-
-fn merge_widget_update(
+fn dismiss_overlay_entry(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    entry: &OverlayEntry,
+    reason: OverlayDismissReason,
     frame: &mut UiFrame,
-    output: WidgetUpdate,
-    role: WidgetRole,
-    widget_id: WidgetId,
-) {
-    append_compat_widget_events(role, widget_id, &output, frame);
+) -> bool {
+    if !entry.dismiss_policy.dismisses(reason) {
+        return false;
+    }
+    let Some(path) = index.active_path(entry.owner) else {
+        return false;
+    };
+    let Some(update) =
+        visit_widget_mut_on_path(root, path, |widget| widget.dismiss_overlay(reason)).flatten()
+    else {
+        return false;
+    };
+    merge_widget_update(frame, update, entry.owner);
+    true
+}
+
+fn merge_widget_update(frame: &mut UiFrame, output: WidgetUpdate, widget_id: WidgetId) {
     frame.post_interaction_layout |= output.layout_requested;
     if let Some(icon) = output.cursor_icon {
         frame.cursor_icon = Some(icon);
@@ -1558,14 +1605,6 @@ fn merge_widget_update(
         frame.clipboard_text = Some(text);
     }
     frame.actions.extend(output.actions);
-}
-
-fn path_has_legacy_widget(root: &dyn Widget, path: &[WidgetId]) -> bool {
-    path.iter().copied().any(|id| {
-        visit_widget(root, id, |widget| {
-            widget.event_mode() == WidgetEventMode::LegacyInteraction
-        }) == Some(true)
-    })
 }
 
 fn pointer_capture_path(
@@ -1588,6 +1627,40 @@ where
     let mut callback = Some(f);
     let mut result = None;
     widget.visit_children_mut(&mut |child| {
+        if result.is_none()
+            && child.id() == child_id
+            && let Some(callback) = callback.take()
+        {
+            result = Some(callback(child));
+        }
+    });
+    result
+}
+
+fn with_all_child<F, R>(widget: &dyn Widget, child_id: WidgetId, f: F) -> Option<R>
+where
+    F: FnOnce(&dyn Widget) -> R,
+{
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_all_children(&mut |child| {
+        if result.is_none()
+            && child.id() == child_id
+            && let Some(callback) = callback.take()
+        {
+            result = Some(callback(child));
+        }
+    });
+    result
+}
+
+fn with_all_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>
+where
+    F: FnOnce(&mut dyn Widget) -> R,
+{
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_all_children_mut(&mut |child| {
         if result.is_none()
             && child.id() == child_id
             && let Some(callback) = callback.take()
@@ -1639,12 +1712,10 @@ mod tests {
     use crate::{
         style::ThemeMode,
         widgets::{
-            Button, ButtonStyle, Checkbox, ColorPicker, ColorPickerPart, DateValue, Dropdown,
-            DropdownOpenSource, DropdownTrigger, InspectorEvent, InspectorValue, MenuEntry,
-            MessageCloseReason, MessageEvent, MessageId, Modal, Popover, RetainerPanel, ScrollView,
-            SegmentId, Select, SizeBox, TabId, TabPage, TabView, TextInput, TimeValue,
-            UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiOpenSource,
-            UiPropertyValue, UiSelectionKey, VBox, WidgetUpdate, widget::WidgetRef,
+            Button, ButtonStyle, Checkbox, ColorPicker, Dropdown, DropdownTrigger, MenuEntry,
+            Modal, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage, TabView,
+            TextInput, UiActionKind, UiActionValue, VBox,
+            widget::{WidgetInteraction, WidgetRef},
         },
     };
     use math::{Color32, Rect, Vec2};
@@ -1689,513 +1760,7 @@ mod tests {
     }
 
     #[test]
-    fn unified_output_reconstructs_migrated_typed_events() {
-        let source = Uuid::new_v4();
-        let segment_id = SegmentId::new();
-        let mut frame = UiFrame::default();
-
-        append_compat_widget_events(
-            WidgetRole::Switch,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(true)),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Slider,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Pressed)
-                        .with_value(UiActionValue::Number(0.25)),
-                    UiAction::new(source, UiActionKind::ValueChanged)
-                        .with_value(UiActionValue::Number(0.75)),
-                    UiAction::new(source, UiActionKind::Released)
-                        .with_value(UiActionValue::Number(0.75)),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::InputNumber,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::Incremented)
-                    .with_value(UiActionValue::Number(8.0)),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Select,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index: 3,
-                        key: Some(UiSelectionKey::Text("stable-option".to_owned())),
-                    },
-                ),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::SegmentedControl,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index: 1,
-                        key: Some(UiSelectionKey::StableId(segment_id.as_uuid())),
-                    },
-                ),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Collapse,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::Expanded).with_value(
-                    UiActionValue::Expansion {
-                        key: "advanced".to_owned(),
-                        active_keys: vec!["advanced".to_owned()],
-                    },
-                ),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Window,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Moved),
-                    UiAction::new(source, UiActionKind::Resized),
-                    UiAction::new(source, UiActionKind::Collapsed),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Modal,
-            source,
-            &WidgetUpdate::default().with_action(UiAction::new(source, UiActionKind::Dismissed)),
-            &mut frame,
-        );
-
-        assert_eq!(
-            frame.switch_events,
-            vec![(source, SwitchEvent::Toggled(true))]
-        );
-        assert_eq!(frame.slider_events.len(), 1);
-        let response = frame.slider_events[0].1;
-        assert!(response.drag_started && response.changed && response.drag_ended);
-        assert!((response.value - 0.75).abs() <= f32::EPSILON);
-        assert_eq!(
-            frame.input_number_events,
-            vec![(source, InputNumberEvent::Incremented(8.0))]
-        );
-        assert_eq!(frame.select_events, vec![(source, SelectEvent::Changed(3))]);
-        assert_eq!(
-            frame.segmented_events,
-            vec![(
-                source,
-                SegmentedEvent::SelectionChanged {
-                    id: segment_id,
-                    index: 1,
-                }
-            )]
-        );
-        assert_eq!(
-            frame.collapse_events,
-            vec![(
-                source,
-                CollapseEvent {
-                    key: "advanced".to_owned(),
-                    expanded: true,
-                    active_keys: vec!["advanced".to_owned()],
-                },
-            )]
-        );
-        assert_eq!(frame.window_events.len(), 1);
-        let window = &frame.window_events[0].1;
-        assert!(window.moved && window.resized);
-        assert_eq!(window.collapsed, Some(true));
-        assert!(!window.closed);
-        assert_eq!(frame.modal_events, vec![(source, ModalEvent::Dismissed)]);
-    }
-
-    #[test]
-    fn structured_picker_and_popup_actions_reconstruct_typed_events() {
-        let source = Uuid::new_v4();
-        let menu_item = Uuid::new_v4();
-        let mut frame = UiFrame::default();
-
-        append_compat_widget_events(
-            WidgetRole::TimePicker,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Time {
-                    hour: 13,
-                    minute: 30,
-                    second: 56,
-                }),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::DatePicker,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::ValueChanged).with_value(
-                        UiActionValue::Date {
-                            year: 2026,
-                            month: 8,
-                            day: 19,
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::ViewChanged).with_value(
-                        UiActionValue::CalendarPanel {
-                            year: 2026,
-                            month: 9,
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Dropdown,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Opened)
-                        .with_value(UiActionValue::OpenSource(UiOpenSource::Trigger)),
-                    UiAction::new(source, UiActionKind::Activated)
-                        .with_value(UiActionValue::Text("open".to_owned())),
-                    UiAction::new(source, UiActionKind::SelectionChanged)
-                        .with_value(UiActionValue::Text("open".to_owned())),
-                    UiAction::new(source, UiActionKind::Expanded)
-                        .with_value(UiActionValue::Text("more".to_owned())),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::ContextMenu,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Highlighted).with_value(
-                        UiActionValue::Selection {
-                            index: 0,
-                            key: Some(UiSelectionKey::StableId(menu_item)),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                        UiActionValue::Selection {
-                            index: 0,
-                            key: Some(UiSelectionKey::StableId(menu_item)),
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::ColorPicker,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::ValueChanged).with_value(
-                        UiActionValue::Color {
-                            rgba: [12, 34, 56, 78],
-                            source: Some(UiColorSource::Preset(2)),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::Completed).with_value(
-                        UiActionValue::Color {
-                            rgba: [12, 34, 56, 78],
-                            source: None,
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-
-        assert_eq!(
-            frame.time_picker_events,
-            vec![(
-                source,
-                TimePickerEvent::Changed(TimeValue::from_hms(13, 30, 56).unwrap()),
-            )]
-        );
-        assert_eq!(
-            frame.date_picker_events,
-            vec![
-                (
-                    source,
-                    DatePickerEvent::Changed(DateValue::from_ymd(2026, 8, 19).unwrap()),
-                ),
-                (
-                    source,
-                    DatePickerEvent::PanelChanged {
-                        year: 2026,
-                        month: 9,
-                    },
-                ),
-            ]
-        );
-        assert_eq!(frame.dropdown_events.len(), 1);
-        let dropdown = &frame.dropdown_events[0].1;
-        assert_eq!(
-            dropdown.open_changed,
-            Some((true, DropdownOpenSource::Trigger))
-        );
-        assert_eq!(dropdown.menu.clicked.as_deref(), Some("open"));
-        assert_eq!(dropdown.menu.selected.as_deref(), Some("open"));
-        assert!(dropdown.menu.selection_changed);
-        assert_eq!(dropdown.menu.open_changed, Some(("more".to_owned(), true)));
-        assert_eq!(frame.context_menu_events.len(), 1);
-        let context = &frame.context_menu_events[0].1;
-        assert_eq!(context.highlighted, Some(menu_item));
-        assert_eq!(context.selected, Some(menu_item));
-        assert_eq!(frame.color_picker_events.len(), 2);
-        assert_eq!(
-            frame.color_picker_events[0].1,
-            ColorPickerEvent::Changed {
-                color: Color32::from_rgba_unmultiplied(12, 34, 56, 78),
-                part: ColorPickerPart::Preset(2),
-            }
-        );
-        assert_eq!(
-            frame.color_picker_events[1].1,
-            ColorPickerEvent::Completed(Color32::from_rgba_unmultiplied(12, 34, 56, 78))
-        );
-    }
-
-    #[test]
-    fn structured_navigation_actions_reconstruct_typed_events() {
-        let source = Uuid::new_v4();
-        let tab = TabId::new();
-        let list_item = Uuid::new_v4();
-        let tree_node = Uuid::new_v4();
-        let mut frame = UiFrame::default();
-
-        append_compat_widget_events(
-            WidgetRole::Menu,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Activated)
-                        .with_value(UiActionValue::Text("open".to_owned())),
-                    UiAction::new(source, UiActionKind::SelectionChanged)
-                        .with_value(UiActionValue::Text("open".to_owned())),
-                    UiAction::new(source, UiActionKind::Expanded)
-                        .with_value(UiActionValue::Text("more".to_owned())),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::TabView,
-            source,
-            &WidgetUpdate::default().with_action(
-                UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                    UiActionValue::Selection {
-                        index: 1,
-                        key: Some(UiSelectionKey::StableId(tab.as_uuid())),
-                    },
-                ),
-            ),
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::ListView,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Highlighted).with_value(
-                        UiActionValue::Item {
-                            index: 2,
-                            id: list_item,
-                            key: Some("inspector".to_owned()),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                        UiActionValue::Item {
-                            index: 2,
-                            id: list_item,
-                            key: Some("inspector".to_owned()),
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::TreeView,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::SelectionChanged).with_value(
-                        UiActionValue::Selection {
-                            index: 0,
-                            key: Some(UiSelectionKey::StableId(tree_node)),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::Collapsed).with_value(
-                        UiActionValue::Selection {
-                            index: 0,
-                            key: Some(UiSelectionKey::StableId(tree_node)),
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-
-        assert_eq!(frame.menu_events.len(), 1);
-        let menu = &frame.menu_events[0].1;
-        assert_eq!(menu.clicked.as_deref(), Some("open"));
-        assert_eq!(menu.selected.as_deref(), Some("open"));
-        assert!(menu.selection_changed);
-        assert_eq!(menu.open_changed, Some(("more".to_owned(), true)));
-        assert_eq!(frame.tab_events, vec![(source, TabEvent::Selected(tab))]);
-        assert_eq!(
-            frame.list_events,
-            vec![(
-                source,
-                ListViewEvent {
-                    selected: Some(list_item),
-                    hovered: Some(list_item),
-                    selection_changed: true,
-                    hover_changed: true,
-                },
-            )]
-        );
-        assert_eq!(
-            frame.tree_events,
-            vec![(
-                source,
-                TreeViewEvent {
-                    selected: Some(tree_node),
-                    toggled: Some((tree_node, false)),
-                    selection_changed: true,
-                    ..TreeViewEvent::default()
-                },
-            )]
-        );
-    }
-
-    #[test]
-    fn structured_service_actions_reconstruct_typed_events_without_data_loss() {
-        let source = Uuid::new_v4();
-        let mut frame = UiFrame::default();
-
-        append_compat_widget_events(
-            WidgetRole::Message,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::Opened).with_value(
-                        UiActionValue::Message {
-                            id: 41,
-                            key: Some("save".to_owned()),
-                            reason: None,
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::Closed).with_value(
-                        UiActionValue::Message {
-                            id: 41,
-                            key: Some("save".to_owned()),
-                            reason: Some(UiCloseReason::Expired),
-                        },
-                    ),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-        append_compat_widget_events(
-            WidgetRole::Inspector,
-            source,
-            &WidgetUpdate {
-                actions: vec![
-                    UiAction::new(source, UiActionKind::ValueChanged).with_value(
-                        UiActionValue::Property {
-                            key: "transform.position".to_owned(),
-                            value: UiPropertyValue::Vector3([1.0, 2.0, 3.0]),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::Collapsed).with_value(
-                        UiActionValue::Expansion {
-                            key: "transform".to_owned(),
-                            active_keys: Vec::new(),
-                        },
-                    ),
-                    UiAction::new(source, UiActionKind::Submitted)
-                        .with_value(UiActionValue::Text("transform.position".to_owned())),
-                ],
-                ..WidgetUpdate::default()
-            },
-            &mut frame,
-        );
-
-        assert_eq!(
-            frame.message_events,
-            vec![
-                (
-                    source,
-                    MessageEvent::Opened {
-                        id: MessageId::from_raw(41),
-                        key: Some("save".to_owned()),
-                    },
-                ),
-                (
-                    source,
-                    MessageEvent::Closed {
-                        id: MessageId::from_raw(41),
-                        key: Some("save".to_owned()),
-                        reason: MessageCloseReason::Expired,
-                    },
-                ),
-            ]
-        );
-        assert_eq!(frame.inspector_events.len(), 1);
-        assert_eq!(
-            frame.inspector_events[0].1.events,
-            vec![
-                InspectorEvent::ValueChanged {
-                    key: "transform.position".to_owned(),
-                    value: InspectorValue::Vector3([1.0, 2.0, 3.0]),
-                },
-                InspectorEvent::CategoryToggled {
-                    key: "transform".to_owned(),
-                    expanded: false,
-                },
-                InspectorEvent::Submitted {
-                    key: "transform.position".to_owned(),
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn checkbox_scene_emits_one_action_and_one_compatibility_event() {
+    fn checkbox_scene_emits_one_widget_independent_action() {
         let mut root = Panel::new();
         root.set_padding(0.0);
         let checkbox_id = root.push(Checkbox::new("Protocol"));
@@ -2228,10 +1793,6 @@ mod tests {
         );
 
         assert_eq!(
-            frame.checkbox_events,
-            vec![(checkbox_id, CheckboxEvent::Changed(true))]
-        );
-        assert_eq!(
             frame.actions,
             vec![
                 UiAction::new(checkbox_id, UiActionKind::ValueChanged)
@@ -2256,6 +1817,76 @@ mod tests {
 
         assert!(path.contains(&popover_id));
         assert!(!path.contains(&button_id));
+    }
+
+    #[test]
+    fn escape_dismisses_the_topmost_popup_through_overlay_manager() {
+        let mut root = Panel::new();
+        let mut popover = Popover::new("Temporary overlay");
+        let popover_id = popover.id();
+        popover.set_visible(true);
+        root.push(popover);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(320.0, 220.0), UiInput::default());
+
+        let frame = scene.update(
+            Vec2::new(320.0, 220.0),
+            UiInput {
+                cancel: true,
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(
+            frame.actions,
+            vec![UiAction::new(popover_id, UiActionKind::Closed)]
+        );
+        assert_eq!(
+            scene
+                .widget(popover_id)
+                .and_then(|widget| widget.as_any().downcast_ref::<Popover>())
+                .map(Popover::is_visible),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn outside_pointer_dismisses_popup_without_clicking_through() {
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        let button_id = root.push(Button::new("Underlying action"));
+        let mut popover = Popover::new("Temporary overlay");
+        let popover_id = popover.id();
+        popover.set_visible(true);
+        root.push(popover);
+        let mut scene = UiScene::new(root);
+        scene.update(Vec2::new(400.0, 300.0), UiInput::default());
+        let button_bounds = scene.widget(button_id).expect("button exists").bounds();
+        let position = button_bounds.min + Vec2::splat(4.0);
+
+        let frame = scene.update(
+            Vec2::new(400.0, 300.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(
+            frame.actions,
+            vec![UiAction::new(popover_id, UiActionKind::Closed)]
+        );
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|action| action.source == button_id)
+        );
     }
 
     #[test]
@@ -2333,26 +1964,31 @@ mod tests {
             .unwrap()
             .set_visible(true);
         scene.update(Vec2::new(320.0, 240.0), UiInput::default());
-        assert_eq!(scene.focused_widget(), None);
+        assert_eq!(scene.focused_widget(), Some(first_inside));
 
         scene.request_focus_next();
         scene.update(Vec2::new(320.0, 240.0), UiInput::default());
-        assert_eq!(scene.focused_widget(), Some(first_inside));
+        assert_eq!(scene.focused_widget(), Some(second_inside));
 
         scene.request_focus_previous();
         scene.update(Vec2::new(320.0, 240.0), UiInput::default());
-        assert_eq!(scene.focused_widget(), Some(second_inside));
+        assert_eq!(scene.focused_widget(), Some(first_inside));
 
         scene.request_focus(outside);
         scene.update(Vec2::new(320.0, 240.0), UiInput::default());
-        assert_eq!(scene.focused_widget(), Some(second_inside));
+        assert_eq!(scene.focused_widget(), Some(first_inside));
 
-        scene
-            .widget_mut(modal_id)
-            .and_then(|widget| widget.as_any_mut().downcast_mut::<Modal>())
-            .unwrap()
-            .set_visible(false);
-        scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+        let dismissed = scene.update(
+            Vec2::new(320.0, 240.0),
+            UiInput {
+                cancel: true,
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(
+            dismissed.actions,
+            vec![UiAction::new(modal_id, UiActionKind::Dismissed)]
+        );
         assert_eq!(scene.focused_widget(), Some(outside));
         assert!(!scene.is_focus_visible());
     }
@@ -2420,6 +2056,7 @@ mod tests {
                 }),
                 pointer_pressed: true,
                 activate: false,
+                cancel: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
@@ -2468,6 +2105,7 @@ mod tests {
                 }),
                 pointer_pressed: true,
                 activate: false,
+                cancel: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
@@ -2517,6 +2155,7 @@ mod tests {
                 }),
                 pointer_pressed: true,
                 activate: false,
+                cancel: false,
                 text_edit: None,
                 scroll_delta: Vec2::ZERO,
                 delta_seconds: 0.0,
@@ -2767,11 +2406,6 @@ mod tests {
             },
         );
 
-        assert!(
-            frame
-                .button_events
-                .contains(&(button_id, ButtonEvent::Pressed))
-        );
         assert_eq!(
             frame
                 .actions
@@ -2785,6 +2419,23 @@ mod tests {
                 record.widget == button_id && record.phase == UiEventPhase::Target
             })
         );
+    }
+
+    #[test]
+    fn widget_index_rejects_duplicate_ids_instead_of_routing_ambiguously() {
+        let first = TestLeaf::new();
+        let duplicate_id = first.id;
+        let mut second = TestLeaf::new();
+        second.id = duplicate_id;
+        let mut root = Panel::new();
+        root.add_child(Box::new(first));
+        root.add_child(Box::new(second));
+        let mut scene = UiScene::new(root);
+
+        scene.render(Vec2::new(240.0, 140.0));
+
+        assert!(scene.duplicate_widget_ids().any(|id| id == duplicate_id));
+        assert_eq!(scene.with_widget(duplicate_id, Widget::id), None);
     }
 
     #[test]
@@ -3192,7 +2843,6 @@ mod tests {
             vec![
                 PointerEventKind::Enter,
                 PointerEventKind::Down,
-                PointerEventKind::Move,
                 PointerEventKind::Leave,
                 PointerEventKind::Move,
                 PointerEventKind::Up,

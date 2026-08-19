@@ -18,22 +18,28 @@ Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up 的情况
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
 
-Button、Checkbox、RadioButton 与 Switch 已直接消费 `Widget::handle_event`；其他旧控件由
-同一事件路由逐事件适配到 `update_runtime`，Scene 不再每帧向整棵树广播聚合
-`WidgetInteraction`。动画和计时器通过 `Widget::update_frame` 独立推进，不会重放输入。
+Button、Checkbox、RadioButton 与 Switch 已直接消费 `Widget::handle_event`；其他尚未重写
+状态机的控件由 Widget 默认方法把路由事件适配到 `update_runtime`。Scene 不含
+`WidgetEventMode` 或 Legacy 分发分支，也不再每帧向整棵树广播聚合 `WidgetInteraction`。
+动画和计时器通过 `Widget::update_frame` 独立推进，不会重放输入。
 `WidgetUpdate` 与 `EventContext` 统一回传 Action、焦点、剪贴板、失效和光标请求；
-`ScrollView` 通过 `Widget::handle_scroll` 消费滚轮。控件专用事件数组在兼容期继续保留，
-并由独立适配器从 Action 结果生成。
+`ScrollView` 通过 `Widget::handle_scroll` 消费滚轮。控件专用事件数组和 `WidgetRole` 已删除，
+声明式绑定与应用命令直接消费 `UiAction`。
+
+Escape 在 `input::UiInputFrame` 中归一化为单帧 cancel 请求。Overlay Manager 从全局栈选择
+最上层符合关闭策略的 owner，通过 `Widget::dismiss_overlay` 在同一事务内关闭并输出 Action；
+outside-click 也走同一路径，关闭浮层的按压不会穿透到底层控件。关闭策略是可组合状态，
+分别声明 outside pointer、Escape、modal background 与 timeout，而不是由 Scene 猜测控件类型。
 
 选择 Action 使用 index 加稳定 key（文本 key 或 UUID），不会为了兼容旧事件丢弃选项身份；
 Picker、ColorPicker 和 Dropdown 分别输出结构化日期时间、RGBA 与打开来源；InputNumber 和
 Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义；Message Action
 保留消息 ID、key 和关闭原因，Inspector Action 保留属性 key 与强类型值，DockPanel Action
 保留调整区域与钳制后的实际尺寸。
-旧控件公开的 `update_interaction` 可继续用于直接单元测试，但生产 Scene 只在对应路由事件
-到达时调用逐事件兼容适配器。Canvas、Panel/ScrollView scrollbar、LogView 及基础 pressable
-控件已通过 `EventContext` 请求捕获和失效。兼容删除约束见
-[ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
+旧控件公开的 `update_interaction` 可继续用于直接单元测试，但生产 Scene 只调用统一的
+`Widget::handle_event`。Canvas、Panel/ScrollView scrollbar、LogView 及基础 pressable
+控件已通过 `EventContext` 请求捕获和失效。破坏式删除策略见
+[ADR-0012](../../docs/adr/0012-eui-kernel-2-breaking-migration.md)。
 
 ## 指针捕获
 
@@ -42,8 +48,8 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 
 事件处理器使用 `capture_pointer` 和 `release_pointer` 明确管理捕获；pointer up 后 Scene
 还会无条件释放。窗口失焦、指针离开宿主或输入源消失时，Scene 会先沿捕获路径分发
-Pointer Cancel，再清空路径，让控件结束 pressed/dragging 状态。迁移期对尚未显式请求的
-pointer down 保留自动捕获命中路径的兼容回退，新控件不应依赖该回退。
+Pointer Cancel，再清空路径，让控件结束 pressed/dragging 状态。尚未重写状态机的控件由
+Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再自动捕获命中路径。
 
 ## 焦点与文本
 
@@ -51,11 +57,13 @@ pointer down 保留自动捕获命中路径的兼容回退，新控件不应依�
   `WindowEvent` 暴露给 EUI 或应用控件。
 - `FocusManager` 统一维护逻辑焦点、来源、`focus_visible`、导航请求和 FocusScope：指针
   点击可以建立文本编辑焦点，只有键盘顺序导航显示焦点视觉；Modal 打开时 Tab 在其
-  子树循环，关闭后恢复此前的稳定焦点。
+  子树循环，并自动选择 scope 内第一个可聚焦节点，关闭后在同一帧恢复此前的稳定焦点。
+- 焦点有效性、TabIndex 顺序和 scope 包含关系读取 Scene 的稳定 Widget 索引，不再为每次
+  验证递归扫描或按具体控件类型判断 enabled/visible。
 - 文本输入由当前逻辑焦点控件消费，焦点描边只读取 `focus_visible`。
 - 光标位置依据实际字体测量结果计算，不使用固定字符宽度。
 - IME preedit 只进入组合文字视觉状态，Commit 才写入值；Copy/Cut/Paste 通过平台宿主
-  读写剪贴板，EUI 本身不依赖桌面剪贴板 API。
+读写剪贴板，EUI 本身不依赖桌面剪贴板 API。
 - 窗口失焦由输入快照表达，并清理按键、指针捕获和 IME 组合状态。
 
 ## 滚动

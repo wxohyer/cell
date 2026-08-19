@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::{
     motion::MotionTheme,
@@ -207,10 +207,6 @@ impl Widget for ContextMenu {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::ContextMenu
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -317,11 +313,22 @@ impl Widget for ContextMenu {
             kind: super::overlay::OverlayKind::ContextMenu,
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::OutsidePointer,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
             focus_scope: false,
             portal: true,
             creates_stacking_context: false,
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible {
+            return None;
+        }
+        self.set_visible(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

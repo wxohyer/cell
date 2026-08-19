@@ -8,9 +8,8 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
     widget::{
-        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId,
-        WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate,
-        estimate_text_size,
+        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -206,14 +205,6 @@ impl Widget for Checkbox {
             }),
             ..WidgetSemantics::default()
         }
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Checkbox
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

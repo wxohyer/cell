@@ -1,4 +1,4 @@
-use super::{WidgetId, widget::Widget};
+use super::WidgetId;
 
 /// Describes why the current keyboard focus changed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -111,15 +111,12 @@ impl FocusManager {
         changed
     }
 
-    pub(crate) fn validate(&mut self, root: &dyn Widget) -> bool {
-        let Some(current) = self.current else {
-            return false;
-        };
-        let valid = widget_is_focusable(root, current)
-            && self
-                .active_scope()
-                .is_none_or(|scope| widget_is_descendant(root, scope, current));
-        if valid { false } else { self.clear() }
+    pub(crate) fn validate_current(&mut self, valid: bool) -> bool {
+        if self.current.is_none() || valid {
+            false
+        } else {
+            self.clear()
+        }
     }
 
     fn set(&mut self, widget: Option<WidgetId>, visible: bool, origin: FocusOrigin) -> bool {
@@ -131,43 +128,4 @@ impl FocusManager {
         self.origin = origin;
         true
     }
-}
-
-fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
-    if widget.id() == id {
-        return widget.widget_state().accepts_programmatic_focus();
-    }
-    let mut focusable = false;
-    widget.visit_children(&mut |child| {
-        if !focusable {
-            focusable = widget_is_focusable(child, id);
-        }
-    });
-    focusable
-}
-
-fn widget_is_descendant(widget: &dyn Widget, ancestor: WidgetId, target: WidgetId) -> bool {
-    if widget.id() == ancestor {
-        return widget_contains(widget, target);
-    }
-    let mut found = false;
-    widget.visit_children(&mut |child| {
-        if !found {
-            found = widget_is_descendant(child, ancestor, target);
-        }
-    });
-    found
-}
-
-fn widget_contains(widget: &dyn Widget, target: WidgetId) -> bool {
-    if widget.id() == target {
-        return true;
-    }
-    let mut found = false;
-    widget.visit_children(&mut |child| {
-        if !found {
-            found = widget_contains(child, target);
-        }
-    });
-    found
 }

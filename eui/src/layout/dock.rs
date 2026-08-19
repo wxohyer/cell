@@ -11,7 +11,7 @@ use crate::{
     renderer::Renderer,
     widgets::{
         CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
-        widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate},
+        widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate},
     },
 };
 
@@ -661,10 +661,6 @@ impl Default for DockPanel {
 impl Widget for DockPanel {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::DockPanel
     }
 
     fn update_runtime(

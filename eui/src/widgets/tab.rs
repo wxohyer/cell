@@ -11,10 +11,7 @@ use crate::{
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
-    widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate,
-        estimate_text_size,
-    },
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate, estimate_text_size},
 };
 
 /// 选项卡的唯一标识。
@@ -416,10 +413,6 @@ impl Default for TabView {
 impl Widget for TabView {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::TabView
     }
 
     fn update_runtime(

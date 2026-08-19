@@ -8,6 +8,7 @@ use super::{pointer_event::PointerEvent, widget_id::WidgetId};
 /// Platform-independent keys that have retained-UI semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiKey {
+    Escape,
     Enter,
     Space,
     Backspace,

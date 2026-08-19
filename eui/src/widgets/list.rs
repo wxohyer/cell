@@ -7,8 +7,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
-        estimate_text_size,
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -360,10 +359,6 @@ impl ListView {
 impl Widget for ListView {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::ListView
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

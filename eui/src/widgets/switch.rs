@@ -8,8 +8,8 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId,
-        WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate,
+        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
@@ -221,14 +221,6 @@ impl Widget for Switch {
             }),
             ..WidgetSemantics::default()
         }
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Switch
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

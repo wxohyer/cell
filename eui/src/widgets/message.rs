@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::{
     frame::Shadow,
@@ -637,10 +637,6 @@ impl Widget for Message {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Message
-    }
-
     fn update_frame(&mut self, delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
         let actions = self
             .advance(delta_seconds)
@@ -690,7 +686,7 @@ impl Widget for Message {
                 kind: super::overlay::OverlayKind::Message,
                 bounds,
                 pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
-                dismiss_policy: super::overlay::OverlayDismissPolicy::Timeout,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::TIMEOUT,
                 focus_scope: false,
                 portal: false,
                 creates_stacking_context: false,

@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::MotionTheme,
@@ -708,10 +711,6 @@ impl Widget for TimePicker {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::TimePicker
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -735,7 +734,21 @@ impl Widget for TimePicker {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            label: Some(self.placeholder.clone()),
+            value: self.value.map(|value| self.format_value(value)),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -841,6 +854,17 @@ impl Widget for TimePicker {
                 bounds,
             )
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
     }
 
     fn render_overlay(&self, renderer: &mut Renderer) {
@@ -1107,8 +1131,8 @@ mod tests {
             },
         );
         assert_eq!(
-            frame.time_picker_events,
-            vec![(picker_id, TimePickerEvent::Opened)]
+            frame.actions,
+            vec![UiAction::new(picker_id, UiActionKind::Opened)]
         );
     }
 }

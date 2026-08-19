@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
     EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
-    UiEventPhase, Widget, WidgetEventMode, WidgetId, WidgetRef,
+    UiEventPhase, Widget, WidgetId, WidgetRef,
 };
 
 /// Encapsulates the current view configuration applied by a [`Canvas`].
@@ -360,10 +360,6 @@ impl Canvas {
 impl Widget for Canvas {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn preferred_size(&self) -> Vec2 {

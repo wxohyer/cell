@@ -8,7 +8,7 @@ use crate::{
     renderer::{Renderer, StrokeStyle},
     widgets::widget::{
         EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
-        UiEventPhase, Widget, WidgetEventMode, WidgetId, WidgetRef, WidgetRole,
+        UiEventPhase, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -423,14 +423,6 @@ impl ScrollView {
 impl Widget for ScrollView {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::ScrollView
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn handle_scroll(&mut self, delta: Vec2) -> bool {

@@ -23,13 +23,19 @@ Widget 通过 `WidgetInvalidation` 区分 `Paint` 与 `Layout`：纯外观变化
 Inspector 与 DockPanel）均使用 Widget 级运行时协议，`ScrollView` 通过同一协议消费滚轮。
 Action、布局、焦点、剪贴板和光标等场景输出由 `WidgetUpdate` 或路由阶段的
 `EventContext` 统一回传，`UiScene` 不再以具体控件 downcast 决定交互行为。直接事件输出
-还包含显式指针捕获/释放；旧 `UiFrame` 控件事件数组仅由独立兼容适配器从 Action 流派生。
+还包含显式指针捕获/释放；`UiFrame` 只保留统一 `UiAction` 输出，不再复制控件专用事件数组。
+
+Widget 通过 `WidgetState` 暴露 visibility、enabled、命中、FocusPolicy、TabIndex、失效和
+Semantics。Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦点顺序、作用域和
+按 ID 访问不再重复扫描整棵树，重复 ID 会被拒绝。节点访问使用 callback-scoped
+`with_widget/with_widget_mut`，生产构建不把树内引用逃逸到调用方。
 
 Pointer、Wheel、Key、Text、IME、Focus 与 Command 共享 Capture/Target/Bubble 路由。
 Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优先命中、浮层 viewport、IME
 光标矩形和活动/全部子节点遍历；因此 Scene 的生产路径不需要识别具体控件 Rust 类型。
-尚未迁移的拖动控件暂时保留 pointer down 自动捕获的兼容回退；显式 `EventContext`
-捕获是新控件的权威入口。pointer up 始终由 Scene 兜底释放；若指针流异常结束，Scene
+`EventContext` 是指针捕获的唯一 Scene 入口；尚未重写状态机的控件由 Widget 默认事件
+适配器在 Target 阶段提交同一请求，Scene 不再维护自动捕获分支。pointer up 始终由 Scene
+兜底释放；若指针流异常结束，Scene
 先向捕获目标发送 Pointer Cancel，再清理捕获路径和控件瞬态状态。
 统一事件内核的后续迁移约束见
 [ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
@@ -38,6 +44,9 @@ Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优�
 `Message` 的权威浮层栈。每个条目记录 owner、边界、指针策略、关闭策略、焦点作用域和
 堆叠上下文路径；绘制顺序、最高层命中阻断和 Modal FocusScope 都读取同一份栈。
 Window/Modal 内的 Popup 排在所属表面之上，但整个上下文仍低于后打开的同级表面。
+outside-click 与 Escape 由管理器选中最上层合格 owner，再调用 Widget 的通用关闭协议；
+关闭按压保持阻断，不能在同一事务中点击到底层。Modal scope 打开后自动获得初始焦点，
+关闭后在同一帧恢复 owner 之前的焦点。
 
 `UiMesh::draw_ranges` 保留几何、图片和文字的原始提交顺序，GPU 按这些区段逐段绘制。
 浮层不再删除其矩形下方的字形，Portal owner 在普通树绘制时被延后，并只在全局浮层

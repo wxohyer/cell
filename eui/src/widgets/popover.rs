@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate},
 };
 use crate::{
     motion::MotionTheme,
@@ -174,10 +174,6 @@ impl Widget for Popover {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Popover
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -266,10 +262,19 @@ impl Widget for Popover {
             kind: super::overlay::OverlayKind::Popover,
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::OutsidePointer,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
             focus_scope: false,
             portal: true,
             creates_stacking_context: false,
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        (self.set_visible(false) == PopoverEvent::Closed).then(|| {
+            WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
 

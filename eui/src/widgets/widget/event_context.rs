@@ -1,9 +1,13 @@
+use crate::motion::MotionTheme;
 use crate::widgets::{
     action::{UiAction, UiActionKind, UiActionValue},
     cursor::CursorIcon,
 };
 
-use super::{event_phase::UiEventPhase, widget_id::WidgetId, widget_trait::WidgetInvalidation};
+use super::{
+    event_phase::UiEventPhase, runtime_update::WidgetUpdate, widget_id::WidgetId,
+    widget_trait::WidgetInvalidation,
+};
 
 /// A pointer-capture change requested while handling a routed event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +34,9 @@ pub struct EventContext<'a> {
     target: WidgetId,
     current: WidgetId,
     path: &'a [WidgetId],
+    focused_widget: Option<WidgetId>,
+    focus_visible: bool,
+    motion_theme: MotionTheme,
     propagation_stopped: bool,
     output: EventOutput,
 }
@@ -42,11 +49,34 @@ impl<'a> EventContext<'a> {
         current: WidgetId,
         path: &'a [WidgetId],
     ) -> Self {
+        Self::new_for_scene(
+            phase,
+            target,
+            current,
+            path,
+            None,
+            false,
+            MotionTheme::default(),
+        )
+    }
+
+    pub(crate) fn new_for_scene(
+        phase: UiEventPhase,
+        target: WidgetId,
+        current: WidgetId,
+        path: &'a [WidgetId],
+        focused_widget: Option<WidgetId>,
+        focus_visible: bool,
+        motion_theme: MotionTheme,
+    ) -> Self {
         Self {
             phase,
             target,
             current,
             path,
+            focused_widget,
+            focus_visible,
+            motion_theme,
             propagation_stopped: false,
             output: EventOutput::default(),
         }
@@ -70,6 +100,18 @@ impl<'a> EventContext<'a> {
     /// 获取从根节点到目标控件的路径。
     pub fn path(&self) -> &'a [WidgetId] {
         self.path
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused_widget == Some(self.current)
+    }
+
+    pub fn is_focus_visible(&self) -> bool {
+        self.is_focused() && self.focus_visible
+    }
+
+    pub fn motion_theme(&self) -> MotionTheme {
+        self.motion_theme
     }
 
     /// 在当前阶段阻止事件继续传播。
@@ -132,6 +174,23 @@ impl<'a> EventContext<'a> {
     /// Supplies text that the platform host should write to its clipboard.
     pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
         self.output.clipboard_text = Some(text.into());
+    }
+
+    /// Merges a retained widget update into this routed event transaction.
+    pub fn apply_widget_update(&mut self, update: WidgetUpdate) {
+        self.output.actions.extend(update.actions);
+        if update.focus_requested {
+            self.request_focus();
+        }
+        if update.layout_requested {
+            self.request_layout();
+        }
+        if let Some(cursor_icon) = update.cursor_icon {
+            self.set_cursor_icon(cursor_icon);
+        }
+        if let Some(text) = update.clipboard_text {
+            self.set_clipboard_text(text);
+        }
     }
 
     pub(crate) fn finish(self) -> (bool, EventOutput) {

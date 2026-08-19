@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiOpenSource,
     menu::{Menu, MenuEntry, MenuError, MenuEvent},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::{
     frame::Shadow,
@@ -471,10 +471,6 @@ impl Widget for Dropdown {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Dropdown
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -598,6 +594,26 @@ impl Widget for Dropdown {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Dropdown, bounds)
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.set_open_internal(false) {
+            return None;
+        }
+        let source = match reason {
+            super::overlay::OverlayDismissReason::OutsidePointer => UiOpenSource::Outside,
+            super::overlay::OverlayDismissReason::Escape => UiOpenSource::Escape,
+            _ => UiOpenSource::Programmatic,
+        };
+        Some(
+            WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::Closed)
+                    .with_value(UiActionValue::OpenSource(source)),
+            ),
+        )
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {

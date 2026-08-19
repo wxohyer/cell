@@ -150,9 +150,7 @@ impl WidgetState {
     }
 
     pub fn accepts_programmatic_focus(&self) -> bool {
-        self.visibility.is_visible()
-            && self.enabled
-            && self.focus_policy.accepts_programmatic()
+        self.visibility.is_visible() && self.enabled && self.focus_policy.accepts_programmatic()
     }
 }
 

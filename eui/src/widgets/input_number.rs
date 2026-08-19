@@ -7,8 +7,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
-        WidgetUpdate, estimate_text_size,
+        SemanticsRole, TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+        WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -547,8 +547,18 @@ impl Widget for InputNumber {
         self.enabled
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::InputNumber
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::SpinButton,
+            description: self.error.clone(),
+            value: Some(self.value.to_string()),
+            read_only: self.read_only,
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

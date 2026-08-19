@@ -8,8 +8,8 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
-        WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate, estimate_text_size,
+        EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -196,14 +196,6 @@ impl Widget for Button {
 
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Button).with_label(self.label.clone())
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Button
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

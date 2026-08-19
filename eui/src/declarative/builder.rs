@@ -20,13 +20,12 @@ use crate::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
         BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
         CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Dropdown,
-        DropdownPlacement, DropdownTrigger, FrameContainer, Icon, InputNumber, InputNumberEvent,
-        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
-        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
-        NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
-        Select, SelectOption, Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker,
-        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, Widget,
-        WidgetId, WidgetRef,
+        DropdownPlacement, DropdownTrigger, FrameContainer, Icon, InputNumber, Inspector,
+        InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
+        MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, RetainerPanel, SegmentedControl, Select, SelectOption, Slider, Switch,
+        TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind,
+        UiFrame, UiScene, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -502,137 +501,107 @@ impl BuildOutput {
         values: &mut BTreeMap<String, UiValue>,
     ) -> bool {
         let mut changed = false;
-        for (widget, event) in &frame.input_number_events {
-            let value = match event {
-                InputNumberEvent::Changed(value)
-                | InputNumberEvent::Incremented(value)
-                | InputNumberEvent::Decremented(value) => Some(*value),
-                InputNumberEvent::None => None,
-            };
-            if let Some(value) = value {
-                changed |= self.store_value(*widget, UiValue::Number(value), values);
-            }
-        }
-        for (widget, event) in &frame.slider_events {
-            if event.changed {
-                changed |= self.store_value(*widget, UiValue::Number(event.value as f64), values);
-            }
-        }
-        for (widget, event) in &frame.switch_events {
-            if let SwitchEvent::Toggled(value) = event {
-                changed |= self.store_value(*widget, UiValue::Bool(*value), values);
-            }
-        }
-        for (widget, event) in &frame.segmented_events {
-            if let SegmentedEvent::SelectionChanged { index, .. } = event {
-                changed |= self.store_value(*widget, UiValue::Number(*index as f64), values);
-            }
-        }
-        for (widget, event) in &frame.text_input_events {
-            if !event.changed {
-                continue;
-            }
-            let Some(text) = scene
-                .with_widget(*widget, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<TextInput>()
-                        .map(|input| input.text().to_string())
-                })
-                .flatten()
+        for action in &frame.actions {
+            let Some(binding) = self
+                .bindings
+                .iter()
+                .find(|binding| binding.widget == action.source)
             else {
                 continue;
             };
-            changed |= self.store_value(*widget, UiValue::Text(text), values);
-        }
-        for (widget, event) in &frame.time_picker_events {
-            let value = match event {
-                crate::widgets::TimePickerEvent::Changed(value) => Some(value),
-                crate::widgets::TimePickerEvent::Cleared => None,
-                _ => continue,
+            let Some(value) = binding_value_from_action(scene, binding, action) else {
+                continue;
             };
-            let text = value
-                .and_then(|value| {
-                    scene
-                        .with_widget(*widget, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<TimePicker>()
-                                .map(|picker| picker.format_value_for_binding(*value))
-                        })
-                        .flatten()
-                })
-                .unwrap_or_default();
-            changed |= self.store_value(*widget, UiValue::Text(text), values);
-        }
-        for (widget, event) in &frame.date_picker_events {
-            let value = match event {
-                crate::widgets::DatePickerEvent::Changed(value) => Some(value),
-                crate::widgets::DatePickerEvent::Cleared => None,
-                _ => continue,
-            };
-            let text = value
-                .and_then(|value| {
-                    scene
-                        .with_widget(*widget, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<DatePicker>()
-                                .map(|picker| picker.format_value_for_binding(*value))
-                        })
-                        .flatten()
-                })
-                .unwrap_or_default();
-            changed |= self.store_value(*widget, UiValue::Text(text), values);
-        }
-        for (widget, event) in &frame.select_events {
-            let text = match event {
-                crate::widgets::SelectEvent::Changed(_) => scene
-                    .with_widget(*widget, |widget| {
-                        widget
-                            .as_any()
-                            .downcast_ref::<Select>()
-                            .and_then(Select::value)
-                            .unwrap_or_default()
-                            .to_string()
-                    })
-                    .unwrap_or_default(),
-                crate::widgets::SelectEvent::Cleared => String::new(),
-                _ => continue,
-            };
-            changed |= self.store_value(*widget, UiValue::Text(text), values);
-        }
-        for (widget, event) in &frame.color_picker_events {
-            let text = match event {
-                crate::widgets::ColorPickerEvent::Changed { color, .. } => {
-                    format_bound_color(*color)
-                }
-                crate::widgets::ColorPickerEvent::Cleared => String::new(),
-                _ => continue,
-            };
-            changed |= self.store_value(*widget, UiValue::Text(text), values);
+            if values.get(&binding.path) != Some(&value) {
+                values.insert(binding.path.clone(), value);
+                changed = true;
+            }
         }
         changed
     }
+}
 
-    fn store_value(
-        &self,
-        widget: WidgetId,
-        value: UiValue,
-        values: &mut BTreeMap<String, UiValue>,
-    ) -> bool {
-        let Some(binding) = self
-            .bindings
-            .iter()
-            .find(|binding| binding.widget == widget)
-        else {
-            return false;
-        };
-        if values.get(&binding.path) == Some(&value) {
-            return false;
+fn binding_value_from_action(
+    scene: &UiScene,
+    binding: &UiBinding,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    use crate::widgets::{UiActionKind, UiActionValue, UiSelectionKey};
+
+    if action.kind == UiActionKind::Cleared && binding.property == BindingProperty::Text {
+        return Some(UiValue::Text(String::new()));
+    }
+    match (binding.property, action.kind, &action.value) {
+        (
+            BindingProperty::Value,
+            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
+            UiActionValue::Number(value),
+        ) => Some(UiValue::Number(*value)),
+        (BindingProperty::Checked, UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
+            Some(UiValue::Bool(*value))
         }
-        values.insert(binding.path.clone(), value);
-        true
+        (
+            BindingProperty::Selected,
+            UiActionKind::SelectionChanged,
+            UiActionValue::Index(index) | UiActionValue::Selection { index, .. },
+        ) => Some(UiValue::Number(*index as f64)),
+        (
+            BindingProperty::Text,
+            UiActionKind::ValueChanged | UiActionKind::Submitted,
+            UiActionValue::Text(text),
+        ) => Some(UiValue::Text(text.clone())),
+        (
+            BindingProperty::Text,
+            UiActionKind::SelectionChanged,
+            UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(value)),
+                ..
+            },
+        ) => Some(UiValue::Text(value.clone())),
+        (
+            BindingProperty::Text,
+            UiActionKind::ValueChanged,
+            UiActionValue::Time {
+                hour,
+                minute,
+                second,
+            },
+        ) => {
+            let value = TimeValue::from_hms(*hour, *minute, *second)?;
+            let text = scene
+                .with_widget(binding.widget, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<TimePicker>()
+                        .map(|picker| picker.format_value_for_binding(value))
+                })
+                .flatten()
+                .unwrap_or_else(|| format!("{hour:02}:{minute:02}:{second:02}"));
+            Some(UiValue::Text(text))
+        }
+        (
+            BindingProperty::Text,
+            UiActionKind::ValueChanged,
+            UiActionValue::Date { year, month, day },
+        ) => {
+            let value = DateValue::from_ymd(*year, *month, *day)?;
+            let text = scene
+                .with_widget(binding.widget, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<DatePicker>()
+                        .map(|picker| picker.format_value_for_binding(value))
+                })
+                .flatten()
+                .unwrap_or_else(|| format!("{year:04}-{month:02}-{day:02}"));
+            Some(UiValue::Text(text))
+        }
+        (BindingProperty::Text, UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+            Some(UiValue::Text(format_bound_color(
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
+            )))
+        }
+        _ => None,
     }
 }
 
@@ -4042,9 +4011,10 @@ mod tests {
         assert_eq!(input.value(), 2800.0);
 
         let mut frame = UiFrame::default();
-        frame
-            .input_number_events
-            .push((input_id, InputNumberEvent::Changed(3000.0)));
+        frame.actions.push(
+            crate::widgets::UiAction::new(input_id, UiActionKind::ValueChanged)
+                .with_value(crate::widgets::UiActionValue::Number(3000.0)),
+        );
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(values["floor.height"], UiValue::Number(3000.0));
     }
@@ -4075,12 +4045,15 @@ mod tests {
         assert_eq!(picker.value(), crate::widgets::TimeValue::parse("08:05:00"));
 
         let mut frame = UiFrame::default();
-        frame.time_picker_events.push((
-            picker_id,
-            crate::widgets::TimePickerEvent::Changed(
-                crate::widgets::TimeValue::from_hms(9, 10, 0).unwrap(),
+        frame.actions.push(
+            crate::widgets::UiAction::new(picker_id, UiActionKind::ValueChanged).with_value(
+                crate::widgets::UiActionValue::Time {
+                    hour: 9,
+                    minute: 10,
+                    second: 0,
+                },
             ),
-        ));
+        );
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(values["schedule.start"], UiValue::Text("09:10:00".into()));
     }
@@ -4127,12 +4100,15 @@ mod tests {
         );
 
         let mut frame = UiFrame::default();
-        frame.date_picker_events.push((
-            picker_id,
-            crate::widgets::DatePickerEvent::Changed(
-                crate::widgets::DateValue::from_ymd(2024, 2, 29).unwrap(),
+        frame.actions.push(
+            crate::widgets::UiAction::new(picker_id, UiActionKind::ValueChanged).with_value(
+                crate::widgets::UiActionValue::Date {
+                    year: 2024,
+                    month: 2,
+                    day: 29,
+                },
             ),
-        ));
+        );
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(
             values["profile.birthday"],

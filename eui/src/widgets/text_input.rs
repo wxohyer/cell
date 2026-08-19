@@ -9,8 +9,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
-        WidgetSemantics, WidgetUpdate,
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate,
     },
 };
 use crate::{
@@ -574,10 +574,6 @@ impl Widget for TextInput {
             read_only: self.read_only,
             ..WidgetSemantics::default()
         }
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::TextInput
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

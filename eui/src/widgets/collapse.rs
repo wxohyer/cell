@@ -15,8 +15,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetRole,
-        WidgetUpdate, estimate_text_size,
+        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
+        estimate_text_size,
     },
 };
 
@@ -637,10 +637,6 @@ impl Widget for Collapse {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Collapse
-    }
-
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         WidgetUpdate {
             layout_requested: self.advance_motion(delta_seconds, motion_theme),
@@ -1108,10 +1104,16 @@ mod tests {
                 ..UiInput::default()
             },
         );
-        assert_eq!(frame.collapse_events.len(), 1);
-        assert_eq!(frame.collapse_events[0].0, collapse_id);
-        assert_eq!(frame.collapse_events[0].1.key, "one");
-        assert!(frame.collapse_events[0].1.expanded);
+        assert_eq!(frame.actions.len(), 1);
+        assert_eq!(frame.actions[0].source, collapse_id);
+        assert_eq!(frame.actions[0].kind, UiActionKind::Expanded);
+        assert_eq!(
+            frame.actions[0].value,
+            UiActionValue::Expansion {
+                key: "one".to_owned(),
+                active_keys: vec!["one".to_owned()],
+            }
+        );
         let collapse = scene
             .widget(collapse_id)
             .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())

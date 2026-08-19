@@ -1,7 +1,7 @@
 use eui::widgets::widget::{
     EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, estimate_text_size,
 };
-use eui::{Renderer, StrokeStyle, Widget, WidgetEventMode, WidgetId, WidgetInvalidation};
+use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -329,10 +329,6 @@ impl Default for LogView {
 impl Widget for LogView {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn event_mode(&self) -> WidgetEventMode {
-        WidgetEventMode::Routed
     }
 
     fn preferred_size(&self) -> Vec2 {

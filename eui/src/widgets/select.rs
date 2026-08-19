@@ -9,8 +9,8 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     widget::{
-        TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
-        WidgetUpdate, estimate_text_size,
+        SemanticsRole, TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+        WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -525,8 +525,20 @@ impl Widget for Select {
         self.enabled
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Select
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            value: self
+                .selected
+                .and_then(|index| self.options.get(index))
+                .map(|option| option.label.clone()),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_runtime(
@@ -659,6 +671,17 @@ impl Widget for Select {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Select, bounds)
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {

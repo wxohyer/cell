@@ -13,7 +13,7 @@
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal 焦点读取同一浮层栈；
 - 保序 `UiMesh` 绘制区段，正确交错几何、图片、文字与 Portal 浮层；
-- 控件无关的 `UiAction` 应用输出流，并保留 typed event 兼容入口；
+- 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
@@ -28,6 +28,8 @@
 ## 设计边界
 
 - 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。
+- Widget 公共状态统一描述 visibility、enabled、FocusPolicy、TabIndex 与 Semantics；
+  Scene 维护稳定 ID 路径索引，并通过 callback-scoped `with_widget/with_widget_mut` 访问树节点。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - GPU 提交由 `render` 或应用 runtime 完成。

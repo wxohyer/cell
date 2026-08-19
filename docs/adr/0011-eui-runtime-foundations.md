@@ -14,20 +14,22 @@ EUI 已经提供布局、主题、声明式构建和大量基础控件，但输�
 本 ADR 记录 EUI 内核演进必须遵守的目标约束。状态为 Accepted 表示目标架构已经采纳，
 不表示下述机制已经全部实现；当前能力仍以源码、crate README 和验证结果为准。
 
-截至 2026-08-19，单帧输入依赖方向、FocusManager/Modal scope、统一 Action 兼容流、
+截至 2026-08-19，单帧输入依赖方向、FocusManager/Modal scope、统一 Action 输出流、
 OverlayManager/Portal 以及 UiMesh 保序绘制区段已经实现。Button、Checkbox、RadioButton、
 Switch、Slider、InputNumber、TextInput、TimePicker、DatePicker、Select、Segmented、
 Collapse、Dropdown、ContextMenu、ColorPicker、Popover、Popconfirm、Window、Modal 与
 ScrollView，以及 Menu、TabView、ListView、TreeView 已迁移到 Widget 级运行时协议；布局
 请求和光标输出也已进入 `WidgetUpdate`。Message、Inspector 与 DockPanel 完成迁移后，
-内置控件交互已不再由 `UiScene` 的具体类型链驱动；旧 typed-event 生成逻辑已隔离为兼容
-适配器。Pointer、Wheel、Key、Text、IME、Focus 和 Command 已接入同一个传播路由；命中、
+内置控件交互已不再由 `UiScene` 的具体类型链驱动；控件专用 typed-event 数组与
+`WidgetRole` 已删除。Pointer、Wheel、Key、Text、IME、Focus 和 Command 已接入同一个传播路由；命中、
 浮层 viewport、IME 光标和隐藏页面查找也已改为 Widget 协议，Scene 生产路径不再依赖具体
 控件 downcast。`EventContext` 已统一承载 Action、焦点、指针捕获、失效、光标与剪贴板输出，
-Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；旧控件仍保留 pointer down
-自动捕获兼容回退。指针流异常终止会分发 Pointer Cancel，控件据此清除 pressed/dragging
+Canvas、Panel/ScrollView scrollbar 和 LogView 已使用显式捕获；尚未重写状态机的控件由
+Widget 默认事件适配器通过 `EventContext` 请求捕获，Scene 不再自动保留按压路径。指针流
+异常终止会分发 Pointer Cancel，控件据此清除 pressed/dragging
 状态。Scene 已退出逐帧、全树聚合 `WidgetInteraction`：旧控件只在真实路由事件到达时通过
-逐事件适配器更新，动画与计时器统一由 `Widget::update_frame` 推进。声明式内置构造、默认
+Widget 默认事件适配器更新，Scene 内的 `LegacyInteraction` 分支和 `WidgetEventMode` 已删除；
+动画与计时器统一由 `Widget::update_frame` 推进。声明式内置构造、默认
 binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已公开并实际使用
 `LayoutConstraints`/`measure`/`arrange` 两阶段契约；Panel 与 ScrollView 共用唯一的
 `ScrollMetrics`/`ScrollbarState` 几何和交互算法，Panel 名称继续作为兼容容器保留。
@@ -50,8 +52,8 @@ binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已
 - 指针捕获、焦点请求、浮层打开与关闭、失效请求和业务 Action 通过 `EventContext` 表达；
 - `UiScene` 不得通过具体控件 downcast 决定交互行为；自定义 Widget 实现公共协议后即为
   一等交互节点；
-- 控件向应用输出统一的 Action/Event 流。迁移期保留旧 `UiFrame` 类型事件数组适配器，
-  但不再为新控件扩展新的专用数组。
+- 控件向应用只输出统一的 `UiAction` 流；服务请求由 `EventContext` 承载，不保留控件专用
+  `UiFrame` 事件数组。
 
 ### 全局图层与堆叠上下文
 
@@ -84,13 +86,17 @@ binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已
 
 ### 兼容迁移
 
-迁移按以下顺序进行，每一步都保持现有应用可编译并提供明确的弃用窗口：
+> 2026-08-19：本节原有的“持续保持所有消费方编译”策略已由
+> [ADR-0012](0012-eui-kernel-2-breaking-migration.md) 替换。下表保留历史迁移映射，
+> 正式内核现在会在替代协议落地后立即删除旧机制。
+
+原迁移映射如下；当前是否完成以源码和 ADR-0012 的删除门槛为准：
 
 | 当前入口 | 目标入口 | 过渡策略 |
 | --- | --- | --- |
 | `UiInputFrame::apply` 与 `UiRuntime` 逐项输入方法 | `UiRuntime::update(size, &UiInputFrame)` | 旧方法转为一帧适配器并标记弃用 |
-| `update_widget_interactions` 聚合状态 | `Widget::handle_event` + Scene Event Router | Scene 已删除全树聚合更新；旧 `update_interaction` API 只由逐事件适配器兼容，动画与计时器走独立 `update_frame` |
-| `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 旧数组由 Action 流派生 |
+| `update_widget_interactions` 聚合状态 | `Widget::handle_event` + Scene Event Router | Scene 已删除全树聚合与 Legacy 分发分支；尚未重写状态机的控件由 Widget 默认方法逐事件适配，动画与计时器走独立 `update_frame` |
+| `UiFrame` 控件专用事件数组 | 统一 Action/Event 流 | 已删除，声明式绑定直接消费 Action |
 | Scene 中 `visit_*_overlays` | `OverlayManager` | 按 Select、ColorPicker、Dropdown、Window、Modal 顺序迁移 |
 | `focused` 与全树循环 Tab | `FocusManager` + `FocusScope` | 先镜像现有焦点，再切换所有权 |
 | Panel 与 ScrollView 两套滚动 | 共享 viewport/scrollbar 内核 | Scene 统一调用 `Widget::handle_scroll`；两种容器共用滚动度量、thumb 布局、轨道点击、拖拽和取消算法 |
@@ -107,7 +113,8 @@ binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已
 
 ## 后果
 
-- EUI、input、render、eui_winit 和现有 App 会经历跨 crate 迁移，不能一次删除旧接口；
+- EUI、input、render 与 eui_winit 按里程碑迁移；探索期 App、arena 和 examples 不约束旧接口
+  的删除时机；
 - 有序绘制批次与 Overlay Stack 会改变渲染数据契约，需要单独的性能和视觉基线；
 - 统一事件路径后，事件处理复杂度主要与命中路径相关，而不是每帧对所有控件执行类型判断；
 - 应用可以依赖稳定 Action、Overlay 和 Focus 契约，不再复制弹层与模态宿主；

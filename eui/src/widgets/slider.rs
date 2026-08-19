@@ -6,7 +6,10 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -254,8 +257,12 @@ impl Widget for Slider {
         true
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Slider
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Slider,
+            value: Some(self.value.to_string()),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

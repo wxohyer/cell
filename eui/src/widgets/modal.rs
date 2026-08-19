@@ -7,10 +7,10 @@ use super::{
     UiAction, UiActionKind,
     widget::{
         EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-        WidgetInteraction, WidgetRef, WidgetRole, WidgetUpdate,
+        WidgetRef, WidgetUpdate,
     },
 };
-use crate::{motion::MotionTheme, renderer::Renderer};
+use crate::renderer::Renderer;
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug)]
@@ -18,6 +18,7 @@ pub struct ModalStyle {
     pub overlay_color: Color32,
     pub content_padding: Vec2,
     pub dismiss_on_background: bool,
+    pub dismiss_on_escape: bool,
 }
 
 impl Default for ModalStyle {
@@ -26,6 +27,7 @@ impl Default for ModalStyle {
             overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
             content_padding: Vec2::splat(32.0),
             dismiss_on_background: true,
+            dismiss_on_escape: true,
         }
     }
 }
@@ -47,7 +49,6 @@ pub struct Modal {
     visible: bool,
     dirty: bool,
     background_pressed: bool,
-    pending_dismiss: bool,
 }
 
 impl Modal {
@@ -61,7 +62,6 @@ impl Modal {
             visible: true,
             dirty: true,
             background_pressed: false,
-            pending_dismiss: false,
         }
     }
 
@@ -110,25 +110,6 @@ impl Modal {
             self.visible = visible;
             self.dirty = true;
             self.background_pressed = false;
-            self.pending_dismiss = false;
-        }
-    }
-
-    pub fn update_interaction(&mut self, _interaction: WidgetInteraction) -> ModalEvent {
-        if !self.visible {
-            self.background_pressed = false;
-            self.pending_dismiss = false;
-            return ModalEvent::None;
-        }
-
-        if self.pending_dismiss && self.style.dismiss_on_background {
-            self.visible = false;
-            self.pending_dismiss = false;
-            self.background_pressed = false;
-            self.dirty = true;
-            ModalEvent::Dismissed
-        } else {
-            ModalEvent::None
         }
     }
 }
@@ -136,24 +117,6 @@ impl Modal {
 impl Widget for Modal {
     fn id(&self) -> WidgetId {
         self.id
-    }
-
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Modal
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        match Modal::update_interaction(self, interaction) {
-            ModalEvent::None => WidgetUpdate::default(),
-            ModalEvent::Dismissed => {
-                WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed))
-            }
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -212,11 +175,35 @@ impl Widget for Modal {
             kind: super::overlay::OverlayKind::Modal,
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::ModalBackground,
+            dismiss_policy: super::overlay::OverlayDismissPolicy {
+                outside_pointer: false,
+                escape: self.style.dismiss_on_escape,
+                modal_background: self.style.dismiss_on_background,
+                timeout: false,
+            },
             focus_scope: true,
             portal: true,
             creates_stacking_context: true,
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible
+            || match reason {
+                super::overlay::OverlayDismissReason::Escape => !self.style.dismiss_on_escape,
+                super::overlay::OverlayDismissReason::ModalBackground => {
+                    !self.style.dismiss_on_background
+                }
+                _ => true,
+            }
+        {
+            return None;
+        }
+        self.set_visible(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
     }
 
     fn is_dirty(&self) -> bool {
@@ -290,8 +277,12 @@ impl Widget for Modal {
                     }
                 }
                 PointerEventKind::Up => {
-                    if self.background_pressed && !inside_content {
-                        self.pending_dismiss = true;
+                    if self.background_pressed
+                        && !inside_content
+                        && self.style.dismiss_on_background
+                    {
+                        self.set_visible(false);
+                        ctx.emit_action(UiActionKind::Dismissed);
                         ctx.stop_propagation();
                     }
                     self.background_pressed = false;

@@ -9,8 +9,8 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiColorSource,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate,
-        estimate_text_size,
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -614,10 +614,6 @@ impl Widget for ColorPicker {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::ColorPicker
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -649,6 +645,19 @@ impl Widget for ColorPicker {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            value: self.value.map(|color| color_to_hex(color, self.show_alpha)),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -764,6 +773,17 @@ impl Widget for ColorPicker {
                 bounds,
             )
         })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {

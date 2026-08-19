@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRole, WidgetUpdate, estimate_text_size},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
 };
 use crate::{
     motion::MotionTheme,
@@ -171,10 +171,6 @@ impl Widget for Popconfirm {
         self.id
     }
 
-    fn role(&self) -> WidgetRole {
-        WidgetRole::Popconfirm
-    }
-
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,
@@ -245,10 +241,19 @@ impl Widget for Popconfirm {
             kind: super::overlay::OverlayKind::Popconfirm,
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::OutsidePointer,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
             focus_scope: false,
             portal: true,
             creates_stacking_context: false,
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        (self.set_visible(false) == PopconfirmEvent::Closed).then(|| {
+            WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
 

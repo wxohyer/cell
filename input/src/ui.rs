@@ -33,6 +33,7 @@ pub struct UiInputFrame {
     pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
+    cancel: bool,
     focus_navigation: Vec<UiFocusNavigation>,
     submit_text: bool,
     inserted_text: String,
@@ -83,6 +84,11 @@ impl UiInputFrame {
 
     pub fn activate_requested(&self) -> bool {
         self.activate
+    }
+
+    /// Whether the user requested cancellation, normally with Escape.
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel
     }
 
     pub fn focus_navigation(&self) -> &[UiFocusNavigation] {
@@ -169,6 +175,7 @@ pub struct UiInputCollector {
     pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
+    cancel: bool,
     focus_navigation: Vec<UiFocusNavigation>,
     submit_text: bool,
     inserted_text: String,
@@ -260,6 +267,9 @@ impl UiInputCollector {
             NamedKey::Space => {
                 self.activate = true;
             }
+            NamedKey::Escape => {
+                self.cancel = true;
+            }
             NamedKey::Tab => {
                 self.focus_navigation.push(if self.modifiers.shift_key() {
                     UiFocusNavigation::Previous
@@ -343,6 +353,7 @@ impl UiInputCollector {
             pointer_down: self.pointer_down,
             scroll_delta: self.scroll_delta,
             activate: self.activate,
+            cancel: self.cancel,
             focus_navigation: std::mem::take(&mut self.focus_navigation),
             submit_text: self.submit_text,
             inserted_text: std::mem::take(&mut self.inserted_text),
@@ -371,6 +382,7 @@ impl UiInputCollector {
         self.pointer_released = false;
         self.scroll_delta = Vec2::ZERO;
         self.activate = false;
+        self.cancel = false;
         self.submit_text = false;
         self.backspace = 0;
         self.delete = 0;
@@ -463,6 +475,14 @@ mod tests {
             collector.next_frame(None).focus_navigation(),
             [UiFocusNavigation::Previous]
         );
+    }
+
+    #[test]
+    fn escape_is_normalized_as_a_transient_cancel_request() {
+        let mut collector = UiInputCollector::default();
+        collector.named_key_pressed(NamedKey::Escape);
+        assert!(collector.next_frame(None).cancel_requested());
+        assert!(!collector.next_frame(None).cancel_requested());
     }
 
     #[test]

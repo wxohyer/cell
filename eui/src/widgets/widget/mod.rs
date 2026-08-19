@@ -20,7 +20,7 @@ pub use event_phase::UiEventPhase;
 pub use interaction::WidgetInteraction;
 pub use pointer_event::{PointerEvent, PointerEventKind};
 pub use pointer_state::PointerState;
-pub use runtime_update::{WidgetEventMode, WidgetRole, WidgetUpdate};
+pub use runtime_update::WidgetUpdate;
 pub use state::{
     CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
 };

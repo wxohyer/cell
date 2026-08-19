@@ -3,7 +3,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
+use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size};
 use crate::renderer::Renderer;
 
 /// 最基础的文本控件，仅负责展示一段静态文本
@@ -51,6 +51,10 @@ impl Text {
 impl Widget for Text {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.content.clone())
     }
 
     fn preferred_size(&self) -> Vec2 {

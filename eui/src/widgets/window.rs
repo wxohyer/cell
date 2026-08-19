@@ -6,7 +6,10 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     cursor::CursorIcon,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::frame::Shadow;
 use crate::layout::Panel;
@@ -916,6 +919,15 @@ impl Window {
 impl Widget for Window {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Dialog,
+            label: Some(self.title.clone()),
+            expanded: Some(!self.collapsed),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_runtime(

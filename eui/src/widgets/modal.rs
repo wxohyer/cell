@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     widget::{
-        EventContext, LayoutParticipation, PointerEventKind, UiEvent, UiEventKind, UiEventPhase,
-        Widget, WidgetId, WidgetRef, WidgetUpdate, WidgetVisibility,
+        EventContext, LayoutParticipation, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
+        UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate, WidgetVisibility,
     },
 };
 use crate::renderer::Renderer;
@@ -117,6 +117,10 @@ impl Modal {
 impl Widget for Modal {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog)
     }
 
     fn preferred_size(&self) -> Vec2 {

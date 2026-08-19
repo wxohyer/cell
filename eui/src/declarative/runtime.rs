@@ -51,8 +51,8 @@ impl DeclarativeUi {
         self.runtime.theme()
     }
 
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.runtime.set_theme(theme);
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
+        self.runtime.set_theme(theme)
     }
 
     #[allow(clippy::too_many_arguments)]

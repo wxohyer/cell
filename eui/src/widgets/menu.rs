@@ -11,7 +11,10 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::MotionTheme,
@@ -523,6 +526,14 @@ impl Default for Menu {
 impl Widget for Menu {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Menu,
+            value: self.selected_key().map(str::to_owned),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_runtime(

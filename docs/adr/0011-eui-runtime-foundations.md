@@ -37,6 +37,9 @@ downcast 链已经删除。布局已公开并实际使用
 `ScrollMetrics`/`ScrollbarState` 几何和交互算法。布局尺寸在公共边界归一化为有限非负值，
 Panel、线性/换行/网格容器使用真实约束测量并支持结构增删；`LayoutParticipation` 取代容器
 对 Modal 等具体类型的识别，统一表达普通流和覆盖层。
+Scene 已可从统一 Widget 状态生成平台中立的 Semantics Tree；主题注入会校验尺寸、透明度
+和正文对比度。默认字体在构建期验证 LFS 状态、SFNT/TTC 目录和表边界，动态字体解析改为
+可恢复错误。
 
 ## 决策
 

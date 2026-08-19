@@ -20,9 +20,9 @@ use super::overlay::{OverlayDismissReason, OverlayEntry, OverlayManager};
 use super::widget::event_context::EventOutput;
 use super::widget::{
     EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
-    TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent,
-    UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId,
-    WidgetInvalidation, WidgetState, WidgetUpdate,
+    SemanticsNode, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase,
+    UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
+    Widget, WidgetId, WidgetInvalidation, WidgetState, WidgetUpdate,
 };
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
@@ -30,7 +30,7 @@ use crate::image::{SharedImageAtlas, UiTextureAtlas};
 use crate::layout::Panel;
 use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
-use crate::style::Theme;
+use crate::style::{Theme, ThemeValidationError};
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
@@ -303,6 +303,14 @@ impl UiScene {
         &self.overlays
     }
 
+    /// Builds the current platform-neutral accessibility tree.
+    ///
+    /// Hidden and collapsed widgets are omitted. The snapshot uses the same
+    /// visibility, enabled and focus state as hit testing and keyboard routing.
+    pub fn semantics_tree(&self) -> Option<SemanticsNode> {
+        build_semantics_tree(self.root(), self.focus.current())
+    }
+
     pub fn font_atlas(&self) -> SharedFontAtlas {
         self.font.clone()
     }
@@ -334,10 +342,12 @@ impl UiScene {
         self.theme
     }
 
-    pub fn set_theme(&mut self, theme: Theme) {
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), ThemeValidationError> {
+        theme.validate()?;
         self.theme = theme;
         apply_theme_to_tree(&mut self.root, &theme);
         self.dirty = true;
+        Ok(())
     }
 
     /// Reads one widget without allowing a reference to escape the retained tree.
@@ -946,6 +956,27 @@ fn tree_needs_frame(widget: &dyn Widget) -> bool {
 fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
     widget.apply_theme(theme);
     widget.visit_children_mut(&mut |child| apply_theme_to_tree(child, theme));
+}
+
+fn build_semantics_tree(widget: &dyn Widget, focused: Option<WidgetId>) -> Option<SemanticsNode> {
+    let state = widget.widget_state();
+    if !state.visibility.is_visible() {
+        return None;
+    }
+    let mut children = Vec::new();
+    widget.visit_children(&mut |child| {
+        if let Some(child) = build_semantics_tree(child, focused) {
+            children.push(child);
+        }
+    });
+    Some(SemanticsNode {
+        id: state.id,
+        bounds: state.bounds,
+        enabled: state.enabled,
+        focused: focused == Some(state.id),
+        semantics: state.semantics,
+        children,
+    })
 }
 
 #[cfg(test)]
@@ -2471,7 +2502,7 @@ mod tests {
         let mut scene = UiScene::new(root);
 
         let light = Theme::light().with_reduced_motion(true);
-        scene.set_theme(light);
+        scene.set_theme(light).unwrap();
 
         let managed = scene
             .widget(managed_id)
@@ -2492,6 +2523,30 @@ mod tests {
         );
         assert_eq!(scene.theme().mode, ThemeMode::Light);
         assert!(scene.motion_theme().reduced_motion);
+    }
+
+    #[test]
+    fn semantics_tree_uses_scene_visibility_enabled_and_focus_state() {
+        let button = Button::new("Run");
+        let button_id = button.id();
+        let mut hidden_modal = Modal::new(Box::new(Button::new("Hidden action")));
+        let hidden_modal_id = hidden_modal.id();
+        hidden_modal.set_visible(false);
+        let mut root = Panel::new();
+        root.add_child(Box::new(button));
+        root.add_child(Box::new(hidden_modal));
+        let mut scene = UiScene::new(root);
+        scene.render(Vec2::new(320.0, 180.0));
+        scene.request_focus(button_id);
+        scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+        let tree = scene.semantics_tree().expect("visible root semantics");
+        let button = tree.find(button_id).expect("button semantics");
+        assert_eq!(button.semantics.role, crate::widgets::SemanticsRole::Button);
+        assert_eq!(button.semantics.label.as_deref(), Some("Run"));
+        assert!(button.enabled);
+        assert!(button.focused);
+        assert!(tree.find(hidden_modal_id).is_none());
     }
 
     #[test]

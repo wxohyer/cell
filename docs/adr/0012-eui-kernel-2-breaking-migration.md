@@ -46,6 +46,8 @@ Kernel 2 第一批立即执行：
   具体类型决定覆盖布局，并统一提供结构增删与 Layout 失效。
 - 声明式工厂、Descriptor 和 binding adapter 合并为单一注册项；删除 Builder 集中绑定
   downcast 链，并允许自定义复合工厂通过受限上下文构建子树。
+- Scene 输出统一 Semantics Tree；主题进入运行时前校验尺寸与对比度；动态字体加载返回错误，
+  默认字体在构建期验证 LFS/SFNT 结构，不把资源错误推迟到应用启动。
 - Overlay 关闭策略改为可组合状态，outside-click/Escape 由全局栈选择 owner 并通过
   `Widget::dismiss_overlay` 提交；Focus scope 使用节点索引完成初始焦点、约束和恢复；
 - `input::UiInputFrame` 增加平台无关的瞬时 cancel 请求，Scene 不解析原始 Escape 键。

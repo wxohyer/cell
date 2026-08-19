@@ -3,8 +3,11 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics};
+use crate::{
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DividerOrientation {
@@ -19,11 +22,14 @@ pub struct Divider {
     style: DividerStyle,
     orientation: DividerOrientation,
     dirty: bool,
+    theme_managed: bool,
 }
 
 impl Divider {
     pub fn new(orientation: DividerOrientation) -> Self {
-        Self::with_style(orientation, DividerStyle::default())
+        let mut divider = Self::with_style(orientation, DividerStyle::default());
+        divider.theme_managed = true;
+        divider
     }
 
     pub fn with_style(orientation: DividerOrientation, style: DividerStyle) -> Self {
@@ -33,6 +39,7 @@ impl Divider {
             style,
             orientation,
             dirty: true,
+            theme_managed: false,
         }
     }
 
@@ -52,6 +59,7 @@ impl Divider {
     }
 
     pub fn style_mut(&mut self) -> &mut DividerStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -60,6 +68,10 @@ impl Divider {
 impl Widget for Divider {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Separator)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -129,6 +141,13 @@ impl Widget for Divider {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = DividerStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +167,19 @@ impl Default for DividerStyle {
             length: 120.0,
             color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 45)),
             padding: Vec2::new(0.0, 0.0),
+            border_color: None,
+            border_width: 1.0,
+        }
+    }
+}
+
+impl DividerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            thickness: 1.0,
+            length: 120.0,
+            color: Some(theme.palette.border),
+            padding: Vec2::ZERO,
             border_color: None,
             border_width: 1.0,
         }

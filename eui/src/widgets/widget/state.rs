@@ -112,6 +112,26 @@ pub struct WidgetSemantics {
     pub required: bool,
 }
 
+/// Platform-neutral accessibility tree node produced by [`crate::UiScene`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemanticsNode {
+    pub id: WidgetId,
+    pub bounds: Rect,
+    pub enabled: bool,
+    pub focused: bool,
+    pub semantics: WidgetSemantics,
+    pub children: Vec<SemanticsNode>,
+}
+
+impl SemanticsNode {
+    pub fn find(&self, id: WidgetId) -> Option<&Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        self.children.iter().find_map(|child| child.find(id))
+    }
+}
+
 impl WidgetSemantics {
     pub fn with_role(role: SemanticsRole) -> Self {
         Self {

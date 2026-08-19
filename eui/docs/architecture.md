@@ -31,6 +31,9 @@ FocusPolicy、TabIndex、失效和 Semantics。`Collapsed` 节点从活动树与
 Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦点顺序、作用域和
 按 ID 访问不再重复扫描整棵树，重复 ID 会被拒绝。节点访问使用 callback-scoped
 `with_widget/with_widget_mut`，生产构建不把树内引用逃逸到调用方。
+`UiScene::semantics_tree` 从同一状态生成平台无关的 `SemanticsNode` 层级，隐藏/折叠节点不
+进入快照，enabled、focused、bounds 与角色/名称/值保持同帧一致。平台宿主只负责把该树
+映射到操作系统的 accessibility API，不重新推断控件类型。
 
 Pointer、Wheel、Key、Text、IME、Focus 与 Command 共享 Capture/Target/Bubble 路由。
 Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优先命中、浮层 viewport、IME
@@ -89,7 +92,12 @@ OptionalSingle 等 child policy。
 
 `Theme` 聚合语义色、共享尺寸、Frame 视觉和 `MotionTheme`。运行时主题切换沿统一
 Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于主题默认值，不应在
-切换时被静默覆盖。详见 [Theme](theme.md)。
+切换时被静默覆盖。主题进入 Scene 前验证有限尺寸、不透明语义色和正文对比度，失败不会
+替换当前主题。详见 [Theme](theme.md)。
+
+默认字体属于构建必需资源：`build.rs` 在 Rust 编译前拒绝 Git LFS pointer、空壳文件、
+无效 SFNT/TTC 目录与越界表记录。编译进 EUI 的默认字体因此可安全构造；应用动态提供的
+字体通过 `FontAtlas::from_bytes`/`add_font_from_bytes` 返回 `FontLoadError`，不得 panic。
 
 ## 与其他模块协作
 

@@ -3,8 +3,11 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size};
+use crate::{
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 简单进度条控件，仅负责展示当前进度
 #[derive(Clone, Debug)]
@@ -16,11 +19,14 @@ pub struct ProgressBar {
     style: ProgressBarStyle,
     bounds: Rect,
     dirty: bool,
+    theme_managed: bool,
 }
 
 impl ProgressBar {
     pub fn new(min: f32, max: f32) -> Self {
-        Self::with_style(min, max, ProgressBarStyle::default())
+        let mut progress = Self::with_style(min, max, ProgressBarStyle::default());
+        progress.theme_managed = true;
+        progress
     }
 
     pub fn with_style(min: f32, max: f32, style: ProgressBarStyle) -> Self {
@@ -32,6 +38,7 @@ impl ProgressBar {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            theme_managed: false,
         }
     }
 
@@ -70,6 +77,8 @@ impl ProgressBar {
     }
 
     pub fn style_mut(&mut self) -> &mut ProgressBarStyle {
+        self.theme_managed = false;
+        self.dirty = true;
         &mut self.style
     }
 
@@ -85,6 +94,14 @@ impl ProgressBar {
 impl Widget for ProgressBar {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ProgressIndicator,
+            value: Some(format!("{:.0}%", self.progress() * 100.0)),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -157,6 +174,13 @@ impl Widget for ProgressBar {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ProgressBarStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 /// 进度条控件的外观配置。
@@ -180,6 +204,21 @@ impl Default for ProgressBarStyle {
             border_color: Some(Color32::from_rgb(100, 100, 110)),
             border_width: 1.0,
             text_color: Color32::white(),
+            font_size: 16.0,
+            preferred_size: Vec2::new(200.0, 20.0),
+            show_value: true,
+        }
+    }
+}
+
+impl ProgressBarStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            background: theme.palette.field,
+            fill_color: theme.palette.accent,
+            border_color: Some(theme.palette.border),
+            border_width: 1.0,
+            text_color: theme.palette.text,
             font_size: 16.0,
             preferred_size: Vec2::new(200.0, 20.0),
             show_value: true,

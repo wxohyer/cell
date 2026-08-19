@@ -44,8 +44,71 @@ fn main() {
 }
 
 fn is_supported_sfnt(bytes: &[u8]) -> bool {
-    matches!(
-        bytes.get(..4),
-        Some([0x00, 0x01, 0x00, 0x00]) | Some(b"OTTO") | Some(b"true") | Some(b"ttcf")
-    )
+    match bytes.get(..4) {
+        Some([0x00, 0x01, 0x00, 0x00]) | Some(b"OTTO") | Some(b"true") => {
+            valid_sfnt_directory(bytes, 0)
+        }
+        Some(b"ttcf") => valid_collection_directory(bytes),
+        _ => false,
+    }
+}
+
+fn valid_collection_directory(bytes: &[u8]) -> bool {
+    let Some(count) = read_u32(bytes, 8).map(|value| value as usize) else {
+        return false;
+    };
+    if count == 0 || count > 1024 {
+        return false;
+    }
+    let Some(directory_end) = 12usize.checked_add(count.saturating_mul(4)) else {
+        return false;
+    };
+    if directory_end > bytes.len() {
+        return false;
+    }
+    (0..count).all(|index| {
+        read_u32(bytes, 12 + index * 4)
+            .map(|offset| offset as usize)
+            .is_some_and(|offset| valid_sfnt_directory(bytes, offset))
+    })
+}
+
+fn valid_sfnt_directory(bytes: &[u8], offset: usize) -> bool {
+    let Some(table_count) = read_u16(bytes, offset + 4).map(|value| value as usize) else {
+        return false;
+    };
+    if table_count == 0 || table_count > 4096 {
+        return false;
+    }
+    let Some(directory_end) = offset
+        .checked_add(12)
+        .and_then(|value| value.checked_add(table_count.saturating_mul(16)))
+    else {
+        return false;
+    };
+    if directory_end > bytes.len() {
+        return false;
+    }
+    (0..table_count).all(|index| {
+        let record = offset + 12 + index * 16;
+        let Some(table_offset) = read_u32(bytes, record + 8).map(|value| value as usize) else {
+            return false;
+        };
+        let Some(length) = read_u32(bytes, record + 12).map(|value| value as usize) else {
+            return false;
+        };
+        table_offset
+            .checked_add(length)
+            .is_some_and(|end| end <= bytes.len())
+    })
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let bytes: [u8; 2] = bytes.get(offset..offset + 2)?.try_into().ok()?;
+    Some(u16::from_be_bytes(bytes))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let bytes: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(bytes))
 }

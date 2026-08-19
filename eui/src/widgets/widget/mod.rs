@@ -22,8 +22,8 @@ pub use pointer_event::{PointerEvent, PointerEventKind};
 pub use pointer_state::PointerState;
 pub use runtime_update::WidgetUpdate;
 pub use state::{
-    CheckedState, FocusPolicy, LayoutParticipation, SemanticsRole, WidgetSemantics, WidgetState,
-    WidgetVisibility,
+    CheckedState, FocusPolicy, LayoutParticipation, SemanticsNode, SemanticsRole, WidgetSemantics,
+    WidgetState, WidgetVisibility,
 };
 pub use text_edit_state::TextEditState;
 pub use text_measure::estimate_text_size;

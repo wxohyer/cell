@@ -1,6 +1,7 @@
 //! 可复用的主题样式，集中描述间距、颜色、描边、圆角和阴影。
 
 use math::{Color32, CornerRadii, Stroke, Vec2};
+use thiserror::Error;
 
 use crate::{
     frame::{Margin, Shadow},
@@ -52,6 +53,24 @@ pub struct Theme {
     pub metrics: ThemeMetrics,
     pub frames: Style,
     pub motion: MotionTheme,
+}
+
+#[derive(Clone, Copy, Debug, Error, PartialEq)]
+pub enum ThemeValidationError {
+    #[error("theme metric '{name}' must be finite and {requirement}, got {value}")]
+    InvalidMetric {
+        name: &'static str,
+        value: f32,
+        requirement: &'static str,
+    },
+    #[error("theme palette role '{role}' must be opaque")]
+    TranslucentPaletteRole { role: &'static str },
+    #[error("theme contrast for '{role}' is {actual:.2}, below required {required:.2}")]
+    InsufficientContrast {
+        role: &'static str,
+        actual: f32,
+        required: f32,
+    },
 }
 
 impl Theme {
@@ -108,6 +127,102 @@ impl Theme {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
         self
     }
+
+    /// Validates invariants required by every runtime theme.
+    pub fn validate(&self) -> Result<(), ThemeValidationError> {
+        let positive = [
+            (
+                "control_height_compact",
+                self.metrics.control_height_compact,
+            ),
+            ("control_height", self.metrics.control_height),
+            (
+                "control_height_emphasized",
+                self.metrics.control_height_emphasized,
+            ),
+            ("corner_radius", self.metrics.corner_radius),
+            ("overlay_corner_radius", self.metrics.overlay_corner_radius),
+            ("focus_ring_width", self.metrics.focus_ring_width),
+        ];
+        for (name, value) in positive {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "greater than zero",
+                });
+            }
+        }
+        for (name, value) in [
+            ("focus_ring_gap", self.metrics.focus_ring_gap),
+            ("spacing", self.metrics.spacing),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "non-negative",
+                });
+            }
+        }
+
+        for (role, color) in [
+            ("canvas", self.palette.canvas),
+            ("surface", self.palette.surface),
+            ("elevated", self.palette.elevated),
+            ("field", self.palette.field),
+            ("border", self.palette.border),
+            ("text", self.palette.text),
+            ("muted", self.palette.muted),
+            ("accent", self.palette.accent),
+            ("success", self.palette.success),
+            ("warning", self.palette.warning),
+            ("danger", self.palette.danger),
+        ] {
+            if color.a() != u8::MAX {
+                return Err(ThemeValidationError::TranslucentPaletteRole { role });
+            }
+        }
+
+        for (role, foreground, required) in [
+            ("text_on_surface", self.palette.text, 4.5),
+            ("muted_on_surface", self.palette.muted, 4.5),
+            ("text_on_canvas", self.palette.text, 4.5),
+        ] {
+            let background = if role == "text_on_canvas" {
+                self.palette.canvas
+            } else {
+                self.palette.surface
+            };
+            let actual = contrast_ratio(foreground, background);
+            if actual < required {
+                return Err(ThemeValidationError::InsufficientContrast {
+                    role,
+                    actual,
+                    required,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// WCAG relative-luminance contrast ratio for opaque sRGB colors.
+pub fn contrast_ratio(left: Color32, right: Color32) -> f32 {
+    fn luminance(color: Color32) -> f32 {
+        fn linear(channel: u8) -> f32 {
+            let value = channel as f32 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+    let left = luminance(left);
+    let right = luminance(right);
+    (left.max(right) + 0.05) / (left.min(right) + 0.05)
 }
 
 impl Default for Theme {
@@ -291,5 +406,25 @@ mod tests {
         assert_ne!(dark.palette.text, light.palette.text);
         assert_eq!(dark.metrics.control_height, 32.0);
         assert!(light.motion.reduced_motion);
+        dark.validate().unwrap();
+        light.validate().unwrap();
+        assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
+    }
+
+    #[test]
+    fn invalid_theme_metrics_and_contrast_are_rejected() {
+        let mut theme = Theme::dark();
+        theme.metrics.control_height = f32::NAN;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InvalidMetric { .. })
+        ));
+
+        let mut theme = Theme::light();
+        theme.palette.text = theme.palette.surface;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InsufficientContrast { .. })
+        ));
     }
 }

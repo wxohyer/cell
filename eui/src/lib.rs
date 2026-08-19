@@ -42,11 +42,12 @@ pub mod widgets;
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
     DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
-    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
-pub use font::{FontAtlas, FontId, SharedFontAtlas};
+pub use font::{FontAtlas, FontId, FontLoadError, SharedFontAtlas};
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{Frame, Margin, Shadow};
 /// UI 图片图集相关的类型。
@@ -62,6 +63,7 @@ pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
 pub use style::{
     FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
+    ThemeValidationError, contrast_ratio,
 };
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widget_api::*;

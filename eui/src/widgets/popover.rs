@@ -5,7 +5,10 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, WidgetVisibility},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        WidgetVisibility,
+    },
 };
 use crate::{
     motion::MotionTheme,
@@ -172,6 +175,10 @@ impl Popover {
 impl Widget for Popover {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.content.clone())
     }
 
     fn visibility(&self) -> WidgetVisibility {

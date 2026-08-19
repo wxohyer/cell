@@ -6,7 +6,8 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetUpdate, WidgetVisibility, estimate_text_size,
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        WidgetVisibility, estimate_text_size,
     },
 };
 use crate::{
@@ -171,6 +172,10 @@ impl Popconfirm {
 impl Widget for Popconfirm {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.message.clone())
     }
 
     fn visibility(&self) -> WidgetVisibility {

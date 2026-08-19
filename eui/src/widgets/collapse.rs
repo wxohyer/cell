@@ -15,8 +15,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
-        estimate_text_size,
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
+        WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 
@@ -635,6 +635,14 @@ impl Collapse {
 impl Widget for Collapse {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            expanded: Some(!self.active_keys().is_empty()),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {

@@ -5,7 +5,10 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     motion::MotionTheme,
@@ -205,6 +208,10 @@ impl ContextMenu {
 impl Widget for ContextMenu {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Menu)
     }
 
     fn visibility(&self) -> super::widget::WidgetVisibility {

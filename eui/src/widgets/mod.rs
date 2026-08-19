@@ -121,7 +121,8 @@ pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
 pub use widget::{
-    CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
+    CheckedState, FocusPolicy, SemanticsNode, SemanticsRole, WidgetSemantics, WidgetState,
+    WidgetVisibility,
 };
 pub use widget::{
     EventContext, LayoutConstraints, LayoutParticipation, PointerCaptureRequest, PointerEvent,

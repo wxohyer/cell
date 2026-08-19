@@ -11,6 +11,7 @@ use fontdue::layout::{CoordinateSystem, GlyphPosition, Layout, LayoutSettings, T
 use fontdue::{Font, FontSettings};
 
 use math::{Rect, Vec2};
+use thiserror::Error;
 
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;
@@ -49,6 +50,15 @@ struct GlyphInfo {
 /// UI 框架全局共享的字体图集类型
 pub type SharedFontAtlas = Rc<RefCell<FontAtlas>>;
 
+/// Recoverable error returned when application-provided font bytes are invalid.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum FontLoadError {
+    #[error("invalid TrueType/OpenType font: {0}")]
+    Invalid(&'static str),
+    #[error("font atlas cannot address more than 65536 registered fonts")]
+    TooManyFonts,
+}
+
 /// 字体图集：负责字形栅格化、贴图管理以及文本布局
 pub struct FontAtlas {
     fonts: Vec<Font>,
@@ -66,10 +76,10 @@ pub struct FontAtlas {
 
 impl FontAtlas {
     /// 通过字节数组构建字体，初始化一个默认大小的贴图
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        let font = Font::from_bytes(bytes, FontSettings::default())
-            .expect("failed to load font from bytes");
-        Self::from_font(font)
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, FontLoadError> {
+        let font =
+            Font::from_bytes(bytes, FontSettings::default()).map_err(FontLoadError::Invalid)?;
+        Ok(Self::from_font(font))
     }
 
     /// 生成一个共享引用，便于 UI 中多处同时使用
@@ -78,10 +88,12 @@ impl FontAtlas {
     }
 
     /// 在图集中追加一套字体，返回对应的 FontId。
-    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, &'static str> {
-        let font = Font::from_bytes(bytes, FontSettings::default())?;
+    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, FontLoadError> {
+        let font =
+            Font::from_bytes(bytes, FontSettings::default()).map_err(FontLoadError::Invalid)?;
+        let index = u16::try_from(self.fonts.len()).map_err(|_| FontLoadError::TooManyFonts)?;
         self.fonts.push(font);
-        Ok(FontId((self.fonts.len() - 1) as u16))
+        Ok(FontId(index))
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
@@ -315,7 +327,10 @@ impl FontAtlas {
 
 impl Default for FontAtlas {
     fn default() -> Self {
+        // build.rs validates the materialized SFNT signature before this code
+        // is compiled, so a failure here identifies a parser/library mismatch.
         Self::from_bytes(include_bytes!("../assets/fonts/simsun.ttf"))
+            .expect("embedded EUI default font passed build-time validation")
     }
 }
 
@@ -393,5 +408,13 @@ mod tests {
 
         assert!((normal_width - retina.bounds.width()).abs() < 1.0);
         assert!(retina_size > normal_size);
+    }
+
+    #[test]
+    fn invalid_application_font_is_a_recoverable_error() {
+        assert!(matches!(
+            FontAtlas::from_bytes(b"not a font"),
+            Err(FontLoadError::Invalid(_))
+        ));
     }
 }

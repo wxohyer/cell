@@ -57,8 +57,8 @@ impl UiRuntime {
     }
 
     /// Applies a new theme without rebuilding the widget tree or losing state.
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.scene.set_theme(theme);
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
+        self.scene.set_theme(theme)
     }
 
     /// 返回共享字体图集，便于渲染后端同步纹理数据。

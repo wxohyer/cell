@@ -9,7 +9,10 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiOpenSource,
     menu::{Menu, MenuEntry, MenuError, MenuEvent},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -469,6 +472,15 @@ impl Dropdown {
 impl Widget for Dropdown {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Button,
+            label: Some(self.label.clone()),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_runtime(

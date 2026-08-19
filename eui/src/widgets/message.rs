@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -635,6 +638,14 @@ impl Message {
 impl Widget for Message {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Alert,
+            label: self.items.back().map(|item| item.content.clone()),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_frame(&mut self, delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {

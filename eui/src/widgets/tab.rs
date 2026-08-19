@@ -11,7 +11,10 @@ use crate::{
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate, estimate_text_size},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetSemantics,
+        WidgetUpdate, estimate_text_size,
+    },
 };
 
 /// 选项卡的唯一标识。
@@ -413,6 +416,14 @@ impl Default for TabView {
 impl Widget for TabView {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TabList,
+            value: self.active_page().map(|page| page.title.clone()),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn update_runtime(

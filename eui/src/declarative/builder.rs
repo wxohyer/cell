@@ -1653,6 +1653,20 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Label, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "color",
+                "background",
+                "border-color",
+                "border-width",
+                "padding",
+                "font-size",
+                "min-width",
+                "min-height",
+            ],
+        );
         let mut target = LabelStyle::default();
         if let Some(Some(value)) = color(element, style, "color")? {
             target.text_color = value;
@@ -1680,7 +1694,11 @@ impl Builder<'_> {
                 min_height.unwrap_or(0.0),
             ));
         }
-        Ok(Label::with_style(element_text(element), target))
+        Ok(if visual_override {
+            Label::with_style(element_text(element), target)
+        } else {
+            Label::new(element_text(element))
+        })
     }
 
     fn build_icon(

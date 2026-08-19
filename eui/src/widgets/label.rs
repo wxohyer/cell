@@ -3,8 +3,11 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size};
+use crate::{
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 简易文本标签控件，支持背景、边框与内边距。
 #[derive(Clone, Debug)]
@@ -15,11 +18,14 @@ pub struct Label {
     bounds: Rect,
     text_origin: Vec2,
     dirty: bool,
+    theme_managed: bool,
 }
 
 impl Label {
     pub fn new(text: impl Into<String>) -> Self {
-        Self::with_style(text, LabelStyle::default())
+        let mut label = Self::with_style(text, LabelStyle::default());
+        label.theme_managed = true;
+        label
     }
 
     pub fn with_style(text: impl Into<String>, style: LabelStyle) -> Self {
@@ -30,6 +36,7 @@ impl Label {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
             dirty: true,
+            theme_managed: false,
         };
         label.update_text_origin();
         label
@@ -53,6 +60,8 @@ impl Label {
     }
 
     pub fn style_mut(&mut self) -> &mut LabelStyle {
+        self.theme_managed = false;
+        self.dirty = true;
         &mut self.style
     }
 
@@ -69,6 +78,10 @@ impl Label {
 impl Widget for Label {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.text.clone())
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -141,6 +154,13 @@ impl Widget for Label {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = LabelStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 /// 标签控件的外观配置，包括字体、颜色与边距。
@@ -166,5 +186,40 @@ impl Default for LabelStyle {
             font_size: 15.0,
             min_size: None,
         }
+    }
+}
+
+impl LabelStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            text_color: theme.palette.text,
+            background: None,
+            border_color: None,
+            border_width: 1.0,
+            padding: Vec2::new(6.0, 3.0),
+            font_size: 15.0,
+            min_size: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_label_tracks_theme_while_explicit_style_is_preserved() {
+        let light = Theme::light();
+        let mut managed = Label::new("managed");
+        managed.apply_theme(&light);
+        assert_eq!(managed.style().text_color, light.palette.text);
+
+        let custom_style = LabelStyle {
+            text_color: Color32::from_rgb(255, 0, 255),
+            ..LabelStyle::default()
+        };
+        let mut custom = Label::with_style("custom", custom_style);
+        custom.apply_theme(&light);
+        assert_eq!(custom.style().text_color, Color32::from_rgb(255, 0, 255));
     }
 }

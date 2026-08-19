@@ -17,7 +17,8 @@
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
-- 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
+- 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；构建期拒绝 LFS pointer 与
+  损坏的 SFNT 目录，应用字体加载返回可恢复 `FontLoadError`；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
@@ -30,7 +31,8 @@
 ## 设计边界
 
 - 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。
-- Widget 公共状态统一描述 visibility、enabled、FocusPolicy、TabIndex 与 Semantics；
+- Widget 公共状态统一描述 visibility、enabled、FocusPolicy、TabIndex 与 Semantics；Scene
+  可生成过滤隐藏节点并标记焦点/禁用状态的 `SemanticsNode` 树；
   Scene 维护稳定 ID 路径索引，并通过 callback-scoped `with_widget/with_widget_mut` 访问树节点。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。

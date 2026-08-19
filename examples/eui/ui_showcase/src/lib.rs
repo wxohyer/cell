@@ -4,12 +4,17 @@
 //! Rust-only are integrated through application-level custom factories.
 
 mod native;
-mod runtime;
 mod ui;
+
+use crate::ui::UiShowcase;
+use eui_winit::{run_app, WindowSpec};
 
 /// Launch the showcase on the current platform.
 pub fn run() -> anyhow::Result<()> {
-    runtime::run()
+    run_app::<UiShowcase>(
+        WindowSpec::new("Cell UI Lab · EUI Components Showcase", (1600, 1000))
+            .with_min_size(1180, 720),
+    )
 }
 
 /// Start the showcase when loaded as a browser WebAssembly module.

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate},
+    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, WidgetVisibility},
 };
 use crate::{
     motion::MotionTheme,
@@ -172,6 +172,14 @@ impl Popover {
 impl Widget for Popover {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn visibility(&self) -> WidgetVisibility {
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
     }
 
     fn update_runtime(

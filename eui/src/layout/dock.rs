@@ -7,11 +7,12 @@ use uuid::Uuid;
 
 use crate::{
     layout::container::{ContainerStyle, draw_container_background},
+    layout::metrics,
     motion::MotionTheme,
     renderer::Renderer,
     widgets::{
         CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
-        widget::{Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate},
+        widget::{LayoutConstraints, Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate},
     },
 };
 
@@ -34,8 +35,15 @@ pub enum DockSize {
 impl DockSize {
     fn resolve(self, available: f32) -> f32 {
         match self {
-            DockSize::Pixels(px) => px.max(0.0),
-            DockSize::Fraction(frac) => (available * frac.clamp(0.0, 1.0)).max(0.0),
+            DockSize::Pixels(px) => metrics::extent(px),
+            DockSize::Fraction(frac) => {
+                let fraction = if frac.is_finite() {
+                    frac.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (available * fraction).max(0.0)
+            }
         }
     }
 }
@@ -56,12 +64,23 @@ impl Default for DockPanelStyle {
         Self {
             container: ContainerStyle::default(),
             padding: Vec2::splat(12.0),
-            splitter_size: 6.0,
-            splitter_hit_extend: 4.0,
-            splitter_color: Color32::from_rgba_unmultiplied(255, 255, 255, 25),
-            splitter_hover_color: Color32::from_rgba_unmultiplied(255, 255, 255, 80),
-            splitter_active_color: Color32::from_rgba_unmultiplied(120, 180, 255, 160),
+            // VS Code-style sash: a one-pixel visual separator with a larger,
+            // invisible hit target for reliable pointer interaction.
+            splitter_size: 1.0,
+            splitter_hit_extend: 3.0,
+            splitter_color: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+            splitter_hover_color: Color32::from_rgb(0, 122, 204),
+            splitter_active_color: Color32::from_rgb(0, 122, 204),
         }
+    }
+}
+
+impl DockPanelStyle {
+    fn normalize_layout_metrics(&mut self) {
+        self.padding = metrics::size(self.padding);
+        self.splitter_size = metrics::extent(self.splitter_size);
+        self.splitter_hit_extend = metrics::extent(self.splitter_hit_extend);
+        self.container.border_width = metrics::extent(self.container.border_width);
     }
 }
 
@@ -90,12 +109,12 @@ impl DockItem {
     }
 
     pub fn min_size(mut self, min: f32) -> Self {
-        self.min_size = min.max(0.0);
+        self.min_size = metrics::extent(min);
         self
     }
 
     pub fn max_size(mut self, max: Option<f32>) -> Self {
-        self.max_size = max.map(|value| value.max(0.0));
+        self.max_size = metrics::optional_extent(max);
         self
     }
 
@@ -139,6 +158,7 @@ impl DockChild {
     }
 
     fn resolve(&mut self, available: f32) -> f32 {
+        let available = metrics::extent(available);
         let mut target = self.size.resolve(available);
         if self.resizable {
             if self.current <= f32::EPSILON {
@@ -157,6 +177,8 @@ impl DockChild {
     }
 
     fn set_current(&mut self, size: f32, available: f32) -> bool {
+        let size = metrics::extent(size);
+        let available = metrics::extent(available);
         let mut clamped = size.max(self.min_size).min(available.max(0.0));
         if let Some(max_size) = self.max_size {
             clamped = clamped.min(max_size);
@@ -218,7 +240,8 @@ impl DockPanel {
         Self::with_style(DockPanelStyle::default())
     }
 
-    pub fn with_style(style: DockPanelStyle) -> Self {
+    pub fn with_style(mut style: DockPanelStyle) -> Self {
+        style.normalize_layout_metrics();
         Self {
             id: Uuid::new_v4(),
             style,
@@ -723,17 +746,36 @@ impl Widget for DockPanel {
             .map(|child| child.preferred_size())
             .unwrap_or(Vec2::ZERO);
 
-        let horizontal = left_pref.x + right_pref.x + center_pref.x;
+        let vertical_splitters =
+            usize::from(self.left.as_ref().is_some_and(|child| child.resizable))
+                + usize::from(self.right.as_ref().is_some_and(|child| child.resizable));
+        let horizontal_splitters =
+            usize::from(self.top.as_ref().is_some_and(|child| child.resizable))
+                + usize::from(self.bottom.as_ref().is_some_and(|child| child.resizable));
+        let horizontal = left_pref.x
+            + right_pref.x
+            + center_pref.x
+            + self.style.splitter_size * vertical_splitters as f32;
         width = width.max(horizontal + self.style.padding.x * 2.0);
         width = width
             .max(top_pref.x + self.style.padding.x * 2.0)
             .max(bottom_pref.x + self.style.padding.x * 2.0);
 
-        height += top_pref.y + bottom_pref.y + center_pref.y;
+        let middle_height = center_pref.y.max(left_pref.y).max(right_pref.y);
+        height += top_pref.y
+            + bottom_pref.y
+            + middle_height
+            + self.style.splitter_size * horizontal_splitters as f32;
         Vec2::new(width, height)
     }
 
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.preferred_size())
+    }
+
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.style.normalize_layout_metrics();
+        let max_size = metrics::size(max_size);
         // 按 Top/Bottom/Left/Right 的顺序逐步收缩可用矩形，最后区域留给 Center。
         self.in_layout = true;
         let panel_width = max_size.x.max(0.0);
@@ -1137,5 +1179,19 @@ mod tests {
                 size: 240.0,
             }
         );
+    }
+
+    #[test]
+    fn default_splitter_has_a_thin_visual_and_larger_hit_target() {
+        let mut panel = DockPanel::new();
+        panel.set_left(
+            DockItem::new(Label::new("Explorer"), DockSize::Pixels(160.0)).resizable(true),
+        );
+        panel.set_center(Label::new("Editor"));
+        panel.layout(Vec2::ZERO, Vec2::new(640.0, 480.0));
+
+        let splitter = &panel.splitters[0];
+        assert_eq!(splitter.visual.width(), 1.0);
+        assert!(splitter.hit.width() > splitter.visual.width());
     }
 }

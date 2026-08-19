@@ -25,8 +25,10 @@ Action、布局、焦点、剪贴板和光标等场景输出由 `WidgetUpdate` �
 `EventContext` 统一回传，`UiScene` 不再以具体控件 downcast 决定交互行为。直接事件输出
 还包含显式指针捕获/释放；`UiFrame` 只保留统一 `UiAction` 输出，不再复制控件专用事件数组。
 
-Widget 通过 `WidgetState` 暴露 visibility、enabled、命中、FocusPolicy、TabIndex、失效和
-Semantics。Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦点顺序、作用域和
+Widget 通过 `WidgetState` 暴露 visibility、layout participation、enabled、命中、
+FocusPolicy、TabIndex、失效和 Semantics。`Collapsed` 节点从活动树与布局中移除，`Hidden`
+节点保留布局空间但不绘制、不命中；`Overlay` 子节点覆盖父容器，不消耗普通布局流。
+Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦点顺序、作用域和
 按 ID 访问不再重复扫描整棵树，重复 ID 会被拒绝。节点访问使用 callback-scoped
 `with_widget/with_widget_mut`，生产构建不把树内引用逃逸到调用方。
 
@@ -52,7 +54,9 @@ outside-click 与 Escape 由管理器选中最上层合格 owner，再调用 Wid
 浮层不再删除其矩形下方的字形，Portal owner 在普通树绘制时被延后，并只在全局浮层
 阶段绘制一次。
 
-滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。Panel 与
+滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。所有公共
+布局尺寸在边界处归一化为有限非负值；父容器用约束宽度执行真实测量，因此 Wrap/Grid 在
+窄视口下返回与最终换行一致的高度。Panel 与
 ScrollView 都通过 `Widget::handle_scroll` 接入，并共用滚动度量、thumb 几何、轨道点击、
 拖拽和取消状态机；两者只保留多子垂直容器与单子视口的结构差异。
 
@@ -74,7 +78,10 @@ ScrollView 都通过 `Widget::handle_scroll` 接入，并共用滚动度量、th
 ## 布局与外观
 
 `Panel`、`VBox`、`HBox`、`GridPanel` 和 `WrapBox` 专注于布局。视觉装饰通过
-`Frame`/`FrameContainer` 组合，避免容器根据具体 Widget 类型分支。
+`Frame`/`FrameContainer` 组合，避免容器根据具体 Widget 类型分支。动态容器提供
+`remove_child`、`pop`、`clear` 和受控的可变子节点访问，结构变化统一请求 Layout 失效。
+`DockPanel` 的 splitter 使用 1 px 默认绘制线和独立扩展命中区，hover/active 采用编辑器
+强调色；视觉宽度不再等于可拖拽宽度。
 
 `Theme` 聚合语义色、共享尺寸、Frame 视觉和 `MotionTheme`。运行时主题切换沿统一
 Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于主题默认值，不应在

@@ -207,6 +207,14 @@ impl Widget for ContextMenu {
         self.id
     }
 
+    fn visibility(&self) -> super::widget::WidgetVisibility {
+        if self.visible {
+            super::widget::WidgetVisibility::Visible
+        } else {
+            super::widget::WidgetVisibility::Collapsed
+        }
+    }
+
     fn update_runtime(
         &mut self,
         interaction: WidgetInteraction,

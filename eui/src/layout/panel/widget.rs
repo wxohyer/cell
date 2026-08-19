@@ -2,14 +2,11 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    layout::metrics,
     renderer::{Renderer, StrokeStyle},
-    widgets::{
-        button::Button,
-        modal::Modal,
-        widget::{
-            EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
-            UiEventPhase, Widget, WidgetId, WidgetRef,
-        },
+    widgets::widget::{
+        EventContext, LayoutConstraints, LayoutParticipation, PointerEvent, PointerEventKind,
+        UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -85,22 +82,39 @@ impl Panel {
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.dirty = true;
         self.children
             .iter_mut()
             .find(|child| child.id() == id)
             .map(|child| child.as_mut())
     }
 
-    pub fn child_button_mut(&mut self, id: WidgetId) -> Option<&mut Button> {
-        self.child_mut(id)?.as_any_mut().downcast_mut::<Button>()
-    }
-
     pub fn children(&self) -> &[WidgetRef] {
         &self.children
     }
 
-    pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
+    pub fn children_mut(&mut self) -> &mut [WidgetRef] {
+        self.dirty = true;
         &mut self.children
+    }
+
+    pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        let index = self.children.iter().position(|child| child.id() == id)?;
+        self.dirty = true;
+        Some(self.children.remove(index))
+    }
+
+    pub fn pop(&mut self) -> Option<WidgetRef> {
+        let child = self.children.pop();
+        self.dirty |= child.is_some();
+        child
+    }
+
+    pub fn clear(&mut self) {
+        if !self.children.is_empty() {
+            self.children.clear();
+            self.dirty = true;
+        }
     }
 
     pub fn scroll_offset(&self) -> Vec2 {
@@ -152,10 +166,12 @@ impl Panel {
     }
 
     pub fn style_mut(&mut self) -> &mut PanelStyle {
+        self.dirty = true;
         &mut self.style
     }
 
     pub fn set_padding(&mut self, padding: f32) {
+        let padding = metrics::extent(padding);
         if (self.padding - padding).abs() > f32::EPSILON {
             self.padding = padding;
             self.dirty = true;
@@ -163,6 +179,7 @@ impl Panel {
     }
 
     pub fn set_spacing(&mut self, spacing: f32) {
+        let spacing = metrics::extent(spacing);
         if (self.spacing - spacing).abs() > f32::EPSILON {
             self.spacing = spacing;
             self.dirty = true;
@@ -409,19 +426,26 @@ impl Widget for Panel {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.children.is_empty() {
-            return Vec2::new(self.padding * 2.0, self.padding * 2.0);
+            return constraints.constrain(Vec2::splat(self.padding * 2.0));
         }
 
         let mut total_height = self.padding * 2.0;
         let mut max_width: f32 = 0.0;
         let mut non_modal_count = 0;
+        let content_constraints = constraints.deflate(Vec2::splat(self.padding));
         for child in self.children.iter() {
-            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
                 continue;
             }
 
-            let size = child.preferred_size();
+            let size = child.measure(LayoutConstraints::loose(content_constraints.max));
             if non_modal_count > 0 {
                 total_height += self.spacing;
             }
@@ -430,20 +454,24 @@ impl Widget for Panel {
             non_modal_count += 1;
         }
 
-        Vec2::new(max_width + self.padding * 2.0, total_height)
+        constraints.constrain(Vec2::new(max_width + self.padding * 2.0, total_height))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let max_size = metrics::size(max_size);
         // 先根据内容首选尺寸判断是否需要滚动条，再扣除滚动条占用的空间。
         if self.in_layout {
             return;
         }
         self.in_layout = true;
+        self.style.normalize_layout_metrics();
         let mut content_height = 0.0;
         let mut max_child_width: f32 = 0.0;
         let mut non_modal_count: usize = 0;
         for child in self.children.iter() {
-            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
                 continue;
             }
             let preferred = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
@@ -527,7 +555,10 @@ impl Widget for Panel {
         let mut laid_out_non_modal = 0;
         for child in self.children.iter_mut() {
             let child_widget = child.as_mut();
-            if child_widget.as_any().downcast_ref::<Modal>().is_some() {
+            if !child_widget.visibility().participates_in_layout() {
+                continue;
+            }
+            if child_widget.layout_participation() == LayoutParticipation::Overlay {
                 child_widget.arrange(Rect::from_min_max(origin, origin + max_size));
                 continue;
             }
@@ -643,7 +674,9 @@ impl Widget for Panel {
             renderer.push_clip(self.viewport);
         }
         for child in &self.children {
-            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+            if !child.visibility().is_visible()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
                 continue;
             }
             renderer.render_widget(child.as_ref());
@@ -652,7 +685,9 @@ impl Widget for Panel {
             renderer.pop_clip();
         }
         for child in &self.children {
-            if child.as_ref().as_any().downcast_ref::<Modal>().is_some() {
+            if child.visibility().is_visible()
+                && child.layout_participation() == LayoutParticipation::Overlay
+            {
                 renderer.render_widget(child.as_ref());
             }
         }

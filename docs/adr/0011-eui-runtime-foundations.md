@@ -32,7 +32,9 @@ Widget 默认事件适配器更新，Scene 内的 `LegacyInteraction` 分支和 
 动画与计时器统一由 `Widget::update_frame` 推进。声明式内置构造、默认
 binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已公开并实际使用
 `LayoutConstraints`/`measure`/`arrange` 两阶段契约；Panel 与 ScrollView 共用唯一的
-`ScrollMetrics`/`ScrollbarState` 几何和交互算法，Panel 名称继续作为兼容容器保留。
+`ScrollMetrics`/`ScrollbarState` 几何和交互算法。布局尺寸在公共边界归一化为有限非负值，
+Panel、线性/换行/网格容器使用真实约束测量并支持结构增删；`LayoutParticipation` 取代容器
+对 Modal 等具体类型的识别，统一表达普通流和覆盖层。
 
 ## 决策
 
@@ -80,6 +82,8 @@ binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已
 - Widget 公共状态统一承载 ID、visible、enabled、hit-test、invalidation、focus policy 和
   accessibility semantics；
 - 布局收敛为明确的 measure constraints 与 arrange rect；滚动行为只保留一个实现；
+- visibility 与 layout participation 是正交协议：Collapsed 不占布局，Hidden 保留布局但
+  不绘制/命中，Overlay 不占父容器普通流并在流内容之后绘制；
 - 内置和应用自定义控件使用同一 Widget Descriptor 注册路径，Descriptor 描述构造、属性、
   样式、绑定、Action 和 child/slot policy；
 - 新增自定义 Widget 不应修改 `scene.rs`；新增声明式控件只需注册 Descriptor。

@@ -965,6 +965,18 @@ impl Widget for Window {
         }
     }
 
+    fn layout_participation(&self) -> crate::widgets::widget::LayoutParticipation {
+        crate::widgets::widget::LayoutParticipation::Overlay
+    }
+
+    fn visibility(&self) -> crate::widgets::widget::WidgetVisibility {
+        if self.open {
+            crate::widgets::widget::WidgetVisibility::Visible
+        } else {
+            crate::widgets::widget::WidgetVisibility::Collapsed
+        }
+    }
+
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.parent_origin = origin;
         self.parent_bounds = Rect::from_min_max(

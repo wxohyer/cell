@@ -1,5 +1,7 @@
 use math::{Rect, Vec2};
 
+use crate::layout::metrics;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollAxis {
     Vertical,
@@ -14,6 +16,10 @@ pub struct ScrollMetrics {
 
 impl ScrollMetrics {
     pub fn clamp_offset(&mut self) {
+        self.max_scroll = metrics::extent(self.max_scroll);
+        if !self.offset.is_finite() {
+            self.offset = 0.0;
+        }
         if self.max_scroll <= f32::EPSILON {
             self.offset = 0.0;
         } else {
@@ -24,14 +30,19 @@ impl ScrollMetrics {
     /// Sets an absolute offset and returns whether the effective value changed.
     pub fn set_offset(&mut self, offset: f32) -> bool {
         let before = self.offset;
-        self.offset = offset;
+        self.offset = metrics::extent(offset);
         self.clamp_offset();
         (self.offset - before).abs() > f32::EPSILON
     }
 
     /// Sets a normalized offset and returns whether the effective value changed.
     pub fn set_fraction(&mut self, fraction: f32) -> bool {
-        self.set_offset(fraction.clamp(0.0, 1.0) * self.max_scroll)
+        let fraction = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.set_offset(fraction * self.max_scroll)
     }
 }
 
@@ -96,8 +107,15 @@ impl ScrollbarState {
         min_thumb_size: f32,
     ) -> bool {
         let track_extent = axis.extent(track);
-        let mut thumb_extent =
-            track_extent * (viewport_extent / content_extent.max(viewport_extent)).clamp(0.0, 1.0);
+        let viewport_extent = metrics::extent(viewport_extent);
+        let content_extent = metrics::extent(content_extent);
+        let min_thumb_size = metrics::extent(min_thumb_size);
+        let ratio = if content_extent <= f32::EPSILON {
+            1.0
+        } else {
+            (viewport_extent / content_extent.max(viewport_extent)).clamp(0.0, 1.0)
+        };
+        let mut thumb_extent = track_extent * ratio;
         thumb_extent = thumb_extent.max(min_thumb_size).min(track_extent);
         let thumb_range = (track_extent - thumb_extent).max(0.0);
         let fraction = if metrics.max_scroll > f32::EPSILON {
@@ -285,5 +303,30 @@ mod tests {
         assert!(state.pointer_up(Vec2::new(50.0, 50.0)));
         assert!(!state.thumb_pressed);
         assert!(!state.thumb_hovered);
+    }
+
+    #[test]
+    fn invalid_scroll_values_are_normalized_before_geometry() {
+        let mut metrics = ScrollMetrics {
+            max_scroll: f32::NAN,
+            offset: f32::INFINITY,
+        };
+        metrics.clamp_offset();
+        assert_eq!(metrics.max_scroll, 0.0);
+        assert_eq!(metrics.offset, 0.0);
+        assert!(!metrics.set_fraction(f32::NAN));
+
+        let mut scrollbar = ScrollbarState::new();
+        scrollbar.layout(
+            ScrollAxis::Vertical,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 100.0)),
+            f32::NAN,
+            f32::INFINITY,
+            metrics,
+            f32::NAN,
+        );
+        let thumb = scrollbar.thumb.expect("thumb is laid out");
+        assert!(thumb.height().is_finite());
+        assert!(thumb.height() >= 0.0);
     }
 }

@@ -6,8 +6,8 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     widget::{
-        EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-        WidgetRef, WidgetUpdate,
+        EventContext, LayoutParticipation, PointerEventKind, UiEvent, UiEventKind, UiEventPhase,
+        Widget, WidgetId, WidgetRef, WidgetUpdate, WidgetVisibility,
     },
 };
 use crate::renderer::Renderer;
@@ -125,6 +125,18 @@ impl Widget for Modal {
             pref.x + self.style.content_padding.x * 2.0,
             pref.y + self.style.content_padding.y * 2.0,
         )
+    }
+
+    fn layout_participation(&self) -> LayoutParticipation {
+        LayoutParticipation::Overlay
+    }
+
+    fn visibility(&self) -> WidgetVisibility {
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {

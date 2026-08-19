@@ -5,7 +5,9 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetUpdate, estimate_text_size},
+    widget::{
+        Widget, WidgetId, WidgetInteraction, WidgetUpdate, WidgetVisibility, estimate_text_size,
+    },
 };
 use crate::{
     motion::MotionTheme,
@@ -169,6 +171,14 @@ impl Popconfirm {
 impl Widget for Popconfirm {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn visibility(&self) -> WidgetVisibility {
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
     }
 
     fn update_runtime(

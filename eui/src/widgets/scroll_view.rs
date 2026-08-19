@@ -4,6 +4,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    layout::metrics,
     layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
     renderer::{Renderer, StrokeStyle},
     widgets::widget::{
@@ -87,6 +88,7 @@ impl ScrollView {
 
     /// 获取内部子控件的可变引用。
     pub fn content_mut(&mut self) -> Option<&mut WidgetRef> {
+        self.dirty = true;
         self.content.as_mut()
     }
 
@@ -110,6 +112,7 @@ impl ScrollView {
 
     /// 设置视口周围的内边距。
     pub fn set_padding(&mut self, padding: Vec2) {
+        let padding = metrics::size(padding);
         if (self.padding - padding).length_squared() > f32::EPSILON {
             self.padding = padding;
             self.dirty = true;
@@ -195,17 +198,7 @@ impl ScrollView {
             ScrollAxis::Vertical => &mut self.vertical,
         };
 
-        if metrics.max_scroll <= f32::EPSILON {
-            if metrics.offset != 0.0 {
-                metrics.offset = 0.0;
-                self.dirty = true;
-            }
-            return;
-        }
-
-        let clamped = value.clamp(0.0, metrics.max_scroll);
-        if (metrics.offset - clamped).abs() > f32::EPSILON {
-            metrics.offset = clamped;
+        if metrics.set_offset(value) {
             self.dirty = true;
             if !self.in_layout {
                 let size = self.bounds.size();
@@ -217,15 +210,19 @@ impl ScrollView {
     }
 
     fn set_scroll_fraction(&mut self, axis: ScrollAxis, fraction: f32) {
-        let metrics = match axis {
-            ScrollAxis::Horizontal => &self.horizontal,
-            ScrollAxis::Vertical => &self.vertical,
+        let target = match axis {
+            ScrollAxis::Horizontal => {
+                let mut metrics = self.horizontal;
+                metrics.set_fraction(fraction);
+                metrics.offset
+            }
+            ScrollAxis::Vertical => {
+                let mut metrics = self.vertical;
+                metrics.set_fraction(fraction);
+                metrics.offset
+            }
         };
-        if metrics.max_scroll <= f32::EPSILON {
-            self.set_scroll_offset_axis(axis, 0.0);
-        } else {
-            self.set_scroll_offset_axis(axis, fraction.clamp(0.0, 1.0) * metrics.max_scroll);
-        }
+        self.set_scroll_offset_axis(axis, target);
     }
 
     fn update_thumb_hover(&mut self, axis: ScrollAxis, position: Vec2) -> bool {
@@ -430,16 +427,34 @@ impl Widget for ScrollView {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        match &self.content {
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        let content_constraints = constraints.deflate(self.padding);
+        let child_max = Vec2::new(
+            if self.allow_hscroll {
+                f32::INFINITY
+            } else {
+                content_constraints.max.x
+            },
+            if self.allow_vscroll {
+                f32::INFINITY
+            } else {
+                content_constraints.max.y
+            },
+        );
+        let desired = match &self.content {
             Some(content) => {
-                let preferred = content.preferred_size();
+                let preferred = content.measure(LayoutConstraints::loose(child_max));
                 Vec2::new(
                     preferred.x + self.padding.x * 2.0,
                     preferred.y + self.padding.y * 2.0,
                 )
             }
             None => Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0),
-        }
+        };
+        constraints.constrain(desired)
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -447,12 +462,27 @@ impl Widget for ScrollView {
             return;
         }
         self.in_layout = true;
+        self.style.normalize_layout_metrics();
+        let max_size = metrics::size(max_size);
+        let padded_viewport = metrics::inset_size(max_size, self.padding);
 
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
+        let initial_content_max = Vec2::new(
+            if self.allow_hscroll {
+                f32::INFINITY
+            } else {
+                padded_viewport.x
+            },
+            if self.allow_vscroll {
+                f32::INFINITY
+            } else {
+                padded_viewport.y
+            },
+        );
         let mut estimate = self
             .content
             .as_ref()
-            .map(|widget| widget.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY))))
+            .map(|widget| widget.measure(LayoutConstraints::loose(initial_content_max)))
             .unwrap_or(Vec2::ZERO);
 
         let prev_bounds = self.bounds;

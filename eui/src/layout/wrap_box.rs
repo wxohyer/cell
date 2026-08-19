@@ -4,8 +4,9 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    layout::metrics,
     renderer::Renderer,
-    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
 /// 根据可用空间自动换行的容器。
@@ -48,7 +49,8 @@ impl WrapBox {
         &self.children
     }
 
-    pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
+    pub fn children_mut(&mut self) -> &mut [WidgetRef] {
+        self.dirty = true;
         &mut self.children
     }
 
@@ -69,11 +71,18 @@ impl WrapBox {
         }
     }
 
+    pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        let index = self.children.iter().position(|child| child.id() == id)?;
+        self.dirty = true;
+        Some(self.children.remove(index))
+    }
+
     pub fn padding(&self) -> Vec2 {
         self.padding
     }
 
     pub fn set_padding(&mut self, padding: Vec2) {
+        let padding = metrics::size(padding);
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
         {
@@ -87,6 +96,7 @@ impl WrapBox {
     }
 
     pub fn set_spacing(&mut self, spacing: Vec2) {
+        let spacing = metrics::size(spacing);
         if (self.spacing.x - spacing.x).abs() > f32::EPSILON
             || (self.spacing.y - spacing.y).abs() > f32::EPSILON
         {
@@ -96,6 +106,7 @@ impl WrapBox {
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.dirty = true;
         self.children
             .iter_mut()
             .find(|child| child.id() == id)
@@ -115,29 +126,61 @@ impl Widget for WrapBox {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         if self.children.is_empty() {
-            return Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0);
+            return constraints.constrain(Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0));
         }
 
-        let mut row_width: f32 = 0.0;
-        let mut row_height: f32 = 0.0;
+        let content = constraints.deflate(self.padding);
+        let line_limit = content.max.x;
+        let mut line_width = 0.0_f32;
+        let mut line_height = 0.0_f32;
+        let mut used_width = 0.0_f32;
+        let mut used_height = 0.0_f32;
+        let mut lines = 0_usize;
 
-        for (index, child) in self.children.iter().enumerate() {
-            let pref = child.preferred_size();
-            if index > 0 {
-                row_width += self.spacing.x;
+        for child in &self.children {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
             }
-            row_width += pref.x;
-            row_height = row_height.max(pref.y);
+            let pref = child.measure(LayoutConstraints::loose(content.max));
+            let required = if line_width > 0.0 {
+                line_width + self.spacing.x + pref.x
+            } else {
+                pref.x
+            };
+            if line_width > 0.0 && required > line_limit {
+                used_width = used_width.max(line_width);
+                used_height += line_height;
+                lines += 1;
+                line_width = pref.x.min(line_limit);
+                line_height = pref.y;
+            } else {
+                line_width = required.min(line_limit);
+                line_height = line_height.max(pref.y);
+            }
         }
+        if lines == 0 && line_width == 0.0 && line_height == 0.0 {
+            return constraints.constrain(Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0));
+        }
+        used_width = used_width.max(line_width);
+        used_height += line_height;
+        lines += 1;
+        used_height += self.spacing.y * lines.saturating_sub(1) as f32;
 
-        Vec2::new(
-            row_width + self.padding.x * 2.0,
-            row_height + self.padding.y * 2.0,
-        )
+        constraints.constrain(Vec2::new(
+            used_width + self.padding.x * 2.0,
+            used_height + self.padding.y * 2.0,
+        ))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let max_size = metrics::size(max_size);
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
         let max_line_width = (max_size.x - self.padding.x * 2.0).max(0.0);
         let mut cursor = content_origin;
@@ -146,6 +189,13 @@ impl Widget for WrapBox {
         let mut max_y = content_origin.y;
 
         for child in self.children.iter_mut() {
+            if !child.visibility().participates_in_layout() {
+                continue;
+            }
+            if child.layout_participation() == LayoutParticipation::Overlay {
+                child.arrange(Rect::from_min_max(origin, origin + max_size));
+                continue;
+            }
             let pref = child.measure(LayoutConstraints::loose(Vec2::new(
                 max_line_width,
                 max_size.y,
@@ -183,7 +233,16 @@ impl Widget for WrapBox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        for child in &self.children {
+        for child in self.children.iter().filter(|child| {
+            child.visibility().is_visible()
+                && child.layout_participation() == LayoutParticipation::Flow
+        }) {
+            renderer.render_widget(child.as_ref());
+        }
+        for child in self.children.iter().filter(|child| {
+            child.visibility().is_visible()
+                && child.layout_participation() == LayoutParticipation::Overlay
+        }) {
             renderer.render_widget(child.as_ref());
         }
     }
@@ -251,5 +310,19 @@ mod tests {
         wrap.clear();
         assert!(wrap.children().is_empty());
         assert_eq!(wrap.invalidation(), WidgetInvalidation::Layout);
+    }
+
+    #[test]
+    fn constrained_measure_accounts_for_wrapped_line_height() {
+        let mut wrap = WrapBox::new();
+        wrap.set_padding(Vec2::ZERO);
+        wrap.set_spacing(Vec2::new(4.0, 6.0));
+        wrap.push(crate::widgets::SizeBox::new().with_child(Label::new("AAAAAAAA")));
+        wrap.push(crate::widgets::SizeBox::new().with_child(Label::new("BBBBBBBB")));
+
+        let wide = wrap.measure(LayoutConstraints::loose(Vec2::new(400.0, 400.0)));
+        let narrow = wrap.measure(LayoutConstraints::loose(Vec2::new(90.0, 400.0)));
+        assert!(narrow.y > wide.y);
+        assert!(narrow.x <= 90.0);
     }
 }

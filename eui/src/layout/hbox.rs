@@ -5,7 +5,7 @@ use math::{Rect, Vec2};
 use crate::{
     layout::linear::{LinearPanel, Orientation},
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 /// 沿水平方向依次排列子节点的容器。
@@ -32,8 +32,20 @@ impl HBox {
         self.inner.children()
     }
 
-    pub fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
+    pub fn children_mut(&mut self) -> &mut [WidgetRef] {
         self.inner.children_mut()
+    }
+
+    pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        self.inner.remove_child(id)
+    }
+
+    pub fn pop(&mut self) -> Option<WidgetRef> {
+        self.inner.pop()
+    }
+
+    pub fn clear(&mut self) {
+        self.inner.clear();
     }
 
     pub fn padding(&self) -> Vec2 {
@@ -70,6 +82,10 @@ impl Widget for HBox {
 
     fn preferred_size(&self) -> Vec2 {
         self.inner.preferred_size()
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        self.inner.measure(constraints)
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {

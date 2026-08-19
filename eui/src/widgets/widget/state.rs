@@ -26,6 +26,14 @@ impl WidgetVisibility {
     }
 }
 
+/// Declares whether a child consumes space in its parent's normal layout flow.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LayoutParticipation {
+    #[default]
+    Flow,
+    Overlay,
+}
+
 /// How a widget can enter the global keyboard-focus chain.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FocusPolicy {
@@ -128,6 +136,7 @@ pub struct WidgetState {
     pub id: WidgetId,
     pub bounds: Rect,
     pub visibility: WidgetVisibility,
+    pub layout_participation: LayoutParticipation,
     pub enabled: bool,
     pub hit_test_visible: bool,
     pub invalidation: WidgetInvalidation,
@@ -164,6 +173,7 @@ mod tests {
             id: WidgetId::from_u128(1),
             bounds: Rect::from_min_max(math::Vec2::ZERO, math::Vec2::ZERO),
             visibility: WidgetVisibility::Visible,
+            layout_participation: LayoutParticipation::Flow,
             enabled: true,
             hit_test_visible: true,
             invalidation: WidgetInvalidation::Clean,

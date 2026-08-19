@@ -72,10 +72,14 @@ impl WidgetTreeIndex {
             next_order: &mut usize,
             index: &mut WidgetTreeIndex,
         ) {
+            let state = widget.widget_state();
+            if !state.visibility.participates_in_layout() {
+                return;
+            }
             path.push(widget.id());
             let entry = IndexedWidget {
                 path: path.clone(),
-                state: widget.widget_state(),
+                state,
                 document_order: *next_order,
             };
             *next_order = next_order.saturating_add(1);

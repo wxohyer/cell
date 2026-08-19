@@ -14,7 +14,7 @@ use super::{
     event_context::EventContext,
     interaction::WidgetInteraction,
     runtime_update::WidgetUpdate,
-    state::{FocusPolicy, WidgetSemantics, WidgetState, WidgetVisibility},
+    state::{FocusPolicy, LayoutParticipation, WidgetSemantics, WidgetState, WidgetVisibility},
     ui_event::{UiEvent, UiEventKind},
     widget_id::WidgetId,
 };
@@ -46,9 +46,48 @@ impl LayoutConstraints {
     }
 
     pub fn constrain(self, size: Vec2) -> Vec2 {
+        let size = Vec2::new(
+            if size.x.is_finite() {
+                size.x.max(0.0)
+            } else {
+                self.min.x
+            },
+            if size.y.is_finite() {
+                size.y.max(0.0)
+            } else {
+                self.min.y
+            },
+        );
         Vec2::new(
             size.x.clamp(self.min.x, self.max.x),
             size.y.clamp(self.min.y, self.max.y),
+        )
+    }
+
+    /// Removes symmetric padding while preserving normalized min/max bounds.
+    pub fn deflate(self, padding: Vec2) -> Self {
+        let padding = Vec2::new(
+            if padding.x.is_finite() {
+                padding.x.max(0.0)
+            } else {
+                0.0
+            },
+            if padding.y.is_finite() {
+                padding.y.max(0.0)
+            } else {
+                0.0
+            },
+        );
+        let delta = padding * 2.0;
+        Self::new(
+            Vec2::new(
+                (self.min.x - delta.x).max(0.0),
+                (self.min.y - delta.y).max(0.0),
+            ),
+            Vec2::new(
+                (self.max.x - delta.x).max(0.0),
+                (self.max.y - delta.y).max(0.0),
+            ),
         )
     }
 }
@@ -94,6 +133,10 @@ pub trait Widget: Any {
     /// Assigns the final rectangle produced by the parent arrange pass.
     fn arrange(&mut self, rect: Rect) {
         self.layout(rect.min, rect.size());
+    }
+    /// Whether this widget consumes a slot in a flow/grid layout.
+    fn layout_participation(&self) -> LayoutParticipation {
+        LayoutParticipation::Flow
     }
     /// 控件在画布上的实际矩形。
     fn bounds(&self) -> Rect;
@@ -188,6 +231,7 @@ pub trait Widget: Any {
             id: self.id(),
             bounds: self.bounds(),
             visibility: self.visibility(),
+            layout_participation: self.layout_participation(),
             enabled: self.is_enabled(),
             hit_test_visible: self.hit_test_visible(),
             invalidation: self.invalidation(),
@@ -266,5 +310,14 @@ mod tests {
 
         let tight = LayoutConstraints::tight(Vec2::new(64.0, 32.0));
         assert_eq!(tight.constrain(Vec2::ZERO), Vec2::new(64.0, 32.0));
+
+        let inner = LayoutConstraints::new(Vec2::new(20.0, 12.0), Vec2::new(100.0, 80.0))
+            .deflate(Vec2::new(8.0, 10.0));
+        assert_eq!(inner.min, Vec2::new(4.0, 0.0));
+        assert_eq!(inner.max, Vec2::new(84.0, 60.0));
+        assert_eq!(
+            constraints.constrain(Vec2::new(f32::NAN, f32::INFINITY)),
+            constraints.min
+        );
     }
 }

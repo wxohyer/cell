@@ -124,9 +124,9 @@ pub use widget::{
     CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
 };
 pub use widget::{
-    EventContext, LayoutConstraints, PointerCaptureRequest, PointerEvent, PointerEventKind,
-    PointerState, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase,
-    UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
-    Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
+    EventContext, LayoutConstraints, LayoutParticipation, PointerCaptureRequest, PointerEvent,
+    PointerEventKind, PointerState, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind,
+    UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent,
+    UiWheelEvent, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

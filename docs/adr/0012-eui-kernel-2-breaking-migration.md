@@ -42,6 +42,8 @@ Kernel 2 第一批立即执行：
 - Scene 为活动节点和全部拥有节点建立稳定 ID 路径索引，焦点顺序读取索引快照，重复 ID
   不参与路由；
 - Widget 公共协议增加 visibility、enabled、FocusPolicy、TabIndex 与 Semantics 状态。
+- `LayoutParticipation` 进入 Widget 公共状态；Panel、线性/换行/网格容器不再按 Modal 等
+  具体类型决定覆盖布局，并统一提供结构增删与 Layout 失效。
 - Overlay 关闭策略改为可组合状态，outside-click/Escape 由全局栈选择 owner 并通过
   `Widget::dismiss_overlay` 提交；Focus scope 使用节点索引完成初始焦点、约束和恢复；
 - `input::UiInputFrame` 增加平台无关的瞬时 cancel 请求，Scene 不解析原始 Escape 键。

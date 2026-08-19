@@ -1,6 +1,7 @@
 use math::{Color32, CornerRadii, Vec2};
 
 use crate::frame::Shadow;
+use crate::layout::metrics;
 
 /// 面板外观相关参数
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +29,16 @@ impl Default for PanelStyle {
             }),
             scrollbar: ScrollbarStyle::default(),
         }
+    }
+}
+
+impl PanelStyle {
+    pub(crate) fn normalize_layout_metrics(&mut self) {
+        self.border_width = metrics::extent(self.border_width);
+        self.scrollbar.thickness = metrics::extent(self.scrollbar.thickness);
+        self.scrollbar.padding = metrics::extent(self.scrollbar.padding);
+        self.scrollbar.min_thumb_size = metrics::extent(self.scrollbar.min_thumb_size);
+        self.scrollbar.border_width = metrics::extent(self.scrollbar.border_width);
     }
 }
 

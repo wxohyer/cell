@@ -52,9 +52,9 @@ success、processing、default、error 与 warning。声明式 `bind` 默认把�
 
 `TimePicker` 是输入框加时分秒浮层面板的单值时间控件，使用 `TimeValue` 保存小时、分钟
 和秒。默认格式为 `HH:mm:ss`，支持 `format`、`hour-step`、`minute-step`、`second-step`、
-`use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从
-`UiFrame::time_picker_events` 返回 `TimePickerEvent::Changed` 或 `Cleared`；声明式 `bind`
-默认使用 `UiValue::Text`，值格式由 `format` 决定。
+`use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从统一 `UiAction`
+流返回 `ValueChanged` 或 `Cleared`，时间负载使用 `UiActionValue::Time`；声明式 `bind` 默认
+使用 `UiValue::Text`，值格式由 `format` 决定。
 
 ```xml
 <TimePicker id="start-time" bind="schedule.start" value="09:30:00"
@@ -95,8 +95,8 @@ info、success、warning、error 与 loading，定时自动关闭、悬停暂停
 
 `collapsible` 支持 `header`、`icon` 和 `disabled`；`show-arrow` 控制箭头；`size` 支持
 small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。状态变化通过
-`UiFrame::collapse_events` 返回 `CollapseEvent`，其中包含本次 key、展开状态和完整
-`active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
+统一 `UiAction` 流返回 `Expanded`/`Collapsed`，`UiActionValue::Expansion` 包含本次 key 和
+完整 `active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
 `icon-mode` 支持 `fill` 或 `stroke`。
 
 ## Icon 与简单 SVG
@@ -121,8 +121,8 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 ## ListView
 
 `ListView` 用于稳定顺序的单选列表。每个 `ListItem` 提供稳定 key、主文字、可选辅助文字和
-disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从
-`UiFrame::list_events` 返回。
+disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从统一 `UiAction`
+流返回 `SelectionChanged` 与稳定 selection key。
 
 ## TreeView
 

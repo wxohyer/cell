@@ -1,4 +1,4 @@
-//! Desktop host integration for EUI applications.
+//! Desktop and Web host integration for EUI applications.
 //!
 //! This crate owns the winit event loop, normalized [`input::InputFrame`]
 //! production, surface lifecycle, DPI conversion, IME placement, cursor state,
@@ -18,10 +18,11 @@ use render::{
 use wgpu::{Color, CurrentSurfaceTexture};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
-    event::{Event, WindowEvent},
-    event_loop::EventLoop,
+    event::WindowEvent,
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use winit::{event::Event, event_loop::EventLoop};
 
 /// Window and surface presentation settings owned by the platform host.
 #[derive(Clone, Debug)]
@@ -64,7 +65,7 @@ pub struct FrameOutput {
     pub mesh_changed: bool,
 }
 
-/// A completed desktop frame as observed by the shared EUI host.
+/// A completed platform frame as observed by the shared EUI host.
 ///
 /// The application receives this after presentation, so the render counters
 /// describe work that was actually submitted. GPU execution time is outside
@@ -82,7 +83,7 @@ impl FrameOutput {
     }
 }
 
-/// Application contract for the shared desktop EUI host.
+/// Application contract for the shared EUI host.
 ///
 /// Raw `WindowEvent` values intentionally do not cross this boundary. Apps
 /// that need semantic shortcuts or gestures declare an [`InputConfig`] and
@@ -131,7 +132,8 @@ pub trait EuiApplication: 'static {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput;
 }
 
-/// Launch an EUI application in the shared desktop winit/wgpu host.
+/// Launch an EUI application in the shared native winit/wgpu host.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
     let event_loop = EventLoop::new()?;
@@ -204,6 +206,165 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         _ => {}
     })?;
     Ok(())
+}
+
+/// Launch an EUI application in the shared browser winit/wgpu host.
+///
+/// Browser WebGPU initialization is asynchronous, so this schedules the host
+/// on the browser event loop and returns after startup has been requested.
+#[cfg(target_arch = "wasm32")]
+pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+    web::run_app::<U>(spec)
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+    use winit::{
+        application::ApplicationHandler,
+        event_loop::{ActiveEventLoop, EventLoop},
+        platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys},
+        window::WindowId,
+    };
+
+    struct WebHost<U: EuiApplication> {
+        spec: WindowSpec,
+        state: Rc<RefCell<Option<HostState<'static, U>>>>,
+        scheduler: FrameScheduler,
+        initializing: bool,
+    }
+
+    impl<U: EuiApplication> ApplicationHandler for WebHost<U> {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if let Some(state) = self.state.borrow_mut().as_mut() {
+                if self.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    state.reset_frame_clock();
+                }
+                return;
+            }
+            if self.initializing {
+                return;
+            }
+            self.initializing = true;
+
+            let attributes = WindowAttributes::default()
+                .with_title(&self.spec.title)
+                .with_inner_size(LogicalSize::new(
+                    self.spec.initial_size.0,
+                    self.spec.initial_size.1,
+                ))
+                .with_min_inner_size(LogicalSize::new(self.spec.min_size.0, self.spec.min_size.1))
+                .with_append(true);
+            let window = Arc::new(
+                event_loop
+                    .create_window(attributes)
+                    .expect("create EUI browser canvas"),
+            );
+            window.set_ime_allowed(true);
+            if let Some(canvas) = window.canvas() {
+                let scale = window.scale_factor();
+                let size = PhysicalSize::new(
+                    (canvas.client_width() as f64 * scale).round().max(1.0) as u32,
+                    (canvas.client_height() as f64 * scale).round().max(1.0) as u32,
+                );
+                let _ = window.request_inner_size(size);
+            }
+
+            let slot = Rc::clone(&self.state);
+            let clear_color = self.spec.clear_color;
+            wasm_bindgen_futures::spawn_local(async move {
+                match HostState::<U>::new(Arc::clone(&window), clear_color).await {
+                    Ok(mut state) => {
+                        state.resize(window.inner_size());
+                        window.request_redraw();
+                        *slot.borrow_mut() = Some(state);
+                    }
+                    Err(error) => {
+                        log::error!("failed to initialize EUI browser host: {error}");
+                    }
+                }
+            });
+        }
+
+        fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+            self.scheduler.set_suspended(true);
+        }
+
+        fn window_event(
+            &mut self,
+            event_loop: &ActiveEventLoop,
+            window_id: WindowId,
+            event: WindowEvent,
+        ) {
+            let mut slot = self.state.borrow_mut();
+            let Some(state) = slot.as_mut() else {
+                return;
+            };
+            if state.window.id() != window_id {
+                return;
+            }
+
+            if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                state.reset_frame_clock();
+            }
+            state.collect_input(&event);
+            if window_event_needs_ui_frame(&event) {
+                state.window.request_redraw();
+            }
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(size) => state.resize(size),
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    state.resize(state.window.inner_size());
+                }
+                WindowEvent::RedrawRequested => {
+                    if self.scheduler.is_active() {
+                        state.advance_frame();
+                    }
+                    if self.scheduler.is_active() {
+                        match state.render() {
+                            Ok(_) => {
+                                self.scheduler
+                                    .set_continuous_redraw(state.animations_active);
+                            }
+                            Err(error) => match surface_error_action(&error) {
+                                SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                SurfaceErrorAction::SkipFrame => {}
+                                SurfaceErrorAction::PauseUntilVisible => {
+                                    self.scheduler.set_occluded(true);
+                                }
+                                SurfaceErrorAction::Report => {
+                                    log::error!("render error: {error:?}");
+                                }
+                            },
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if let Some(state) = self.state.borrow().as_ref() {
+                self.scheduler.request_redraw_if_due(&state.window);
+            }
+            event_loop.set_control_flow(self.scheduler.control_flow());
+        }
+    }
+
+    pub(super) fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+        console_log::init_with_level(log::Level::Info).ok();
+        let event_loop = EventLoop::new()?;
+        event_loop.spawn_app(WebHost::<U> {
+            spec,
+            state: Rc::new(RefCell::new(None)),
+            scheduler: FrameScheduler::default(),
+            initializing: false,
+        });
+        Ok(())
+    }
 }
 
 struct HostState<'a, U: EuiApplication> {

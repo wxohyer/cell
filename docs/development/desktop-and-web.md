@@ -26,11 +26,17 @@ trunk serve
 cargo run -p widgets
 ```
 
-当前工作区没有独立的 Web EUI showcase。EUI、Input 和 Blueprint 的 Web 兼容性通过
-实际 WASM 目标编译验证：
+EUI Showcase Web 端：
 
 ```bash
-cargo check -p eui -p input -p cell_blueprint --target wasm32-unknown-unknown
+cd examples/eui/ui_showcase
+trunk serve
+```
+
+EUI、Input、Blueprint 和 Showcase 的 Web 兼容性可通过实际 WASM 目标编译验证：
+
+```bash
+cargo check -p eui -p input -p cell_blueprint -p ui_showcase --target wasm32-unknown-unknown
 ```
 
 桌面控件示例见 [`examples/eui/widgets`](../../examples/eui/widgets/README.md)。

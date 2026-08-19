@@ -10,6 +10,13 @@
 cargo run -p ui_showcase
 ```
 
+Web：
+
+```bash
+cd examples/eui/ui_showcase
+trunk serve
+```
+
 macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准 `.app` 的
 `Contents/MacOS/`，并复用 [`macos/Info.plist`](macos/Info.plist)。这样窗口具有稳定的
 `dev.cell.ui-showcase` bundle identifier，便于辅助功能和视觉验收工具定位；字体仍由
@@ -33,5 +40,6 @@ crate 构建脚本验证并嵌入二进制，不从 `.app` 外部加载 `.ttf`�
 
 - `cargo test -p ui_showcase`：构建、路由和首帧几何；
 - `cargo run -p ui_showcase`：桌面指针、键盘、浮层、滚动和视觉检查；
-- Web 能力需要单独完成 `wasm32-unknown-unknown` 构建与浏览器检查；桌面运行不代表
-  Web 已验收。
+- `cargo check -p ui_showcase --target wasm32-unknown-unknown`：Web 目标编译；
+- `cd examples/eui/ui_showcase && trunk serve`：浏览器 WebGPU、输入、浮层和视觉检查；
+- 桌面运行与 wasm 编译都不能替代实际浏览器验收。

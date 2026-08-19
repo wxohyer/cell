@@ -1,7 +1,7 @@
 /* MainFrame 深色主题。颜色保持低对比背景，紫色用于交互强调。 */
 .root-shell { padding: 0; }
 .shell { padding: 0; background: #151922; border-color: none; }
-.body-dock { padding: 0; background: #10141d; splitter-size: 5; splitter-color: #30394a; splitter-hover-color: #8b6cf6; splitter-active-color: #aa8cff; }
+.body-dock { padding: 0; background: #10141d; splitter-size: 2; splitter-hit-extend: 8; splitter-color: #364a62; splitter-hover-color: #8b6cf6; splitter-active-color: #aa8cff; }
 .left-side, .right-side, .viewport, .header, .view-header, .view-status { padding: 0; border-color: none; }
 .left-side, .right-side { background: #171d28; }
 .viewport { background: #121722; }

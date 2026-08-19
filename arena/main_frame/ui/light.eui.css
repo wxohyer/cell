@@ -1,7 +1,7 @@
 /* MainFrame light theme. The MVP supports type, class and id selectors. */
 .root-shell { padding: 0; }
 .shell { padding: 0; background: #f1f3f7; border-color: none; }
-.body-dock { padding: 0; background: #e7ebf1; splitter-size: 5; splitter-color: #dadfe7; splitter-hover-color: #9d77f0; splitter-active-color: #7d52e2; }
+.body-dock { padding: 0; background: #e7ebf1; splitter-size: 2; splitter-hit-extend: 8; splitter-color: #d1d9e4; splitter-hover-color: #9d77f0; splitter-active-color: #7d52e2; }
 .left-side, .right-side, .viewport, .header, .view-header, .view-status { padding: 0; border-color: none; }
 .left-side, .right-side { background: #fafbfd; }
 .viewport { background: #f7f9fc; }

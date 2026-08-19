@@ -1013,6 +1013,15 @@ impl Widget for DockPanel {
                 self.style.splitter_color
             };
             renderer.draw_rect(splitter.visual, Some(color), None);
+
+            let handle_color = if self.dragging_splitter == Some(index)
+                || self.hovered_splitter == Some(index)
+            {
+                color
+            } else {
+                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
+            };
+            self.render_splitter_handle(renderer, splitter.visual, splitter.axis, handle_color);
         }
     }
 
@@ -1116,6 +1125,37 @@ impl Widget for DockPanel {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+impl DockPanel {
+    fn render_splitter_handle(
+        &self,
+        renderer: &mut Renderer,
+        rect: Rect,
+        axis: SplitterAxis,
+        color: Color32,
+    ) {
+        let radius = 1.2;
+        let gap = 4.5;
+        let center = (rect.min + rect.max) * 0.5;
+
+        match axis {
+            SplitterAxis::Horizontal => {
+                let start = center.x - gap;
+                for i in 0..3 {
+                    let position = Vec2::new(start + i as f32 * gap, center.y);
+                    renderer.draw_circle(position, radius, Some(color), None);
+                }
+            }
+            SplitterAxis::Vertical => {
+                let start = center.y - gap;
+                for i in 0..3 {
+                    let position = Vec2::new(center.x, start + i as f32 * gap);
+                    renderer.draw_circle(position, radius, Some(color), None);
+                }
+            }
+        }
     }
 }
 

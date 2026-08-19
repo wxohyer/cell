@@ -1136,8 +1136,8 @@ impl DockPanel {
         axis: SplitterAxis,
         color: Color32,
     ) {
-        let radius = 1.2;
-        let gap = 4.5;
+        let radius = 2.2;
+        let gap = 7.0;
         let center = (rect.min + rect.max) * 0.5;
 
         match axis {

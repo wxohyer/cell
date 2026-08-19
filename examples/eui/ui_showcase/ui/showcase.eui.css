@@ -1,7 +1,7 @@
 Label { font-family: system-ui, sans-serif; }
 .showcase-layer-root { padding: 0; spacing: 0; background: #0f1318; border-color: none; }
 .showcase-root { padding: 0; background: #0c1015; }
-.app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-hit-extend: 4; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
+.app-shell { padding: 0; background: #0f1318; splitter-size: 6; splitter-hit-extend: 10; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
 .chrome-frame { padding: 0; background: #171c23; border-color: #303a46; border-width: 1; }
 .topbar { padding: 9 14; spacing: 10; background: #171c23; border-color: none; }
 .traffic-lights { color: #eb6a5f; font-size: 12; padding: 4 0; min-width: 48; }

@@ -12,7 +12,7 @@ Label { font-family: system-ui, sans-serif; }
 .toolbar-dropdown { width: 110; height: 32; padding: 6 10; color: #c8d1dd; background: #232b35; hover-background: #2c3743; open-background: #263a4a; border-color: #3a4553; border-width: 1; corner-radius: 7; popup-background: #222a34; popup-border-color: #455365; popup-color: #e7edf5; popup-hover-background: #263a4a; popup-hover-color: #ffffff; popup-item-height: 28; popup-corner-radius: 7; popup-font-size: 12; }
 .toolbar-dropdown.narrow { width: 82; }
 .status-frame { padding: 0; background: #111820; border-color: #303a46; border-width: 1; }
-.statusbar { padding: 4 12; spacing: 12; background: #111820; border-color: none; }
+.statusbar { padding: 2 12; spacing: 12; background: #111820; border-color: none; }
 .status-dot { color: #3fb2ff; font-size: 10; padding: 1 0; }
 .status-text { color: #7e8a9a; font-size: 9; padding: 1 0; min-width: 110; }
 

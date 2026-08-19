@@ -26,7 +26,7 @@
         </HBox>
       </Frame>
     </Top>
-    <Bottom size="26">
+    <Bottom size="22" min-size="22">
       <Frame class="status-frame">
         <HBox class="statusbar">
           <Label class="status-dot">●</Label>

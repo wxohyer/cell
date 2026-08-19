@@ -25,8 +25,8 @@ use crate::{
         MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
         NavigationMenuItem, NavigationSubMenu, RetainerPanel, SegmentedControl, SegmentedEvent,
         Select, SelectOption, Slider, Switch, SwitchEvent, TabView, TextInput, TimePicker,
-        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, WidgetId,
-        WidgetRef,
+        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, Widget,
+        WidgetId, WidgetRef,
     },
 };
 
@@ -485,100 +485,11 @@ impl BuildOutput {
             let Some(value) = values.get(&binding.path) else {
                 continue;
             };
-            let Some(widget) = scene.widget_mut(binding.widget) else {
-                continue;
-            };
-            match binding.property {
-                BindingProperty::Text => {
-                    let text = value.display_text();
-                    if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                        if label.text() != text {
-                            label.set_text(text);
-                            changed = true;
-                        }
-                    } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                        if button.label() != text {
-                            button.set_label(text);
-                            changed = true;
-                        }
-                    } else if let Some(input) = widget.as_any_mut().downcast_mut::<TextInput>()
-                        && input.text() != text
-                    {
-                        input.set_text(text);
-                        changed = true;
-                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<TimePicker>()
-                        && picker.value() != TimeValue::parse(&text)
-                    {
-                        picker.set_value(TimeValue::parse(&text));
-                        changed = true;
-                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<DatePicker>()
-                        && picker.value() != DateValue::parse(&text)
-                    {
-                        picker.set_value(DateValue::parse(&text));
-                        changed = true;
-                    } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
-                        let value = (!text.is_empty()).then_some(text.as_str());
-                        if select.value() != value {
-                            select.set_value(value);
-                            changed = true;
-                        }
-                    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
-                        let value = parse_bound_color(&text);
-                        if picker.value() != value {
-                            picker.set_value(value);
-                            changed = true;
-                        }
-                    }
-                }
-                BindingProperty::Value => {
-                    let Some(number) = value.as_number() else {
-                        continue;
-                    };
-                    if let Some(input) = widget.as_any_mut().downcast_mut::<InputNumber>() {
-                        if (input.value() - number).abs() > f64::EPSILON {
-                            input.set_value(number);
-                            changed = true;
-                        }
-                    } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
-                        let number = number as f32;
-                        if (slider.value() - number).abs() > f32::EPSILON {
-                            slider.set_value(number);
-                            changed = true;
-                        }
-                    } else if let Some(badge) = widget.as_any_mut().downcast_mut::<Badge>() {
-                        let count = number.max(0.0).round() as u64;
-                        if badge.count() != Some(count) {
-                            badge.set_count(count);
-                            changed = true;
-                        }
-                    }
-                }
-                BindingProperty::Checked => {
-                    let Some(checked) = value.as_bool() else {
-                        continue;
-                    };
-                    if let Some(control) = widget.as_any_mut().downcast_mut::<Switch>()
-                        && control.checked() != checked
-                    {
-                        control.set_checked(checked);
-                        changed = true;
-                    }
-                }
-                BindingProperty::Selected => {
-                    let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
-                        continue;
-                    };
-                    if let Some(control) = widget.as_any_mut().downcast_mut::<SegmentedControl>()
-                        && let Some(segment) = control.segments().get(index)
-                    {
-                        let id = segment.id;
-                        if control.selected() != Some(id) {
-                            control.set_selected(id);
-                            changed = true;
-                        }
-                    }
-                }
-            }
+            changed |= scene
+                .with_widget_mut(binding.widget, |widget| {
+                    apply_binding_to_widget(widget, binding.property, value)
+                })
+                .unwrap_or(false);
         }
         changed
     }
@@ -621,13 +532,18 @@ impl BuildOutput {
             if !event.changed {
                 continue;
             }
-            let Some(input) = scene
-                .widget(*widget)
-                .and_then(|widget| widget.as_any().downcast_ref::<TextInput>())
+            let Some(text) = scene
+                .with_widget(*widget, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<TextInput>()
+                        .map(|input| input.text().to_string())
+                })
+                .flatten()
             else {
                 continue;
             };
-            changed |= self.store_value(*widget, UiValue::Text(input.text().to_string()), values);
+            changed |= self.store_value(*widget, UiValue::Text(text), values);
         }
         for (widget, event) in &frame.time_picker_events {
             let value = match event {
@@ -638,9 +554,13 @@ impl BuildOutput {
             let text = value
                 .and_then(|value| {
                     scene
-                        .widget(*widget)
-                        .and_then(|widget| widget.as_any().downcast_ref::<TimePicker>())
-                        .map(|picker| picker.format_value_for_binding(*value))
+                        .with_widget(*widget, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<TimePicker>()
+                                .map(|picker| picker.format_value_for_binding(*value))
+                        })
+                        .flatten()
                 })
                 .unwrap_or_default();
             changed |= self.store_value(*widget, UiValue::Text(text), values);
@@ -654,9 +574,13 @@ impl BuildOutput {
             let text = value
                 .and_then(|value| {
                     scene
-                        .widget(*widget)
-                        .and_then(|widget| widget.as_any().downcast_ref::<DatePicker>())
-                        .map(|picker| picker.format_value_for_binding(*value))
+                        .with_widget(*widget, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<DatePicker>()
+                                .map(|picker| picker.format_value_for_binding(*value))
+                        })
+                        .flatten()
                 })
                 .unwrap_or_default();
             changed |= self.store_value(*widget, UiValue::Text(text), values);
@@ -664,11 +588,15 @@ impl BuildOutput {
         for (widget, event) in &frame.select_events {
             let text = match event {
                 crate::widgets::SelectEvent::Changed(_) => scene
-                    .widget(*widget)
-                    .and_then(|widget| widget.as_any().downcast_ref::<Select>())
-                    .and_then(Select::value)
-                    .unwrap_or_default()
-                    .to_string(),
+                    .with_widget(*widget, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<Select>()
+                            .and_then(Select::value)
+                            .unwrap_or_default()
+                            .to_string()
+                    })
+                    .unwrap_or_default(),
                 crate::widgets::SelectEvent::Cleared => String::new(),
                 _ => continue,
             };
@@ -706,6 +634,107 @@ impl BuildOutput {
         values.insert(binding.path.clone(), value);
         true
     }
+}
+
+fn apply_binding_to_widget(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    match property {
+        BindingProperty::Text => {
+            let text = value.display_text();
+            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
+                if label.text() != text {
+                    label.set_text(text);
+                    return true;
+                }
+            } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+                if button.label() != text {
+                    button.set_label(text);
+                    return true;
+                }
+            } else if let Some(input) = widget.as_any_mut().downcast_mut::<TextInput>() {
+                if input.text() != text {
+                    input.set_text(text);
+                    return true;
+                }
+            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<TimePicker>() {
+                let value = TimeValue::parse(&text);
+                if picker.value() != value {
+                    picker.set_value(value);
+                    return true;
+                }
+            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<DatePicker>() {
+                let value = DateValue::parse(&text);
+                if picker.value() != value {
+                    picker.set_value(value);
+                    return true;
+                }
+            } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
+                let value = (!text.is_empty()).then_some(text.as_str());
+                if select.value() != value {
+                    select.set_value(value);
+                    return true;
+                }
+            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
+                let value = parse_bound_color(&text);
+                if picker.value() != value {
+                    picker.set_value(value);
+                    return true;
+                }
+            }
+        }
+        BindingProperty::Value => {
+            let Some(number) = value.as_number() else {
+                return false;
+            };
+            if let Some(input) = widget.as_any_mut().downcast_mut::<InputNumber>() {
+                if (input.value() - number).abs() > f64::EPSILON {
+                    input.set_value(number);
+                    return true;
+                }
+            } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
+                let number = number as f32;
+                if (slider.value() - number).abs() > f32::EPSILON {
+                    slider.set_value(number);
+                    return true;
+                }
+            } else if let Some(badge) = widget.as_any_mut().downcast_mut::<Badge>() {
+                let count = number.max(0.0).round() as u64;
+                if badge.count() != Some(count) {
+                    badge.set_count(count);
+                    return true;
+                }
+            }
+        }
+        BindingProperty::Checked => {
+            let Some(checked) = value.as_bool() else {
+                return false;
+            };
+            if let Some(control) = widget.as_any_mut().downcast_mut::<Switch>()
+                && control.checked() != checked
+            {
+                control.set_checked(checked);
+                return true;
+            }
+        }
+        BindingProperty::Selected => {
+            let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
+                return false;
+            };
+            if let Some(control) = widget.as_any_mut().downcast_mut::<SegmentedControl>()
+                && let Some(segment) = control.segments().get(index)
+            {
+                let id = segment.id;
+                if control.selected() != Some(id) {
+                    control.set_selected(id);
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 impl UiDocument {

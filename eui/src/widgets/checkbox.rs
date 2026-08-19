@@ -8,8 +8,9 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
     widget::{
-        EventContext, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
-        WidgetInvalidation, WidgetRole, WidgetUpdate, estimate_text_size,
+        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId,
+        WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
     },
 };
 use crate::{
@@ -188,6 +189,23 @@ impl Widget for Checkbox {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::CheckBox,
+            label: Some(self.label.clone()),
+            checked: Some(if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn role(&self) -> WidgetRole {

@@ -284,16 +284,37 @@ impl UiScene {
         self.dirty = true;
     }
 
-    /// 根据控件 ID 查找不可变引用。
-    pub fn widget(&self, id: WidgetId) -> Option<&dyn Widget> {
-        let root: &dyn Widget = self.root();
-        find_widget(root, id)
+    /// Reads one widget without allowing a reference to escape the retained tree.
+    ///
+    /// Callback-scoped access keeps structural mutation under `UiScene` control
+    /// and avoids the raw-pointer traversal used by the previous `widget` API.
+    pub fn with_widget<R>(
+        &self,
+        id: WidgetId,
+        visitor: impl FnOnce(&dyn Widget) -> R,
+    ) -> Option<R> {
+        visit_widget(self.root(), id, visitor)
     }
 
-    /// 根据控件 ID 查找可变引用。
-    pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
-        let root: &mut dyn Widget = &mut self.root;
-        find_widget_mut(root, id)
+    /// Mutates one widget through a callback-scoped borrow.
+    pub fn with_widget_mut<R>(
+        &mut self,
+        id: WidgetId,
+        visitor: impl FnOnce(&mut dyn Widget) -> R,
+    ) -> Option<R> {
+        visit_widget_mut(&mut self.root, id, visitor)
+    }
+
+    // Unit tests are being migrated to callback-scoped access. Keep this
+    // test-only reference helper out of the production API and binary.
+    #[cfg(test)]
+    pub(crate) fn widget(&self, id: WidgetId) -> Option<&dyn Widget> {
+        find_widget_for_test(self.root(), id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        find_widget_mut_for_test(&mut self.root, id)
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
@@ -340,11 +361,11 @@ impl UiScene {
         renderer.pop_clip();
 
         for entry in self.overlays.entries() {
-            if let Some(widget) = find_widget(&self.root, entry.owner) {
+            visit_widget(&self.root, entry.owner, |widget| {
                 renderer.render_widget_part(widget, |renderer| {
                     render_overlay_entry(&self.root, entry, renderer)
                 });
-            }
+            });
         }
 
         let (mesh, spans) = renderer.into_mesh_and_widget_spans();
@@ -403,7 +424,7 @@ impl UiScene {
                     .iter()
                     .rev()
                     .copied()
-                    .find(|id| widget_is_focusable(self.root(), *id));
+                    .find(|id| widget_accepts_pointer_focus(self.root(), *id));
                 if self.focus.accepts_path(&blocking_overlay_path)
                     && (candidate.is_some() || self.focus.active_scope().is_none())
                     && self.focus.set_pointer_focus(candidate)
@@ -419,7 +440,7 @@ impl UiScene {
                     .iter()
                     .rev()
                     .copied()
-                    .find(|id| widget_is_focusable(self.root(), *id));
+                    .find(|id| widget_accepts_pointer_focus(self.root(), *id));
                 if self.focus.accepts_path(&hit_path)
                     && (candidate.is_some() || self.focus.active_scope().is_none())
                     && self.focus.set_pointer_focus(candidate)
@@ -445,9 +466,9 @@ impl UiScene {
         }
 
         if let Some(requested) = self.focus.take_request()
-            && self
-                .widget(requested)
-                .is_some_and(|widget| widget.is_focusable())
+            && self.with_widget(requested, |widget| {
+                widget.widget_state().accepts_programmatic_focus()
+            }) == Some(true)
             && widget_path(self.root(), requested)
                 .is_some_and(|path| self.focus.accepts_path(&path))
         {
@@ -702,9 +723,7 @@ impl UiScene {
 
     fn focused_text_input_caret_position(&self) -> Option<Vec2> {
         let focused = self.focus.current()?;
-        let widget = self.widget(focused)?;
-        widget
-            .ime_cursor_rect()
+        self.with_widget(focused, |widget| widget.ime_cursor_rect())?
             .map(|rect| Vec2::new(rect.min.x, rect.max.y))
     }
 }
@@ -736,14 +755,13 @@ fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
 }
 
 fn render_overlay_entry(root: &dyn Widget, entry: &OverlayEntry, renderer: &mut Renderer<'_>) {
-    let Some(widget) = find_widget(root, entry.owner) else {
-        return;
-    };
-    if entry.portal {
-        renderer.render_portal_widget(widget);
-    } else {
-        widget.render_overlay(renderer);
-    }
+    visit_widget(root, entry.owner, |widget| {
+        if entry.portal {
+            renderer.render_portal_widget(widget);
+        } else {
+            widget.render_overlay(renderer);
+        }
+    });
 }
 
 fn portal_owners(overlays: &OverlayManager) -> impl Iterator<Item = WidgetId> + '_ {
@@ -836,48 +854,133 @@ fn advance_widget_frames(widget: &mut dyn Widget, frame: &mut UiFrame) {
     widget.visit_children_mut(&mut |child| advance_widget_frames(child, frame));
 }
 
-fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
+fn visit_widget<R>(
+    widget: &dyn Widget,
+    id: WidgetId,
+    visitor: impl FnOnce(&dyn Widget) -> R,
+) -> Option<R> {
+    let mut visitor = Some(visitor);
+    let mut result = None;
+    visit_widget_inner(widget, id, &mut visitor, &mut result);
+    result
+}
+
+fn visit_widget_inner<R, F>(
+    widget: &dyn Widget,
+    id: WidgetId,
+    visitor: &mut Option<F>,
+    result: &mut Option<R>,
+) where
+    F: FnOnce(&dyn Widget) -> R,
+{
+    if widget.id() == id {
+        if let Some(visitor) = visitor.take() {
+            *result = Some(visitor(widget));
+        }
+        return;
+    }
+    widget.visit_all_children(&mut |child| {
+        if result.is_none() {
+            visit_widget_inner(child, id, visitor, result);
+        }
+    });
+}
+
+fn visit_widget_mut<R>(
+    widget: &mut dyn Widget,
+    id: WidgetId,
+    visitor: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    let mut visitor = Some(visitor);
+    let mut result = None;
+    visit_widget_mut_inner(widget, id, &mut visitor, &mut result);
+    result
+}
+
+fn visit_widget_mut_inner<R, F>(
+    widget: &mut dyn Widget,
+    id: WidgetId,
+    visitor: &mut Option<F>,
+    result: &mut Option<R>,
+) where
+    F: FnOnce(&mut dyn Widget) -> R,
+{
+    if widget.id() == id {
+        if let Some(visitor) = visitor.take() {
+            *result = Some(visitor(widget));
+        }
+        return;
+    }
+    widget.visit_all_children_mut(&mut |child| {
+        if result.is_none() {
+            visit_widget_mut_inner(child, id, visitor, result);
+        }
+    });
+}
+
+#[cfg(test)]
+fn find_widget_for_test(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
     if widget.id() == id {
         return Some(widget);
     }
     let mut found = None;
     widget.visit_all_children(&mut |child| {
         if found.is_none() {
-            found = find_widget(child, id).map(|widget| widget as *const dyn Widget);
+            found = find_widget_for_test(child, id).map(|widget| widget as *const dyn Widget);
         }
     });
     found.map(|widget| {
-        // SAFETY: visitors are synchronous, the pointer comes from `widget`, and
-        // no mutation occurs before the returned reference is created.
+        // SAFETY: test-only compatibility helper; the visitor is synchronous and
+        // no mutation occurs before the borrowed reference is used by the test.
         unsafe { &*widget }
     })
 }
 
-fn find_widget_mut(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Widget> {
+#[cfg(test)]
+fn find_widget(widget: &dyn Widget, id: WidgetId) -> Option<&dyn Widget> {
+    find_widget_for_test(widget, id)
+}
+
+#[cfg(test)]
+fn find_widget_mut_for_test(widget: &mut dyn Widget, id: WidgetId) -> Option<&mut dyn Widget> {
     if widget.id() == id {
         return Some(widget);
     }
     let mut found = None;
     widget.visit_all_children_mut(&mut |child| {
         if found.is_none() {
-            found = find_widget_mut(child, id).map(|widget| widget as *mut dyn Widget);
+            found =
+                find_widget_mut_for_test(child, id).map(|widget| widget as *mut dyn Widget);
         }
     });
     found.map(|widget| {
-        // SAFETY: the visitor holds the only mutable borrow of the tree and stops
-        // descending once one stable widget id has been found.
+        // SAFETY: test-only compatibility helper; the mutable visitor owns the
+        // unique tree borrow and the search stops after the first stable ID.
         unsafe { &mut *widget }
     })
 }
 
 fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
     if widget.id() == id {
-        return widget.is_focusable();
+        return widget.widget_state().accepts_programmatic_focus();
     }
     let mut focusable = false;
     widget.visit_children(&mut |child| {
         if !focusable {
             focusable = widget_is_focusable(child, id);
+        }
+    });
+    focusable
+}
+
+fn widget_accepts_pointer_focus(widget: &dyn Widget, id: WidgetId) -> bool {
+    if widget.id() == id {
+        return widget.widget_state().accepts_pointer_focus();
+    }
+    let mut focusable = false;
+    widget.visit_children(&mut |child| {
+        if !focusable {
+            focusable = widget_accepts_pointer_focus(child, id);
         }
     });
     focusable
@@ -910,8 +1013,22 @@ fn navigate_focus(
     scope: Option<WidgetId>,
 ) -> Option<WidgetId> {
     let mut focusable = Vec::new();
-    let navigation_root = scope.and_then(|id| find_widget(root, id)).unwrap_or(root);
-    collect_focusable_widgets(navigation_root, &mut focusable);
+    let mut document_order = 0usize;
+    if let Some(scope) = scope {
+        visit_widget(root, scope, |navigation_root| {
+            collect_focusable_widgets(navigation_root, &mut document_order, &mut focusable)
+        });
+    } else {
+        collect_focusable_widgets(root, &mut document_order, &mut focusable);
+    }
+    focusable.sort_by_key(|(tab_index, order, _)| {
+        let group = usize::from(*tab_index == 0);
+        (group, *tab_index, *order)
+    });
+    let focusable = focusable
+        .into_iter()
+        .map(|(_, _, id)| id)
+        .collect::<Vec<_>>();
     if focusable.is_empty() {
         return None;
     }
@@ -928,11 +1045,19 @@ fn navigate_focus(
     Some(focusable[next_index])
 }
 
-fn collect_focusable_widgets(widget: &dyn Widget, output: &mut Vec<WidgetId>) {
-    if widget.is_focusable() {
-        output.push(widget.id());
+fn collect_focusable_widgets(
+    widget: &dyn Widget,
+    document_order: &mut usize,
+    output: &mut Vec<(i32, usize, WidgetId)>,
+) {
+    let state = widget.widget_state();
+    if state.accepts_tab_focus() && state.tab_index >= 0 {
+        output.push((state.tab_index, *document_order, state.id));
     }
-    widget.visit_children(&mut |child| collect_focusable_widgets(child, output));
+    *document_order = document_order.saturating_add(1);
+    widget.visit_children(&mut |child| {
+        collect_focusable_widgets(child, document_order, output)
+    });
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1001,10 +1126,7 @@ fn dispatch_pointer_boundary_events(
 
 fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> bool {
     for id in path.iter().rev().copied() {
-        let Some(widget) = find_widget_mut(root, id) else {
-            continue;
-        };
-        if widget.handle_scroll(delta) {
+        if visit_widget_mut(root, id, |widget| widget.handle_scroll(delta)) == Some(true) {
             return true;
         }
     }
@@ -1440,8 +1562,9 @@ fn merge_widget_update(
 
 fn path_has_legacy_widget(root: &dyn Widget, path: &[WidgetId]) -> bool {
     path.iter().copied().any(|id| {
-        find_widget(root, id)
-            .is_some_and(|widget| widget.event_mode() == WidgetEventMode::LegacyInteraction)
+        visit_widget(root, id, |widget| {
+            widget.event_mode() == WidgetEventMode::LegacyInteraction
+        }) == Some(true)
     })
 }
 
@@ -1476,7 +1599,8 @@ where
 }
 
 fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
-    if !widget.hit_test_visible() || !rect_contains(widget.bounds(), position) {
+    let state = widget.widget_state();
+    if !state.accepts_pointer() || !rect_contains(state.bounds, position) {
         return None;
     }
     if widget.captures_pointer_before_children(position) {

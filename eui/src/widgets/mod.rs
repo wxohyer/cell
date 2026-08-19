@@ -129,3 +129,6 @@ pub use widget::{
     WidgetRole, WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};
+pub use widget::{
+    CheckedState, FocusPolicy, SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
+};

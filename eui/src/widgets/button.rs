@@ -8,8 +8,8 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        EventContext, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
-        WidgetInvalidation, WidgetRole, WidgetUpdate, estimate_text_size,
+        EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
+        WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -188,6 +188,14 @@ impl Widget for Button {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Button).with_label(self.label.clone())
     }
 
     fn role(&self) -> WidgetRole {

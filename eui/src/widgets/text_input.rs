@@ -8,7 +8,10 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetUpdate},
+    widget::{
+        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRole,
+        WidgetSemantics, WidgetUpdate,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme},
@@ -556,6 +559,21 @@ impl Widget for TextInput {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TextInput,
+            label: self.placeholder.clone(),
+            description: self.error.clone(),
+            value: Some(self.text.clone()),
+            read_only: self.read_only,
+            ..WidgetSemantics::default()
+        }
     }
 
     fn role(&self) -> WidgetRole {

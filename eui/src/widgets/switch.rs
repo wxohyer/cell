@@ -8,8 +8,8 @@ use super::{
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        EventContext, UiEvent, Widget, WidgetEventMode, WidgetId, WidgetInteraction,
-        WidgetInvalidation, WidgetRole, WidgetUpdate,
+        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetEventMode, WidgetId,
+        WidgetInteraction, WidgetInvalidation, WidgetRole, WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
@@ -205,6 +205,22 @@ impl Widget for Switch {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Switch,
+            checked: Some(if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn role(&self) -> WidgetRole {

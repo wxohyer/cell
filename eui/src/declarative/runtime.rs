@@ -246,15 +246,14 @@ impl DeclarativeUi {
             return false;
         }
         self.size = size;
-        if let Some(root) = self
-            .runtime
+        self.runtime
             .scene_mut()
-            .widget_mut(self.root_id)
-            .and_then(|widget| widget.as_any_mut().downcast_mut::<SizeBox>())
-        {
-            root.set_width(Some(size.x));
-            root.set_height(Some(size.y));
-        }
+            .with_widget_mut(self.root_id, |widget| {
+                if let Some(root) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+                    root.set_width(Some(size.x));
+                    root.set_height(Some(size.y));
+                }
+            });
         true
     }
 

@@ -10,6 +10,7 @@ use super::{
     event_context::EventContext,
     interaction::WidgetInteraction,
     runtime_update::{WidgetEventMode, WidgetRole, WidgetUpdate},
+    state::{FocusPolicy, WidgetSemantics, WidgetState, WidgetVisibility},
     ui_event::UiEvent,
     widget_id::WidgetId,
 };
@@ -92,6 +93,14 @@ pub trait Widget: Any {
     }
     /// 控件在画布上的实际矩形。
     fn bounds(&self) -> Rect;
+    /// Common visibility used consistently by layout, paint, input, focus, and semantics.
+    fn visibility(&self) -> WidgetVisibility {
+        WidgetVisibility::Visible
+    }
+    /// Whether the widget can currently respond to user interaction.
+    fn is_enabled(&self) -> bool {
+        true
+    }
     /// 将绘制命令写入渲染器。
     fn render(&self, renderer: &mut Renderer);
     /// Describes a visible portal/overlay owned by this widget, if any.
@@ -143,9 +152,39 @@ pub trait Widget: Any {
     fn is_focusable(&self) -> bool {
         false
     }
+    /// Declares how the widget participates in pointer and sequential focus.
+    fn focus_policy(&self) -> FocusPolicy {
+        if self.is_focusable() {
+            FocusPolicy::Strong
+        } else {
+            FocusPolicy::None
+        }
+    }
+    /// Stable ordering key used before structural paint order during Tab navigation.
+    fn tab_index(&self) -> i32 {
+        0
+    }
     /// Whether this node currently participates in pointer hit testing.
     fn hit_test_visible(&self) -> bool {
         true
+    }
+    /// Returns platform-neutral accessibility information for this widget.
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::default()
+    }
+    /// Returns the common state consumed by scene services without downcasting.
+    fn widget_state(&self) -> WidgetState {
+        WidgetState {
+            id: self.id(),
+            bounds: self.bounds(),
+            visibility: self.visibility(),
+            enabled: self.is_enabled(),
+            hit_test_visible: self.hit_test_visible(),
+            invalidation: self.invalidation(),
+            focus_policy: self.focus_policy(),
+            tab_index: self.tab_index(),
+            semantics: self.semantics(),
+        }
     }
     /// Optional clip restricting which part of the node can route hits to children.
     fn hit_test_children_clip(&self) -> Option<Rect> {

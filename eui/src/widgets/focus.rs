@@ -135,7 +135,7 @@ impl FocusManager {
 
 fn widget_is_focusable(widget: &dyn Widget, id: WidgetId) -> bool {
     if widget.id() == id {
-        return widget.is_focusable();
+        return widget.widget_state().accepts_programmatic_focus();
     }
     let mut focusable = false;
     widget.visit_children(&mut |child| {

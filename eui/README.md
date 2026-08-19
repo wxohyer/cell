@@ -20,7 +20,8 @@
 - 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
-  `WidgetDescriptor` 查询属性、样式、默认绑定、Action 和 child policy；
+  `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
+  `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；
 - Panel 与 ScrollView 共用滚动度量、滚动条布局和指针拖拽内核；Panel、线性/换行/网格容器
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
 - 由 `math` 提供几何、颜色和 UI 网格数据。

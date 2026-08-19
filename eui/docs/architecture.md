@@ -62,7 +62,11 @@ ScrollView 都通过 `Widget::handle_scroll` 接入，并共用滚动度量、th
 
 声明式 XML 的内置标签和应用自定义标签统一由 `WidgetFactoryRegistry` 查询。
 `WidgetDescriptor` 同时声明默认绑定、属性、样式、Action 与 child policy，并提供按标签
-查询和确定性全量枚举；构建器不再维护独立的 binding tag match。
+查询和确定性全量枚举。工厂、Descriptor 与可选 `WidgetBindingAdapter` 属于同一注册项；
+绑定运行时按 Widget ID 使用注册适配器，不再维护具体控件 downcast 链。自定义复合工厂
+通过受限 `WidgetBuildContext` 递归构建子节点，子节点仍进入统一 ID、binding 与 command
+索引。Descriptor 在注册时拒绝重复标签和不完整绑定元数据，构建前统一校验 None、Single、
+OptionalSingle 等 child policy。
 
 ## Mesh 诊断快照
 

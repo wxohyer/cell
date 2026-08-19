@@ -44,6 +44,8 @@ Kernel 2 第一批立即执行：
 - Widget 公共协议增加 visibility、enabled、FocusPolicy、TabIndex 与 Semantics 状态。
 - `LayoutParticipation` 进入 Widget 公共状态；Panel、线性/换行/网格容器不再按 Modal 等
   具体类型决定覆盖布局，并统一提供结构增删与 Layout 失效。
+- 声明式工厂、Descriptor 和 binding adapter 合并为单一注册项；删除 Builder 集中绑定
+  downcast 链，并允许自定义复合工厂通过受限上下文构建子树。
 - Overlay 关闭策略改为可组合状态，outside-click/Escape 由全局栈选择 owner 并通过
   `Widget::dismiss_overlay` 提交；Focus scope 使用节点索引完成初始焦点、约束和恢复；
 - `input::UiInputFrame` 增加平台无关的瞬时 cancel 请求，Scene 不解析原始 Escape 键。

@@ -30,7 +30,9 @@ Widget 默认事件适配器通过 `EventContext` 请求捕获，Scene 不再自
 状态。Scene 已退出逐帧、全树聚合 `WidgetInteraction`：旧控件只在真实路由事件到达时通过
 Widget 默认事件适配器更新，Scene 内的 `LegacyInteraction` 分支和 `WidgetEventMode` 已删除；
 动画与计时器统一由 `Widget::update_frame` 推进。声明式内置构造、默认
-binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry。布局已公开并实际使用
+binding 和完整 `WidgetDescriptor` schema 已进入统一 Registry；内置/自定义工厂共用一张
+注册表，双向绑定适配器和复合控件递归构建上下文也随注册项提供，Builder 的集中绑定
+downcast 链已经删除。布局已公开并实际使用
 `LayoutConstraints`/`measure`/`arrange` 两阶段契约；Panel 与 ScrollView 共用唯一的
 `ScrollMetrics`/`ScrollbarState` 几何和交互算法。布局尺寸在公共边界归一化为有限非负值，
 Panel、线性/换行/网格容器使用真实约束测量并支持结构增删；`LayoutParticipation` 取代容器

@@ -31,32 +31,43 @@ use crate::{
 
 use super::{DeclarativeError, ResolvedStyle, StyleSheet, UiDocument, UiElement};
 
-type Factory = dyn Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
+type Factory = dyn Fn(
+    &mut dyn WidgetBuildContext,
+    &UiElement,
+    &ResolvedStyle,
+) -> Result<WidgetRef, DeclarativeError>;
 type BuiltinFactory =
     for<'a> fn(&mut Builder<'a>, &UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
 
-#[derive(Clone, Copy)]
-struct BuiltinFactoryDescriptor {
-    build: BuiltinFactory,
-    default_binding: Option<BindingProperty>,
-    schema: BuiltinSchema,
+#[derive(Clone)]
+enum RegisteredFactory {
+    Builtin(BuiltinFactory),
+    Custom(Arc<Factory>),
 }
 
-#[derive(Clone, Copy)]
-struct BuiltinSchema {
-    properties: &'static [&'static str],
-    style_properties: &'static [&'static str],
-    actions: &'static [UiActionKind],
-    child_policy: WidgetChildPolicy,
+#[derive(Clone)]
+struct FactoryRegistration {
+    build: RegisteredFactory,
+    descriptor: WidgetDescriptor,
+    binding: Option<WidgetBindingAdapter>,
 }
 
 /// Declarative child topology accepted by a widget descriptor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WidgetChildPolicy {
     None,
+    Single,
     OptionalSingle,
     Multiple,
     KeyedMultiple,
+}
+
+/// Restricted recursive build access supplied to registered composite widgets.
+///
+/// Child IDs, bindings and commands built through this context enter the same
+/// document indexes as EUI built-ins.
+pub trait WidgetBuildContext {
+    fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError>;
 }
 
 /// Queryable declarative contract used by editors, validators and documentation tools.
@@ -64,6 +75,7 @@ pub enum WidgetChildPolicy {
 pub struct WidgetDescriptor {
     pub tag: String,
     pub default_binding: Option<BindingProperty>,
+    pub binding_properties: Vec<BindingProperty>,
     pub properties: Vec<String>,
     pub style_properties: Vec<String>,
     pub actions: Vec<UiActionKind>,
@@ -76,6 +88,7 @@ impl WidgetDescriptor {
         Self {
             tag: tag.into(),
             default_binding: None,
+            binding_properties: Vec::new(),
             properties: Vec::new(),
             style_properties: Vec::new(),
             actions: Vec::new(),
@@ -85,9 +98,37 @@ impl WidgetDescriptor {
     }
 }
 
-struct CustomFactoryDescriptor {
-    build: Box<Factory>,
-    schema: WidgetDescriptor,
+/// Type-erased binding operations registered together with a widget factory.
+///
+/// Keeping this adapter in the registry means the binding runtime never needs
+/// a central concrete-widget downcast chain. Custom widgets can participate in
+/// the same two-way binding path as built-ins.
+#[derive(Clone, Copy)]
+pub struct WidgetBindingAdapter {
+    apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
+    capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+}
+
+impl WidgetBindingAdapter {
+    pub fn new(
+        apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
+        capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+    ) -> Self {
+        Self { apply, capture }
+    }
+
+    fn apply(self, widget: &mut dyn Widget, property: BindingProperty, value: &UiValue) -> bool {
+        (self.apply)(widget, property, value)
+    }
+
+    fn capture(
+        self,
+        widget: &dyn Widget,
+        property: BindingProperty,
+        action: &crate::widgets::UiAction,
+    ) -> Option<UiValue> {
+        (self.capture)(widget, property, action)
+    }
 }
 
 /// XML 标签到控件构造器的统一注册表。
@@ -95,15 +136,13 @@ struct CustomFactoryDescriptor {
 /// 内置控件和应用自定义叶子控件共用同一个查询入口；内置描述还携带默认
 /// 绑定属性，避免构建器、绑定器分别维护重复的标签列表。
 pub struct WidgetFactoryRegistry {
-    builtins: HashMap<&'static str, BuiltinFactoryDescriptor>,
-    custom: HashMap<String, CustomFactoryDescriptor>,
+    registrations: HashMap<String, FactoryRegistration>,
 }
 
 impl Default for WidgetFactoryRegistry {
     fn default() -> Self {
         let mut registry = Self {
-            builtins: HashMap::new(),
-            custom: HashMap::new(),
+            registrations: HashMap::new(),
         };
         registry.register_builtins();
         registry
@@ -116,167 +155,561 @@ impl WidgetFactoryRegistry {
         Self::default()
     }
 
-    pub fn register<F>(&mut self, tag: impl Into<String>, factory: F)
+    pub fn register<F>(
+        &mut self,
+        tag: impl Into<String>,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
     where
         F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
     {
         let tag = tag.into();
-        self.register_descriptor(WidgetDescriptor::custom(tag), factory);
+        self.register_descriptor(WidgetDescriptor::custom(tag), factory)
     }
 
     /// Registers a custom factory together with its editor/validation schema.
-    pub fn register_descriptor<F>(&mut self, mut descriptor: WidgetDescriptor, factory: F)
+    pub fn register_descriptor<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
     where
         F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
     {
+        let factory =
+            move |_: &mut dyn WidgetBuildContext, element: &UiElement, style: &ResolvedStyle| {
+                factory(element, style)
+            };
         descriptor.builtin = false;
-        self.custom.insert(
+        self.validate_custom_descriptor(&descriptor, false)?;
+        self.registrations.insert(
             descriptor.tag.clone(),
-            CustomFactoryDescriptor {
-                build: Box::new(factory),
-                schema: descriptor,
+            FactoryRegistration {
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding: None,
             },
         );
+        Ok(())
+    }
+
+    /// Registers a custom widget with a complete two-way binding adapter.
+    pub fn register_bindable_descriptor<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        binding: WidgetBindingAdapter,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        let factory =
+            move |_: &mut dyn WidgetBuildContext, element: &UiElement, style: &ResolvedStyle| {
+                factory(element, style)
+            };
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, true)?;
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding: Some(binding),
+            },
+        );
+        Ok(())
+    }
+
+    /// Registers a custom container whose factory can recursively build children.
+    pub fn register_composite_descriptor<F>(
+        &mut self,
+        descriptor: WidgetDescriptor,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        self.register_composite(descriptor, None, factory)
+    }
+
+    /// Registers a custom container with recursive children and two-way binding.
+    pub fn register_bindable_composite_descriptor<F>(
+        &mut self,
+        descriptor: WidgetDescriptor,
+        binding: WidgetBindingAdapter,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        self.register_composite(descriptor, Some(binding), factory)
+    }
+
+    fn register_composite<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        binding: Option<WidgetBindingAdapter>,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, binding.is_some())?;
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding,
+            },
+        );
+        Ok(())
     }
 
     /// Returns whether a built-in or custom factory owns this tag.
     pub fn contains(&self, tag: &str) -> bool {
-        self.builtins.contains_key(tag) || self.custom.contains_key(tag)
+        self.registrations.contains_key(tag)
     }
 
     /// Returns the complete declarative contract for one registered tag.
     pub fn descriptor(&self, tag: &str) -> Option<WidgetDescriptor> {
-        if let Some(descriptor) = self.builtins.get(tag) {
-            return Some(descriptor.schema.to_public(tag, descriptor.default_binding));
-        }
-        self.custom.get(tag).map(|entry| entry.schema.clone())
+        self.registrations
+            .get(tag)
+            .map(|entry| entry.descriptor.clone())
     }
 
     /// Returns every registered descriptor in deterministic tag order.
     pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
         let mut descriptors = self
-            .builtins
-            .keys()
-            .copied()
-            .chain(self.custom.keys().map(String::as_str))
-            .filter_map(|tag| self.descriptor(tag))
+            .registrations
+            .values()
+            .map(|entry| entry.descriptor.clone())
             .collect::<Vec<_>>();
         descriptors.sort_by(|left, right| left.tag.cmp(&right.tag));
         descriptors
     }
 
-    fn builtin(&self, tag: &str) -> Option<BuiltinFactoryDescriptor> {
-        self.builtins.get(tag).copied()
+    fn registration(&self, tag: &str) -> Option<FactoryRegistration> {
+        self.registrations.get(tag).cloned()
     }
 
-    fn build_custom(
+    fn validate_custom_descriptor(
         &self,
-        element: &UiElement,
-        style: &ResolvedStyle,
-    ) -> Result<Option<WidgetRef>, DeclarativeError> {
-        self.custom
-            .get(&element.tag)
-            .map(|descriptor| (descriptor.build)(element, style))
-            .transpose()
+        descriptor: &WidgetDescriptor,
+        has_binding_adapter: bool,
+    ) -> Result<(), DeclarativeError> {
+        let invalid = |message: String| DeclarativeError::InvalidWidgetDescriptor {
+            tag: descriptor.tag.clone(),
+            message,
+        };
+        if descriptor.tag.trim().is_empty() {
+            return Err(invalid("tag must not be empty".into()));
+        }
+        if self.registrations.contains_key(&descriptor.tag) {
+            return Err(DeclarativeError::DuplicateWidgetDescriptor(
+                descriptor.tag.clone(),
+            ));
+        }
+        if let Some(default) = descriptor.default_binding
+            && !descriptor.binding_properties.contains(&default)
+        {
+            return Err(invalid(
+                "default_binding must be listed in binding_properties".into(),
+            ));
+        }
+        if descriptor.binding_properties.is_empty() == has_binding_adapter {
+            return Err(invalid(if has_binding_adapter {
+                "binding adapter requires at least one binding property".into()
+            } else {
+                "binding properties require register_bindable_descriptor".into()
+            }));
+        }
+        Ok(())
     }
 
     fn add_builtin(
         &mut self,
-        tag: &'static str,
-        default_binding: Option<BindingProperty>,
+        descriptor: WidgetDescriptor,
+        binding: Option<WidgetBindingAdapter>,
         build: BuiltinFactory,
     ) {
-        self.builtins.insert(
-            tag,
-            BuiltinFactoryDescriptor {
-                build,
-                default_binding,
-                schema: builtin_schema(tag),
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                build: RegisteredFactory::Builtin(build),
+                descriptor,
+                binding,
             },
         );
     }
 
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
+        use UiActionKind::{
+            Activated, Closed, Collapsed, Expanded, Opened, SelectionChanged, Submitted,
+            ValueChanged,
+        };
+        use WidgetChildPolicy::{
+            KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
+        };
 
         macro_rules! builtin {
-            ($tag:literal, $binding:expr, $method:ident) => {
-                self.add_builtin($tag, $binding, |builder, element, style| {
-                    Ok(Box::new(builder.$method(element, style)?))
-                });
+            ($tag:literal, $binding:expr, $adapter:expr, $method:ident, $properties:expr, $actions:expr, $children:expr) => {
+                self.add_builtin(
+                    builtin_descriptor($tag, $binding, $properties, $actions, $children),
+                    $adapter,
+                    |builder, element, style| Ok(Box::new(builder.$method(element, style)?)),
+                );
             };
         }
 
-        builtin!("Panel", None, build_panel);
-        builtin!("DockPanel", None, build_dock);
-        builtin!("VBox", None, build_vbox);
-        builtin!("HBox", None, build_hbox);
-        builtin!("GridPanel", None, build_grid);
-        builtin!("UniformGridPanel", None, build_uniform_grid);
-        builtin!("SizeBox", None, build_size_box);
-        builtin!("Frame", None, build_frame);
-        builtin!("FrameContainer", None, build_frame);
-        self.add_builtin("Retainer", None, |builder, element, _| {
-            Ok(Box::new(builder.build_retainer(element)?))
-        });
-        self.add_builtin("RetainerPanel", None, |builder, element, _| {
-            Ok(Box::new(builder.build_retainer(element)?))
-        });
-        builtin!("Canvas", None, build_canvas);
-        builtin!("Button", Some(Text), build_button);
-        builtin!("Badge", Some(Value), build_badge);
-        builtin!("BadgeRibbon", None, build_badge_ribbon);
-        builtin!("Label", Some(Text), build_label);
-        builtin!("Icon", None, build_icon);
-        builtin!("InputNumber", Some(Value), build_input_number);
-        builtin!("TextInput", Some(Text), build_text_input);
-        builtin!("TimePicker", Some(Text), build_time_picker);
-        builtin!("DatePicker", Some(Text), build_date_picker);
-        builtin!("Select", Some(Text), build_select);
-        builtin!("ColorPicker", Some(Text), build_color_picker);
-        builtin!("Message", None, build_message);
-        builtin!("Collapse", None, build_collapse);
-        builtin!("Dropdown", None, build_dropdown);
-        builtin!("Menu", None, build_menu);
-        builtin!("ListView", None, build_list_view);
-        builtin!("TreeView", None, build_tree_view);
-        builtin!("Inspector", None, build_inspector);
-        builtin!("DetailsPanel", None, build_inspector);
-        builtin!("TabView", None, build_tab_view);
-        builtin!("SegmentedControl", Some(Selected), build_segmented);
-        builtin!("Slider", Some(Value), build_slider);
-        builtin!("Switch", Some(Checked), build_switch);
-    }
-}
+        let flow_properties = &["padding", "spacing", "row", "column", "size"];
+        let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
+        let picker_properties = &["value", "format", "min", "max", "disabled", "bind"];
+        let choice_properties = &[
+            "value",
+            "options",
+            "searchable",
+            "allow-clear",
+            "disabled",
+            "bind",
+        ];
+        let keyed_properties = &["items", "selected", "mode", "disabled", "bind"];
 
-impl BuiltinSchema {
-    fn to_public(self, tag: &str, default_binding: Option<BindingProperty>) -> WidgetDescriptor {
-        WidgetDescriptor {
-            tag: tag.to_owned(),
-            default_binding,
-            properties: self
-                .properties
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect(),
-            style_properties: self
-                .style_properties
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect(),
-            actions: self.actions.to_vec(),
-            child_policy: self.child_policy,
-            builtin: true,
+        builtin!(
+            "Panel",
+            None,
+            None,
+            build_panel,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "DockPanel",
+            None,
+            None,
+            build_dock,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "VBox",
+            None,
+            None,
+            build_vbox,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "HBox",
+            None,
+            None,
+            build_hbox,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "GridPanel",
+            None,
+            None,
+            build_grid,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "UniformGridPanel",
+            None,
+            None,
+            build_uniform_grid,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "SizeBox",
+            None,
+            None,
+            build_size_box,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "Frame",
+            None,
+            None,
+            build_frame,
+            single_child_properties,
+            &[],
+            Single
+        );
+        builtin!(
+            "FrameContainer",
+            None,
+            None,
+            build_frame,
+            single_child_properties,
+            &[],
+            Single
+        );
+        for tag in ["Retainer", "RetainerPanel"] {
+            self.add_builtin(
+                builtin_descriptor(tag, None, single_child_properties, &[], Single),
+                None,
+                |builder, element, _| Ok(Box::new(builder.build_retainer(element)?)),
+            );
         }
+        builtin!(
+            "Canvas",
+            None,
+            None,
+            build_canvas,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "Button",
+            Some(Text),
+            Some(button_binding()),
+            build_button,
+            &["text", "enabled", "bind", "on-click"],
+            &[Activated],
+            NoChildren
+        );
+        builtin!(
+            "Badge",
+            Some(Value),
+            Some(badge_binding()),
+            build_badge,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "BadgeRibbon",
+            None,
+            None,
+            build_badge_ribbon,
+            single_child_properties,
+            &[],
+            Single
+        );
+        builtin!(
+            "Label",
+            Some(Text),
+            Some(label_binding()),
+            build_label,
+            &["text"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Icon",
+            None,
+            None,
+            build_icon,
+            &["text", "svg-path", "view-box", "svg-mode"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "InputNumber",
+            Some(Value),
+            Some(input_number_binding()),
+            build_input_number,
+            &[
+                "value",
+                "min",
+                "max",
+                "step",
+                "disabled",
+                "read-only",
+                "bind"
+            ],
+            &[ValueChanged, Submitted],
+            NoChildren
+        );
+        builtin!(
+            "TextInput",
+            Some(Text),
+            Some(text_input_binding()),
+            build_text_input,
+            &["text", "placeholder", "disabled", "read-only", "bind"],
+            &[ValueChanged, Submitted],
+            NoChildren
+        );
+        builtin!(
+            "TimePicker",
+            Some(Text),
+            Some(time_picker_binding()),
+            build_time_picker,
+            picker_properties,
+            &[Opened, Closed, ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "DatePicker",
+            Some(Text),
+            Some(date_picker_binding()),
+            build_date_picker,
+            picker_properties,
+            &[Opened, Closed, ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "Select",
+            Some(Text),
+            Some(select_binding()),
+            build_select,
+            choice_properties,
+            &[Opened, Closed, ValueChanged, SelectionChanged],
+            KeyedMultiple
+        );
+        builtin!(
+            "ColorPicker",
+            Some(Text),
+            Some(color_picker_binding()),
+            build_color_picker,
+            choice_properties,
+            &[Opened, Closed, ValueChanged, SelectionChanged],
+            NoChildren
+        );
+        builtin!(
+            "Message",
+            None,
+            None,
+            build_message,
+            &["kind", "text", "duration", "closable", "max-count"],
+            &[Opened, Closed],
+            NoChildren
+        );
+        builtin!(
+            "Collapse",
+            None,
+            None,
+            build_collapse,
+            &["accordion", "icon-position", "trigger", "size"],
+            &[Expanded, Collapsed],
+            KeyedMultiple
+        );
+        builtin!(
+            "Dropdown",
+            None,
+            None,
+            build_dropdown,
+            &["placement", "trigger", "open"],
+            &[Opened, Closed, SelectionChanged],
+            KeyedMultiple
+        );
+        let keyed_actions = &[Activated, SelectionChanged, Expanded, Collapsed];
+        builtin!(
+            "Menu",
+            None,
+            None,
+            build_menu,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "ListView",
+            None,
+            None,
+            build_list_view,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "TreeView",
+            None,
+            None,
+            build_tree_view,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        for tag in ["Inspector", "DetailsPanel"] {
+            self.add_builtin(
+                builtin_descriptor(
+                    tag,
+                    None,
+                    &["properties", "search", "categories"],
+                    &[ValueChanged],
+                    KeyedMultiple,
+                ),
+                None,
+                |builder, element, style| Ok(Box::new(builder.build_inspector(element, style)?)),
+            );
+        }
+        builtin!(
+            "TabView",
+            None,
+            None,
+            build_tab_view,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "SegmentedControl",
+            Some(Selected),
+            Some(segmented_binding()),
+            build_segmented,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "Slider",
+            Some(Value),
+            Some(slider_binding()),
+            build_slider,
+            &["value", "min", "max", "step", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "Switch",
+            Some(Checked),
+            Some(switch_binding()),
+            build_switch,
+            &["checked", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
     }
 }
 
-fn builtin_schema(tag: &str) -> BuiltinSchema {
-    use UiActionKind::{
-        Activated, Closed, Collapsed, Expanded, Opened, SelectionChanged, Submitted, ValueChanged,
-    };
-    use WidgetChildPolicy::{KeyedMultiple, Multiple, None, OptionalSingle};
-
+fn builtin_descriptor(
+    tag: &str,
+    default_binding: Option<BindingProperty>,
+    properties: &[&str],
+    actions: &[UiActionKind],
+    child_policy: WidgetChildPolicy,
+) -> WidgetDescriptor {
     const COMMON_STYLE: &[&str] = &[
         "width",
         "height",
@@ -291,94 +724,18 @@ fn builtin_schema(tag: &str) -> BuiltinSchema {
         "corner-radius",
         "font-size",
     ];
-    let (properties, actions, child_policy): (&[&str], &[UiActionKind], WidgetChildPolicy) =
-        match tag {
-            "Panel" | "VBox" | "HBox" | "GridPanel" | "UniformGridPanel" | "DockPanel" => (
-                &["padding", "spacing", "row", "column", "size"],
-                &[],
-                Multiple,
-            ),
-            "SizeBox" | "Frame" | "FrameContainer" | "Retainer" | "RetainerPanel" | "Canvas"
-            | "Badge" | "BadgeRibbon" => (
-                &["width", "height", "padding", "count", "status", "text"],
-                &[],
-                OptionalSingle,
-            ),
-            "Button" => (&["text", "enabled", "bind", "on-click"], &[Activated], None),
-            "Label" | "Icon" => (&["text", "svg-path", "view-box", "svg-mode"], &[], None),
-            "InputNumber" => (
-                &[
-                    "value",
-                    "min",
-                    "max",
-                    "step",
-                    "disabled",
-                    "read-only",
-                    "bind",
-                ],
-                &[ValueChanged, Submitted],
-                None,
-            ),
-            "TextInput" => (
-                &["text", "placeholder", "disabled", "read-only", "bind"],
-                &[ValueChanged, Submitted],
-                None,
-            ),
-            "TimePicker" | "DatePicker" => (
-                &["value", "format", "min", "max", "disabled", "bind"],
-                &[Opened, Closed, ValueChanged],
-                None,
-            ),
-            "Select" | "ColorPicker" => (
-                &[
-                    "value",
-                    "options",
-                    "searchable",
-                    "allow-clear",
-                    "disabled",
-                    "bind",
-                ],
-                &[Opened, Closed, ValueChanged, SelectionChanged],
-                None,
-            ),
-            "Message" => (
-                &["kind", "text", "duration", "closable", "max-count"],
-                &[Opened, Closed],
-                None,
-            ),
-            "Collapse" => (
-                &["accordion", "icon-position", "trigger", "size"],
-                &[Expanded, Collapsed],
-                KeyedMultiple,
-            ),
-            "Dropdown" => (
-                &["placement", "trigger", "open"],
-                &[Opened, Closed, SelectionChanged],
-                OptionalSingle,
-            ),
-            "Menu" | "ListView" | "TreeView" | "TabView" | "SegmentedControl" => (
-                &["items", "selected", "mode", "disabled", "bind"],
-                &[Activated, SelectionChanged, Expanded, Collapsed],
-                KeyedMultiple,
-            ),
-            "Inspector" | "DetailsPanel" => (
-                &["properties", "search", "categories"],
-                &[ValueChanged],
-                KeyedMultiple,
-            ),
-            "Slider" => (
-                &["value", "min", "max", "step", "disabled", "bind"],
-                &[ValueChanged],
-                None,
-            ),
-            "Switch" => (&["checked", "disabled", "bind"], &[ValueChanged], None),
-            _ => (&[], &[], None),
-        };
-    BuiltinSchema {
-        properties,
-        style_properties: COMMON_STYLE,
-        actions,
+    WidgetDescriptor {
+        tag: tag.to_owned(),
+        default_binding,
+        binding_properties: default_binding.into_iter().collect(),
+        properties: properties.iter().map(|value| (*value).to_owned()).collect(),
+        style_properties: COMMON_STYLE
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect(),
+        actions: actions.to_vec(),
         child_policy,
+        builtin: true,
     }
 }
 
@@ -398,7 +755,7 @@ pub enum UiValue {
 }
 
 impl UiValue {
-    fn display_text(&self) -> String {
+    pub fn display_text(&self) -> String {
         match self {
             Self::Text(value) => value.clone(),
             Self::Number(value) if value.fract().abs() <= f64::EPSILON => format!("{value:.0}"),
@@ -407,7 +764,7 @@ impl UiValue {
         }
     }
 
-    fn as_number(&self) -> Option<f64> {
+    pub fn as_number(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
             Self::Text(value) => value.parse().ok(),
@@ -415,7 +772,7 @@ impl UiValue {
         }
     }
 
-    fn as_bool(&self) -> Option<bool> {
+    pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(value) => Some(*value),
             Self::Text(value) => value.parse().ok(),
@@ -455,6 +812,7 @@ pub struct BuildOutput {
     root: Option<WidgetRef>,
     ids: HashMap<String, WidgetId>,
     bindings: Vec<UiBinding>,
+    binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     commands: CommandMap,
 }
 
@@ -486,7 +844,9 @@ impl BuildOutput {
             };
             changed |= scene
                 .with_widget_mut(binding.widget, |widget| {
-                    apply_binding_to_widget(widget, binding.property, value)
+                    self.binding_adapters
+                        .get(&binding.widget)
+                        .is_some_and(|adapter| adapter.apply(widget, binding.property, value))
                 })
                 .unwrap_or(false);
         }
@@ -509,7 +869,15 @@ impl BuildOutput {
             else {
                 continue;
             };
-            let Some(value) = binding_value_from_action(scene, binding, action) else {
+            let Some(adapter) = self.binding_adapters.get(&binding.widget) else {
+                continue;
+            };
+            let Some(value) = scene
+                .with_widget(binding.widget, |widget| {
+                    adapter.capture(widget, binding.property, action)
+                })
+                .flatten()
+            else {
                 continue;
             };
             if values.get(&binding.path) != Some(&value) {
@@ -521,17 +889,17 @@ impl BuildOutput {
     }
 }
 
-fn binding_value_from_action(
-    scene: &UiScene,
-    binding: &UiBinding,
+fn standard_binding_value_from_action(
+    _widget: &dyn Widget,
+    property: BindingProperty,
     action: &crate::widgets::UiAction,
 ) -> Option<UiValue> {
     use crate::widgets::{UiActionKind, UiActionValue, UiSelectionKey};
 
-    if action.kind == UiActionKind::Cleared && binding.property == BindingProperty::Text {
+    if action.kind == UiActionKind::Cleared && property == BindingProperty::Text {
         return Some(UiValue::Text(String::new()));
     }
-    match (binding.property, action.kind, &action.value) {
+    match (property, action.kind, &action.value) {
         (
             BindingProperty::Value,
             UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
@@ -558,44 +926,6 @@ fn binding_value_from_action(
                 ..
             },
         ) => Some(UiValue::Text(value.clone())),
-        (
-            BindingProperty::Text,
-            UiActionKind::ValueChanged,
-            UiActionValue::Time {
-                hour,
-                minute,
-                second,
-            },
-        ) => {
-            let value = TimeValue::from_hms(*hour, *minute, *second)?;
-            let text = scene
-                .with_widget(binding.widget, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<TimePicker>()
-                        .map(|picker| picker.format_value_for_binding(value))
-                })
-                .flatten()
-                .unwrap_or_else(|| format!("{hour:02}:{minute:02}:{second:02}"));
-            Some(UiValue::Text(text))
-        }
-        (
-            BindingProperty::Text,
-            UiActionKind::ValueChanged,
-            UiActionValue::Date { year, month, day },
-        ) => {
-            let value = DateValue::from_ymd(*year, *month, *day)?;
-            let text = scene
-                .with_widget(binding.widget, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<DatePicker>()
-                        .map(|picker| picker.format_value_for_binding(value))
-                })
-                .flatten()
-                .unwrap_or_else(|| format!("{year:04}-{month:02}-{day:02}"));
-            Some(UiValue::Text(text))
-        }
         (BindingProperty::Text, UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
             Some(UiValue::Text(format_bound_color(
                 Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
@@ -605,105 +935,348 @@ fn binding_value_from_action(
     }
 }
 
-fn apply_binding_to_widget(
+fn time_picker_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    if let (
+        BindingProperty::Text,
+        crate::widgets::UiActionKind::ValueChanged,
+        crate::widgets::UiActionValue::Time {
+            hour,
+            minute,
+            second,
+        },
+    ) = (property, action.kind, &action.value)
+    {
+        let value = TimeValue::from_hms(*hour, *minute, *second)?;
+        let picker = widget.as_any().downcast_ref::<TimePicker>()?;
+        return Some(UiValue::Text(picker.format_value_for_binding(value)));
+    }
+    standard_binding_value_from_action(widget, property, action)
+}
+
+fn date_picker_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    if let (
+        BindingProperty::Text,
+        crate::widgets::UiActionKind::ValueChanged,
+        crate::widgets::UiActionValue::Date { year, month, day },
+    ) = (property, action.kind, &action.value)
+    {
+        let value = DateValue::from_ymd(*year, *month, *day)?;
+        let picker = widget.as_any().downcast_ref::<DatePicker>()?;
+        return Some(UiValue::Text(picker.format_value_for_binding(value)));
+    }
+    standard_binding_value_from_action(widget, property, action)
+}
+
+fn apply_label_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
     value: &UiValue,
 ) -> bool {
-    match property {
-        BindingProperty::Text => {
-            let text = value.display_text();
-            if let Some(label) = widget.as_any_mut().downcast_mut::<Label>() {
-                if label.text() != text {
-                    label.set_text(text);
-                    return true;
-                }
-            } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                if button.label() != text {
-                    button.set_label(text);
-                    return true;
-                }
-            } else if let Some(input) = widget.as_any_mut().downcast_mut::<TextInput>() {
-                if input.text() != text {
-                    input.set_text(text);
-                    return true;
-                }
-            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<TimePicker>() {
-                let value = TimeValue::parse(&text);
-                if picker.value() != value {
-                    picker.set_value(value);
-                    return true;
-                }
-            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<DatePicker>() {
-                let value = DateValue::parse(&text);
-                if picker.value() != value {
-                    picker.set_value(value);
-                    return true;
-                }
-            } else if let Some(select) = widget.as_any_mut().downcast_mut::<Select>() {
-                let value = (!text.is_empty()).then_some(text.as_str());
-                if select.value() != value {
-                    select.set_value(value);
-                    return true;
-                }
-            } else if let Some(picker) = widget.as_any_mut().downcast_mut::<ColorPicker>() {
-                let value = parse_bound_color(&text);
-                if picker.value() != value {
-                    picker.set_value(value);
-                    return true;
-                }
-            }
-        }
-        BindingProperty::Value => {
-            let Some(number) = value.as_number() else {
-                return false;
-            };
-            if let Some(input) = widget.as_any_mut().downcast_mut::<InputNumber>() {
-                if (input.value() - number).abs() > f64::EPSILON {
-                    input.set_value(number);
-                    return true;
-                }
-            } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
-                let number = number as f32;
-                if (slider.value() - number).abs() > f32::EPSILON {
-                    slider.set_value(number);
-                    return true;
-                }
-            } else if let Some(badge) = widget.as_any_mut().downcast_mut::<Badge>() {
-                let count = number.max(0.0).round() as u64;
-                if badge.count() != Some(count) {
-                    badge.set_count(count);
-                    return true;
-                }
-            }
-        }
-        BindingProperty::Checked => {
-            let Some(checked) = value.as_bool() else {
-                return false;
-            };
-            if let Some(control) = widget.as_any_mut().downcast_mut::<Switch>()
-                && control.checked() != checked
-            {
-                control.set_checked(checked);
-                return true;
-            }
-        }
-        BindingProperty::Selected => {
-            let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
-                return false;
-            };
-            if let Some(control) = widget.as_any_mut().downcast_mut::<SegmentedControl>()
-                && let Some(segment) = control.segments().get(index)
-            {
-                let id = segment.id;
-                if control.selected() != Some(id) {
-                    control.set_selected(id);
-                    return true;
-                }
-            }
-        }
+    if property != BindingProperty::Text {
+        return false;
     }
-    false
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Label>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+fn apply_button_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Button>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.label() == value {
+        return false;
+    }
+    widget.set_label(value);
+    true
+}
+
+fn apply_text_input_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<TextInput>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+fn apply_time_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<TimePicker>() else {
+        return false;
+    };
+    let value = TimeValue::parse(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_date_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<DatePicker>() else {
+        return false;
+    };
+    let value = DateValue::parse(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_select_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Select>() else {
+        return false;
+    };
+    let text = value.display_text();
+    let value = (!text.is_empty()).then_some(text.as_str());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_color_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<ColorPicker>() else {
+        return false;
+    };
+    let value = parse_bound_color(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_input_number_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<InputNumber>() else {
+        return false;
+    };
+    if (widget.value() - value).abs() <= f64::EPSILON {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_slider_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number().map(|value| value as f32) else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Slider>() else {
+        return false;
+    };
+    if (widget.value() - value).abs() <= f32::EPSILON {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+fn apply_badge_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Badge>() else {
+        return false;
+    };
+    let value = value.max(0.0).round() as u64;
+    if widget.count() == Some(value) {
+        return false;
+    }
+    widget.set_count(value);
+    true
+}
+
+fn apply_switch_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Switch>() else {
+        return false;
+    };
+    if widget.checked() == value {
+        return false;
+    }
+    widget.set_checked(value);
+    true
+}
+
+fn apply_segmented_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Selected {
+        return false;
+    }
+    let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<SegmentedControl>() else {
+        return false;
+    };
+    let Some(segment) = widget.segments().get(index) else {
+        return false;
+    };
+    let id = segment.id;
+    if widget.selected() == Some(id) {
+        return false;
+    }
+    widget.set_selected(id);
+    true
+}
+
+fn label_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
+}
+
+fn button_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_button_binding, standard_binding_value_from_action)
+}
+
+fn text_input_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_text_input_binding, standard_binding_value_from_action)
+}
+
+fn time_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_time_picker_binding,
+        time_picker_binding_value_from_action,
+    )
+}
+
+fn date_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_date_picker_binding,
+        date_picker_binding_value_from_action,
+    )
+}
+
+fn select_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_select_binding, standard_binding_value_from_action)
+}
+
+fn color_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_color_picker_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+fn input_number_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_input_number_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+fn slider_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_slider_binding, standard_binding_value_from_action)
+}
+
+fn badge_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_badge_binding, standard_binding_value_from_action)
+}
+
+fn switch_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_switch_binding, standard_binding_value_from_action)
+}
+
+fn segmented_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
 }
 
 impl UiDocument {
@@ -718,6 +1291,7 @@ impl UiDocument {
             factories,
             ids: HashMap::new(),
             bindings: Vec::new(),
+            binding_adapters: HashMap::new(),
             commands: CommandMap::default(),
         };
         let root = builder.build_element(&self.root)?;
@@ -725,6 +1299,7 @@ impl UiDocument {
             root: Some(root),
             ids: builder.ids,
             bindings: builder.bindings,
+            binding_adapters: builder.binding_adapters,
             commands: builder.commands,
         })
     }
@@ -735,28 +1310,35 @@ struct Builder<'a> {
     factories: &'a WidgetFactoryRegistry,
     ids: HashMap<String, WidgetId>,
     bindings: Vec<UiBinding>,
+    binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     commands: CommandMap,
+}
+
+impl WidgetBuildContext for Builder<'_> {
+    fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
+        self.build_element(element)
+    }
 }
 
 impl Builder<'_> {
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let style = self.styles.resolve(element)?;
-        let (widget, default_binding) =
-            if let Some(descriptor) = self.factories.builtin(&element.tag) {
-                (
-                    (descriptor.build)(self, element, &style)?,
-                    descriptor.default_binding,
-                )
-            } else {
-                (
-                    self.factories
-                        .build_custom(element, &style)?
-                        .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?,
-                    None,
-                )
-            };
-        self.register_metadata(element, widget.id(), default_binding)?;
+        let registration = self
+            .factories
+            .registration(&element.tag)
+            .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?;
+        validate_child_count(element, registration.descriptor.child_policy)?;
+        let widget = match registration.build {
+            RegisteredFactory::Builtin(build) => build(self, element, &style)?,
+            RegisteredFactory::Custom(build) => build(self, element, &style)?,
+        };
+        self.register_metadata(
+            element,
+            widget.id(),
+            &registration.descriptor,
+            registration.binding,
+        )?;
         Ok(widget)
     }
 
@@ -764,7 +1346,8 @@ impl Builder<'_> {
         &mut self,
         element: &UiElement,
         widget: WidgetId,
-        default_property: Option<BindingProperty>,
+        descriptor: &WidgetDescriptor,
+        binding_adapter: Option<WidgetBindingAdapter>,
     ) -> Result<(), DeclarativeError> {
         if let Some(id) = element.id()
             && self.ids.insert(id.to_string(), widget).is_some()
@@ -783,15 +1366,34 @@ impl Builder<'_> {
                         format!("unknown bind-property '{value}'"),
                     ));
                 }
-                None => default_property.ok_or_else(|| {
+                None => descriptor.default_binding.ok_or_else(|| {
                     build_error(element, "bind requires an explicit bind-property")
                 })?,
             };
+            if !descriptor.binding_properties.contains(&property) {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "{} does not support the {:?} binding property",
+                        descriptor.tag, property
+                    ),
+                ));
+            }
+            let adapter = binding_adapter.ok_or_else(|| {
+                build_error(
+                    element,
+                    format!(
+                        "{} declares binding metadata without an adapter",
+                        descriptor.tag
+                    ),
+                )
+            })?;
             self.bindings.push(UiBinding {
                 widget,
                 path: path.to_string(),
                 property,
             });
+            self.binding_adapters.insert(widget, adapter);
         }
         if let Some(command) = element.attribute("on-click") {
             self.commands.commands.insert(widget, command.to_string());
@@ -3032,6 +3634,32 @@ impl Builder<'_> {
     }
 }
 
+fn validate_child_count(
+    element: &UiElement,
+    policy: WidgetChildPolicy,
+) -> Result<(), DeclarativeError> {
+    let count = element.children.len();
+    let valid = match policy {
+        WidgetChildPolicy::None => count == 0,
+        WidgetChildPolicy::Single => count == 1,
+        WidgetChildPolicy::OptionalSingle => count <= 1,
+        WidgetChildPolicy::Multiple | WidgetChildPolicy::KeyedMultiple => true,
+    };
+    if valid {
+        return Ok(());
+    }
+    let expectation = match policy {
+        WidgetChildPolicy::None => "no children",
+        WidgetChildPolicy::Single => "exactly one child",
+        WidgetChildPolicy::OptionalSingle => "at most one child",
+        WidgetChildPolicy::Multiple | WidgetChildPolicy::KeyedMultiple => unreachable!(),
+    };
+    Err(build_error(
+        element,
+        format!("{} accepts {expectation}, got {count}", element.tag),
+    ))
+}
+
 fn build_dock_item(element: &UiElement, widget: WidgetRef) -> Result<DockItem, DeclarativeError> {
     let size = match element.attribute("size").unwrap_or("auto") {
         "auto" => DockSize::Pixels(widget.preferred_size().x.max(widget.preferred_size().y)),
@@ -3598,7 +4226,9 @@ mod tests {
         assert!(registry.contains("DetailsPanel"));
         assert!(!registry.contains("ProductCard"));
 
-        registry.register("ProductCard", |_, _| Ok(Box::new(Label::new("Product"))));
+        registry
+            .register("ProductCard", |_, _| Ok(Box::new(Label::new("Product"))))
+            .unwrap();
         assert!(registry.contains("ProductCard"));
 
         let output = UiDocument::parse("<ProductCard id=\"card\"/>")
@@ -3623,6 +4253,7 @@ mod tests {
 
         let button = registry.descriptor("Button").unwrap();
         assert_eq!(button.default_binding, Some(BindingProperty::Text));
+        assert_eq!(button.binding_properties, vec![BindingProperty::Text]);
         assert!(
             button
                 .properties
@@ -3638,7 +4269,7 @@ mod tests {
         );
         assert_eq!(
             registry.descriptor("Frame").unwrap().child_policy,
-            WidgetChildPolicy::OptionalSingle
+            WidgetChildPolicy::Single
         );
         assert_eq!(
             registry.descriptor("Collapse").unwrap().child_policy,
@@ -3652,13 +4283,18 @@ mod tests {
         let descriptor = WidgetDescriptor {
             tag: "ProductCard".into(),
             default_binding: Some(BindingProperty::Text),
+            binding_properties: vec![BindingProperty::Text],
             properties: vec!["title".into(), "price".into()],
             style_properties: vec!["background".into()],
             actions: vec![UiActionKind::Activated],
             child_policy: WidgetChildPolicy::OptionalSingle,
             builtin: true,
         };
-        registry.register_descriptor(descriptor, |_, _| Ok(Box::new(Label::new("Product"))));
+        registry
+            .register_bindable_descriptor(descriptor, label_binding(), |_, _| {
+                Ok(Box::new(Label::new("Product")))
+            })
+            .unwrap();
 
         let descriptor = registry.descriptor("ProductCard").unwrap();
         assert!(!descriptor.builtin);
@@ -3666,6 +4302,103 @@ mod tests {
         assert_eq!(descriptor.properties, vec!["title", "price"]);
         assert_eq!(descriptor.actions, vec![UiActionKind::Activated]);
         assert_eq!(descriptor.child_policy, WidgetChildPolicy::OptionalSingle);
+    }
+
+    #[test]
+    fn custom_binding_uses_the_registered_adapter_without_builder_type_branches() {
+        let mut registry = WidgetFactoryRegistry::new();
+        let mut descriptor = WidgetDescriptor::custom("ProductTitle");
+        descriptor.default_binding = Some(BindingProperty::Text);
+        descriptor.binding_properties = vec![BindingProperty::Text];
+        registry
+            .register_bindable_descriptor(descriptor, label_binding(), |_, _| {
+                Ok(Box::new(Label::new("initial")))
+            })
+            .unwrap();
+
+        let document =
+            UiDocument::parse(r#"<ProductTitle id="title" bind="product.title"/>"#).unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let title = output.id("title").unwrap();
+        let mut scene = scene_from(&mut output);
+        assert!(output.apply_bindings(
+            &mut scene,
+            &BTreeMap::from([("product.title".into(), UiValue::Text("Updated".into()))])
+        ));
+        assert_eq!(
+            scene
+                .with_widget(title, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Label>()
+                        .map(|label| label.text().to_owned())
+                })
+                .flatten(),
+            Some("Updated".into())
+        );
+    }
+
+    #[test]
+    fn custom_composite_builds_children_through_the_shared_context() {
+        let mut registry = WidgetFactoryRegistry::new();
+        let mut descriptor = WidgetDescriptor::custom("ProductStack");
+        descriptor.child_policy = WidgetChildPolicy::Multiple;
+        registry
+            .register_composite_descriptor(descriptor, |context, element, _| {
+                let mut panel = Panel::new();
+                panel.set_padding(0.0);
+                for child in &element.children {
+                    panel.add_child(context.build_widget(child)?);
+                }
+                Ok(Box::new(panel))
+            })
+            .unwrap();
+
+        let document = UiDocument::parse(
+            r#"<ProductStack id="stack"><Label id="first"/><Label id="second"/></ProductStack>"#,
+        )
+        .unwrap();
+        let output = document.build(&StyleSheet::default(), &registry).unwrap();
+        assert!(output.id("stack").is_some());
+        assert!(output.id("first").is_some());
+        assert!(output.id("second").is_some());
+    }
+
+    #[test]
+    fn registry_rejects_duplicate_tags_and_binding_metadata_without_adapter() {
+        let mut registry = WidgetFactoryRegistry::new();
+        assert!(
+            registry
+                .register("Button", |_, _| Ok(Box::new(Label::new("x"))))
+                .is_err()
+        );
+
+        let mut descriptor = WidgetDescriptor::custom("BrokenBinding");
+        descriptor.default_binding = Some(BindingProperty::Text);
+        descriptor.binding_properties = vec![BindingProperty::Text];
+        assert!(
+            registry
+                .register_descriptor(descriptor, |_, _| Ok(Box::new(Label::new("x"))))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn descriptor_child_policy_is_enforced_before_factory_execution() {
+        let registry = WidgetFactoryRegistry::new();
+        let error = UiDocument::parse("<Button><Label/></Button>")
+            .unwrap()
+            .build(&StyleSheet::default(), &registry)
+            .err()
+            .expect("button child must be rejected");
+        assert!(error.to_string().contains("accepts no children"));
+
+        let error = UiDocument::parse("<Frame/>")
+            .unwrap()
+            .build(&StyleSheet::default(), &registry)
+            .err()
+            .expect("frame content is required");
+        assert!(error.to_string().contains("exactly one child"));
     }
 
     #[test]

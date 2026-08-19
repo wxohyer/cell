@@ -20,6 +20,10 @@ pub enum DeclarativeError {
     DuplicateId(String),
     #[error("unknown widget type <{0}>")]
     UnknownWidget(String),
+    #[error("widget descriptor <{0}> is already registered")]
+    DuplicateWidgetDescriptor(String),
+    #[error("invalid widget descriptor <{tag}>: {message}")]
+    InvalidWidgetDescriptor { tag: String, message: String },
 }
 
 /// 与具体 Widget 实现无关的 XML 元素节点。

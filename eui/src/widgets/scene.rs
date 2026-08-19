@@ -362,6 +362,22 @@ impl UiScene {
         self.font.clone()
     }
 
+    /// Mutates the scene font service, clears dependent glyph caches, and
+    /// invalidates layout/paint so newly registered application fonts take
+    /// effect on the next frame.
+    pub fn configure_fonts<R>(
+        &mut self,
+        configure: impl FnOnce(&mut crate::FontManager) -> R,
+    ) -> R {
+        let result = {
+            let mut atlas = self.font.borrow_mut();
+            configure(atlas.font_manager_mut())
+        };
+        self.dirty = true;
+        self.last_size = None;
+        result
+    }
+
     /// 更新字体的设备像素倍率，并使场景缓存失效。
     pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
         if !self.font.borrow_mut().set_scale_factor(scale_factor) {
@@ -461,7 +477,10 @@ impl UiScene {
             self.last_size = Some(size);
         }
         if needs_layout {
-            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            let font = self.font.clone();
+            super::widget::with_font_measurement_context(&font, || {
+                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
@@ -479,7 +498,10 @@ impl UiScene {
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
         if size_changed || tree_invalidation(self.root.as_ref()).needs_layout() {
-            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            let font = self.font.clone();
+            super::widget::with_font_measurement_context(&font, || {
+                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.last_size = Some(size);
@@ -537,7 +559,10 @@ impl UiScene {
             self.last_size = Some(size);
         }
         if needs_layout {
-            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            let font = self.font.clone();
+            super::widget::with_font_measurement_context(&font, || {
+                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
@@ -873,7 +898,10 @@ impl UiScene {
         // 否则会出现视觉状态已结束、子树仍停留在上一帧矩形的情况。
         let post_interaction_layout_started = Instant::now();
         if frame.post_interaction_layout {
-            self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            let font = self.font.clone();
+            super::widget::with_font_measurement_context(&font, || {
+                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+            });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;

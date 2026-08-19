@@ -104,6 +104,8 @@
           <Frame class="inspector-card"><VBox class="inspector-content">
             <HBox class="kv"><Label class="muted key">Target</Label><Label class="value" bind="runtime.target"/></HBox>
             <HBox class="kv"><Label class="muted key">Viewport</Label><Label class="value" bind="runtime.viewport"/></HBox>
+            <HBox class="kv"><Label class="muted key">Font</Label><Label class="value" bind="runtime.font-family"/></HBox>
+            <HBox class="kv"><Label class="muted key">Font Source</Label><Label class="value" bind="runtime.font-source"/></HBox>
             <HBox class="kv"><Label class="muted key">Draw Call</Label><Label class="value" bind="metrics.draw-calls"/></HBox>
             <HBox class="kv"><Label class="muted key">Meshes</Label><Label class="value" bind="metrics.meshes"/></HBox>
             <HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox>

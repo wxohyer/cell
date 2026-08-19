@@ -106,7 +106,10 @@ Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于�
 
 默认字体属于构建必需资源：`build.rs` 在 Rust 编译前拒绝 Git LFS pointer、空壳文件、
 无效 SFNT/TTC 目录与越界表记录。编译进 EUI 的默认字体因此可安全构造；应用动态提供的
-字体通过 `FontAtlas::from_bytes`/`add_font_from_bytes` 返回 `FontLoadError`，不得 panic。
+字体资源通过 `FontManager`/`FontDatabase` 注册和匹配，Scene 的测量与绘制共享同一个字体
+上下文。`FontAtlas` 只维护 glyph cache 和灰度纹理；字体缺失时按应用、系统 UI、系统
+fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontLoadError`，不得 panic。
+完整设计见[字体系统](fonts.md)。
 
 ## 与其他模块协作
 

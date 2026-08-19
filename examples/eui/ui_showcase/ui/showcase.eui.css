@@ -1,3 +1,4 @@
+Label { font-family: system-ui, sans-serif; }
 .showcase-root { padding: 0; background: #0c1015; }
 .app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-hit-extend: 4; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
 .chrome-frame { padding: 0; background: #171c23; border-color: #303a46; border-width: 1; }
@@ -105,7 +106,7 @@
 .swatch.surface { background: #1a1f27; border-color: #3a4553; border-width: 1; }
 .swatch.elevated { background: #222a34; border-color: #455365; border-width: 1; }
 .swatch.accent-swatch { background: #2088c7; color: #ffffff; }
-.code-label { color: #b7c8dc; background: #11161d; border-color: #3a4553; border-width: 1; font-size: 11; padding: 10 12; }
+.code-label { color: #b7c8dc; background: #11161d; border-color: #3a4553; border-width: 1; font-size: 11; font-family: monospace; padding: 10 12; }
 .foundation-grid { padding: 0; spacing: 12 12; }
 .large-icon { size: 34; color: #58d88b; background: #203d35; border-color: #315c4e; border-width: 1; corner-radius: 7; }
 

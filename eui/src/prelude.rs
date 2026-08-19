@@ -9,12 +9,17 @@ pub use crate::declarative::{
     DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet, UiBinding, UiDocument,
     UiElement, UiValue, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
+pub use crate::font::{
+    FontFamily, FontFamilyList, FontManager, FontRequest, FontResolutionStatus, FontRole,
+    FontSourceKind,
+};
 pub use crate::frame::{Frame, Margin, Shadow};
 pub use crate::motion::{InteractionMotion, MotionTheme, TransitionSpec};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{
     FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
+    ThemeTypography,
 };
 
 pub use crate::widget_api::*;

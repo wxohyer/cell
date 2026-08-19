@@ -46,6 +46,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 criterion = { version = "0.7.0", features = ["html_reports"] }
 env_logger = "0.11.11"
 fontdue = "0.8.0"
+fontdb = "0.24.0"
 gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
 getrandom = "0.3.4"
 image = { version = "0.25.10", default-features = false }

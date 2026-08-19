@@ -66,6 +66,14 @@ impl UiRuntime {
         self.scene.font_atlas()
     }
 
+    /// Configures application fonts while preserving the runtime and widget tree.
+    pub fn configure_fonts<R>(
+        &mut self,
+        configure: impl FnOnce(&mut crate::FontManager) -> R,
+    ) -> R {
+        self.scene.configure_fonts(configure)
+    }
+
     /// 设置显示器缩放倍率，让字体图集按真实设备像素生成。
     pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
         self.scene.set_scale_factor(scale_factor)

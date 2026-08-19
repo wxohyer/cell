@@ -61,6 +61,7 @@ fn build_general_native() -> WidgetRef {
         TextStyle {
             color: TEXT,
             font_size: 14.0,
+            ..TextStyle::default()
         },
     ));
     text_card.push(caption("Text 使用通用文本管线。"));

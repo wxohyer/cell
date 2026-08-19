@@ -4,6 +4,7 @@ use math::{Color32, CornerRadii, Stroke, Vec2};
 use thiserror::Error;
 
 use crate::{
+    font::FontRole,
     frame::{Margin, Shadow},
     motion::MotionTheme,
 };
@@ -45,12 +46,35 @@ pub struct ThemeMetrics {
     pub spacing: f32,
 }
 
+/// Semantic font roles used by theme-managed widgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeTypography {
+    pub ui: FontRole,
+    pub body: FontRole,
+    pub title: FontRole,
+    pub code: FontRole,
+    pub monospace: FontRole,
+}
+
+impl Default for ThemeTypography {
+    fn default() -> Self {
+        Self {
+            ui: FontRole::Ui,
+            body: FontRole::Body,
+            title: FontRole::Title,
+            code: FontRole::Code,
+            monospace: FontRole::Monospace,
+        }
+    }
+}
+
 /// Complete runtime-selectable EUI theme.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub mode: ThemeMode,
     pub palette: ThemePalette,
     pub metrics: ThemeMetrics,
+    pub typography: ThemeTypography,
     pub frames: Style,
     pub motion: MotionTheme,
 }
@@ -93,6 +117,7 @@ impl Theme {
             mode: ThemeMode::Dark,
             palette,
             metrics: ThemeMetrics::default(),
+            typography: ThemeTypography::default(),
             frames: Style::from_theme(ThemeMode::Dark, palette),
             motion: MotionTheme::default(),
         }
@@ -118,6 +143,7 @@ impl Theme {
             mode: ThemeMode::Light,
             palette,
             metrics: ThemeMetrics::default(),
+            typography: ThemeTypography::default(),
             frames: Style::from_theme(ThemeMode::Light, palette),
             motion: MotionTheme::default(),
         }

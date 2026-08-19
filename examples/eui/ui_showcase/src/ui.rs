@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Dropdown, FontAtlas, Message,
-    MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiValue,
-    WidgetFactoryRegistry, WidgetId, WrapBox,
+    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Dropdown, FontAtlas, FontRequest,
+    Message, MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime,
+    UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{ActiveStatGroups, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
@@ -66,16 +66,38 @@ impl UiShowcase {
     fn build() -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_factories(&mut factories).expect("showcase factories must have unique valid tags");
-        let declarative = DeclarativeUi::new(
+        let mut declarative = DeclarativeUi::new(
             SHOWCASE_XML,
             SHOWCASE_CSS,
             &factories,
             default_view_model(),
             Color32::from_rgb(15, 19, 24),
-            FontAtlas::from_bytes(include_bytes!("../../../../eui/assets/fonts/simsun.ttf"))
-                .expect("embedded showcase font must be a valid SFNT resource"),
+            FontAtlas::default(),
         )
         .expect("failed to build Cell EUI Showcase");
+        let font_resolution = declarative
+            .runtime()
+            .font_atlas()
+            .borrow()
+            .font_manager()
+            .resolve_fallback(&FontRequest::default(), '中');
+        declarative.view_model_mut().insert(
+            "runtime.font-family".into(),
+            UiValue::Text(
+                font_resolution
+                    .family
+                    .unwrap_or_else(|| "unresolved".into()),
+            ),
+        );
+        declarative.view_model_mut().insert(
+            "runtime.font-source".into(),
+            UiValue::Text(
+                font_resolution
+                    .source
+                    .map(|source| format!("{source:?}"))
+                    .unwrap_or_else(|| "Unresolved".into()),
+            ),
+        );
         let ids = ShowcaseIds::from_output(declarative.output())
             .expect("showcase document is missing required ids");
         let mut showcase = Self {
@@ -742,6 +764,14 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         (
             "runtime.viewport".into(),
             UiValue::Text("waiting for host".into()),
+        ),
+        (
+            "runtime.font-family".into(),
+            UiValue::Text("resolving".into()),
+        ),
+        (
+            "runtime.font-source".into(),
+            UiValue::Text("resolving".into()),
         ),
         ("runtime.web-state".into(), UiValue::Text(WEB_STATE.into())),
         (

@@ -3,8 +3,13 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size};
-use crate::renderer::Renderer;
+use super::widget::{
+    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_font,
+};
+use crate::{
+    font::{FontFamilyList, FontRequest, FontRole},
+    renderer::Renderer,
+};
 
 /// 最基础的文本控件，仅负责展示一段静态文本
 #[derive(Clone, Debug)]
@@ -58,7 +63,12 @@ impl Widget for Text {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        estimate_text_size(&self.content, self.style.font_size)
+        estimate_text_size_with_font(
+            &self.content,
+            self.style.font_size,
+            self.style.font_role,
+            self.style.font_families.as_ref(),
+        )
     }
 
     fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
@@ -76,12 +86,17 @@ impl Widget for Text {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_text(
+        let request = FontRequest {
+            role: self.style.font_role,
+            families: self.style.font_families.clone(),
+        };
+        renderer.draw_text_with_request(
             self.bounds.min,
             &self.content,
             self.style.color,
             self.style.font_size,
             None,
+            &request,
         );
     }
 
@@ -104,10 +119,12 @@ impl Widget for Text {
 
 /// 文本样式：目前仅包含颜色与字号
 /// 文本控件的外观配置。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TextStyle {
     pub color: Color32,
     pub font_size: f32,
+    pub font_role: FontRole,
+    pub font_families: Option<FontFamilyList>,
 }
 
 impl Default for TextStyle {
@@ -115,6 +132,8 @@ impl Default for TextStyle {
         Self {
             color: Color32::white(),
             font_size: 15.0,
+            font_role: FontRole::Body,
+            font_families: None,
         }
     }
 }

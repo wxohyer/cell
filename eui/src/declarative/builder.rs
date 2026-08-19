@@ -11,7 +11,7 @@ use std::{
 use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
-    Frame, Margin,
+    FontFamilyList, Frame, Margin,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox,
@@ -723,6 +723,7 @@ fn builtin_descriptor(
         "border-width",
         "corner-radius",
         "font-size",
+        "font-family",
     ];
     WidgetDescriptor {
         tag: tag.to_owned(),
@@ -1663,6 +1664,7 @@ impl Builder<'_> {
                 "border-width",
                 "padding",
                 "font-size",
+                "font-family",
                 "min-width",
                 "min-height",
             ],
@@ -1685,6 +1687,11 @@ impl Builder<'_> {
         }
         if let Some(value) = number(element, style, "font-size")? {
             target.font_size = value;
+        }
+        if let Some(value) = property(element, style, "font-family") {
+            target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+                build_error(element, format!("invalid font-family '{value}': {error}"))
+            })?);
         }
         let min_width = number(element, style, "min-width")?;
         let min_height = number(element, style, "min-height")?;
@@ -4254,6 +4261,26 @@ mod tests {
             .build(&StyleSheet::default(), &registry)
             .unwrap();
         assert!(output.id("card").is_some());
+    }
+
+    #[test]
+    fn label_accepts_css_font_family_fallback_stack() {
+        let document = UiDocument::parse(r#"<Label id="localized">中文 Text</Label>"#).unwrap();
+        let style = StyleSheet::parse(
+            r#"Label { font-family: "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; }"#,
+        )
+        .unwrap();
+        let mut output = document
+            .build(&style, &WidgetFactoryRegistry::new())
+            .unwrap();
+        let root = output.take_root();
+        let label = root.as_any().downcast_ref::<Label>().unwrap();
+        let families = label.style().font_families.as_ref().unwrap();
+        assert_eq!(families.families().len(), 4);
+        assert_eq!(
+            families.families()[0],
+            crate::FontFamily::named("PingFang SC")
+        );
     }
 
     #[test]

@@ -582,7 +582,7 @@ fn build_runtime_profiled(
                 "CellUiEditor",
                 size,
                 Color32::from_rgb(17, 23, 34),
-                eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf")),
+                eui::FontAtlas::default(),
                 &mut observe,
             )?
         }

@@ -57,7 +57,7 @@ impl WidgetsDemo {
             "WidgetsExample",
             size,
             Color32::from_rgb(16, 20, 27),
-            FontAtlas::from_bytes(include_bytes!("../../../../eui/assets/fonts/simsun.ttf")),
+            FontAtlas::default(),
         )
         .expect("failed to build declarative EUI widgets example");
         let ids = WidgetIds::from_output(declarative.output())

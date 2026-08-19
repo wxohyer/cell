@@ -1,8 +1,13 @@
 # EUI Theme
 
-`Theme` 是 EUI 运行时视觉令牌的单一入口，由语义色、共享尺寸、Frame 视觉和
-`MotionTheme` 组成。深色主题采用控件视觉规范中的已批准令牌；浅色主题是保持同等
+`Theme` 是 EUI 运行时视觉令牌的单一入口，由语义色、共享尺寸、Frame 视觉、
+`ThemeTypography` 和 `MotionTheme` 组成。Typography 提供 `font.ui`、`font.body`、
+`font.title`、`font.code` 与 `font.monospace` 语义角色。深色主题采用控件视觉规范中的
+已批准令牌；浅色主题是保持同等
 语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
+
+声明式 Label 可用 `font-family` 覆盖语义角色；字体族由 `FontManager` 解析，Widget 不
+接触字体路径。详见[字体系统](fonts.md)。
 
 ```rust
 use eui::{Theme, UiRuntime};

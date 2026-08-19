@@ -17,8 +17,8 @@
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
 - 区分 Paint/Layout 的失效协议和统一子节点遍历，避免纯视觉动画重复布局；
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
-- 按设备像素倍率生成字体、圆角填充和连续折线的覆盖抗锯齿；构建期拒绝 LFS pointer 与
-  损坏的 SFNT 目录，应用字体加载返回可恢复 `FontLoadError`；
+- 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
+  fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
@@ -60,6 +60,7 @@ cargo run -p eui_test
 - [事件系统](docs/event-system.md)
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
+- [字体注册、匹配与 fallback](docs/fonts.md)
 - [复合控件参考](docs/components.md)
 - [EUI Widgets 示例](../examples/eui/widgets/README.md)
 - [统一输入、事件、图层与焦点内核 ADR](../docs/adr/0011-eui-runtime-foundations.md)

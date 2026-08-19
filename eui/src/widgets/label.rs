@@ -3,8 +3,11 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size};
+use super::widget::{
+    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_font,
+};
 use crate::{
+    font::{FontFamilyList, FontRequest, FontRole},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -85,7 +88,12 @@ impl Widget for Label {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let text_size = estimate_text_size(&self.text, self.style.font_size);
+        let text_size = estimate_text_size_with_font(
+            &self.text,
+            self.style.font_size,
+            self.style.font_role,
+            self.style.font_families.as_ref(),
+        );
         let mut size = Vec2::new(
             text_size.x + self.style.padding.x * 2.0,
             text_size.y + self.style.padding.y * 2.0,
@@ -130,12 +138,17 @@ impl Widget for Label {
             );
         }
 
-        renderer.draw_text(
+        let request = FontRequest {
+            role: self.style.font_role,
+            families: self.style.font_families.clone(),
+        };
+        renderer.draw_text_with_request(
             self.text_origin,
             &self.text,
             self.style.text_color,
             self.style.font_size,
             None,
+            &request,
         );
     }
 
@@ -164,7 +177,7 @@ impl Widget for Label {
 }
 
 /// 标签控件的外观配置，包括字体、颜色与边距。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LabelStyle {
     pub text_color: Color32,
     pub background: Option<Color32>,
@@ -172,6 +185,8 @@ pub struct LabelStyle {
     pub border_width: f32,
     pub padding: Vec2,
     pub font_size: f32,
+    pub font_role: FontRole,
+    pub font_families: Option<FontFamilyList>,
     pub min_size: Option<Vec2>,
 }
 
@@ -184,6 +199,8 @@ impl Default for LabelStyle {
             border_width: 1.0,
             padding: Vec2::new(6.0, 3.0),
             font_size: 15.0,
+            font_role: FontRole::Ui,
+            font_families: None,
             min_size: None,
         }
     }
@@ -198,6 +215,8 @@ impl LabelStyle {
             border_width: 1.0,
             padding: Vec2::new(6.0, 3.0),
             font_size: 15.0,
+            font_role: theme.typography.body,
+            font_families: None,
             min_size: None,
         }
     }

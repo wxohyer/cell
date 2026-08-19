@@ -19,8 +19,8 @@ trunk serve
 
 macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准 `.app` 的
 `Contents/MacOS/`，并复用 [`macos/Info.plist`](macos/Info.plist)。这样窗口具有稳定的
-`dev.cell.ui-showcase` bundle identifier，便于辅助功能和视觉验收工具定位；字体仍由
-crate 构建脚本验证并嵌入二进制，不从 `.app` 外部加载 `.ttf`。
+`dev.cell.ui-showcase` bundle identifier，便于辅助功能和视觉验收工具定位。Desktop
+优先使用系统 UI 字体，Web 使用逻辑 `system-ui`，两者最终都能回退到 Cell 内置字体。
 
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
 视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；

@@ -13,7 +13,7 @@ use crate::widgets::Widget;
 
 use crate::frame::Shadow;
 
-use crate::font::{FontAtlas, FontId, TextLayout};
+use crate::font::{FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout};
 use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
@@ -452,6 +452,30 @@ impl<'a> Renderer<'a> {
             .layout_text_with_font(text, font_size, origin, max_width, font)
     }
 
+    pub fn layout_text_with_role(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        role: FontRole,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_role(text, font_size, origin, max_width, role)
+    }
+
+    pub fn layout_text_with_families(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        families: FontFamilyList,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_families(text, font_size, origin, max_width, families)
+    }
+
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
     pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
@@ -485,6 +509,25 @@ impl<'a> Renderer<'a> {
 
         let layout =
             self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_request(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+        request: &FontRequest,
+    ) -> TextLayout {
+        let layout = match &request.families {
+            Some(families) => {
+                self.layout_text_with_families(text, font_size, origin, max_width, families.clone())
+            }
+            None => self.layout_text_with_role(text, font_size, origin, max_width, request.role),
+        };
         self.draw_text_layout(&layout, color);
         layout
     }

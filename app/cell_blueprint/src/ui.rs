@@ -62,7 +62,7 @@ struct RunningBlueprint {
 
 impl BlueprintUi {
     pub fn new() -> Self {
-        let font = FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+        let font = FontAtlas::default();
         let mut details_panel = DetailsPanel::new("Details Panel");
         details_panel.set_subtitle("所选蓝图节点的属性");
         details_panel.set_empty_message("在画布中选择一个节点以查看属性");

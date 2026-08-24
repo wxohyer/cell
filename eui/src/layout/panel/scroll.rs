@@ -56,6 +56,10 @@ pub enum ScrollbarPress {
 pub struct ScrollbarState {
     pub track: Option<Rect>,
     pub thumb: Option<Rect>,
+    /// Whether the pointer is currently within the owning scroll container.
+    /// Geometry remains available while hidden so the bar can appear without a
+    /// relayout when the pointer enters.
+    pub container_hovered: bool,
     pub thumb_hovered: bool,
     pub thumb_pressed: bool,
     pub thumb_drag_anchor: f32,
@@ -72,6 +76,7 @@ impl ScrollbarState {
         Self {
             track: None,
             thumb: None,
+            container_hovered: false,
             thumb_hovered: false,
             thumb_pressed: false,
             thumb_drag_anchor: 0.0,
@@ -81,6 +86,7 @@ impl ScrollbarState {
     pub fn reset(&mut self) {
         self.track = None;
         self.thumb = None;
+        self.container_hovered = false;
         self.thumb_hovered = false;
         self.thumb_pressed = false;
         self.thumb_drag_anchor = 0.0;
@@ -150,6 +156,19 @@ impl ScrollbarState {
         let changed = hovered != self.thumb_hovered;
         self.thumb_hovered = hovered;
         changed
+    }
+
+    /// Updates the owning scroll container hover state. Scrollbars follow the
+    /// VS Code convention: their chrome is hidden until the pointer enters the
+    /// scrollable container, while an active drag remains visible.
+    pub fn set_container_hovered(&mut self, hovered: bool) -> bool {
+        let changed = hovered != self.container_hovered;
+        self.container_hovered = hovered;
+        changed
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.track.is_some() && (self.container_hovered || self.thumb_pressed)
     }
 
     /// Begins a thumb drag or returns the normalized destination of a track press.
@@ -262,6 +281,7 @@ mod tests {
         let mut state = ScrollbarState {
             track: Some(track),
             thumb: Some(thumb),
+            container_hovered: false,
             thumb_hovered: true,
             thumb_pressed: true,
             thumb_drag_anchor: 4.0,
@@ -274,6 +294,30 @@ mod tests {
         assert!(!state.thumb_pressed);
         assert_eq!(state.thumb_drag_anchor, 0.0);
         assert!(!state.cancel_interaction());
+    }
+
+    #[test]
+    fn scrollbar_visibility_follows_container_hover_but_preserves_active_drag() {
+        let mut state = ScrollbarState::new();
+        state.layout(
+            ScrollAxis::Vertical,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 100.0)),
+            25.0,
+            100.0,
+            ScrollMetrics {
+                max_scroll: 75.0,
+                offset: 0.0,
+            },
+            8.0,
+        );
+        assert!(!state.is_visible());
+        assert!(state.set_container_hovered(true));
+        assert!(state.is_visible());
+        state.pointer_down(ScrollAxis::Vertical, Vec2::new(4.0, 10.0));
+        assert!(state.set_container_hovered(false));
+        assert!(state.is_visible());
+        state.pointer_up(Vec2::new(40.0, 40.0));
+        assert!(!state.is_visible());
     }
 
     #[test]

@@ -19,13 +19,14 @@ use crate::{
     widgets::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
         BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
-        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Dropdown,
-        DropdownPlacement, DropdownTrigger, FrameContainer, Icon, InputNumber, Inspector,
-        InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
-        MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, RetainerPanel, SegmentedControl, Select, SelectOption, Slider, Switch,
-        TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind,
-        UiFrame, UiScene, Widget, WidgetId, WidgetRef,
+        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Drawer,
+        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameContainer, Icon,
+        InputNumber, Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView,
+        ListViewStyle, Menu, MenuEntry, MenuMode, Message, MessageConfig, MessageKind,
+        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
+        SegmentedControl, Select, SelectOption, Slider, Switch, TabView, TextInput, TimePicker,
+        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, Widget,
+        WidgetId, WidgetRef,
     },
 };
 
@@ -604,6 +605,29 @@ impl WidgetFactoryRegistry {
             &["kind", "text", "duration", "closable", "max-count"],
             &[Opened, Closed],
             NoChildren
+        );
+        builtin!(
+            "Drawer",
+            None,
+            None,
+            build_drawer,
+            &[
+                "title",
+                "placement",
+                "size",
+                "open",
+                "mask",
+                "mask-closable",
+                "keyboard",
+                "closable",
+                "mask-color",
+                "content-padding",
+                "header-height",
+                "close-color",
+                "close-hover-background"
+            ],
+            &[Closed],
+            Single
         );
         builtin!(
             "Collapse",
@@ -3001,6 +3025,115 @@ impl Builder<'_> {
         Ok(message)
     }
 
+    fn build_drawer(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Drawer, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut drawer = Drawer::new(content);
+        if let Some(value) = property(element, style, "title") {
+            drawer.set_title(value);
+        }
+        if let Some(value) = property(element, style, "placement") {
+            drawer.set_placement(match value.to_ascii_lowercase().as_str() {
+                "left" => DrawerPlacement::Left,
+                "right" => DrawerPlacement::Right,
+                "top" => DrawerPlacement::Top,
+                "bottom" => DrawerPlacement::Bottom,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        format!(
+                            "Drawer placement must be left, right, top, or bottom, got '{value}'"
+                        ),
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "size") {
+            let size = match value.to_ascii_lowercase().as_str() {
+                "default" => Drawer::DEFAULT_SIZE,
+                "large" => Drawer::LARGE_SIZE,
+                _ => value.parse::<f32>().map_err(|_| {
+                    build_error(
+                        element,
+                        format!("Drawer size must be default, large, or a number, got '{value}'"),
+                    )
+                })?,
+            };
+            if !size.is_finite() || size <= 0.0 {
+                return Err(build_error(
+                    element,
+                    "Drawer size must be positive and finite",
+                ));
+            }
+            drawer.set_size(size);
+        }
+        let _ = drawer.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        drawer.set_mask(bool_property(element, style, "mask")?.unwrap_or(true));
+        drawer.set_mask_closable(bool_property(element, style, "mask-closable")?.unwrap_or(true));
+        drawer.set_dismiss_on_escape(bool_property(element, style, "keyboard")?.unwrap_or(true));
+        drawer.set_closable(bool_property(element, style, "closable")?.unwrap_or(true));
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "mask-color",
+                "border-color",
+                "border-width",
+                "color",
+                "font-size",
+                "content-padding",
+                "padding",
+                "header-height",
+                "close-color",
+                "close-hover-background",
+                "corner-radius",
+            ],
+        ) {
+            let target = drawer.style_mut();
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "mask-color")?.flatten() {
+                target.mask_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.title_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.title_font_size = value.max(1.0);
+            }
+            if let Some(value) = vector(element, style, "content-padding")? {
+                target.content_padding = value;
+            } else if let Some(value) = vector(element, style, "padding")? {
+                target.content_padding = value;
+            }
+            if let Some(value) = number(element, style, "header-height")? {
+                target.header_height = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "close-color")?.flatten() {
+                target.close_color = value;
+            }
+            if let Some(value) = color(element, style, "close-hover-background")?.flatten() {
+                target.close_hover_background = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+        }
+        Ok(drawer)
+    }
+
     fn build_tab_view(
         &mut self,
         element: &UiElement,
@@ -4287,7 +4420,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 35);
+        assert_eq!(descriptors.len(), 36);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(
@@ -4320,6 +4453,9 @@ mod tests {
             registry.descriptor("Collapse").unwrap().child_policy,
             WidgetChildPolicy::KeyedMultiple
         );
+        let drawer = registry.descriptor("Drawer").unwrap();
+        assert_eq!(drawer.child_policy, WidgetChildPolicy::Single);
+        assert_eq!(drawer.actions, vec![UiActionKind::Closed]);
     }
 
     #[test]
@@ -4717,6 +4853,40 @@ mod tests {
             Color32::from_rgb(0, 21, 41)
         );
         assert_eq!(dropdown.style().popup_min_width, 188.0);
+    }
+
+    #[test]
+    fn builds_drawer_with_content_placement_and_style() {
+        let styles = StyleSheet::parse(
+            ".details { background: #1a2028; mask-color: #00000073; content-padding: 18 20; }",
+        )
+        .unwrap();
+        let mut output = UiDocument::parse(
+            r#"
+            <Drawer id="details" class="details" title="Details" placement="left"
+                    size="large" open="true" mask="true" keyboard="true">
+              <VBox><TextInput id="drawer-input"/></VBox>
+            </Drawer>
+            "#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+
+        assert!(output.id("details").is_some());
+        assert!(output.id("drawer-input").is_some());
+        let root = output.take_root();
+        let drawer = root
+            .as_any()
+            .downcast_ref::<Drawer>()
+            .expect("Drawer XML should build a Drawer widget");
+        assert_eq!(drawer.title(), "Details");
+        assert_eq!(drawer.placement(), DrawerPlacement::Left);
+        assert_eq!(drawer.size(), Drawer::LARGE_SIZE);
+        assert!(drawer.is_open());
+        assert!(drawer.is_masked());
+        assert_eq!(drawer.style().background, Color32::from_rgb(26, 32, 40));
+        assert_eq!(drawer.style().content_padding, Vec2::new(20.0, 18.0));
     }
 
     #[test]

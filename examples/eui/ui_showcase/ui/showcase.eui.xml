@@ -49,7 +49,7 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 48" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 49" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
@@ -59,7 +59,7 @@
                 <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
                 <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
-                <Button class="nav-button" text="Feedback &amp; Overlay · 4" on-click="nav-feedback"/>
+                <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
                 <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
               </VBox>
             </CollapseItem>
@@ -77,9 +77,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">45 + 3</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="48" value="48"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 45</Label><Label class="tiny">Composites 3</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">46 + 3</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="49" value="49"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 46</Label><Label class="tiny">Composites 3</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -99,7 +99,7 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">API CAPABILITY</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="chip-row"><Label class="value-accent">ALL 48</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-accent">ALL 49</Label><Label class="value-chip">XML / CSS</Label></HBox>
             <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
             <Label class="tiny">能力标签来自当前 API，不按设计稿虚构。</Label>
           </VBox></Frame>
@@ -133,7 +133,7 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">48 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">49 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
@@ -141,7 +141,7 @@
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Dropdown · Tabs</Label><Label class="accent-caption">5 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">10 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
-              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover</Label><Label class="danger-pill">4 OVERLAYS</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover · Drawer</Label><Label class="danger-pill">5 OVERLAYS</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">13 LAYOUTS</Label></VBox></Frame>
               <Frame class="category-card composite-card"><VBox class="category-content"><Label class="card-title">eui_components</Label><Label class="muted">应用级组合控件，保持 eui → components → app</Label><HBox class="chip-row"><Label class="value-chip">≡ LogView</Label><Label class="value-chip">⌁ StatOverlay</Label><Label class="value-chip">▦ WorkspaceShell</Label></HBox></VBox></Frame>
             </UniformGridPanel>
@@ -188,7 +188,7 @@
           </VBox></Panel></Tab>
 
           <Tab title="Feedback"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 4 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Message、Modal、Popover、Popconfirm 的浮层必须位于场景级绘制顺序。</Label>
+            <Label class="eyebrow">FEEDBACK &amp; OVERLAY · 5 COMPONENTS</Label><Label class="hero-title small-title">反馈与浮层</Label><Label class="hero-subtitle">Message、Modal、Popover、Popconfirm、Drawer 的浮层必须位于场景级绘制顺序。</Label>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Message · Declarative host</Label><HBox class="demo-row"><Button class="demo-button info" text="Info" on-click="message-info"/><Button class="demo-button success" text="Success" on-click="message-success"/><Button class="demo-button warning" text="Warning" on-click="message-warning"/><Button class="demo-button danger" text="Error" on-click="message-error"/></HBox></VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <HBox class="section-row"><Label class="page-title">Interactive overlay stage</Label><Label class="value-chip">Scene managed</Label></HBox>
@@ -200,6 +200,16 @@
                 <Button class="demo-button primary" text="打开 Modal" on-click="feedback-open-modal"/>
               </HBox>
               <Label class="tiny">Popover 点击外部关闭；Popconfirm 使用真实确认/取消按钮；Modal 遮罩阻止背景控件响应。</Label>
+            </VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <HBox class="section-row"><Label class="page-title">Drawer · edge placement</Label><Label class="value-chip">Declarative + portal</Label></HBox>
+              <Label class="muted">选择方向后从应用视口边缘滑入；可测试遮罩点击、Esc、关闭按钮和抽屉内部输入控件。</Label>
+              <HBox class="demo-row">
+                <Button class="demo-button" text="Left" on-click="drawer-left"/>
+                <Button class="demo-button primary" text="Right" on-click="drawer-right"/>
+                <Button class="demo-button" text="Top" on-click="drawer-top"/>
+                <Button class="demo-button" text="Bottom" on-click="drawer-bottom"/>
+              </HBox>
             </VBox></Frame>
           </VBox></Panel></Tab>
 
@@ -244,4 +254,19 @@
   </DockPanel>
 </SizeBox>
 <ConsoleDrawer id="runtime-console"/>
+<Drawer id="showcase-drawer" class="showcase-drawer" title="Drawer · component details" placement="right" size="378" open="false" mask="true" mask-closable="true" keyboard="true" closable="true">
+  <VBox class="drawer-content">
+    <Label class="eyebrow">EUI OVERLAY</Label>
+    <Label class="drawer-title">可复用的应用级抽屉</Label>
+    <Label class="muted">内容不会参与底层页面排版；焦点被限制在抽屉作用域内，关闭后由 Scene 恢复。</Label>
+    <TextInput class="drawer-input" placeholder="在抽屉内输入，验证焦点与键盘"/>
+    <Frame class="drawer-detail-card"><VBox class="drawer-detail-content">
+      <Label class="card-title">当前能力</Label>
+      <Label class="value">四方向 · 默认 / large / 自定义尺寸</Label>
+      <Label class="value">遮罩关闭 · Esc · 关闭按钮 · 退出动效</Label>
+      <Label class="value">Overlay stack · focus scope · portal rendering</Label>
+    </VBox></Frame>
+    <Button class="demo-button primary drawer-close-action" text="完成并关闭" on-click="drawer-close"/>
+  </VBox>
+</Drawer>
 </Panel>

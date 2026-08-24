@@ -11,7 +11,7 @@
 - 以 `LayoutConstraints`/`measure`/`arrange` 为权威入口的两阶段布局与逻辑像素坐标；
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
-- 统一 `OverlayManager`，让绘制、命中阻断和 Modal 焦点读取同一浮层栈；
+- 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
 - 保序 `UiMesh` 绘制区段，正确交错几何、图片、文字与 Portal 浮层；
 - 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；
@@ -19,7 +19,7 @@
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
   fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；
-- Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Tree 等控件；
+- Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Drawer、Tree 等控件；
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
   `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；

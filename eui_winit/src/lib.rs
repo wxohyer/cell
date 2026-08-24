@@ -498,7 +498,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .upload_mesh(&self.bootstrap.context, &output.mesh);
             self.has_uploaded_mesh = true;
         }
-        self.apply_cursor(cursor);
+        // `None` means that this frame did not evaluate a pointer cursor (for
+        // example an animation-only frame). Keep the last platform cursor in
+        // that case instead of resetting it every redraw.
+        if let Some(cursor) = cursor {
+            self.apply_cursor(cursor);
+        }
         self.apply_ime(ime);
     }
 
@@ -528,13 +533,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
     }
 
-    fn apply_cursor(&mut self, cursor: Option<CursorIcon>) {
-        if self.cursor_icon == cursor {
+    fn apply_cursor(&mut self, cursor: CursorIcon) {
+        if self.cursor_icon == Some(cursor) {
             return;
         }
-        self.cursor_icon = cursor;
-        self.window
-            .set_cursor(cursor.map(map_cursor).unwrap_or(WinitCursorIcon::Default));
+        self.cursor_icon = Some(cursor);
+        self.window.set_cursor(map_cursor(cursor));
     }
 
     fn apply_ime(&self, position: Option<Vec2>) {

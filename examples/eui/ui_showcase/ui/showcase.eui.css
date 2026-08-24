@@ -1,7 +1,7 @@
 Label { font-family: system-ui, sans-serif; }
 .showcase-layer-root { padding: 0; spacing: 0; background: #0f1318; border-color: none; }
 .showcase-root { padding: 0; background: #0c1015; }
-.app-shell { padding: 0; background: #0f1318; splitter-size: 6; splitter-hit-extend: 10; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
+.app-shell { padding: 0; background: #0f1318; splitter-size: 1; splitter-hit-extend: 3; splitter-color: #2b3038; splitter-hover-color: #007acc; splitter-active-color: #007acc; }
 .chrome-frame { padding: 0; background: #171c23; border-color: #303a46; border-width: 1; }
 .topbar { padding: 9 14; spacing: 10; background: #171c23; border-color: none; }
 .traffic-lights { color: #eb6a5f; font-size: 12; padding: 4 0; min-width: 48; }
@@ -140,3 +140,10 @@ Label { font-family: system-ui, sans-serif; }
 .stat-column { padding: 0; spacing: 10; background: #151a21; border-color: none; }
 .composite-note { padding: 12; spacing: 8; background: #1a2028; border-color: #313c49; }
 .message-host { min-width: 180; max-width: 480; height: 44; gap: 10; padding: 14; background: #252830; color: #e8ecf4; border-color: #ffffff1e; border-width: 1; corner-radius: 8; info-color: #1677ff; success-color: #52c41a; warning-color: #faad14; error-color: #ff4d4f; }
+.showcase-drawer { background: #1a2028; mask-color: #05080dbd; border-color: #3a4553; border-width: 1; color: #eef3f9; font-size: 15; content-padding: 14 24; header-height: 50; close-color: #c7d2e0; close-hover-background: #ffffff12; }
+.drawer-content { padding: 0; spacing: 10; background: #1a2028; border-color: none; }
+.drawer-title { color: #eef3f9; font-size: 20; padding: 0; }
+.drawer-input { width: 310; height: 36; padding: 7 10; background: #11161d; color: #e7edf5; placeholder-color: #6f8099; border-color: #3a4553; focus-border-color: #3fb2ff; font-size: 12; corner-radius: 6; }
+.drawer-detail-card { padding: 0; background: #151a21; border-color: #303a46; border-width: 1; corner-radius: 8; }
+.drawer-detail-content { padding: 10 12; spacing: 5; background: #151a21; border-color: none; }
+.drawer-close-action { width: 150; }

@@ -29,6 +29,7 @@ pub struct ScrollView {
     allow_hscroll: bool,
     allow_vscroll: bool,
     dirty: bool,
+    layout_dirty: bool,
     in_layout: bool,
 }
 
@@ -65,6 +66,7 @@ impl ScrollView {
             allow_hscroll: true,
             allow_vscroll: true,
             dirty: true,
+            layout_dirty: true,
             in_layout: false,
         }
     }
@@ -89,6 +91,7 @@ impl ScrollView {
     /// 获取内部子控件的可变引用。
     pub fn content_mut(&mut self) -> Option<&mut WidgetRef> {
         self.dirty = true;
+        self.layout_dirty = true;
         self.content.as_mut()
     }
 
@@ -96,12 +99,14 @@ impl ScrollView {
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     /// 移除子控件，使滚动视图为空。
     pub fn clear_content(&mut self) {
         if self.content.take().is_some() {
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -116,6 +121,7 @@ impl ScrollView {
         if (self.padding - padding).length_squared() > f32::EPSILON {
             self.padding = padding;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -127,6 +133,7 @@ impl ScrollView {
     /// 获取滚动视图样式的可变引用。
     pub fn style_mut(&mut self) -> &mut PanelStyle {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -144,6 +151,7 @@ impl ScrollView {
                 self.horizontal.max_scroll = 0.0;
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -161,6 +169,7 @@ impl ScrollView {
                 self.vertical.max_scroll = 0.0;
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -233,6 +242,12 @@ impl ScrollView {
         scrollbar.update_hover(position)
     }
 
+    fn set_scrollbar_container_hovered(&mut self, hovered: bool) -> bool {
+        let vertical_changed = self.vertical_scrollbar.set_container_hovered(hovered);
+        let horizontal_changed = self.horizontal_scrollbar.set_container_hovered(hovered);
+        vertical_changed || horizontal_changed
+    }
+
     fn handle_scrollbar_pointer_down(
         &mut self,
         ctx: &mut EventContext<'_>,
@@ -259,7 +274,7 @@ impl ScrollView {
         }
         self.dirty = true;
         ctx.capture_pointer();
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -282,7 +297,7 @@ impl ScrollView {
             return false;
         };
         self.set_scroll_fraction(axis, fraction);
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -302,7 +317,7 @@ impl ScrollView {
         }
         self.dirty = true;
         ctx.release_pointer();
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -383,6 +398,9 @@ impl ScrollView {
     }
 
     fn render_scrollbar(&self, renderer: &mut Renderer, state: &ScrollbarState) {
+        if !state.is_visible() {
+            return;
+        }
         let track = match state.track {
             Some(track) => track,
             None => return,
@@ -467,6 +485,11 @@ impl Widget for ScrollView {
         let padded_viewport = metrics::inset_size(max_size, self.padding);
 
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
+        let reserved_scrollbar_space = if self.style.scrollbar.overlay {
+            0.0
+        } else {
+            scrollbar_space
+        };
         let initial_content_max = Vec2::new(
             if self.allow_hscroll {
                 f32::INFINITY
@@ -508,12 +531,16 @@ impl Widget for ScrollView {
 
                 let new_width = (max_size.x
                     - self.padding.x * 2.0
-                    - if needs_vertical { scrollbar_space } else { 0.0 })
+                    - if needs_vertical {
+                        reserved_scrollbar_space
+                    } else {
+                        0.0
+                    })
                 .max(0.0);
                 let new_height = (max_size.y
                     - self.padding.y * 2.0
                     - if needs_horizontal {
-                        scrollbar_space
+                        reserved_scrollbar_space
                     } else {
                         0.0
                     })
@@ -673,14 +700,37 @@ impl Widget for ScrollView {
         let needs_horizontal = self.allow_hscroll && self.horizontal.max_scroll > f32::EPSILON;
 
         if needs_vertical && viewport_height > f32::EPSILON {
-            let track_min = Vec2::new(
-                viewport_max.x + self.style.scrollbar.padding,
-                viewport_min.y,
-            );
-            let track_max = Vec2::new(
-                track_min.x + self.style.scrollbar.thickness,
-                viewport_min.y + viewport_height,
-            );
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let max_x = (viewport_max.x - self.style.scrollbar.padding).max(viewport_min.x);
+                let min_y = (viewport_min.y + self.style.scrollbar.padding).min(viewport_max.y);
+                let max_y = (viewport_max.y
+                    - self.style.scrollbar.padding
+                    - if needs_horizontal {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_y);
+                (
+                    Vec2::new(
+                        (max_x - self.style.scrollbar.thickness).max(viewport_min.x),
+                        min_y,
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_max.x + self.style.scrollbar.padding,
+                    viewport_min.y,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        track_min.x + self.style.scrollbar.thickness,
+                        viewport_min.y + viewport_height,
+                    ),
+                )
+            };
             let track = Rect::from_min_max(track_min, track_max);
             if self.vertical_scrollbar.layout(
                 ScrollAxis::Vertical,
@@ -697,14 +747,37 @@ impl Widget for ScrollView {
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
-            let track_min = Vec2::new(
-                viewport_min.x,
-                viewport_max.y + self.style.scrollbar.padding,
-            );
-            let track_max = Vec2::new(
-                viewport_min.x + viewport_width,
-                track_min.y + self.style.scrollbar.thickness,
-            );
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let min_x = (viewport_min.x + self.style.scrollbar.padding).min(viewport_max.x);
+                let max_x = (viewport_max.x
+                    - self.style.scrollbar.padding
+                    - if needs_vertical {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_x);
+                let max_y = (viewport_max.y - self.style.scrollbar.padding).max(viewport_min.y);
+                (
+                    Vec2::new(
+                        min_x,
+                        (max_y - self.style.scrollbar.thickness).max(viewport_min.y),
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_min.x,
+                    viewport_max.y + self.style.scrollbar.padding,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        viewport_min.x + viewport_width,
+                        track_min.y + self.style.scrollbar.thickness,
+                    ),
+                )
+            };
             let track = Rect::from_min_max(track_min, track_max);
             if self.horizontal_scrollbar.layout(
                 ScrollAxis::Horizontal,
@@ -767,8 +840,10 @@ impl Widget for ScrollView {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -776,6 +851,7 @@ impl Widget for ScrollView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         if let Some(content) = &mut self.content {
             content.mark_clean();
         }
@@ -806,12 +882,21 @@ impl Widget for ScrollView {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
-            return;
-        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
+        let container_hover_changed = match pointer.kind {
+            PointerEventKind::Enter => self.set_scrollbar_container_hovered(true),
+            PointerEventKind::Leave => self.set_scrollbar_container_hovered(false),
+            _ => false,
+        };
+        if container_hover_changed {
+            self.dirty = true;
+            ctx.request_paint();
+        }
+        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
         self.handle_pointer_event(ctx, *pointer);
     }
 }

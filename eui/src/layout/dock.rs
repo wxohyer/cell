@@ -232,6 +232,7 @@ pub struct DockPanel {
     dragging_splitter: Option<usize>,
     drag_state: Option<DragState>,
     dirty: bool,
+    layout_dirty: bool,
     in_layout: bool,
 }
 
@@ -257,6 +258,7 @@ impl DockPanel {
             dragging_splitter: None,
             drag_state: None,
             dirty: true,
+            layout_dirty: true,
             in_layout: false,
         }
     }
@@ -271,6 +273,7 @@ impl DockPanel {
 
     pub fn style_mut(&mut self) -> &mut DockPanelStyle {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -278,6 +281,7 @@ impl DockPanel {
         let id = item.widget.id();
         self.top = Some(DockChild::from_item(item));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -285,6 +289,7 @@ impl DockPanel {
         let id = item.widget.id();
         self.bottom = Some(DockChild::from_item(item));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -292,6 +297,7 @@ impl DockPanel {
         let id = item.widget.id();
         self.left = Some(DockChild::from_item(item));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -299,6 +305,7 @@ impl DockPanel {
         let id = item.widget.id();
         self.right = Some(DockChild::from_item(item));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -306,6 +313,7 @@ impl DockPanel {
         let id = widget.id();
         self.center = Some(Box::new(widget));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -313,11 +321,13 @@ impl DockPanel {
         let id = widget.id();
         self.center = Some(widget);
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
     pub fn remove(&mut self, region: DockRegion) -> Option<WidgetRef> {
         self.dirty = true;
+        self.layout_dirty = true;
         match region {
             DockRegion::Top => self.top.take().map(|child| child.widget),
             DockRegion::Bottom => self.bottom.take().map(|child| child.widget),
@@ -467,6 +477,7 @@ impl DockPanel {
                 }
                 if updated {
                     self.dirty = true;
+                    self.layout_dirty = true;
                     let region = self.splitters[drag.splitter].region;
                     resized = self.current_size(region).map(|size| (region, size));
                 }
@@ -695,6 +706,7 @@ impl Widget for DockPanel {
         let (cursor_icon, resized) = self.update_interaction_output(interaction.pointer);
         let mut output = WidgetUpdate {
             cursor_icon,
+            layout_requested: resized.is_some(),
             ..WidgetUpdate::default()
         };
         if let Some((region, size)) = resized {
@@ -826,10 +838,7 @@ impl Widget for DockPanel {
                     Vec2::new(content_max.x, max_y),
                 );
                 let hit = Rect::from_min_max(
-                    Vec2::new(
-                        content_min.x,
-                        (min_y - self.style.splitter_hit_extend).max(origin.y),
-                    ),
+                    Vec2::new(content_min.x, min_y),
                     Vec2::new(
                         content_max.x,
                         (max_y + self.style.splitter_hit_extend).min(origin.y + panel_height),
@@ -863,10 +872,7 @@ impl Widget for DockPanel {
                     Vec2::new(content_max.x, start),
                 );
                 let hit = Rect::from_min_max(
-                    Vec2::new(
-                        content_min.x,
-                        (min_y - self.style.splitter_hit_extend).max(origin.y),
-                    ),
+                    Vec2::new(content_min.x, min_y),
                     Vec2::new(
                         content_max.x,
                         (start + self.style.splitter_hit_extend).min(origin.y + panel_height),
@@ -901,10 +907,7 @@ impl Widget for DockPanel {
                     Vec2::new(max_x, content_max.y),
                 );
                 let hit = Rect::from_min_max(
-                    Vec2::new(
-                        (min_x - self.style.splitter_hit_extend).max(origin.x),
-                        content_min.y,
-                    ),
+                    Vec2::new(min_x, content_min.y),
                     Vec2::new(
                         (max_x + self.style.splitter_hit_extend).min(origin.x + panel_width),
                         content_max.y,
@@ -938,10 +941,7 @@ impl Widget for DockPanel {
                     Vec2::new(start, content_max.y),
                 );
                 let hit = Rect::from_min_max(
-                    Vec2::new(
-                        (min_x - self.style.splitter_hit_extend).max(origin.x),
-                        content_min.y,
-                    ),
+                    Vec2::new(min_x, content_min.y),
                     Vec2::new(
                         (start + self.style.splitter_hit_extend).min(origin.x + panel_width),
                         content_max.y,
@@ -1014,13 +1014,12 @@ impl Widget for DockPanel {
             };
             renderer.draw_rect(splitter.visual, Some(color), None);
 
-            let handle_color = if self.dragging_splitter == Some(index)
-                || self.hovered_splitter == Some(index)
-            {
-                color
-            } else {
-                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
-            };
+            let handle_color =
+                if self.dragging_splitter == Some(index) || self.hovered_splitter == Some(index) {
+                    color
+                } else {
+                    Color32::from_rgba_unmultiplied(140, 150, 172, 170)
+                };
             self.render_splitter_handle(renderer, splitter.visual, splitter.axis, handle_color);
         }
     }
@@ -1056,8 +1055,10 @@ impl Widget for DockPanel {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -1065,6 +1066,7 @@ impl Widget for DockPanel {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         if let Some(child) = self.top.as_mut() {
             child.widget_mut().mark_clean();
         }
@@ -1136,8 +1138,8 @@ impl DockPanel {
         axis: SplitterAxis,
         color: Color32,
     ) {
-        let radius = 2.2;
-        let gap = 7.0;
+        let radius = 1.25;
+        let gap = 5.0;
         let center = (rect.min + rect.max) * 0.5;
 
         match axis {
@@ -1166,7 +1168,10 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{Label, UiDockRegion, widget::PointerState};
+    use crate::widgets::{
+        Label, UiDockRegion,
+        widget::{PointerState, WidgetInvalidation},
+    };
 
     #[test]
     fn runtime_resize_action_reports_region_and_clamped_size() {
@@ -1233,5 +1238,101 @@ mod tests {
         let splitter = &panel.splitters[0];
         assert_eq!(splitter.visual.width(), 1.0);
         assert!(splitter.hit.width() > splitter.visual.width());
+        assert_eq!(splitter.hit.min.x, splitter.visual.min.x);
+        assert!(splitter.hit.max.x > splitter.visual.max.x);
+    }
+
+    #[test]
+    fn splitter_cursor_uses_only_the_configured_hot_zone_and_stays_during_drag() {
+        let style = DockPanelStyle {
+            splitter_size: 1.0,
+            splitter_hit_extend: 3.0,
+            ..DockPanelStyle::default()
+        };
+        let mut panel = DockPanel::with_style(style);
+        panel.set_left(
+            DockItem::new(Label::new("Explorer"), DockSize::Pixels(160.0)).resizable(true),
+        );
+        panel.set_right(
+            DockItem::new(Label::new("Inspector"), DockSize::Pixels(180.0)).resizable(true),
+        );
+        panel.set_center(Label::new("Editor"));
+        panel.layout(Vec2::ZERO, Vec2::new(800.0, 480.0));
+        panel.mark_clean();
+
+        let left_hit = panel.splitters[0].hit;
+        let left_y = (left_hit.min.y + left_hit.max.y) * 0.5;
+        assert_eq!(left_hit.width(), 4.0);
+        assert_eq!(
+            panel.update_interaction(Some(PointerState {
+                position: Vec2::new(left_hit.min.x - 0.01, left_y),
+                ..Default::default()
+            })),
+            None
+        );
+        assert_eq!(panel.invalidation(), WidgetInvalidation::Clean);
+        assert_eq!(
+            panel.update_interaction(Some(PointerState {
+                position: Vec2::new(left_hit.max.x, left_y),
+                ..Default::default()
+            })),
+            Some(CursorIcon::EwResize)
+        );
+        assert_eq!(panel.invalidation(), WidgetInvalidation::Paint);
+
+        panel.update_interaction(Some(PointerState {
+            position: Vec2::new(left_hit.max.x, left_y),
+            pressed: true,
+            released: false,
+        }));
+        assert_eq!(
+            panel.update_interaction(Some(PointerState {
+                position: Vec2::new(left_hit.max.x + 80.0, left_y),
+                pressed: true,
+                released: false,
+            })),
+            Some(CursorIcon::EwResize)
+        );
+
+        let right = &panel.splitters[1];
+        assert_eq!(right.hit.width(), 4.0);
+        assert_eq!(right.hit.min.x, right.visual.min.x);
+        assert_eq!(right.hit.max.x, right.visual.max.x + 3.0);
+    }
+
+    #[test]
+    fn splitter_hot_zones_avoid_neighbor_scrollbar_edges() {
+        let mut panel = DockPanel::new();
+        panel.set_top(DockItem::new(Label::new("Top"), DockSize::Pixels(80.0)).resizable(true));
+        panel.set_bottom(
+            DockItem::new(Label::new("Bottom"), DockSize::Pixels(80.0)).resizable(true),
+        );
+        panel.set_left(DockItem::new(Label::new("Left"), DockSize::Pixels(120.0)).resizable(true));
+        panel
+            .set_right(DockItem::new(Label::new("Right"), DockSize::Pixels(120.0)).resizable(true));
+        panel.set_center(Label::new("Editor"));
+        panel.layout(Vec2::ZERO, Vec2::new(640.0, 480.0));
+
+        for splitter in &panel.splitters {
+            match splitter.region {
+                DockRegion::Top => {
+                    assert_eq!(splitter.hit.min.y, splitter.visual.min.y);
+                    assert!(splitter.hit.max.y > splitter.visual.max.y);
+                }
+                DockRegion::Bottom => {
+                    assert_eq!(splitter.hit.min.y, splitter.visual.min.y);
+                    assert!(splitter.hit.max.y > splitter.visual.max.y);
+                }
+                DockRegion::Left => {
+                    assert_eq!(splitter.hit.min.x, splitter.visual.min.x);
+                    assert!(splitter.hit.max.x > splitter.visual.max.x);
+                }
+                DockRegion::Right => {
+                    assert_eq!(splitter.hit.min.x, splitter.visual.min.x);
+                    assert!(splitter.hit.max.x > splitter.visual.max.x);
+                }
+                DockRegion::Center => unreachable!("center never owns a splitter"),
+            }
+        }
     }
 }

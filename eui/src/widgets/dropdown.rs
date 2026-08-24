@@ -161,6 +161,15 @@ impl Dropdown {
         &self.menu
     }
 
+    /// Returns the display label associated with a leaf command key.
+    ///
+    /// `Dropdown` remains a command surface and does not change its trigger
+    /// label automatically. Applications that present selector-like examples
+    /// can use this lookup when handling `UiActionKind::Activated`.
+    pub fn item_label(&self, key: &str) -> Option<&str> {
+        self.menu.item_label(key)
+    }
+
     pub fn menu_mut(&mut self) -> &mut Menu {
         self.dirty = true;
         &mut self.menu
@@ -422,22 +431,6 @@ impl Dropdown {
         self.popup_bounds = self.menu.bounds();
     }
 
-    fn combined_bounds(&self) -> Rect {
-        if !self.open {
-            return self.trigger_bounds;
-        }
-        Rect::from_min_max(
-            Vec2::new(
-                self.trigger_bounds.min.x.min(self.popup_bounds.min.x),
-                self.trigger_bounds.min.y.min(self.popup_bounds.min.y),
-            ),
-            Vec2::new(
-                self.trigger_bounds.max.x.max(self.popup_bounds.max.x),
-                self.trigger_bounds.max.y.max(self.popup_bounds.max.y),
-            ),
-        )
-    }
-
     /// 在普通控件树完成后绘制弹出层，避免被后续兄弟节点和滚动容器覆盖。
     pub(crate) fn render_popup(&self, renderer: &mut Renderer) {
         if !self.open {
@@ -561,7 +554,11 @@ impl Widget for Dropdown {
     }
 
     fn bounds(&self) -> Rect {
-        self.combined_bounds()
+        // A popup is a detached scene overlay. Returning it as part of the
+        // retained widget bounds makes normal flow containers treat the menu
+        // as content and shifts later siblings. OverlayManager owns popup
+        // paint and pointer blocking through `overlay_descriptor` instead.
+        self.trigger_bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {

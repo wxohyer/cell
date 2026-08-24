@@ -12,6 +12,7 @@ pub mod context_menu;
 pub mod cursor;
 pub mod date_picker;
 pub mod divider;
+pub mod drawer;
 pub mod dropdown;
 pub mod focus;
 pub mod frame_container;
@@ -71,6 +72,7 @@ pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem
 pub use cursor::CursorIcon;
 pub use date_picker::{DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };

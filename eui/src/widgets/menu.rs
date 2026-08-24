@@ -257,6 +257,12 @@ impl Menu {
         &self.entries
     }
 
+    /// Returns the display label for a leaf command key, including nested
+    /// submenu and group entries.
+    pub fn item_label(&self, key: &str) -> Option<&str> {
+        find_item(&self.entries, key).map(|item| item.label.as_str())
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.rows.clear();

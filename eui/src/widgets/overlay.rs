@@ -26,6 +26,7 @@ pub enum OverlayKind {
     Popconfirm,
     ContextMenu,
     Modal,
+    Drawer,
     Message,
     CustomPopup,
     CustomWindow,
@@ -47,7 +48,7 @@ impl OverlayKind {
             Self::Popover | Self::Popconfirm | Self::ContextMenu | Self::CustomTransient => {
                 OverlayLayer::Transient
             }
-            Self::Modal | Self::CustomModal => OverlayLayer::Modal,
+            Self::Modal | Self::Drawer | Self::CustomModal => OverlayLayer::Modal,
             Self::Message | Self::CustomMessage => OverlayLayer::Message,
         }
     }
@@ -206,8 +207,12 @@ impl OverlayManager {
                         | OverlayKind::Popconfirm
                         | OverlayKind::ContextMenu
                         | OverlayKind::Modal
+                        | OverlayKind::Drawer
                 ),
-                creates_stacking_context: matches!(kind, OverlayKind::Window | OverlayKind::Modal),
+                creates_stacking_context: matches!(
+                    kind,
+                    OverlayKind::Window | OverlayKind::Modal | OverlayKind::Drawer
+                ),
             },
             context,
         )

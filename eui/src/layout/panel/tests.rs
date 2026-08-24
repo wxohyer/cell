@@ -69,3 +69,18 @@ fn panel_overlay_fills_parent_without_consuming_flow_space() {
         math::Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(330.0, 200.0))
     );
 }
+
+#[test]
+fn overflowing_panel_keeps_a_stable_overlay_viewport() {
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    for index in 0..32 {
+        panel.push(Label::new(format!("row {index}")));
+    }
+
+    panel.layout(Vec2::ZERO, Vec2::new(300.0, 120.0));
+
+    assert!(panel.vertical_scroll_range() > 0.0);
+    assert_eq!(panel.viewport_rect().size(), Vec2::new(300.0, 120.0));
+}

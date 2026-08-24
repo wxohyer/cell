@@ -44,6 +44,10 @@ impl PanelStyle {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarStyle {
+    /// Draw the scrollbar above content instead of reserving layout space.
+    /// This is the default editor-style behavior and keeps the viewport stable
+    /// when an axis starts or stops overflowing.
+    pub overlay: bool,
     pub thickness: f32,
     pub padding: f32,
     pub min_thumb_size: f32,
@@ -60,11 +64,14 @@ pub struct ScrollbarStyle {
 impl Default for ScrollbarStyle {
     fn default() -> Self {
         Self {
+            overlay: true,
             thickness: 8.0,
             padding: 3.0,
             min_thumb_size: 24.0,
-            track_color: Color32::from_rgba_unmultiplied(255, 255, 255, 8),
-            thumb_color: Color32::from_rgba_unmultiplied(170, 176, 190, 150),
+            // Keep the track visually quiet, like VS Code. The thumb supplies
+            // the affordance after the pointer enters the scroll container.
+            track_color: Color32::from_rgba_unmultiplied(255, 255, 255, 0),
+            thumb_color: Color32::from_rgba_unmultiplied(170, 176, 190, 132),
             thumb_hover_color: Color32::from_rgba_unmultiplied(195, 202, 218, 205),
             thumb_pressed_color: Color32::from_rgb(104, 150, 235),
             track_corner_radii: CornerRadii::same(4.0),

@@ -711,6 +711,21 @@ impl UiScene {
                 frame.blocking_overlay_path.clone()
             };
             let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+            let moved = self
+                .last_pointer_position
+                .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
+                .unwrap_or(true);
+            // `None` means "keep the current platform cursor". Only a real
+            // pointer transaction starts from Default; the routed widget may
+            // then replace it. This avoids alternating resize/default cursors
+            // on animation or statistics frames while the pointer is still.
+            if moved
+                || input.pointer_pressed
+                || pointer.released
+                || previous_hover_path != hover_path
+            {
+                frame.cursor_icon = Some(CursorIcon::Default);
+            }
             dispatch_pointer_boundary_events(
                 self.root_mut(),
                 &previous_hover_path,
@@ -752,10 +767,6 @@ impl UiScene {
                 self.pointer_capture = None;
             }
 
-            let moved = self
-                .last_pointer_position
-                .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
-                .unwrap_or(true);
             // Down/Up already carry the current pointer position. Do not synthesize
             // a redundant Move in the same input transaction.
             if moved && !input.pointer_pressed && !pointer.released {
@@ -776,6 +787,9 @@ impl UiScene {
             }
             self.last_pointer_position = Some(pointer.position);
         } else {
+            if self.last_pointer_position.is_some() {
+                frame.cursor_icon = Some(CursorIcon::Default);
+            }
             if !input.pointer_pressed
                 && let Some(path) = self.pointer_capture.take()
             {
@@ -991,7 +1005,7 @@ impl UiScene {
 /// deliberately retain the full scene viewport.
 fn prepare_overlays(widget: &mut dyn Widget, scene_viewport: Rect, inherited_viewport: Rect) {
     let owner_viewport = match widget.overlay_descriptor().map(|overlay| overlay.kind) {
-        Some(OverlayKind::Modal | OverlayKind::CustomModal)
+        Some(OverlayKind::Modal | OverlayKind::Drawer | OverlayKind::CustomModal)
         | Some(OverlayKind::Message | OverlayKind::CustomMessage) => scene_viewport,
         _ => inherited_viewport,
     };
@@ -1876,13 +1890,14 @@ mod tests {
     };
 
     use super::*;
+    use crate::layout::{DockItem, DockPanel, DockSize};
     use crate::renderer::Renderer;
     use crate::{
         style::ThemeMode,
         widgets::{
-            Button, ButtonStyle, Checkbox, ColorPicker, Dropdown, DropdownTrigger, MenuEntry,
-            Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage, TabView,
-            TextInput, UiActionKind, UiActionValue, VBox,
+            Button, ButtonStyle, Checkbox, ColorPicker, Dropdown, DropdownTrigger, Label,
+            MenuEntry, Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage,
+            TabView, TextInput, UiActionKind, UiActionValue, VBox,
             widget::{WidgetInteraction, WidgetRef},
         },
     };
@@ -2837,6 +2852,145 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
             .unwrap();
         assert!(!below.is_open());
+    }
+
+    #[test]
+    fn dropdown_popup_selects_an_item_without_reflowing_later_siblings() {
+        let mut dropdown = Dropdown::new("Actions");
+        dropdown.push(MenuEntry::item("copy", "Copy")).unwrap();
+        dropdown.push(MenuEntry::item("delete", "Delete")).unwrap();
+        let dropdown_id = dropdown.id();
+
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.set_spacing(8.0);
+        root.add_child(Box::new(dropdown));
+        let sibling_id = root.push(Button::new("Later sibling"));
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(320.0, 240.0);
+        scene.update(size, UiInput::default());
+        let sibling_before = scene.widget(sibling_id).unwrap().bounds();
+
+        let trigger = scene.widget(dropdown_id).unwrap().bounds();
+        let trigger_position = (trigger.min + trigger.max) * 0.5;
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: trigger_position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: trigger_position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        let popup = scene
+            .widget(dropdown_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .and_then(Dropdown::popup_bounds)
+            .expect("dropdown opens into an overlay");
+        assert_eq!(scene.widget(sibling_id).unwrap().bounds(), sibling_before);
+
+        let item_position = Vec2::new(popup.min.x + 16.0, popup.min.y + 16.0);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: item_position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let selected = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: item_position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(selected.actions.iter().any(|action| {
+            action.source == dropdown_id
+                && action.kind == UiActionKind::Activated
+                && action.value == UiActionValue::Text("copy".to_owned())
+        }));
+        assert!(
+            scene
+                .widget(dropdown_id)
+                .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+                .is_some_and(|dropdown| !dropdown.is_open())
+        );
+    }
+
+    #[test]
+    fn stationary_pointer_frame_retains_the_splitter_cursor() {
+        let mut dock = DockPanel::new();
+        dock.style_mut().padding = Vec2::ZERO;
+        dock.set_left(
+            DockItem::new(Label::new("Explorer"), DockSize::Pixels(100.0)).resizable(true),
+        );
+        dock.set_center(Label::new("Editor"));
+        let mut scene = UiScene::new(dock);
+        let size = Vec2::new(400.0, 240.0);
+        scene.update(size, UiInput::default());
+        let position = Vec2::new(101.0, 120.0);
+
+        let entered = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    ..Default::default()
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(entered.cursor_icon, Some(CursorIcon::EwResize));
+
+        let stationary = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    ..Default::default()
+                }),
+                delta_seconds: 1.0 / 60.0,
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(stationary.cursor_icon, None);
+
+        let left = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(40.0, 120.0),
+                    ..Default::default()
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(left.cursor_icon, Some(CursorIcon::Default));
     }
 
     struct TestLeaf {

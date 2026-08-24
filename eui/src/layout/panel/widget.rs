@@ -30,6 +30,7 @@ pub struct Panel {
     vertical_scrollbar: ScrollbarState,
     horizontal_scrollbar: ScrollbarState,
     dirty: bool,
+    layout_dirty: bool,
     in_layout: bool,
 }
 
@@ -59,6 +60,7 @@ impl Panel {
             vertical_scrollbar: ScrollbarState::new(),
             horizontal_scrollbar: ScrollbarState::new(),
             dirty: true,
+            layout_dirty: true,
             in_layout: false,
         }
     }
@@ -71,6 +73,7 @@ impl Panel {
         let id = widget.id();
         self.children.push(Box::new(widget));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -78,11 +81,13 @@ impl Panel {
         let id = widget.id();
         self.children.push(widget);
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
         self.dirty = true;
+        self.layout_dirty = true;
         self.children
             .iter_mut()
             .find(|child| child.id() == id)
@@ -95,18 +100,21 @@ impl Panel {
 
     pub fn children_mut(&mut self) -> &mut [WidgetRef] {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.children
     }
 
     pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         let index = self.children.iter().position(|child| child.id() == id)?;
         self.dirty = true;
+        self.layout_dirty = true;
         Some(self.children.remove(index))
     }
 
     pub fn pop(&mut self) -> Option<WidgetRef> {
         let child = self.children.pop();
         self.dirty |= child.is_some();
+        self.layout_dirty |= child.is_some();
         child
     }
 
@@ -114,6 +122,7 @@ impl Panel {
         if !self.children.is_empty() {
             self.children.clear();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -167,6 +176,7 @@ impl Panel {
 
     pub fn style_mut(&mut self) -> &mut PanelStyle {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -175,6 +185,7 @@ impl Panel {
         if (self.padding - padding).abs() > f32::EPSILON {
             self.padding = padding;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -183,6 +194,7 @@ impl Panel {
         if (self.spacing - spacing).abs() > f32::EPSILON {
             self.spacing = spacing;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -241,6 +253,12 @@ impl Panel {
         scrollbar.update_hover(position)
     }
 
+    fn set_scrollbar_container_hovered(&mut self, hovered: bool) -> bool {
+        let vertical_changed = self.vertical_scrollbar.set_container_hovered(hovered);
+        let horizontal_changed = self.horizontal_scrollbar.set_container_hovered(hovered);
+        vertical_changed || horizontal_changed
+    }
+
     fn handle_scrollbar_pointer_down(
         &mut self,
         ctx: &mut EventContext<'_>,
@@ -267,7 +285,7 @@ impl Panel {
         }
         self.dirty = true;
         ctx.capture_pointer();
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -290,7 +308,7 @@ impl Panel {
             return false;
         };
         self.set_scroll_fraction(axis, fraction);
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -310,7 +328,7 @@ impl Panel {
         }
         self.dirty = true;
         ctx.release_pointer();
-        ctx.request_layout();
+        ctx.request_paint();
         ctx.stop_propagation();
         true
     }
@@ -386,6 +404,9 @@ impl Panel {
     }
 
     fn render_scrollbar(&self, renderer: &mut Renderer, state: &ScrollbarState) {
+        if !state.is_visible() {
+            return;
+        }
         let track = match state.track {
             Some(track) => track,
             None => return,
@@ -484,6 +505,11 @@ impl Widget for Panel {
         }
 
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
+        let reserved_scrollbar_space = if self.style.scrollbar.overlay {
+            0.0
+        } else {
+            scrollbar_space
+        };
 
         let mut inner_width = (max_size.x - self.padding * 2.0).max(0.0);
         let mut inner_height = (max_size.y - self.padding * 2.0).max(0.0);
@@ -494,12 +520,16 @@ impl Widget for Panel {
 
             let new_inner_width = (max_size.x
                 - self.padding * 2.0
-                - if needs_vertical { scrollbar_space } else { 0.0 })
+                - if needs_vertical {
+                    reserved_scrollbar_space
+                } else {
+                    0.0
+                })
             .max(0.0);
             let new_inner_height = (max_size.y
                 - self.padding * 2.0
                 - if needs_horizontal {
-                    scrollbar_space
+                    reserved_scrollbar_space
                 } else {
                     0.0
                 })
@@ -520,13 +550,18 @@ impl Widget for Panel {
         let needs_vertical = content_height > inner_height + f32::EPSILON;
         let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
 
-        inner_width =
-            (max_size.x - self.padding * 2.0 - if needs_vertical { scrollbar_space } else { 0.0 })
-                .max(0.0);
+        inner_width = (max_size.x
+            - self.padding * 2.0
+            - if needs_vertical {
+                reserved_scrollbar_space
+            } else {
+                0.0
+            })
+        .max(0.0);
         inner_height = (max_size.y
             - self.padding * 2.0
             - if needs_horizontal {
-                scrollbar_space
+                reserved_scrollbar_space
             } else {
                 0.0
             })
@@ -601,14 +636,37 @@ impl Widget for Panel {
         }
 
         if needs_vertical && viewport_height > f32::EPSILON {
-            let track_min = Vec2::new(
-                viewport_max.x + self.style.scrollbar.padding,
-                viewport_min.y,
-            );
-            let track_max = Vec2::new(
-                track_min.x + self.style.scrollbar.thickness,
-                viewport_min.y + viewport_height,
-            );
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let max_x = (viewport_max.x - self.style.scrollbar.padding).max(viewport_min.x);
+                let min_y = (viewport_min.y + self.style.scrollbar.padding).min(viewport_max.y);
+                let max_y = (viewport_max.y
+                    - self.style.scrollbar.padding
+                    - if needs_horizontal {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_y);
+                (
+                    Vec2::new(
+                        (max_x - self.style.scrollbar.thickness).max(viewport_min.x),
+                        min_y,
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_max.x + self.style.scrollbar.padding,
+                    viewport_min.y,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        track_min.x + self.style.scrollbar.thickness,
+                        viewport_min.y + viewport_height,
+                    ),
+                )
+            };
             let track = Rect::from_min_max(track_min, track_max);
             if self.vertical_scrollbar.layout(
                 ScrollAxis::Vertical,
@@ -625,14 +683,37 @@ impl Widget for Panel {
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
-            let track_min = Vec2::new(
-                viewport_min.x,
-                viewport_max.y + self.style.scrollbar.padding,
-            );
-            let track_max = Vec2::new(
-                viewport_min.x + viewport_width,
-                track_min.y + self.style.scrollbar.thickness,
-            );
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let min_x = (viewport_min.x + self.style.scrollbar.padding).min(viewport_max.x);
+                let max_x = (viewport_max.x
+                    - self.style.scrollbar.padding
+                    - if needs_vertical {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_x);
+                let max_y = (viewport_max.y - self.style.scrollbar.padding).max(viewport_min.y);
+                (
+                    Vec2::new(
+                        min_x,
+                        (max_y - self.style.scrollbar.thickness).max(viewport_min.y),
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_min.x,
+                    viewport_max.y + self.style.scrollbar.padding,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        viewport_min.x + viewport_width,
+                        track_min.y + self.style.scrollbar.thickness,
+                    ),
+                )
+            };
             let track = Rect::from_min_max(track_min, track_max);
             if self.horizontal_scrollbar.layout(
                 ScrollAxis::Horizontal,
@@ -704,8 +785,10 @@ impl Widget for Panel {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -713,6 +796,7 @@ impl Widget for Panel {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         for child in &mut self.children {
             child.mark_clean();
         }
@@ -747,12 +831,21 @@ impl Widget for Panel {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
-            return;
-        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
+        let container_hover_changed = match pointer.kind {
+            PointerEventKind::Enter => self.set_scrollbar_container_hovered(true),
+            PointerEventKind::Leave => self.set_scrollbar_container_hovered(false),
+            _ => false,
+        };
+        if container_hover_changed {
+            self.dirty = true;
+            ctx.request_paint();
+        }
+        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
         self.handle_pointer_event(ctx, *pointer);
     }
 }

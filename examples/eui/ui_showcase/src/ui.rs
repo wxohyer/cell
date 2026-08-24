@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use cell_console::{ConsoleLineKind, ConsoleSession};
 use cell_core::control::{ControlService, Permission, Principal};
 use eui::{
-    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Dropdown, FontAtlas, FontRequest,
-    Message, MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime,
-    UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
+    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Drawer, DrawerPlacement, Dropdown,
+    FontAtlas, FontRequest, Message, MessageConfig, MessageKind, TabView, UiActionKind,
+    UiActionValue, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{
     ActiveStatGroups, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind, StatOverlay, StatSnapshot,
@@ -48,6 +48,7 @@ struct ShowcaseIds {
     page_tabs: WidgetId,
     feedback_message: WidgetId,
     feedback_overlay_stage: WidgetId,
+    showcase_drawer: WidgetId,
     dynamic_wrap_preview: WidgetId,
     floating_window_stage: WidgetId,
     live_stat_overlay: WidgetId,
@@ -172,6 +173,26 @@ impl UiShowcase {
             .view_model_mut()
             .insert(path.to_owned(), UiValue::Text(value.into()));
         self.pending_model_sync = true;
+    }
+
+    fn show_dropdown_activation(&mut self, source: WidgetId, key: &str) -> bool {
+        let mut changed = false;
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(source, |widget| {
+                let Some(dropdown) = widget.as_any_mut().downcast_mut::<Dropdown>() else {
+                    return;
+                };
+                let Some(label) = dropdown.item_label(key).map(str::to_owned) else {
+                    return;
+                };
+                if dropdown.label() != label {
+                    dropdown.set_label(label);
+                    changed = true;
+                }
+            });
+        changed
     }
 
     fn set_status(&mut self, message: impl Into<String>) {
@@ -433,6 +454,31 @@ impl UiShowcase {
             .flatten()
     }
 
+    fn with_showcase_drawer_mut<R>(&mut self, visitor: impl FnOnce(&mut Drawer) -> R) -> Option<R> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.showcase_drawer, |widget| {
+                widget.as_any_mut().downcast_mut::<Drawer>().map(visitor)
+            })
+            .flatten()
+    }
+
+    fn open_showcase_drawer(&mut self, placement: DrawerPlacement) -> bool {
+        let changed = self
+            .with_showcase_drawer_mut(|drawer| {
+                drawer.set_placement(placement);
+                let _ = drawer.set_open(true);
+            })
+            .is_some();
+        if changed {
+            self.set_status(format!(
+                "Drawer::Opened · {placement:?} · 遮罩 / Esc / 关闭按钮可用"
+            ));
+        }
+        changed
+    }
+
     fn with_dynamic_wrap_preview_mut<R>(
         &mut self,
         visitor: impl FnOnce(&mut WrapBox) -> R,
@@ -532,6 +578,17 @@ impl UiShowcase {
                     })
                     .unwrap_or(false);
                 self.set_status("Modal::Opened · 背景交互已屏蔽");
+                changed
+            }
+            "drawer-left" => self.open_showcase_drawer(DrawerPlacement::Left),
+            "drawer-right" => self.open_showcase_drawer(DrawerPlacement::Right),
+            "drawer-top" => self.open_showcase_drawer(DrawerPlacement::Top),
+            "drawer-bottom" => self.open_showcase_drawer(DrawerPlacement::Bottom),
+            "drawer-close" => {
+                let changed = self
+                    .with_showcase_drawer_mut(|drawer| drawer.set_open(false).is_some())
+                    .unwrap_or(false);
+                self.set_status("Drawer::Closed · Content action");
                 changed
             }
             "layout-add-item" => {
@@ -794,6 +851,11 @@ impl EuiApplication for UiShowcase {
             {
                 changed |= self.execute(&command);
             }
+            if action.kind == UiActionKind::Activated
+                && let UiActionValue::Text(key) = &action.value
+            {
+                changed |= self.show_dropdown_activation(action.source, key);
+            }
         }
 
         for action in &frame.actions {
@@ -821,12 +883,18 @@ impl EuiApplication for UiShowcase {
                 (UiActionKind::Activated, UiActionValue::Message { .. }) => {
                     Some("Message::Clicked".into())
                 }
+                (UiActionKind::Activated, UiActionValue::Text(key)) => {
+                    Some(format!("Dropdown::Activated · {key}"))
+                }
                 (UiActionKind::Closed, UiActionValue::Message { reason, .. }) => {
                     Some(format!("Message::Closed · {reason:?}"))
                 }
                 (UiActionKind::Confirmed, _) => Some("Popconfirm::Confirmed".into()),
                 (UiActionKind::Cancelled, _) => Some("Popconfirm::Cancelled".into()),
                 (UiActionKind::Dismissed, _) => Some("Overlay::Dismissed · 背景交互恢复".into()),
+                (UiActionKind::Closed, UiActionValue::OpenSource(source)) => {
+                    Some(format!("Drawer::Closed · {source:?}"))
+                }
                 (UiActionKind::Closed, UiActionValue::None) => Some("Overlay::Closed".into()),
                 (UiActionKind::Collapsed, _) => Some("Widget::Collapsed".into()),
                 (UiActionKind::Expanded, _) => Some("Widget::Expanded".into()),
@@ -926,6 +994,8 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
                 "modal",
                 "popover",
                 "popconfirm",
+                "drawer",
+                "抽屉",
                 "反馈",
                 "浮层",
             ],
@@ -1053,6 +1123,7 @@ impl ShowcaseIds {
             page_tabs: id("page-tabs")?,
             feedback_message: id("feedback-message")?,
             feedback_overlay_stage: id("feedback-overlay-stage")?,
+            showcase_drawer: id("showcase-drawer")?,
             dynamic_wrap_preview: id("dynamic-wrap-preview")?,
             floating_window_stage: id("floating-window-stage")?,
             live_stat_overlay: id("live-stat-overlay")?,
@@ -1118,6 +1189,13 @@ mod tests {
             scene
                 .with_widget(showcase.ids.console_drawer, |widget| {
                     widget.as_any().is::<ConsoleDrawer>()
+                })
+                .unwrap_or(false)
+        );
+        assert!(
+            scene
+                .with_widget(showcase.ids.showcase_drawer, |widget| {
+                    widget.as_any().is::<Drawer>()
                 })
                 .unwrap_or(false)
         );
@@ -1247,6 +1325,31 @@ mod tests {
                 })
                 .unwrap_or(false)
         );
+
+        for (command, placement) in [
+            ("drawer-left", DrawerPlacement::Left),
+            ("drawer-right", DrawerPlacement::Right),
+            ("drawer-top", DrawerPlacement::Top),
+            ("drawer-bottom", DrawerPlacement::Bottom),
+        ] {
+            assert!(showcase.execute(command));
+            assert!(
+                showcase
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(showcase.ids.showcase_drawer, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<Drawer>()
+                            .is_some_and(|drawer| {
+                                drawer.is_open() && drawer.placement() == placement
+                            })
+                    })
+                    .unwrap_or(false)
+            );
+        }
+        assert!(showcase.execute("drawer-close"));
 
         assert!(showcase.execute("layout-add-item"));
         let child_count = showcase

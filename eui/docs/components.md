@@ -146,6 +146,14 @@ Activity Bar、Navigation Rail 或业务路由驱动的保状态页面容器。�
 </TabView>
 ```
 
+## Frame 与 FrameContainer
+
+`Frame` 是视觉和边距值对象，`FrameContainer` 负责用它包裹一个子 Widget。受限尺寸下，
+outer、widget、fill 和 content 四层矩形会逐层安全收缩；Margin 超过可用空间时对应轴折叠为
+零尺寸，不产生反向矩形。运行时修改优先使用 `set_fill`、`set_stroke`、`set_rounding`、
+`set_shadow` 和 Margin setter：颜色、圆角和阴影只请求 Paint，Margin 或 stroke width 变化
+才请求 Layout。兼容的 `frame_mut` 仍保守请求 Layout。
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点

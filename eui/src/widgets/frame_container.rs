@@ -1,10 +1,10 @@
 //! 视觉装饰容器：用 `Frame` 包裹一个子控件，绘制背景、描边和阴影。
 
-use math::{Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::Frame,
+    frame::{Frame, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
@@ -18,8 +18,10 @@ pub struct FrameContainer {
     frame: Frame,
     content: WidgetRef,
     bounds: Rect,
+    fill_rect: Rect,
     content_rect: Rect,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl FrameContainer {
@@ -30,8 +32,10 @@ impl FrameContainer {
             frame,
             content,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            fill_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -43,7 +47,45 @@ impl FrameContainer {
     /// 修改底层的帧配置，并标记需要重新绘制。
     pub fn frame_mut(&mut self) -> &mut Frame {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.frame
+    }
+
+    pub fn set_frame(&mut self, frame: Frame) {
+        if self.frame == frame {
+            return;
+        }
+        let layout_changed = self.frame.inner_margin() != frame.inner_margin()
+            || self.frame.outer_margin() != frame.outer_margin()
+            || self.frame.stroke().map(|stroke| stroke.width)
+                != frame.stroke().map(|stroke| stroke.width);
+        self.frame = frame;
+        self.dirty = true;
+        self.layout_dirty |= layout_changed;
+    }
+
+    pub fn set_inner_margin(&mut self, margin: Margin) {
+        self.set_frame(self.frame.with_inner_margin(margin));
+    }
+
+    pub fn set_outer_margin(&mut self, margin: Margin) {
+        self.set_frame(self.frame.with_outer_margin(margin));
+    }
+
+    pub fn set_fill(&mut self, fill: Option<Color32>) {
+        self.set_frame(self.frame.with_fill(fill));
+    }
+
+    pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
+        self.set_frame(self.frame.with_stroke(stroke));
+    }
+
+    pub fn set_rounding(&mut self, rounding: CornerRadii) {
+        self.set_frame(self.frame.with_rounding(rounding));
+    }
+
+    pub fn set_shadow(&mut self, shadow: Shadow) {
+        self.set_frame(self.frame.with_shadow(shadow));
     }
 
     /// 获取子控件的不可变引用。
@@ -60,6 +102,7 @@ impl FrameContainer {
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn total_margin_size(&self) -> Vec2 {
@@ -90,7 +133,8 @@ impl Widget for FrameContainer {
             self.dirty = true;
         }
 
-        let content_rect = self.frame.content_rect_from_outer(new_bounds);
+        let rects = self.frame.layout_rects(new_bounds);
+        let content_rect = rects.content;
         let size = Vec2::new(
             (content_rect.width()).max(0.0),
             (content_rect.height()).max(0.0),
@@ -103,6 +147,11 @@ impl Widget for FrameContainer {
             self.content_rect = content_rect;
             self.dirty = true;
         }
+        if self.fill_rect != rects.fill {
+            self.fill_rect = rects.fill;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -110,7 +159,7 @@ impl Widget for FrameContainer {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let fill_rect = self.frame.fill_rect(self.content_rect);
+        let fill_rect = self.fill_rect;
         let stroke = self
             .frame
             .stroke()
@@ -148,8 +197,10 @@ impl Widget for FrameContainer {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -157,6 +208,7 @@ impl Widget for FrameContainer {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.content.mark_clean();
     }
 
@@ -174,5 +226,41 @@ impl Widget for FrameContainer {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, WidgetInvalidation};
+
+    #[test]
+    fn paint_only_frame_changes_do_not_request_layout() {
+        let mut frame = FrameContainer::new(Frame::none(), Box::new(Label::new("content")));
+        frame.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        frame.mark_clean();
+
+        frame.set_fill(Some(Color32::from_rgb(20, 30, 40)));
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Paint);
+        frame.mark_clean();
+
+        frame.set_inner_margin(Margin::same(8.0));
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Layout);
+    }
+
+    #[test]
+    fn constrained_frame_keeps_child_and_fill_rectangles_valid() {
+        let mut frame = FrameContainer::new(
+            Frame::none()
+                .with_inner_margin(Margin::same(20.0))
+                .with_outer_margin(Margin::same(20.0)),
+            Box::new(Label::new("content")),
+        );
+        frame.layout(Vec2::ZERO, Vec2::new(10.0, 6.0));
+
+        assert!(frame.content_rect.min.x <= frame.content_rect.max.x);
+        assert!(frame.content_rect.min.y <= frame.content_rect.max.y);
+        assert!(frame.fill_rect.min.x <= frame.fill_rect.max.x);
+        assert!(frame.fill_rect.min.y <= frame.fill_rect.max.y);
     }
 }

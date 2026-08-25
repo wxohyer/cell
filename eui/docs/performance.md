@@ -52,6 +52,10 @@ vertex/index buffer 使用二次幂容量复用。内容未变时写入 0 字节
 混合圆角等非统一形状回退到 CPU tessellation。这降低卡片、按钮和浮层的大量顶点生成，
 同时保持裁剪、透明混合与现有 atlas pipeline 不变。
 
+`FrameContainer` 区分 Paint/Layout 失效。fill、stroke color、rounding、shadow 和 alpha
+更新不得触发布局；Margin 与 stroke width 才改变内容几何。约束小于 Frame 总边距时，
+各层矩形按轴折叠为零尺寸，避免异常几何进入 Mesh。
+
 ## 观测口径
 
 `UiFrameTimings` 记录 layout、interaction、mesh、访问节点数、实际推进 Widget 数、布局

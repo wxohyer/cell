@@ -53,7 +53,7 @@ pub use font::{
     FontSourceKind, SharedFontAtlas,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
-pub use frame::{Frame, Margin, Shadow};
+pub use frame::{Frame, FrameRects, Margin, Shadow};
 /// UI 图片图集相关的类型。
 pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas};
 /// Canonical platform-independent input frame consumed by [`UiRuntime`].

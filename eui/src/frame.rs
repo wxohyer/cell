@@ -39,6 +39,15 @@ pub struct Frame {
     shadow: Shadow,
 }
 
+/// Normalized rectangles derived from one allocated outer rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameRects {
+    pub outer: Rect,
+    pub widget: Rect,
+    pub fill: Rect,
+    pub content: Rect,
+}
+
 impl Frame {
     /// A frame without any extra spacing or visuals.
     pub const fn none() -> Self {
@@ -176,6 +185,19 @@ impl Frame {
         Margin::same(self.stroke.map(|stroke| stroke.width).unwrap_or(0.0))
     }
 
+    /// Resolve every frame layer while keeping constrained rectangles valid.
+    pub fn layout_rects(&self, outer: Rect) -> FrameRects {
+        let widget = self.outer_margin.shrink_rect_clamped(outer);
+        let fill = self.stroke_margin().shrink_rect_clamped(widget);
+        let content = self.inner_margin.shrink_rect_clamped(fill);
+        FrameRects {
+            outer,
+            widget,
+            fill,
+            content,
+        }
+    }
+
     /// Total margin contribution (inner + stroke + outer).
     pub fn total_margin(&self) -> Margin {
         self.inner_margin + self.stroke_margin() + self.outer_margin
@@ -200,9 +222,7 @@ impl Frame {
 
     /// Shrink an outer rect back to the content rect.
     pub fn content_rect_from_outer(&self, outer_rect: Rect) -> Rect {
-        let widget = self.outer_margin.shrink_rect(outer_rect);
-        let fill = self.stroke_margin().shrink_rect(widget);
-        self.inner_margin.shrink_rect(fill)
+        self.layout_rects(outer_rect).content
     }
 }
 
@@ -254,6 +274,38 @@ impl Margin {
         Rect::from_min_max(
             Vec2::new(rect.min.x + self.left, rect.min.y + self.top),
             Vec2::new(rect.max.x - self.right, rect.max.y - self.bottom),
+        )
+    }
+
+    /// Shrink a rectangle and collapse over-constrained axes at their center.
+    pub fn shrink_rect_clamped(self, rect: Rect) -> Rect {
+        let shrunk = self.shrink_rect(rect);
+        let center = (rect.min + rect.max) * 0.5;
+        Rect::from_min_max(
+            Vec2::new(
+                if shrunk.min.x <= shrunk.max.x {
+                    shrunk.min.x
+                } else {
+                    center.x
+                },
+                if shrunk.min.y <= shrunk.max.y {
+                    shrunk.min.y
+                } else {
+                    center.y
+                },
+            ),
+            Vec2::new(
+                if shrunk.min.x <= shrunk.max.x {
+                    shrunk.max.x
+                } else {
+                    center.x
+                },
+                if shrunk.min.y <= shrunk.max.y {
+                    shrunk.max.y
+                } else {
+                    center.y
+                },
+            ),
         )
     }
 }
@@ -358,5 +410,23 @@ mod tests {
         assert_eq!(frame.fill().unwrap().to_rgba()[3], 110);
         assert_eq!(frame.stroke().unwrap().color.to_rgba()[3], 90);
         assert_eq!(frame.shadow().color.to_rgba()[3], 100);
+    }
+
+    #[test]
+    fn constrained_rectangles_collapse_without_inverting() {
+        let frame = Frame::none()
+            .with_inner_margin(Margin::same(20.0))
+            .with_outer_margin(Margin::same(20.0))
+            .with_stroke(Stroke::new(10.0, Color32::white()));
+        let rects = frame.layout_rects(Rect::from_min_max(Vec2::ZERO, Vec2::new(12.0, 8.0)));
+
+        for rect in [rects.widget, rects.fill, rects.content] {
+            assert!(rect.min.x <= rect.max.x);
+            assert!(rect.min.y <= rect.max.y);
+            assert!(rect.width() >= 0.0);
+            assert!(rect.height() >= 0.0);
+        }
+        assert_eq!(rects.content.width(), 0.0);
+        assert_eq!(rects.content.height(), 0.0);
     }
 }

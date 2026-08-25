@@ -7,10 +7,11 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 use input::UiModifiers;
-use math::{Rect, UiMesh, Vec2};
+use math::{Rect, UiMesh, UiMeshCheckpoint, Vec2};
 use web_time::{Duration, Instant};
 
 use super::action::UiAction;
@@ -40,7 +41,12 @@ pub struct UiScene {
     images: SharedImageAtlas,
     focus: FocusManager,
     overlays: OverlayManager,
-    cached_mesh: UiMesh,
+    cached_mesh: SharedUiMesh,
+    cached_base_checkpoint: Option<UiMeshCheckpoint>,
+    cached_portal_owners: HashSet<WidgetId>,
+    last_base_mesh_reused: bool,
+    animations_active: bool,
+    active_widgets: HashSet<WidgetId>,
     dirty: bool,
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
@@ -163,8 +169,8 @@ pub struct UiInput {
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
-    pub mesh: UiMesh,
-    /// Whether `mesh` was rebuilt instead of cloned from the scene cache.
+    pub mesh: SharedUiMesh,
+    /// Whether `mesh` was rebuilt instead of shared from the scene cache.
     pub mesh_changed: bool,
     /// True while at least one widget needs another frame to finish a transition.
     pub animations_active: bool,
@@ -189,11 +195,23 @@ pub struct UiFrame {
     event_paint_requested: bool,
 }
 
+/// Immutable mesh shared by the retained scene, application, and GPU host.
+///
+/// A clean frame only increments this handle instead of cloning every CPU
+/// vertex, index, glyph, and diagnostic range.
+pub type SharedUiMesh = Arc<UiMesh>;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiFrameTimings {
     pub layout: Duration,
     pub interaction: Duration,
     pub mesh: Duration,
+    pub tree_nodes_visited: u64,
+    pub widgets_advanced: u64,
+    pub layout_passes: u32,
+    pub mesh_rebuilt: bool,
+    /// True when the static scene mesh survived this frame unchanged.
+    pub base_mesh_reused: bool,
 }
 
 /// 记录一次事件在某个控件上的分发情况。
@@ -280,7 +298,12 @@ impl UiScene {
             images,
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
-            cached_mesh: UiMesh::default(),
+            cached_mesh: Arc::new(UiMesh::default()),
+            cached_base_checkpoint: None,
+            cached_portal_owners: HashSet::new(),
+            last_base_mesh_reused: false,
+            animations_active: false,
+            active_widgets: HashSet::new(),
             dirty: true,
             last_size: None,
             last_pointer_position: None,
@@ -300,6 +323,7 @@ impl UiScene {
 
     pub fn root_mut(&mut self) -> &mut dyn Widget {
         self.widget_index_dirty = true;
+        self.dirty = true;
         self.root.as_mut()
     }
 
@@ -316,17 +340,20 @@ impl UiScene {
     /// Queues one forward keyboard-focus step for the next scene update.
     pub fn request_focus_next(&mut self) {
         self.focus.request_next();
+        self.dirty = true;
     }
 
     /// Queues one reverse keyboard-focus step for the next scene update.
     pub fn request_focus_previous(&mut self) {
         self.focus.request_previous();
+        self.dirty = true;
     }
 
     /// Requests focus for one stable widget on the next scene update.
     /// Invalid or non-focusable targets are ignored.
     pub fn request_focus(&mut self, widget: WidgetId) {
         self.focus.request(widget);
+        self.dirty = true;
     }
 
     pub fn focused_widget(&self) -> Option<WidgetId> {
@@ -446,6 +473,7 @@ impl UiScene {
             .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
             .flatten();
         self.widget_index_dirty = true;
+        self.dirty = true;
         if let Some(path) = path {
             return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
         }
@@ -461,17 +489,24 @@ impl UiScene {
 
     #[cfg(test)]
     pub(crate) fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.widget_index_dirty = true;
+        self.dirty = true;
         find_widget_mut_for_test(self.root.as_mut(), id)
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
-    pub fn render(&mut self, size: Vec2) -> UiMesh {
+    pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
         // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let needs_layout = size_changed || tree_invalidation(self.root.as_ref()).needs_layout();
+        if !size_changed && !self.dirty && !self.widget_index_dirty {
+            self.last_base_mesh_reused = true;
+            return Arc::clone(&self.cached_mesh);
+        }
+        let tree = summarize_tree(self.root.as_ref());
+        let needs_layout = size_changed || tree.invalidation.needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
@@ -485,8 +520,13 @@ impl UiScene {
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
         }
-        self.rebuild_widget_index();
-        self.overlays = collect_overlay_manager(self.root.as_ref());
+        if needs_layout || self.widget_index_dirty {
+            self.rebuild_widget_index();
+        }
+        if needs_layout || tree.invalidation.needs_paint() {
+            self.overlays = collect_overlay_manager(self.root.as_ref());
+        }
+        self.dirty |= tree.invalidation.needs_paint();
         self.render_after_layout()
     }
 
@@ -539,6 +579,48 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        let size_changed = self
+            .last_size
+            .map(|previous| previous.x != size.x || previous.y != size.y)
+            .unwrap_or(true);
+        let idle_input = input_is_idle(&input, self.last_pointer_position, self.window_focused);
+        if !size_changed
+            && !self.dirty
+            && !self.animations_active
+            && !self.widget_index_dirty
+            && idle_input
+        {
+            self.last_base_mesh_reused = true;
+            let mut frame = UiFrame {
+                mesh: Arc::clone(&self.cached_mesh),
+                mesh_changed: false,
+                animations_active: false,
+                timings: UiFrameTimings {
+                    base_mesh_reused: true,
+                    ..UiFrameTimings::default()
+                },
+                ..UiFrame::default()
+            };
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.is_focus_visible();
+            frame.ime_position = self
+                .window_focused
+                .then(|| self.focused_text_input_caret_position())
+                .flatten();
+            return frame;
+        }
+        let animation_only = !size_changed
+            && !self.dirty
+            && self.animations_active
+            && !self.widget_index_dirty
+            && idle_input;
+        let active_overlay_animation = animation_only
+            && self
+                .overlays
+                .entries()
+                .iter()
+                .any(|entry| self.active_widgets.contains(&entry.owner));
+
         let mut window_focus_changed = None;
         if let Some(window_focused) = input.window_focused
             && self.window_focused != window_focused
@@ -549,11 +631,15 @@ impl UiScene {
         }
         let layout_started = Instant::now();
         // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
-        let size_changed = self
-            .last_size
-            .map(|previous| previous.x != size.x || previous.y != size.y)
-            .unwrap_or(true);
-        let needs_layout = size_changed || tree_invalidation(self.root.as_ref()).needs_layout();
+        let initial_tree = if animation_only {
+            TreeFrameSummary {
+                needs_frame: true,
+                ..TreeFrameSummary::default()
+            }
+        } else {
+            summarize_tree(self.root.as_ref())
+        };
+        let needs_layout = size_changed || initial_tree.invalidation.needs_layout();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
@@ -567,8 +653,12 @@ impl UiScene {
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.dirty = true;
         }
-        self.rebuild_widget_index();
-        self.overlays = collect_overlay_manager(self.root.as_ref());
+        if needs_layout || self.widget_index_dirty {
+            self.rebuild_widget_index();
+        }
+        if needs_layout || initial_tree.invalidation.needs_paint() {
+            self.overlays = collect_overlay_manager(self.root.as_ref());
+        }
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
 
@@ -897,8 +987,23 @@ impl UiScene {
             &mut frame,
         );
 
-        advance_widget_frames(self.root_mut(), &mut frame);
-        frame.animations_active = tree_needs_frame(self.root());
+        let advanced_tree = if animation_only {
+            advance_active_widget_frames(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.active_widgets,
+                &mut frame,
+            )
+        } else {
+            self.active_widgets.clear();
+            advance_widget_frames(self.root.as_mut(), &mut frame, &mut self.active_widgets)
+        };
+        frame.animations_active = advanced_tree.needs_frame;
+        self.animations_active = frame.animations_active;
+        frame.timings.tree_nodes_visited = initial_tree
+            .nodes_visited
+            .saturating_add(advanced_tree.nodes_visited);
+        frame.timings.widgets_advanced = advanced_tree.widgets_advanced;
         self.dirty |= commit_event_focus_request(
             self.root.as_mut(),
             &self.widget_index,
@@ -927,7 +1032,13 @@ impl UiScene {
             self.dirty = true;
         }
         layout_elapsed += post_interaction_layout_started.elapsed();
-        self.overlays = collect_overlay_manager(self.root.as_ref());
+        let overlay_state_changed = frame.post_interaction_layout
+            || frame.event_paint_requested
+            || (advanced_tree.invalidation.needs_paint()
+                && (!animation_only || active_overlay_animation));
+        if overlay_state_changed {
+            self.overlays = collect_overlay_manager(self.root.as_ref());
+        }
         let visible_modals_after_interaction = self.overlays.focus_scopes().collect::<Vec<_>>();
         let scope_changed = self
             .focus
@@ -947,11 +1058,16 @@ impl UiScene {
         );
         frame.focused_widget = settled_focus;
         frame.focus_visible = self.is_focus_visible();
-        frame.mesh_changed = self.dirty || tree_invalidation(self.root.as_ref()).needs_paint();
+        self.dirty |= advanced_tree.invalidation.needs_paint();
+        frame.mesh_changed = self.dirty;
+        frame.timings.layout_passes =
+            u32::from(needs_layout) + u32::from(frame.post_interaction_layout);
+        frame.timings.mesh_rebuilt = frame.mesh_changed;
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();
         let mesh_started = Instant::now();
         frame.mesh = self.render_after_layout();
+        frame.timings.base_mesh_reused = self.last_base_mesh_reused;
         frame.timings.mesh = mesh_started.elapsed();
         frame.ime_position = self
             .window_focused
@@ -960,35 +1076,51 @@ impl UiScene {
         frame
     }
 
-    fn render_after_layout(&mut self) -> UiMesh {
-        let mut font = self.font.borrow_mut();
-        if tree_invalidation(self.root.as_ref()).needs_paint() {
-            self.dirty = true;
-        }
+    fn render_after_layout(&mut self) -> SharedUiMesh {
         if !self.dirty {
-            return self.cached_mesh.clone();
+            self.last_base_mesh_reused = true;
+            return Arc::clone(&self.cached_mesh);
         }
 
+        let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
+        let base_dirty = self.cached_base_checkpoint.is_none()
+            || portal_owners != self.cached_portal_owners
+            || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
+        self.last_base_mesh_reused = !base_dirty;
+        let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
-        let mut renderer = Renderer::new(&mut font, Some(&*images));
-        renderer.set_portal_owners(portal_owners(&self.overlays));
-        let viewport_clipped = self.last_size.is_some();
-        if let Some(size) = self.last_size {
-            renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
-        }
-        renderer.render_widget(self.root.as_ref());
-        if viewport_clipped {
-            renderer.pop_clip();
-        }
-        for entry in self.overlays.entries() {
-            render_overlay_entry(self.root.as_ref(), entry, &mut renderer);
+        if base_dirty {
+            let mut renderer = Renderer::new(&mut font, Some(&*images));
+            renderer.set_portal_owners(portal_owners.iter().copied());
+            let viewport_clipped = self.last_size.is_some();
+            if let Some(size) = self.last_size {
+                renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
+            }
+            renderer.render_widget(self.root.as_ref());
+            if viewport_clipped {
+                renderer.pop_clip();
+            }
+            let base_mesh = renderer.into_mesh();
+            self.cached_base_checkpoint = Some(base_mesh.checkpoint());
+            self.cached_mesh = Arc::new(base_mesh);
+        } else if let Some(checkpoint) = self.cached_base_checkpoint {
+            Arc::make_mut(&mut self.cached_mesh).truncate(checkpoint);
         }
 
-        let mesh = renderer.into_mesh();
+        if !self.overlays.entries().is_empty() {
+            let mut renderer = Renderer::new(&mut font, Some(&*images));
+            renderer.set_portal_owners(portal_owners.iter().copied());
+            for entry in self.overlays.entries() {
+                render_overlay_entry(self.root.as_ref(), entry, &mut renderer);
+            }
+            let overlay_mesh = renderer.into_mesh();
+            Arc::make_mut(&mut self.cached_mesh).append(&overlay_mesh);
+        }
+
         self.root.mark_clean();
-        self.cached_mesh = mesh.clone();
+        self.cached_portal_owners = portal_owners;
         self.dirty = false;
-        mesh
+        Arc::clone(&self.cached_mesh)
     }
 
     fn focused_text_input_caret_position(&self) -> Option<Vec2> {
@@ -1081,22 +1213,69 @@ fn blocking_overlay_path_from_manager(
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
+    summarize_tree(widget).invalidation
+}
+
+fn input_is_idle(
+    input: &UiInput,
+    last_pointer_position: Option<Vec2>,
+    window_focused: bool,
+) -> bool {
+    if input.pointer_pressed
+        || input.activate
+        || input.cancel
+        || input.text_edit.is_some()
+        || input.scroll_delta.length_squared() > f32::EPSILON
+        || input
+            .window_focused
+            .is_some_and(|focused| focused != window_focused)
+    {
+        return false;
+    }
+    match input.pointer {
+        Some(pointer) => {
+            !pointer.pressed && !pointer.released && last_pointer_position == Some(pointer.position)
+        }
+        None => last_pointer_position.is_none(),
+    }
+}
+
+fn tree_invalidation_excluding(
+    widget: &dyn Widget,
+    excluded_roots: &HashSet<WidgetId>,
+) -> WidgetInvalidation {
+    if excluded_roots.contains(&widget.id()) {
+        return WidgetInvalidation::Clean;
+    }
     let mut invalidation = widget.invalidation();
     widget.visit_children(&mut |child| {
-        invalidation = invalidation.max(tree_invalidation(child));
+        invalidation = invalidation.max(tree_invalidation_excluding(child, excluded_roots));
     });
     invalidation
 }
 
-fn tree_needs_frame(widget: &dyn Widget) -> bool {
-    if widget.needs_frame() {
-        return true;
-    }
-    let mut needs_frame = false;
+#[derive(Clone, Copy, Debug, Default)]
+struct TreeFrameSummary {
+    invalidation: WidgetInvalidation,
+    needs_frame: bool,
+    nodes_visited: u64,
+    widgets_advanced: u64,
+}
+
+fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
+    let mut summary = TreeFrameSummary {
+        invalidation: widget.invalidation(),
+        needs_frame: widget.needs_frame(),
+        nodes_visited: 1,
+        widgets_advanced: 0,
+    };
     widget.visit_children(&mut |child| {
-        needs_frame |= tree_needs_frame(child);
+        let child = summarize_tree(child);
+        summary.invalidation = summary.invalidation.max(child.invalidation);
+        summary.needs_frame |= child.needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(child.nodes_visited);
     });
-    needs_frame
+    summary
 }
 
 fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
@@ -1143,14 +1322,82 @@ fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<Widg
     blocking_overlay_path_from_manager(widget, &index, &overlays, position)
 }
 
-/// Advances animation/timer state independently from routed input delivery.
-fn advance_widget_frames(widget: &mut dyn Widget, frame: &mut UiFrame) {
+/// Advances only active animation/timer state and summarizes the tree in the
+/// same traversal. Previously EUI updated every widget and then scanned the
+/// complete tree two more times for animation and invalidation state.
+fn advance_widget_frames(
+    widget: &mut dyn Widget,
+    frame: &mut UiFrame,
+    active_widgets: &mut HashSet<WidgetId>,
+) -> TreeFrameSummary {
     let widget_id = widget.id();
-    let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
+    let mut widgets_advanced = 0;
+    // A state change can retarget motion before `needs_frame()` becomes true
+    // (for example a reduced-motion Drawer closing from its settled state).
+    // Advance dirty widgets once so they can observe the new target; later
+    // animation-only frames still skip every clean, inactive widget.
+    if widget.needs_frame() || widget.invalidation().needs_paint() || frame.event_paint_requested {
+        let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
+        merge_widget_update(frame, output, widget_id);
+        widgets_advanced = 1;
+    }
 
-    merge_widget_update(frame, output, widget_id);
+    let mut summary = TreeFrameSummary {
+        invalidation: widget.invalidation(),
+        needs_frame: widget.needs_frame(),
+        nodes_visited: 1,
+        widgets_advanced,
+    };
+    if summary.needs_frame {
+        active_widgets.insert(widget_id);
+    }
+    widget.visit_children_mut(&mut |child| {
+        let child = advance_widget_frames(child, frame, active_widgets);
+        summary.invalidation = summary.invalidation.max(child.invalidation);
+        summary.needs_frame |= child.needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(child.nodes_visited);
+        summary.widgets_advanced = summary
+            .widgets_advanced
+            .saturating_add(child.widgets_advanced);
+    });
+    summary
+}
 
-    widget.visit_children_mut(&mut |child| advance_widget_frames(child, frame));
+/// Advances the persistent animation registry without walking the complete tree.
+/// Public mutation APIs mark the Scene dirty, so this path is entered only when
+/// the previous frame's active widgets are the sole possible source of change.
+fn advance_active_widget_frames(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    active_widgets: &mut HashSet<WidgetId>,
+    frame: &mut UiFrame,
+) -> TreeFrameSummary {
+    let paths = active_widgets
+        .iter()
+        .filter_map(|id| index.active_path(*id).map(|path| (*id, path.to_vec())))
+        .collect::<Vec<_>>();
+    active_widgets.clear();
+
+    let mut summary = TreeFrameSummary::default();
+    for (widget_id, path) in paths {
+        let Some((output, invalidation, needs_frame)) =
+            visit_widget_mut_on_path(root, &path, |widget| {
+                let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
+                (output, widget.invalidation(), widget.needs_frame())
+            })
+        else {
+            continue;
+        };
+        merge_widget_update(frame, output, widget_id);
+        summary.invalidation = summary.invalidation.max(invalidation);
+        summary.needs_frame |= needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(1);
+        summary.widgets_advanced = summary.widgets_advanced.saturating_add(1);
+        if needs_frame {
+            active_widgets.insert(widget_id);
+        }
+    }
+    summary
 }
 
 fn visit_widget<R>(
@@ -1895,7 +2142,7 @@ mod tests {
     use crate::{
         style::ThemeMode,
         widgets::{
-            Button, ButtonStyle, Checkbox, ColorPicker, Dropdown, DropdownTrigger, Label,
+            Button, ButtonStyle, Checkbox, ColorPicker, Drawer, Dropdown, DropdownTrigger, Label,
             MenuEntry, Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage,
             TabView, TextInput, UiActionKind, UiActionValue, VBox,
             widget::{WidgetInteraction, WidgetRef},
@@ -2546,6 +2793,8 @@ mod tests {
         let settled = scene.update(Vec2::new(200.0, 100.0), hovering(0.2));
         assert!(!settled.animations_active);
         assert!(settled.mesh_changed);
+        assert!(settled.timings.tree_nodes_visited < entered.timings.tree_nodes_visited);
+        assert_eq!(settled.timings.widgets_advanced, 1);
 
         let idle = scene.update(Vec2::new(200.0, 100.0), hovering(0.016));
         assert!(!idle.animations_active);
@@ -2580,6 +2829,43 @@ mod tests {
         assert!(frame.animations_active);
         assert!(frame.mesh_changed);
         assert_eq!(layout_count.get(), 1);
+    }
+
+    #[test]
+    fn portal_animation_reuses_the_static_scene_mesh() {
+        let mut root = Panel::new();
+        root.push(Button::new("Static background"));
+        let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+        let drawer_id = drawer.id();
+        root.push(drawer);
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(640.0, 360.0);
+        scene.update(size, UiInput::default());
+
+        scene
+            .widget_mut(drawer_id)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+            .expect("drawer")
+            .set_open(true);
+        let first = scene.update(
+            size,
+            UiInput {
+                delta_seconds: 1.0 / 60.0,
+                ..UiInput::default()
+            },
+        );
+        assert!(first.mesh_changed);
+        assert!(!first.timings.base_mesh_reused);
+
+        let next = scene.update(
+            size,
+            UiInput {
+                delta_seconds: 1.0 / 60.0,
+                ..UiInput::default()
+            },
+        );
+        assert!(next.mesh_changed);
+        assert!(next.timings.base_mesh_reused);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, UiFrame, UiRuntime,
-    UiActionKind, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, UiActionKind, UiFrame, UiRuntime,
+    UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
@@ -105,7 +105,10 @@ impl EuiApplication for LayoutDemo {
 
         for action in &frame.actions {
             if action.kind == UiActionKind::Activated
-                && let Some(command) = self.declarative.command_for(action.source).map(str::to_owned)
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
             {
                 changed |= self.execute(&command);
             }

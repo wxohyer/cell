@@ -19,7 +19,6 @@ use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, reg
 
 const SHOWCASE_XML: &str = include_str!("../ui/showcase.eui.xml");
 const SHOWCASE_CSS: &str = include_str!("../ui/showcase.eui.css");
-#[cfg(test)]
 const INITIAL_SIZE: Vec2 = Vec2::new(1600.0, 1000.0);
 const METRIC_REFRESH_MS: f64 = 250.0;
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,6 +63,7 @@ pub struct UiShowcase {
     layout_item_serial: usize,
     layout_compact_spacing: bool,
     last_viewport: Option<(u32, u32)>,
+    last_layout_size: Option<Vec2>,
     control: ControlService,
     console_session: ConsoleSession,
     console_principal: Principal,
@@ -75,6 +75,31 @@ pub struct UiShowcase {
 impl UiShowcase {
     pub fn new() -> Self {
         Self::build()
+    }
+
+    /// Runs the complete retained Showcase tree without a platform host.
+    ///
+    /// This entry point intentionally lives with the application so Criterion,
+    /// tests, and future performance tooling all measure the same product tree.
+    #[doc(hidden)]
+    pub fn benchmark_frame(&mut self, delta_seconds: f32) -> UiFrame {
+        self.declarative.runtime_mut().advance_time(delta_seconds);
+        self.declarative.runtime_mut().update(INITIAL_SIZE)
+    }
+
+    /// Starts the real Showcase Drawer transition used by the animation benchmark.
+    #[doc(hidden)]
+    pub fn benchmark_set_drawer_open(&mut self, open: bool) {
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.showcase_drawer,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Drawer>()
+                    .expect("showcase-drawer must remain a Drawer")
+                    .set_open(open);
+            },
+        );
     }
 
     fn build() -> Self {
@@ -145,6 +170,7 @@ impl UiShowcase {
             layout_item_serial: 6,
             layout_compact_spacing: false,
             last_viewport: None,
+            last_layout_size: None,
             control,
             console_session,
             console_principal,
@@ -792,15 +818,18 @@ impl EuiApplication for UiShowcase {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.ids.root, |widget| {
-                if let Some(root) = widget.as_any_mut().downcast_mut::<eui::SizeBox>() {
-                    root.set_width(Some(size.x));
-                    root.set_height(Some(size.y));
-                }
-            });
+        if self.last_layout_size != Some(size) {
+            self.last_layout_size = Some(size);
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.ids.root, |widget| {
+                    if let Some(root) = widget.as_any_mut().downcast_mut::<eui::SizeBox>() {
+                        root.set_width(Some(size.x));
+                        root.set_height(Some(size.y));
+                    }
+                });
+        }
         self.declarative
             .runtime_mut()
             .update_with_input(size, input)
@@ -1264,6 +1293,26 @@ mod tests {
         let mut showcase = UiShowcase::build();
         let mesh = showcase.declarative.runtime_mut().render(INITIAL_SIZE);
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn showcase_steady_frame_reuses_the_retained_mesh() {
+        let mut showcase = UiShowcase::build();
+        let mut first = showcase.benchmark_frame(0.0);
+        for _ in 0..120 {
+            if !first.animations_active {
+                break;
+            }
+            first = showcase.benchmark_frame(1.0 / 60.0);
+        }
+        assert!(!first.animations_active);
+        let steady = showcase.benchmark_frame(0.0);
+
+        assert!(!steady.mesh_changed, "timings={:?}", steady.timings);
+        assert!(std::sync::Arc::ptr_eq(&first.mesh, &steady.mesh));
+        assert!(steady.timings.base_mesh_reused);
+        assert_eq!(steady.timings.tree_nodes_visited, 0);
+        assert_eq!(steady.timings.widgets_advanced, 0);
     }
 
     #[test]

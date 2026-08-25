@@ -1,15 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas};
-use math::{Color32, UiDrawKind, UiMesh, Vec2, Vertex};
-use std::ops::Range;
+use math::UiMesh;
 use wgpu::util::DeviceExt;
+
+use crate::ui::mesh_renderer::{GpuVertex, compile_ui_mesh};
 
 pub struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
     num_indices: u32,
-    draw_ranges: Vec<Range<u32>>,
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
     font_bind_group_layout: wgpu::BindGroupLayout,
@@ -115,7 +115,7 @@ impl UiRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GpuVertex::layout()],
+                buffers: &[GpuVertex::desc()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -249,7 +249,6 @@ impl UiRenderer {
             vertex_buffer: None,
             index_buffer: None,
             num_indices: 0,
-            draw_ranges: Vec::new(),
             uniform_buffer,
             uniform_bind_group,
             font_bind_group_layout: font_layout,
@@ -419,90 +418,30 @@ impl UiRenderer {
     }
 
     pub fn upload_mesh(&mut self, device: &wgpu::Device, mesh: &UiMesh) {
-        let mut vertices =
-            Vec::with_capacity(mesh.vertices.len().saturating_add(mesh.glyphs.len() * 4));
-        for vertex in &mesh.vertices {
-            vertices.push(GpuVertex::from_geometry(vertex));
-        }
+        let compiled = compile_ui_mesh(mesh);
 
-        let mut indices = mesh.indices.clone();
-        let geometry_index_count = indices.len() as u32;
-        let mut base_index = vertices.len() as u32;
-        for glyph in &mesh.glyphs {
-            let min = glyph.min;
-            let max = glyph.max;
-            let color = glyph.color;
-            let clip_min = glyph.clip_min;
-            let clip_max = glyph.clip_max;
-            let quad_vertices = [
-                GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(max.x, min.y),
-                    color,
-                    Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
-                    clip_min,
-                    clip_max,
-                ),
-                GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(min.x, max.y),
-                    color,
-                    Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
-                    clip_min,
-                    clip_max,
-                ),
-            ];
-            vertices.extend_from_slice(&quad_vertices);
-            indices.extend_from_slice(&[
-                base_index,
-                base_index + 1,
-                base_index + 2,
-                base_index,
-                base_index + 2,
-                base_index + 3,
-            ]);
-            base_index += 4;
-        }
-
-        if vertices.is_empty() {
+        if compiled.vertices.is_empty() {
             self.vertex_buffer = None;
             self.index_buffer = None;
             self.num_indices = 0;
-            self.draw_ranges.clear();
             return;
         }
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.playground.ui_vertex_buffer"),
-            contents: bytemuck::cast_slice(&vertices),
+            contents: bytemuck::cast_slice(&compiled.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
 
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.playground.ui_index_buffer"),
-            contents: bytemuck::cast_slice(&indices),
+            contents: bytemuck::cast_slice(&compiled.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
         self.vertex_buffer = Some(vertex_buffer);
         self.index_buffer = Some(index_buffer);
-        self.draw_ranges = if mesh.draw_ranges().is_empty() {
-            std::iter::once(0..indices.len() as u32).collect()
-        } else {
-            mesh.draw_ranges()
-                .iter()
-                .filter_map(|range| {
-                    let (start, count) = match range.kind {
-                        UiDrawKind::Geometry => (range.start, range.count),
-                        UiDrawKind::Glyph => {
-                            (geometry_index_count + range.start * 6, range.count * 6)
-                        }
-                    };
-                    (count > 0).then_some(start..start + count)
-                })
-                .collect()
-        };
-        self.num_indices = indices.len() as u32;
+        self.num_indices = compiled.indices.len() as u32;
     }
 
     pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
@@ -519,9 +458,7 @@ impl UiRenderer {
         {
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for range in &self.draw_ranges {
-                pass.draw_indexed(range.clone(), 0, 0..1);
-            }
+            pass.draw_indexed(0..self.num_indices, 0, 0..1);
         }
     }
 }
@@ -530,98 +467,4 @@ impl UiRenderer {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ScreenUniform {
     size: [f32; 2],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
-    position: [f32; 2],
-    color: [f32; 4],
-    uv: [f32; 2],
-    mode: f32,
-    clip_min: [f32; 2],
-    clip_max: [f32; 2],
-    data: [f32; 4],
-}
-
-impl GpuVertex {
-    fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 8,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: 24,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 32,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32,
-                },
-                wgpu::VertexAttribute {
-                    offset: 36,
-                    shader_location: 4,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 44,
-                    shader_location: 5,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: 52,
-                    shader_location: 6,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
-        }
-    }
-
-    fn from_geometry(vertex: &Vertex) -> Self {
-        let [r, g, b, a] = vertex.color.to_rgba();
-        Self {
-            position: [vertex.pos.x, vertex.pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
-            uv: [vertex.uv.x, vertex.uv.y],
-            mode: vertex.mode,
-            clip_min: [vertex.clip_min.x, vertex.clip_min.y],
-            clip_max: [vertex.clip_max.x, vertex.clip_max.y],
-            data: vertex.data,
-        }
-    }
-
-    fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
-        let [r, g, b, a] = color.to_rgba();
-        Self {
-            position: [pos.x, pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
-            uv: [uv.x, uv.y],
-            mode: 1.0,
-            clip_min: [clip_min.x, clip_min.y],
-            clip_max: [clip_max.x, clip_max.y],
-            data: [0.0; 4],
-        }
-    }
 }

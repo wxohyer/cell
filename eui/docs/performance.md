@@ -1,0 +1,65 @@
+# EUI 性能架构
+
+本文定义 EUI 常规帧的性能契约。它描述已实现的行为，不把后续设想写成现状。
+
+## 帧级失效
+
+Widget 只通过 `WidgetInvalidation` 报告三种状态：
+
+- `Clean`：布局和绘制输出均可复用；
+- `Paint`：跳过布局，只更新绘制；
+- `Layout`：重新 measure/arrange，随后更新绘制。
+
+状态改变但动画尚未进入 active 的 Widget 会推进一次，以便建立新动画目标；后续动画帧
+通过 Scene 持久化的 active Widget 注册表，只按 Widget 索引路径调用 dirty 或
+`needs_frame()` 的 Widget；真正 idle 的输入直接返回缓存帧，不扫描 Widget 树。容器的
+`visit_children` 是 Scene 完整遍历子树的唯一入口。尺寸、结构、浮层集合或焦点作用域
+变化必须在同一事务中提交相应失效，不能依靠下一次指针事件偶然修正。
+
+## CPU Mesh 保留
+
+`UiScene` 拥有最终 `Arc<UiMesh>`。没有失效时，`UiFrame` 与 `UiRuntime::render` 只克隆
+Arc，不复制 vertex、index、glyph 或诊断 range。普通子树变化时重建最终 mesh；Portal
+浮层动画则把静态场景保存为 checkpoint，每帧截断上一次浮层尾部并只追加新的浮层 mesh。
+Portal owner 集合变化会强制重建静态部分，避免层级、命中、焦点和绘制生命周期分离。
+
+`RetainerPanel` 仍用于显式隔离昂贵业务子树；它不是修复普通 Widget 性能的必需包装器。
+所有常规缓存都必须在无 Retainer 时成立。
+
+## GPU 合批与增量上传
+
+EUI 保留 `UiMesh::draw_ranges` 作为 CPU painter order 和导出信息。render 把分离存储的
+geometry indices 与 glyph quads 编译为一条相同顺序的 GPU index stream。常规模式使用
+一个 pipeline 和预绑定的 font/image atlas，因此每个 UI pass 为一个 batch/draw call。
+Wireframe、overlay debug 和可选网格属于显式诊断 pass，不纳入这个单批契约。
+
+vertex/index buffer 使用二次幂容量复用。内容未变时写入 0 字节；长度相同只写首尾公共
+区间以外的连续变化区，长度改变则从第一个变化元素写到新结尾。`UiRenderStats` 的
+`mesh_upload_bytes` 是 CPU 提交给 queue 的实际字节数，不是 buffer 容量。
+
+## 字体、图片与常用几何
+
+字体布局缓存以文本、归一化字号、最大宽度和 fallback chain 为键；缓存保存原点为零的
+布局，调用处只平移 glyph。Glyph raster cache 与布局缓存分离，atlas 扩容时会清除布局
+缓存，避免旧 UV 被继续使用。字体及图片 atlas 用合并脏矩形上传，扩容才上传完整纹理。
+
+普通统一圆角矩形、描边与阴影用一个 analytic SDF quad，由 UI shader 计算边缘；只有
+混合圆角等非统一形状回退到 CPU tessellation。这降低卡片、按钮和浮层的大量顶点生成，
+同时保持裁剪、透明混合与现有 atlas pipeline 不变。
+
+## 观测口径
+
+`UiFrameTimings` 记录 layout、interaction、mesh、访问节点数、实际推进 Widget 数、布局
+次数、是否重建 mesh、是否复用静态 base mesh。`UiRenderStats` 记录 draw call、CPU paint
+range、GPU batch、顶点/索引/primitive、提交三角形、mesh 上传字节与 atlas 上传字节。
+这些都是 CPU 阶段或提交计数，不是 GPU timestamp，也不能单独证明视觉流畅度。
+
+性能修改至少验证：
+
+1. `ui_showcase/steady_frame` 的历史兼容帧；
+2. `ui_showcase/settled_idle_frame` 的干净帧；
+3. `ui_showcase/drawer_animation_12_frames` 的 Portal 动画；
+4. 常规渲染 draw call 为 1；
+5. Desktop 与 Web 的实际视觉、浮层、滚动、焦点和动画行为。
+
+基准命令与报告规则见[性能基准测试](../../docs/development/performance-benchmarking.md)。

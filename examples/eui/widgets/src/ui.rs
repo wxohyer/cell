@@ -69,15 +69,15 @@ impl WidgetsDemo {
 
     fn with_feedback_message(&mut self, mut apply: impl FnMut(&mut Message)) -> bool {
         let mut changed = false;
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.ids.feedback_message, |widget| {
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.feedback_message,
+            |widget| {
                 if let Some(message) = widget.as_any_mut().downcast_mut::<Message>() {
                     apply(message);
                     changed = true;
                 }
-            });
+            },
+        );
         changed
     }
 
@@ -211,7 +211,10 @@ impl EuiApplication for WidgetsDemo {
 
         for action in &frame.actions {
             if action.kind == UiActionKind::Activated
-                && let Some(command) = self.declarative.command_for(action.source).map(str::to_owned)
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
             {
                 changed |= self.execute(&command);
                 continue;
@@ -233,7 +236,14 @@ impl EuiApplication for WidgetsDemo {
                     self.set_status(format!("下拉选择：{key}"));
                     changed = true;
                 }
-                (UiActionKind::ValueChanged, UiActionValue::Time { hour, minute, second }) => {
+                (
+                    UiActionKind::ValueChanged,
+                    UiActionValue::Time {
+                        hour,
+                        minute,
+                        second,
+                    },
+                ) => {
                     self.set_status(format!("时间选择：{hour:02}:{minute:02}:{second:02}"));
                     changed = true;
                 }

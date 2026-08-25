@@ -11,6 +11,22 @@ use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
 
+struct AnalyticRoundedQuad {
+    rect: Rect,
+    radius: f32,
+    feather: f32,
+    stroke_width: f32,
+    color: Color32,
+    mode: f32,
+    kind: UiPrimitiveKind,
+    clip: Option<Rect>,
+}
+
+fn expand_rect(rect: Rect, amount: f32) -> Rect {
+    let padding = Vec2::new(amount, amount);
+    Rect::from_min_max(rect.min - padding, rect.max + padding)
+}
+
 mod geometry;
 
 use geometry::{
@@ -177,6 +193,16 @@ pub struct UiMesh {
     pub draw_ranges: Vec<UiDrawRange>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct UiMeshCheckpoint {
+    vertices: usize,
+    indices: usize,
+    glyphs: usize,
+    primitives: usize,
+    draw_ranges: usize,
+    last_draw_range: Option<UiDrawRange>,
+}
+
 impl UiMesh {
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty() && self.indices.is_empty() && self.glyphs.is_empty()
@@ -190,6 +216,69 @@ impl UiMesh {
     /// Returns paint operations in back-to-front submission order.
     pub fn draw_ranges(&self) -> &[UiDrawRange] {
         &self.draw_ranges
+    }
+
+    pub fn checkpoint(&self) -> UiMeshCheckpoint {
+        UiMeshCheckpoint {
+            vertices: self.vertices.len(),
+            indices: self.indices.len(),
+            glyphs: self.glyphs.len(),
+            primitives: self.primitives.len(),
+            draw_ranges: self.draw_ranges.len(),
+            last_draw_range: self.draw_ranges.last().copied(),
+        }
+    }
+
+    pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
+        self.vertices.truncate(checkpoint.vertices);
+        self.indices.truncate(checkpoint.indices);
+        self.glyphs.truncate(checkpoint.glyphs);
+        self.primitives.truncate(checkpoint.primitives);
+        self.draw_ranges.truncate(checkpoint.draw_ranges);
+        if let (Some(last), Some(saved)) = (self.draw_ranges.last_mut(), checkpoint.last_draw_range)
+        {
+            *last = saved;
+        }
+    }
+
+    pub fn append(&mut self, mesh: &UiMesh) {
+        if mesh.is_empty() {
+            return;
+        }
+
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&mesh.vertices);
+        let index_offset = self.indices.len() as u32;
+        let glyph_offset = self.glyphs.len() as u32;
+        self.indices
+            .extend(mesh.indices.iter().map(|index| index + base));
+        self.glyphs.extend_from_slice(&mesh.glyphs);
+        self.primitives
+            .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {
+                kind: range.kind,
+                index_start: range.index_start + index_offset,
+                index_count: range.index_count,
+            }));
+        if mesh.draw_ranges.is_empty() {
+            self.record_draw_range(
+                UiDrawKind::Geometry,
+                index_offset as usize,
+                mesh.indices.len(),
+            );
+            self.record_draw_range(UiDrawKind::Glyph, glyph_offset as usize, mesh.glyphs.len());
+        } else {
+            for range in &mesh.draw_ranges {
+                let offset = match range.kind {
+                    UiDrawKind::Geometry => index_offset,
+                    UiDrawKind::Glyph => glyph_offset,
+                };
+                self.record_draw_range(
+                    range.kind,
+                    (range.start + offset) as usize,
+                    range.count as usize,
+                );
+            }
+        }
     }
 
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
@@ -537,49 +626,7 @@ impl UiMeshBuilder {
     }
 
     pub fn append_mesh(&mut self, mesh: &UiMesh) {
-        if mesh.is_empty() {
-            return;
-        }
-
-        let base = self.mesh.vertices.len() as u32;
-        self.mesh.vertices.extend_from_slice(&mesh.vertices);
-        let index_offset = self.mesh.indices.len() as u32;
-        let glyph_offset = self.mesh.glyphs.len() as u32;
-        self.mesh
-            .indices
-            .extend(mesh.indices.iter().map(|index| index + base));
-        self.mesh.glyphs.extend_from_slice(&mesh.glyphs);
-        self.mesh
-            .primitives
-            .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {
-                kind: range.kind,
-                index_start: range.index_start + index_offset,
-                index_count: range.index_count,
-            }));
-        if mesh.draw_ranges.is_empty() {
-            self.mesh.record_draw_range(
-                UiDrawKind::Geometry,
-                index_offset as usize,
-                mesh.indices.len(),
-            );
-            self.mesh.record_draw_range(
-                UiDrawKind::Glyph,
-                glyph_offset as usize,
-                mesh.glyphs.len(),
-            );
-        } else {
-            for range in &mesh.draw_ranges {
-                let offset = match range.kind {
-                    UiDrawKind::Geometry => index_offset,
-                    UiDrawKind::Glyph => glyph_offset,
-                };
-                self.mesh.record_draw_range(
-                    range.kind,
-                    (range.start + offset) as usize,
-                    range.count as usize,
-                );
-            }
-        }
+        self.mesh.append(mesh);
     }
 
     pub fn add_rounded_rect(
@@ -602,6 +649,147 @@ impl UiMeshBuilder {
     ) -> &mut Self {
         let points = rounded.to_path(segments_per_corner);
         self.add_polygon_with_clip(&points, fill, stroke, clip)
+    }
+
+    /// Adds a uniformly rounded rectangle as analytic shader quads.
+    ///
+    /// The common UI case no longer tessellates every corner into dozens of
+    /// CPU vertices. Mixed corner radii and arbitrary paths keep using the
+    /// general polygon path.
+    pub fn add_analytic_rounded_rect_with_clip(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        feather: f32,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let size = rect.size();
+        if size.x <= f32::EPSILON || size.y <= f32::EPSILON {
+            return self;
+        }
+        let radius = radius.max(0.0).min(size.x.min(size.y) * 0.5);
+        if let Some(color) = fill.filter(|color| color.a() > 0) {
+            self.add_analytic_rounded_quad(AnalyticRoundedQuad {
+                rect,
+                radius,
+                feather,
+                stroke_width: 0.0,
+                color,
+                mode: -1.0,
+                kind: UiPrimitiveKind::Fill,
+                clip,
+            });
+        }
+        if let Some(stroke) = stroke.filter(|stroke| stroke.is_visible()) {
+            self.add_analytic_rounded_quad(AnalyticRoundedQuad {
+                rect,
+                radius,
+                feather,
+                stroke_width: stroke.width,
+                color: stroke.color,
+                mode: -2.0,
+                kind: UiPrimitiveKind::Stroke,
+                clip,
+            });
+        }
+        self
+    }
+
+    pub fn add_analytic_rounded_rect_shadow_with_clip(
+        &mut self,
+        rounded: RoundedRect,
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        color: Color32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if color.a() == 0 {
+            return self;
+        }
+        let rect = rounded.rect;
+        let radius = rounded.normalized_radii().top_left;
+        let expanded = expand_rect(rect, spread);
+        let shadow_rect = Rect::from_min_max(expanded.min + offset, expanded.max + offset);
+        let size = shadow_rect.size();
+        if size.x <= f32::EPSILON || size.y <= f32::EPSILON {
+            return self;
+        }
+        let radius = (radius + spread).max(0.0).min(size.x.min(size.y) * 0.5);
+        let blur = blur.max(0.0);
+        let center = (shadow_rect.min + shadow_rect.max) * 0.5;
+        let half = size * 0.5;
+        let outer = expand_rect(shadow_rect, blur + 1.0);
+        let start = self.mesh.indices.len();
+        let base = self.mesh.vertices.len() as u32;
+        for position in [
+            outer.min,
+            Vec2::new(outer.max.x, outer.min.y),
+            outer.max,
+            Vec2::new(outer.min.x, outer.max.y),
+        ] {
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(position - center)
+                    .with_mode(-3.0)
+                    .with_clip(clip)
+                    .with_data([half.x, half.y, radius, blur]),
+            );
+        }
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.primitives.push(UiPrimitiveRange {
+            kind: UiPrimitiveKind::Fill,
+            index_start: start as u32,
+            index_count: 6,
+        });
+        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
+        self
+    }
+
+    fn add_analytic_rounded_quad(&mut self, quad: AnalyticRoundedQuad) {
+        let AnalyticRoundedQuad {
+            rect,
+            radius,
+            feather,
+            stroke_width,
+            color,
+            mode,
+            kind,
+            clip,
+        } = quad;
+        let center = (rect.min + rect.max) * 0.5;
+        let half = rect.size() * 0.5;
+        let outer = expand_rect(rect, feather.max(0.0) * 0.5 + stroke_width * 0.5);
+        let start = self.mesh.indices.len();
+        let base = self.mesh.vertices.len() as u32;
+        let positions = [
+            outer.min,
+            Vec2::new(outer.max.x, outer.min.y),
+            outer.max,
+            Vec2::new(outer.min.x, outer.max.y),
+        ];
+        for position in positions {
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(position - center)
+                    .with_mode(mode)
+                    .with_clip(clip)
+                    .with_data([half.x, half.y, radius, stroke_width]),
+            );
+        }
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.primitives.push(UiPrimitiveRange {
+            kind,
+            index_start: start as u32,
+            index_count: 6,
+        });
+        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
     }
 
     /// Adds a rounded rectangle whose fill fades across a narrow coverage fringe.
@@ -1492,6 +1680,33 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![UiDrawKind::Glyph, UiDrawKind::Geometry, UiDrawKind::Glyph]
         );
+    }
+
+    #[test]
+    fn checkpoint_truncates_a_transient_overlay_without_losing_base_ranges() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(12.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let mut mesh = builder.finish();
+        let checkpoint = mesh.checkpoint();
+        let base_indices = mesh.indices.clone();
+        let base_ranges = mesh.draw_ranges.clone();
+
+        let mut overlay = UiMeshBuilder::new();
+        overlay.add_rect(
+            Rect::from_min_max(Vec2::splat(2.0), Vec2::splat(8.0)),
+            Some(Color32::black()),
+            None,
+        );
+        mesh.append(&overlay.finish());
+        assert!(mesh.indices.len() > base_indices.len());
+
+        mesh.truncate(checkpoint);
+        assert_eq!(mesh.indices, base_indices);
+        assert_eq!(mesh.draw_ranges, base_ranges);
     }
 
     #[test]

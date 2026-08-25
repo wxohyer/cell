@@ -7,7 +7,7 @@
 pub mod ui;
 
 use crate::ui::LayoutDemo;
-use eui_winit::{run_app, WindowSpec};
+use eui_winit::{WindowSpec, run_app};
 
 /// Launch the windowed layout example.
 pub fn run() -> anyhow::Result<()> {

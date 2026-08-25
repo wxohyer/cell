@@ -88,6 +88,26 @@ cargo bench -p eui --bench declarative_ui -- --baseline before
 不要从单次均值判断提升。至少检查 Criterion 的置信区间，并重点关注真实窗口报告的
 p95、p99 和超预算帧比例。
 
+## EUI Showcase 基准
+
+`ui_showcase` 是当前 EUI 组件、布局、文字和浮层的消费方基准。基准固定使用 Showcase
+默认尺寸，并覆盖两条互补路径：
+
+- `steady_frame`：兼容历史基线，首帧后以零时间步继续推进初始 transition；
+- `settled_idle_frame`：以 60 Hz 时间步等待初始 transition 完成后的真正干净帧；
+- `drawer_animation_12_frames`：打开 Drawer 后以 60 Hz 时间步推进 12 帧，覆盖 Portal
+  动画、静态背景缓存、文字布局和浮层 mesh 更新。
+
+保存重构前基线并比较同一构建环境下的结果：
+
+```bash
+cargo bench -p ui_showcase --bench showcase -- --save-baseline before-eui-change
+cargo bench -p ui_showcase --bench showcase -- --baseline before-eui-change
+```
+
+Criterion 时间只覆盖 EUI 应用更新与 CPU mesh 生成，不包含窗口合成或 GPU present。
+因此该结果必须与 `UiRenderStats` 的 batch/upload 计数以及 Desktop/Web 实际运行分开报告。
+
 ## wgpu 离屏 UI 基准
 
 离屏基准使用固定 1920×1080、`Rgba8UnormSrgb` 纹理，不创建窗口。当前测试

@@ -67,11 +67,8 @@ fn measure(
     role: FontRole,
     families: Option<&FontFamilyList>,
 ) -> Vec2 {
-    let layout = match families {
-        Some(families) => {
-            atlas.layout_text_with_families(text, font_size, Vec2::ZERO, None, families.clone())
-        }
-        None => atlas.layout_text_with_role(text, font_size, Vec2::ZERO, None, role),
-    };
-    layout.bounds.size()
+    match families {
+        Some(families) => atlas.measure_text_with_families(text, font_size, None, families.clone()),
+        None => atlas.measure_text_with_role(text, font_size, None, role),
+    }
 }

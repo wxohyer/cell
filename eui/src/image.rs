@@ -5,6 +5,39 @@ use std::rc::Rc;
 
 use math::{Rect, Vec2};
 
+/// Bounding rectangle of atlas texels changed since the previous GPU sync.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextureDirtyRegion {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl TextureDirtyRegion {
+    pub(crate) const fn full(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    pub(crate) fn include(self, x: u32, y: u32, width: u32, height: u32) -> Self {
+        let min_x = self.x.min(x);
+        let min_y = self.y.min(y);
+        let max_x = (self.x + self.width).max(x + width);
+        let max_y = (self.y + self.height).max(y + height);
+        Self {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x,
+            height: max_y - min_y,
+        }
+    }
+}
+
 /// UI 纹理句柄。在 [`UiTextureAtlas`] 中成功插入一张图片后获得。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageHandle(u32);
@@ -60,6 +93,7 @@ pub struct UiTextureAtlas {
     row_height: u32,
     entries: Vec<AtlasEntry>,
     dirty: bool,
+    dirty_region: Option<TextureDirtyRegion>,
 }
 
 impl Default for UiTextureAtlas {
@@ -82,6 +116,7 @@ impl UiTextureAtlas {
             row_height: 0,
             entries: Vec::new(),
             dirty: true,
+            dirty_region: Some(TextureDirtyRegion::full(width, height)),
         }
     }
 
@@ -104,7 +139,13 @@ impl UiTextureAtlas {
     pub fn take_dirty(&mut self) -> bool {
         let dirty = self.dirty;
         self.dirty = false;
+        self.dirty_region = None;
         dirty
+    }
+
+    pub fn take_dirty_region(&mut self) -> Option<TextureDirtyRegion> {
+        self.dirty = false;
+        self.dirty_region.take()
     }
 
     /// 向图集中插入一张 RGBA8 图像并返回句柄。
@@ -124,6 +165,15 @@ impl UiTextureAtlas {
             rect: (x, y, width, height),
         });
         self.dirty = true;
+        self.dirty_region = Some(self.dirty_region.map_or(
+            TextureDirtyRegion {
+                x,
+                y,
+                width,
+                height,
+            },
+            |dirty| dirty.include(x, y, width, height),
+        ));
         handle
     }
 
@@ -209,6 +259,7 @@ impl UiTextureAtlas {
         self.height = height;
         self.data = resized;
         self.dirty = true;
+        self.dirty_region = Some(TextureDirtyRegion::full(width, height));
     }
 }
 
@@ -250,5 +301,27 @@ mod tests {
 
         let (width, height) = atlas.texture_dimensions();
         assert!(width >= 8 && height >= 8);
+    }
+
+    #[test]
+    fn inserts_merge_into_one_bounded_dirty_region() {
+        let mut atlas = UiTextureAtlas::new(16, 16);
+        assert_eq!(
+            atlas.take_dirty_region(),
+            Some(TextureDirtyRegion::full(16, 16))
+        );
+        atlas.insert_rgba8(2, 3, &[255; 2 * 3 * 4]);
+        atlas.insert_rgba8(4, 2, &[128; 4 * 2 * 4]);
+
+        assert_eq!(
+            atlas.take_dirty_region(),
+            Some(TextureDirtyRegion {
+                x: 0,
+                y: 0,
+                width: 6,
+                height: 3,
+            })
+        );
+        assert_eq!(atlas.take_dirty_region(), None);
     }
 }

@@ -6,8 +6,8 @@
 mod native;
 mod ui;
 
-use crate::ui::UiShowcase;
-use eui_winit::{run_app, WindowSpec};
+pub use crate::ui::UiShowcase;
+use eui_winit::{WindowSpec, run_app};
 
 /// Launch the showcase on the current platform.
 pub fn run() -> anyhow::Result<()> {

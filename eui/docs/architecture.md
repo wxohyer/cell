@@ -62,10 +62,17 @@ outside-click 与 Escape 由管理器选中最上层合格 owner，再调用 Wid
 关闭按压保持阻断，不能在同一事务中点击到底层。Modal scope 打开后自动获得初始焦点，
 关闭后在同一帧恢复 owner 之前的焦点。
 
-`UiMesh::draw_ranges` 保留几何、图片和文字的原始提交顺序，GPU 按这些区段逐段绘制。
+`UiMesh::draw_ranges` 保留几何、图片和文字的原始提交顺序。render 在上传前按这些区段
+编译一条严格保持 painter order 的索引流；常规 UI 使用同一 pipeline、字体图集与图片
+图集，因此整个流只提交一个 GPU draw call，而不是为每个文字/几何交替区段各发一次。
 浮层不再删除其矩形下方的字形，Portal owner 在普通树绘制时被延后，并只在全局浮层
 阶段绘制一次。层级职责、Descriptor 字段、指针/关闭/焦点策略和新增浮层准入规则见
 [EUI 图层管理规范](layer-management.md)。
+
+Scene 缓存以 `Arc<UiMesh>` 共享给应用与 GPU 宿主；干净帧只复制句柄。Portal 动画保留
+静态场景的 mesh checkpoint，仅截断并重建浮层尾部。GPU vertex/index buffer 按容量复用，
+内容变化时只写入首尾公共区间之外的字节；字体和图片 atlas 同样只上传合并后的脏矩形。
+失效、缓存、合批与统计约束见[性能架构](performance.md)。
 
 滚动量、指针位置和控件尺寸统一使用逻辑像素，高 DPI 转换应在平台适配层完成。所有公共
 布局尺寸在边界处归一化为有限非负值；父容器用约束宽度执行真实测量，因此 Wrap/Grid 在

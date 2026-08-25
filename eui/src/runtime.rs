@@ -1,5 +1,5 @@
 use input::{UiFocusNavigation, UiInputFrame, UiModifiers};
-use math::{UiMesh, Vec2};
+use math::Vec2;
 
 use crate::{
     style::Theme,
@@ -277,7 +277,7 @@ impl UiRuntime {
     }
 
     /// 仅执行布局与绘制，用于在外部修改控件后刷新网格数据。
-    pub fn render(&mut self, size: Vec2) -> UiMesh {
+    pub fn render(&mut self, size: Vec2) -> crate::SharedUiMesh {
         // 场景内部会复用缓存；只有脏标记或窗口尺寸变化时才重新生成网格。
         self.scene.render(size)
     }
@@ -377,6 +377,7 @@ mod tests {
 
         let cached = runtime.update(Vec2::new(64.0, 64.0));
         assert!(!cached.mesh_changed);
+        assert!(std::sync::Arc::ptr_eq(&first, &cached.mesh));
 
         runtime.pointer_moved(Vec2::new(1.0, 1.0));
         runtime.pointer_pressed();

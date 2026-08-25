@@ -60,3 +60,17 @@ clear
 - `cargo check -p ui_showcase --target wasm32-unknown-unknown`：Web 目标编译；
 - `cd examples/eui/ui_showcase && trunk serve`：浏览器 WebGPU、输入、浮层和视觉检查；
 - 桌面运行与 wasm 编译都不能替代实际浏览器验收。
+
+## 性能基准
+
+Showcase 同时是 EUI 的消费方性能基准，覆盖历史兼容帧、transition 完成后的真正干净帧，
+以及 12 帧 Drawer Portal 动画：
+
+```bash
+cargo bench -p ui_showcase --bench showcase
+```
+
+常规渲染应保持一个 GPU batch/draw call；CPU paint range 数只用于验证 painter order，
+不应再直接转化为 draw call。完整口径见
+[EUI 性能架构](../../../eui/docs/performance.md)和
+[性能基准测试](../../../docs/development/performance-benchmarking.md)。

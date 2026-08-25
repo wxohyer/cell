@@ -629,7 +629,11 @@ mod tests {
         let mut renderer = Renderer::new(&mut font, None);
         slider.render(&mut renderer);
         let mesh = renderer.into_mesh();
-        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color.a() == 0 || vertex.mode < 0.0)
+        );
     }
 
     #[test]

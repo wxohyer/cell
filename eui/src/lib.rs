@@ -55,7 +55,7 @@ pub use font::{
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{Frame, Margin, Shadow};
 /// UI 图片图集相关的类型。
-pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, UiTextureAtlas};
+pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas};
 /// Canonical platform-independent input frame consumed by [`UiRuntime`].
 pub use input::UiInputFrame;
 /// UI 交互缓动的公共类型。

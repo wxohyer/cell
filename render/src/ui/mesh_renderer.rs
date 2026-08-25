@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use eui::{SharedFontAtlas, SharedImageAtlas};
+use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion};
 use math::{Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
 use std::ops::Range;
 use wgpu::{
@@ -13,8 +13,8 @@ use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuVertex {
     position: [f32; 2],
     color: [f32; 4],
     uv: [f32; 2],
@@ -25,7 +25,7 @@ struct GpuVertex {
 }
 
 impl GpuVertex {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
+    pub(crate) fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -141,10 +141,16 @@ const OVERLAY_LINE_WIDTH: f32 = 0.02;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiRenderStats {
     pub draw_calls: u64,
+    /// Ordered CPU paint ranges compiled into the GPU batch.
+    pub paint_ranges: u64,
+    /// GPU batches emitted by the normal UI path, excluding optional grid/debug passes.
+    pub batches: u64,
     pub vertices: u64,
     pub indices: u64,
     pub primitive_ranges: u64,
     pub submitted_triangles: u64,
+    pub mesh_upload_bytes: u64,
+    pub atlas_upload_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -182,8 +188,13 @@ pub struct UiMeshRenderer {
     index_buffer: Option<Buffer>,
     vertex_buffer_capacity: u64,
     index_buffer_capacity: u64,
+    uploaded_vertices: Vec<GpuVertex>,
+    uploaded_indices: Vec<u32>,
     primitive_ranges: Vec<UiPrimitiveRange>,
     draw_ranges: Vec<Range<u32>>,
+    paint_range_count: usize,
+    mesh_upload_bytes: u64,
+    atlas_upload_bytes: u64,
     num_vertices: u32,
     num_indices: u32,
     viewport: (u32, u32),
@@ -610,8 +621,13 @@ impl UiMeshRenderer {
             index_buffer: None,
             vertex_buffer_capacity: 0,
             index_buffer_capacity: 0,
+            uploaded_vertices: Vec::new(),
+            uploaded_indices: Vec::new(),
             primitive_ranges: Vec::new(),
             draw_ranges: Vec::new(),
+            paint_range_count: 0,
+            mesh_upload_bytes: 0,
+            atlas_upload_bytes: 0,
             num_vertices: 0,
             num_indices: 0,
             viewport,
@@ -666,7 +682,17 @@ impl UiMeshRenderer {
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.glyph_size != (width, height);
-        let dirty = needs_resize || atlas_ref.take_dirty();
+        let dirty_region = if needs_resize {
+            atlas_ref.take_dirty_region();
+            Some(TextureDirtyRegion {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            })
+        } else {
+            atlas_ref.take_dirty_region()
+        };
 
         if needs_resize {
             self.glyph_texture = ctx.device().create_texture(&TextureDescriptor {
@@ -703,25 +729,31 @@ impl UiMeshRenderer {
             self.glyph_size = (width, height);
         }
 
-        if dirty {
-            let data = atlas_ref.texture_data();
+        if let Some(region) = dirty_region {
+            let (data, bytes_per_row) =
+                atlas_region_bytes(atlas_ref.texture_data(), width, 1, region);
             if !data.is_empty() {
+                self.atlas_upload_bytes = self.atlas_upload_bytes.saturating_add(data.len() as u64);
                 ctx.queue().write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.glyph_texture,
                         mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
+                        origin: wgpu::Origin3d {
+                            x: region.x,
+                            y: region.y,
+                            z: 0,
+                        },
                         aspect: wgpu::TextureAspect::All,
                     },
                     data,
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
-                        bytes_per_row: Some(width),
-                        rows_per_image: Some(height),
+                        bytes_per_row: Some(bytes_per_row),
+                        rows_per_image: Some(region.height),
                     },
                     wgpu::Extent3d {
-                        width: width.max(1),
-                        height: height.max(1),
+                        width: region.width.max(1),
+                        height: region.height.max(1),
                         depth_or_array_layers: 1,
                     },
                 );
@@ -733,7 +765,17 @@ impl UiMeshRenderer {
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.image_size != (width, height);
-        let dirty = needs_resize || atlas_ref.take_dirty();
+        let dirty_region = if needs_resize {
+            atlas_ref.take_dirty_region();
+            Some(TextureDirtyRegion {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            })
+        } else {
+            atlas_ref.take_dirty_region()
+        };
 
         if needs_resize {
             self.image_texture = ctx.device().create_texture(&TextureDescriptor {
@@ -770,26 +812,31 @@ impl UiMeshRenderer {
             self.image_size = (width, height);
         }
 
-        if dirty {
-            let data = atlas_ref.texture_data();
+        if let Some(region) = dirty_region {
+            let (data, bytes_per_row) =
+                atlas_region_bytes(atlas_ref.texture_data(), width, 4, region);
             if !data.is_empty() {
-                let bytes_per_row = width.max(1) * 4;
+                self.atlas_upload_bytes = self.atlas_upload_bytes.saturating_add(data.len() as u64);
                 ctx.queue().write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &self.image_texture,
                         mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
+                        origin: wgpu::Origin3d {
+                            x: region.x,
+                            y: region.y,
+                            z: 0,
+                        },
                         aspect: wgpu::TextureAspect::All,
                     },
                     data,
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(bytes_per_row),
-                        rows_per_image: Some(height.max(1)),
+                        rows_per_image: Some(region.height.max(1)),
                     },
                     wgpu::Extent3d {
-                        width: width.max(1),
-                        height: height.max(1),
+                        width: region.width.max(1),
+                        height: region.height.max(1),
                         depth_or_array_layers: 1,
                     },
                 );
@@ -803,99 +850,49 @@ impl UiMeshRenderer {
             self.num_indices = 0;
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
+            self.paint_range_count = 0;
+            self.mesh_upload_bytes = 0;
             return;
         }
 
-        let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
-        for vertex in &mesh.vertices {
-            vertices.push(GpuVertex::from_geometry(*vertex));
-        }
+        let compiled = compile_ui_mesh(mesh);
+        let vertices = compiled.vertices;
+        let indices = compiled.indices;
 
-        let mut indices = mesh.indices.clone();
-        let geometry_index_count = indices.len() as u32;
-        let mut primitive_ranges = mesh.primitive_ranges().to_vec();
-        let mut base_index = vertices.len() as u32;
-        for glyph in &mesh.glyphs {
-            let min = glyph.min;
-            let max = glyph.max;
-            let color = glyph.color;
-            let clip_min = glyph.clip_min;
-            let clip_max = glyph.clip_max;
-            let quad_vertices = [
-                GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(max.x, min.y),
-                    color,
-                    Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
-                    clip_min,
-                    clip_max,
-                ),
-                GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
-                GpuVertex::textured(
-                    Vec2::new(min.x, max.y),
-                    color,
-                    Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
-                    clip_min,
-                    clip_max,
-                ),
-            ];
-            vertices.extend_from_slice(&quad_vertices);
-            let start = indices.len() as u32;
-            indices.extend_from_slice(&[
-                base_index,
-                base_index + 1,
-                base_index + 2,
-                base_index,
-                base_index + 2,
-                base_index + 3,
-            ]);
-            primitive_ranges.push(UiPrimitiveRange {
-                kind: UiPrimitiveKind::Fill,
-                index_start: start,
-                index_count: 6,
-            });
-            base_index += 4;
-        }
-
-        write_buffer_with_capacity(
+        let vertex_upload_bytes = write_buffer_delta(
             ctx,
             &mut self.vertex_buffer,
             &mut self.vertex_buffer_capacity,
+            &mut self.uploaded_vertices,
             "render.ui.vertex.buffer",
-            bytemuck::cast_slice(&vertices),
+            &vertices,
             wgpu::BufferUsages::VERTEX,
         );
-        write_buffer_with_capacity(
+        let index_upload_bytes = write_buffer_delta(
             ctx,
             &mut self.index_buffer,
             &mut self.index_buffer_capacity,
+            &mut self.uploaded_indices,
             "render.ui.index.buffer",
-            bytemuck::cast_slice(&indices),
+            &indices,
             wgpu::BufferUsages::INDEX,
         );
 
-        self.primitive_ranges = primitive_ranges;
-        self.draw_ranges = if mesh.draw_ranges().is_empty() {
-            (!indices.is_empty())
-                .then_some(0..indices.len() as u32)
-                .into_iter()
-                .collect()
-        } else {
-            mesh.draw_ranges()
-                .iter()
-                .filter_map(|range| {
-                    let (start, count) = match range.kind {
-                        UiDrawKind::Geometry => (range.start, range.count),
-                        UiDrawKind::Glyph => {
-                            (geometry_index_count + range.start * 6, range.count * 6)
-                        }
-                    };
-                    (count > 0).then_some(start..start + count)
-                })
-                .collect()
-        };
+        self.primitive_ranges = compiled.primitive_ranges;
+        self.draw_ranges = (!indices.is_empty())
+            .then_some(0..indices.len() as u32)
+            .into_iter()
+            .collect();
+        self.paint_range_count = compiled.paint_range_count;
+        self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
+    }
+
+    /// Resets counters which describe data transferred during one host frame.
+    pub fn begin_frame(&mut self) {
+        self.mesh_upload_bytes = 0;
+        self.atlas_upload_bytes = 0;
     }
 
     /// Returns the exact UI draw plan used by the current renderer state.
@@ -912,6 +909,9 @@ impl UiMeshRenderer {
             indices: self.num_indices,
             primitive_ranges: &self.primitive_ranges,
             draw_range_count: self.draw_ranges.len(),
+            paint_range_count: self.paint_range_count,
+            mesh_upload_bytes: self.mesh_upload_bytes,
+            atlas_upload_bytes: self.atlas_upload_bytes,
         })
     }
 
@@ -1072,6 +1072,160 @@ impl UiMeshRenderer {
     }
 }
 
+pub(crate) struct CompiledUiMesh {
+    pub(crate) vertices: Vec<GpuVertex>,
+    pub(crate) indices: Vec<u32>,
+    primitive_ranges: Vec<UiPrimitiveRange>,
+    paint_range_count: usize,
+}
+
+/// Converts EUI's retained geometry/glyph storage into one painter-ordered GPU stream.
+///
+/// Geometry and glyphs share the same pipeline and bind groups. Their CPU storage is
+/// separate only for retained text/export APIs, so alternating paint ranges must not
+/// become alternating GPU draw calls. Reordering indices preserves alpha composition
+/// while allowing the normal render path to submit one batch.
+pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
+    let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
+    vertices.extend(mesh.vertices.iter().copied().map(GpuVertex::from_geometry));
+
+    let geometry_index_count = mesh.indices.len() as u32;
+    for glyph in &mesh.glyphs {
+        let min = glyph.min;
+        let max = glyph.max;
+        let color = glyph.color;
+        let clip_min = glyph.clip_min;
+        let clip_max = glyph.clip_max;
+        vertices.extend_from_slice(&[
+            GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
+            GpuVertex::textured(
+                Vec2::new(max.x, min.y),
+                color,
+                Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
+                clip_min,
+                clip_max,
+            ),
+            GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
+            GpuVertex::textured(
+                Vec2::new(min.x, max.y),
+                color,
+                Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
+                clip_min,
+                clip_max,
+            ),
+        ]);
+    }
+
+    if mesh.draw_ranges().is_empty() {
+        let mut indices = mesh.indices.clone();
+        append_glyph_indices(
+            &mut indices,
+            mesh.vertices.len() as u32,
+            0,
+            mesh.glyphs.len() as u32,
+        );
+        let primitive_ranges = if mesh.primitive_ranges().is_empty() && !indices.is_empty() {
+            vec![UiPrimitiveRange {
+                kind: UiPrimitiveKind::Fill,
+                index_start: 0,
+                index_count: indices.len() as u32,
+            }]
+        } else {
+            let mut ranges = mesh.primitive_ranges().to_vec();
+            let glyph_count = mesh.glyphs.len() as u32 * 6;
+            if glyph_count > 0 {
+                ranges.push(UiPrimitiveRange {
+                    kind: UiPrimitiveKind::Fill,
+                    index_start: geometry_index_count,
+                    index_count: glyph_count,
+                });
+            }
+            ranges
+        };
+        return CompiledUiMesh {
+            vertices,
+            indices,
+            primitive_ranges,
+            paint_range_count: usize::from(!mesh.is_empty()),
+        };
+    }
+
+    let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6);
+    let mut primitive_ranges = Vec::with_capacity(mesh.primitive_ranges().len());
+    let mut primitive_cursor = 0;
+
+    for draw in mesh.draw_ranges() {
+        let output_start = indices.len() as u32;
+        match draw.kind {
+            UiDrawKind::Geometry => {
+                let source_start = draw.start;
+                let source_end = source_start.saturating_add(draw.count);
+                indices
+                    .extend_from_slice(&mesh.indices[source_start as usize..source_end as usize]);
+
+                while primitive_cursor < mesh.primitive_ranges().len()
+                    && mesh.primitive_ranges()[primitive_cursor].index_start
+                        + mesh.primitive_ranges()[primitive_cursor].index_count
+                        <= source_start
+                {
+                    primitive_cursor += 1;
+                }
+                let mut cursor = primitive_cursor;
+                while cursor < mesh.primitive_ranges().len() {
+                    let source = mesh.primitive_ranges()[cursor];
+                    let overlap_start = source.index_start.max(source_start);
+                    let overlap_end = (source.index_start + source.index_count).min(source_end);
+                    if overlap_start >= source_end {
+                        break;
+                    }
+                    if overlap_end > overlap_start {
+                        primitive_ranges.push(UiPrimitiveRange {
+                            kind: source.kind,
+                            index_start: output_start + overlap_start - source_start,
+                            index_count: overlap_end - overlap_start,
+                        });
+                    }
+                    cursor += 1;
+                }
+                primitive_cursor = cursor;
+            }
+            UiDrawKind::Glyph => {
+                let source_count = draw.count * 6;
+                append_glyph_indices(
+                    &mut indices,
+                    mesh.vertices.len() as u32,
+                    draw.start,
+                    draw.count,
+                );
+                primitive_ranges.push(UiPrimitiveRange {
+                    kind: UiPrimitiveKind::Fill,
+                    index_start: output_start,
+                    index_count: source_count,
+                });
+            }
+        }
+    }
+
+    CompiledUiMesh {
+        vertices,
+        indices,
+        primitive_ranges,
+        paint_range_count: mesh.draw_ranges().len(),
+    }
+}
+
+fn append_glyph_indices(
+    indices: &mut Vec<u32>,
+    geometry_vertex_count: u32,
+    glyph_start: u32,
+    glyph_count: u32,
+) {
+    for glyph in glyph_start..glyph_start + glyph_count {
+        let base = geometry_vertex_count + glyph * 4;
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
 struct UiRenderPlanStats<'a> {
     mode: UiDebugMode,
     wireframe_supported: bool,
@@ -1081,6 +1235,9 @@ struct UiRenderPlanStats<'a> {
     indices: u32,
     primitive_ranges: &'a [UiPrimitiveRange],
     draw_range_count: usize,
+    paint_range_count: usize,
+    mesh_upload_bytes: u64,
+    atlas_upload_bytes: u64,
 }
 
 fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
@@ -1120,26 +1277,37 @@ fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
 
     UiRenderStats {
         draw_calls,
+        paint_ranges: plan.paint_range_count as u64,
+        batches: if plan.buffers_ready && plan.indices > 0 {
+            plan.draw_range_count as u64
+        } else {
+            0
+        },
         vertices: u64::from(plan.vertices),
         indices: u64::from(plan.indices),
         primitive_ranges: plan.primitive_ranges.len() as u64,
         submitted_triangles: submitted_indices / 3 + u64::from(plan.includes_grid),
+        mesh_upload_bytes: plan.mesh_upload_bytes,
+        atlas_upload_bytes: plan.atlas_upload_bytes,
     }
 }
 
-fn write_buffer_with_capacity(
+fn write_buffer_delta<T: Pod + PartialEq + Copy>(
     ctx: &RenderContext,
     buffer: &mut Option<Buffer>,
     capacity: &mut u64,
+    previous: &mut Vec<T>,
     label: &'static str,
-    bytes: &[u8],
+    values: &[T],
     usage: wgpu::BufferUsages,
-) {
-    if bytes.is_empty() {
-        return;
+) -> u64 {
+    if values.is_empty() {
+        previous.clear();
+        return 0;
     }
-    let required = bytes.len() as u64;
-    if buffer.is_none() || required > *capacity {
+    let required = std::mem::size_of_val(values) as u64;
+    let reallocated = buffer.is_none() || required > *capacity;
+    if reallocated {
         *capacity = buffer_capacity(required);
         *buffer = Some(ctx.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -1148,8 +1316,64 @@ fn write_buffer_with_capacity(
             mapped_at_creation: false,
         }));
     }
-    ctx.queue()
-        .write_buffer(buffer.as_ref().expect("buffer was allocated"), 0, bytes);
+
+    let (start, end) = if reallocated {
+        (0, values.len())
+    } else {
+        let prefix = values
+            .iter()
+            .zip(previous.iter())
+            .take_while(|(new, old)| new == old)
+            .count();
+        if prefix == values.len() && values.len() == previous.len() {
+            previous.clear();
+            previous.extend_from_slice(values);
+            return 0;
+        }
+        let end = if values.len() == previous.len() {
+            let suffix = values[prefix..]
+                .iter()
+                .rev()
+                .zip(previous[prefix..].iter().rev())
+                .take_while(|(new, old)| new == old)
+                .count();
+            values.len() - suffix
+        } else {
+            values.len()
+        };
+        (prefix, end)
+    };
+
+    let element_size = std::mem::size_of::<T>();
+    if start == end {
+        previous.clear();
+        previous.extend_from_slice(values);
+        return 0;
+    }
+    let changed = bytemuck::cast_slice(&values[start..end]);
+    ctx.queue().write_buffer(
+        buffer.as_ref().expect("buffer was allocated"),
+        (start * element_size) as u64,
+        changed,
+    );
+    previous.clear();
+    previous.extend_from_slice(values);
+    changed.len() as u64
+}
+
+fn atlas_region_bytes(
+    data: &[u8],
+    atlas_width: u32,
+    bytes_per_pixel: u32,
+    region: TextureDirtyRegion,
+) -> (&[u8], u32) {
+    let bytes_per_row = atlas_width.max(1) * bytes_per_pixel;
+    if region.width == 0 || region.height == 0 {
+        return (&[], bytes_per_row);
+    }
+    let start = ((region.y * atlas_width + region.x) * bytes_per_pixel) as usize;
+    let len = ((region.height - 1) * bytes_per_row + region.width * bytes_per_pixel) as usize;
+    (&data[start..start + len], bytes_per_row)
 }
 
 fn buffer_capacity(required: u64) -> u64 {
@@ -1160,8 +1384,9 @@ fn buffer_capacity(required: u64) -> u64 {
 mod tests {
     use super::{
         UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats, buffer_capacity,
-        ui_render_stats,
+        compile_ui_mesh, ui_render_stats,
     };
+    use math::{Color32, GlyphQuad, Rect, UiMeshBuilder, Vec2};
 
     #[test]
     fn dynamic_buffer_capacity_grows_geometrically() {
@@ -1195,10 +1420,17 @@ mod tests {
                 indices: 18,
                 primitive_ranges: &ranges,
                 draw_range_count: 1,
+                paint_range_count: 9,
+                mesh_upload_bytes: 128,
+                atlas_upload_bytes: 64,
             })
         };
         let normal = stats(UiDebugMode::Normal, false);
         assert_eq!(normal.draw_calls, 1);
+        assert_eq!(normal.batches, 1);
+        assert_eq!(normal.paint_ranges, 9);
+        assert_eq!(normal.mesh_upload_bytes, 128);
+        assert_eq!(normal.atlas_upload_bytes, 64);
         assert_eq!(normal.submitted_triangles, 6);
 
         let wireframe = stats(UiDebugMode::Wireframe, false);
@@ -1208,5 +1440,45 @@ mod tests {
         let overlay = stats(UiDebugMode::Overlay, true);
         assert_eq!(overlay.draw_calls, 4);
         assert_eq!(overlay.submitted_triangles, 13);
+    }
+
+    #[test]
+    fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+            Some(Color32::from_rgb(255, 255, 255)),
+            None,
+        );
+        builder.add_glyph(GlyphQuad {
+            min: Vec2::new(1.0, 1.0),
+            max: Vec2::new(5.0, 8.0),
+            uv_min: Vec2::ZERO,
+            uv_max: Vec2::new(0.5, 0.5),
+            color: Color32::from_rgb(255, 255, 255),
+            clip_min: Vec2::ZERO,
+            clip_max: Vec2::new(100.0, 100.0),
+        });
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(2.0, 2.0), Vec2::new(8.0, 8.0)),
+            Some(Color32::from_rgb(0, 0, 0)),
+            None,
+        );
+        let mesh = builder.finish();
+
+        let compiled = compile_ui_mesh(&mesh);
+        assert_eq!(compiled.paint_range_count, 3);
+        assert_eq!(compiled.indices.len(), mesh.indices.len() + 6);
+        let glyph_vertex_start = mesh.vertices.len() as u32;
+        assert!(
+            compiled.indices[6..12]
+                .iter()
+                .all(|index| *index >= glyph_vertex_start)
+        );
+        assert!(
+            compiled.indices[12..]
+                .iter()
+                .all(|index| *index < glyph_vertex_start)
+        );
     }
 }

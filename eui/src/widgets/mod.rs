@@ -108,7 +108,7 @@ pub use popover::{Popover, PopoverEvent, PopoverStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
-pub use scene::{UiEventRecord, UiFrame, UiInput, UiScene};
+pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
 pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,

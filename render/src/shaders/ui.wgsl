@@ -82,11 +82,40 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
 
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
+    // Derivatives must execute in uniform control flow on WebGPU. Analytic
+    // quads are axis-aligned, so their local-coordinate footprint is a stable
+    // one-pixel antialiasing width. Non-analytic modes ignore the result and
+    // avoid paying for rounded-rectangle distance evaluation.
+    let uv_footprint = fwidth(input.uv);
+    let analytic_aa = max(max(uv_footprint.x, uv_footprint.y), 0.0001);
+
     if (
         input.screen_pos.x < input.clip_min.x || input.screen_pos.x > input.clip_max.x ||
         input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
     ) {
         discard;
+    }
+
+    if (input.mode < -0.5) {
+        let half_size = input.data.xy;
+        let radius = max(input.data.z, 0.0);
+        let inner = max(half_size - vec2<f32>(radius), vec2<f32>(0.0));
+        let q = abs(input.uv) - inner;
+        let analytic_distance = length(max(q, vec2<f32>(0.0)))
+            + min(max(q.x, q.y), 0.0) - radius;
+        var coverage = 1.0 - smoothstep(-analytic_aa, analytic_aa, analytic_distance);
+        if (input.mode < -2.5) {
+            let blur = max(input.data.w, analytic_aa);
+            coverage = 1.0 - smoothstep(-blur, blur, analytic_distance);
+        } else if (input.mode < -1.5) {
+            let half_stroke = max(input.data.w * 0.5, 0.0);
+            coverage = 1.0 - smoothstep(
+                max(half_stroke - analytic_aa, 0.0),
+                half_stroke + analytic_aa,
+                abs(analytic_distance),
+            );
+        }
+        return vec4<f32>(input.color.rgb, input.color.a * coverage);
     }
 
     if (input.mode > 4.5) {

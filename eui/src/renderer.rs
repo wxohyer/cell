@@ -212,6 +212,13 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            let feather =
+                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -241,6 +248,11 @@ impl<'a> Renderer<'a> {
         });
         let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_aa_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -368,14 +380,25 @@ impl<'a> Renderer<'a> {
                     || shadow.spread.abs() > f32::EPSILON
                     || shadow.offset.length_squared() > f32::EPSILON)
         }) {
-            self.builder.add_rounded_rect_shadow(
-                rounded,
-                ROUNDED_RECT_SEGMENTS_PER_CORNER,
-                shadow.offset,
-                shadow.spread,
-                shadow.blur,
-                shadow.color,
-            );
+            if uniform_corner_radius(rounded.normalized_radii()).is_some() {
+                self.builder.add_analytic_rounded_rect_shadow_with_clip(
+                    rounded,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.blur,
+                    shadow.color,
+                    self.current_clip(),
+                );
+            } else {
+                self.builder.add_rounded_rect_shadow(
+                    rounded,
+                    ROUNDED_RECT_SEGMENTS_PER_CORNER,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.blur,
+                    shadow.color,
+                );
+            }
         }
         let stroke = stroke.and_then(|style| {
             if style.width > 0.0 {
@@ -385,6 +408,13 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            let feather =
+                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -668,6 +698,14 @@ impl<'a> Renderer<'a> {
     }
 }
 
+fn uniform_corner_radius(radii: CornerRadii) -> Option<f32> {
+    let radius = radii.top_left;
+    ((radii.top_right - radius).abs() <= 1.0e-4
+        && (radii.bottom_right - radius).abs() <= 1.0e-4
+        && (radii.bottom_left - radius).abs() <= 1.0e-4)
+        .then_some(radius)
+}
+
 fn intersect_rect(a: Rect, b: Rect) -> Rect {
     let mut min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
     let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
@@ -748,7 +786,8 @@ mod tests {
             .map(|vertex| vertex.pos.x)
             .fold(f32::INFINITY, f32::min);
         assert!((min_x + 0.25).abs() < 0.01);
-        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+        assert_eq!(mesh.vertices.len(), 4);
+        assert!(mesh.vertices.iter().all(|vertex| vertex.mode == -1.0));
     }
 
     #[test]

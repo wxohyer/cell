@@ -77,7 +77,7 @@ pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };
 pub use focus::{FocusManager, FocusOrigin};
-pub use frame_container::FrameContainer;
+pub use frame_container::{FrameClip, FrameContainer};
 pub use icon::{Icon, IconStyle};
 pub use image::{
     HorizontalAlignment, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection,

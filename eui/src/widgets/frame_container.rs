@@ -4,10 +4,53 @@ use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::{Frame, Margin, Shadow},
+    frame::{Frame, FrameRole, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
     widgets::widget::{Widget, WidgetId, WidgetRef},
 };
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameClip {
+    #[default]
+    None,
+    ContentRect,
+    FillRect,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FrameOverrides {
+    inner_margin: Option<Margin>,
+    outer_margin: Option<Margin>,
+    fill: Option<Option<Color32>>,
+    stroke: Option<Option<Stroke>>,
+    rounding: Option<CornerRadii>,
+    shadow: Option<Shadow>,
+}
+
+impl FrameOverrides {
+    fn apply(self, mut frame: Frame) -> Frame {
+        if let Some(value) = self.inner_margin {
+            frame = frame.with_inner_margin(value);
+        }
+        if let Some(value) = self.outer_margin {
+            frame = frame.with_outer_margin(value);
+        }
+        if let Some(value) = self.fill {
+            frame = frame.with_fill(value);
+        }
+        if let Some(value) = self.stroke {
+            frame = frame.with_stroke(value);
+        }
+        if let Some(value) = self.rounding {
+            frame = frame.with_rounding(value);
+        }
+        if let Some(value) = self.shadow {
+            frame = frame.with_shadow(value);
+        }
+        frame
+    }
+}
 
 /// 装饰型容器控件，使用 [`Frame`] 为内部子控件绘制背景、描边与阴影。
 ///
@@ -16,6 +59,10 @@ use crate::{
 pub struct FrameContainer {
     id: WidgetId,
     frame: Frame,
+    role: Option<FrameRole>,
+    overrides: FrameOverrides,
+    theme: Theme,
+    clip: FrameClip,
     content: WidgetRef,
     bounds: Rect,
     fill_rect: Rect,
@@ -30,6 +77,10 @@ impl FrameContainer {
         Self {
             id: Uuid::new_v4(),
             frame,
+            role: None,
+            overrides: FrameOverrides::default(),
+            theme: Theme::default(),
+            clip: FrameClip::None,
             content,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             fill_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -39,6 +90,14 @@ impl FrameContainer {
         }
     }
 
+    pub fn themed(role: FrameRole, content: WidgetRef) -> Self {
+        let theme = Theme::default();
+        let mut container = Self::new(Frame::from_role(role, &theme), content);
+        container.role = Some(role);
+        container.theme = theme;
+        container
+    }
+
     /// 访问底层的帧配置。
     pub fn frame(&self) -> &Frame {
         &self.frame
@@ -46,12 +105,20 @@ impl FrameContainer {
 
     /// 修改底层的帧配置，并标记需要重新绘制。
     pub fn frame_mut(&mut self) -> &mut Frame {
+        self.role = None;
+        self.overrides = FrameOverrides::default();
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.frame
     }
 
     pub fn set_frame(&mut self, frame: Frame) {
+        self.role = None;
+        self.overrides = FrameOverrides::default();
+        self.apply_frame(frame);
+    }
+
+    fn apply_frame(&mut self, frame: Frame) {
         if self.frame == frame {
             return;
         }
@@ -64,28 +131,73 @@ impl FrameContainer {
         self.layout_dirty |= layout_changed;
     }
 
+    pub fn role(&self) -> Option<FrameRole> {
+        self.role
+    }
+
+    pub fn set_role(&mut self, role: Option<FrameRole>) {
+        if self.role == role {
+            return;
+        }
+        self.role = role;
+        self.overrides = FrameOverrides::default();
+        let frame = role
+            .map(|role| Frame::from_role(role, &self.theme))
+            .unwrap_or(self.frame);
+        self.apply_frame(frame);
+    }
+
+    pub fn clip(&self) -> FrameClip {
+        self.clip
+    }
+
+    pub fn set_clip(&mut self, clip: FrameClip) {
+        if self.clip != clip {
+            self.clip = clip;
+            self.dirty = true;
+        }
+    }
+
     pub fn set_inner_margin(&mut self, margin: Margin) {
-        self.set_frame(self.frame.with_inner_margin(margin));
+        if self.role.is_some() {
+            self.overrides.inner_margin = Some(margin);
+        }
+        self.apply_frame(self.frame.with_inner_margin(margin));
     }
 
     pub fn set_outer_margin(&mut self, margin: Margin) {
-        self.set_frame(self.frame.with_outer_margin(margin));
+        if self.role.is_some() {
+            self.overrides.outer_margin = Some(margin);
+        }
+        self.apply_frame(self.frame.with_outer_margin(margin));
     }
 
     pub fn set_fill(&mut self, fill: Option<Color32>) {
-        self.set_frame(self.frame.with_fill(fill));
+        if self.role.is_some() {
+            self.overrides.fill = Some(fill);
+        }
+        self.apply_frame(self.frame.with_fill(fill));
     }
 
     pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
-        self.set_frame(self.frame.with_stroke(stroke));
+        if self.role.is_some() {
+            self.overrides.stroke = Some(stroke);
+        }
+        self.apply_frame(self.frame.with_stroke(stroke));
     }
 
     pub fn set_rounding(&mut self, rounding: CornerRadii) {
-        self.set_frame(self.frame.with_rounding(rounding));
+        if self.role.is_some() {
+            self.overrides.rounding = Some(rounding);
+        }
+        self.apply_frame(self.frame.with_rounding(rounding));
     }
 
     pub fn set_shadow(&mut self, shadow: Shadow) {
-        self.set_frame(self.frame.with_shadow(shadow));
+        if self.role.is_some() {
+            self.overrides.shadow = Some(shadow);
+        }
+        self.apply_frame(self.frame.with_shadow(shadow));
     }
 
     /// 获取子控件的不可变引用。
@@ -186,7 +298,18 @@ impl Widget for FrameContainer {
             );
         }
 
+        let clip = match self.clip {
+            FrameClip::None => None,
+            FrameClip::ContentRect => Some(self.content_rect),
+            FrameClip::FillRect => Some(self.fill_rect),
+        };
+        if let Some(clip) = clip {
+            renderer.push_clip(clip);
+        }
         renderer.render_widget(self.content.as_ref());
+        if clip.is_some() {
+            renderer.pop_clip();
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -218,6 +341,13 @@ impl Widget for FrameContainer {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.content.as_mut());
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
+        if let Some(role) = self.role {
+            self.apply_frame(self.overrides.apply(Frame::from_role(role, theme)));
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -262,5 +392,26 @@ mod tests {
         assert!(frame.content_rect.min.y <= frame.content_rect.max.y);
         assert!(frame.fill_rect.min.x <= frame.fill_rect.max.x);
         assert!(frame.fill_rect.min.y <= frame.fill_rect.max.y);
+    }
+
+    #[test]
+    fn managed_frame_tracks_theme_and_preserves_explicit_overrides() {
+        let mut frame = FrameContainer::themed(FrameRole::Surface, Box::new(Label::new("content")));
+        let custom_fill = Color32::from_rgb(10, 20, 30);
+        frame.set_fill(Some(custom_fill));
+        frame.apply_theme(&Theme::light());
+
+        assert_eq!(frame.role(), Some(FrameRole::Surface));
+        assert_eq!(frame.frame().fill(), Some(custom_fill));
+    }
+
+    #[test]
+    fn clip_changes_are_paint_only() {
+        let mut frame = FrameContainer::new(Frame::none(), Box::new(Label::new("content")));
+        frame.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        frame.mark_clean();
+        frame.set_clip(FrameClip::FillRect);
+
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Paint);
     }
 }

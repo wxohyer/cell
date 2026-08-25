@@ -154,6 +154,12 @@ outer、widget、fill 和 content 四层矩形会逐层安全收缩；Margin 超
 `set_shadow` 和 Margin setter：颜色、圆角和阴影只请求 Paint，Margin 或 stroke width 变化
 才请求 Layout。兼容的 `frame_mut` 仍保守请求 Layout。
 
+`FrameContainer::themed(FrameRole, content)` 支持 none、group、window、canvas、surface 和
+elevated 主题角色；运行时切换 Theme 时会重新解析角色，同时保留显式 setter/CSS override。
+声明式 Frame 支持 `frame-role`、1/2/4 值 padding、`outer-margin`、shadow color/offset/blur/
+spread 和 `clip-content`。四值 Margin 使用 `top right bottom left` 顺序。当前 clip 是矩形
+fill rect 裁剪，不承诺圆角 stencil 裁剪。
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点

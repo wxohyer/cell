@@ -35,6 +35,10 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
 
+`FrameContainer::themed` 使用 `FrameRole` 解析 Theme 中的 Frame、palette 和 metrics；
+Theme 切换会刷新角色基线，同时保留通过 setter 或声明式 CSS 写入的 Margin、fill、stroke、
+rounding 与 shadow override。`FrameContainer::new` 仍是完全自定义路径，不受主题覆盖。
+
 `Switch` 采用规范中的 38 × 22 px 轨道和独立的 16 px 滑块，轨道和滑块都使用覆盖率
 抗锯齿网格。开关位置、
 hover、press 和仅键盘可见的 focus 环由共享 `MotionTheme` 驱动；动画只产生 Paint 失效，

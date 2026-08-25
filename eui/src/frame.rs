@@ -4,7 +4,19 @@
 
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
-use crate::style::{FrameVisuals, Style};
+use crate::style::{FrameVisuals, Style, Theme};
+
+/// Theme-managed frame presets shared by Rust and declarative construction.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameRole {
+    #[default]
+    None,
+    Group,
+    Window,
+    Canvas,
+    Surface,
+    Elevated,
+}
 
 /// 描述内容周围的额外空间和视觉装饰。
 ///
@@ -86,6 +98,22 @@ impl Frame {
             Margin::ZERO,
             style.visuals.canvas,
         )
+    }
+
+    pub fn from_role(role: FrameRole, theme: &Theme) -> Self {
+        match role {
+            FrameRole::None => Self::none(),
+            FrameRole::Group => Self::group(&theme.frames),
+            FrameRole::Window => Self::window(&theme.frames),
+            FrameRole::Canvas => Self::canvas(&theme.frames),
+            FrameRole::Surface => Self::none()
+                .with_fill(theme.palette.surface)
+                .with_rounding(theme.metrics.corner_radius),
+            FrameRole::Elevated => Self::none()
+                .with_fill(theme.palette.elevated)
+                .with_stroke(Stroke::new(1.0, theme.palette.border))
+                .with_rounding(theme.metrics.overlay_corner_radius),
+        }
     }
 
     fn from_style(inner: Margin, outer: Margin, visuals: FrameVisuals) -> Self {

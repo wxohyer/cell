@@ -11,7 +11,7 @@ use std::{
 use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
-    FontFamilyList, Frame, Margin,
+    FontFamilyList, Frame, FrameRole, Margin, Shadow,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox,
@@ -20,8 +20,8 @@ use crate::{
         Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
         BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
         CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Drawer,
-        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameContainer, Icon,
-        InputNumber, Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView,
+        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer,
+        Icon, InputNumber, Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView,
         ListViewStyle, Menu, MenuEntry, MenuMode, Message, MessageConfig, MessageKind,
         NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
         SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
@@ -1621,23 +1621,69 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<FrameContainer, DeclarativeError> {
         let child = self.build_element(only_child(element)?)?;
-        let mut frame = Frame::none();
-        if let Some(value) = vector(element, style, "padding")? {
-            frame = frame.with_inner_margin(Margin::symmetric(value.x, value.y));
+        let role = property(element, style, "frame-role")
+            .map(|value| parse_frame_role(value, element))
+            .transpose()?;
+        let mut container = match role {
+            Some(role) => FrameContainer::themed(role, child),
+            None => FrameContainer::new(Frame::none(), child),
+        };
+        if let Some(value) = margin(element, style, "padding")? {
+            container.set_inner_margin(value);
+        }
+        if let Some(value) = margin(element, style, "outer-margin")? {
+            container.set_outer_margin(value);
         }
         if let Some(value) = color(element, style, "background")? {
-            frame = frame.with_fill(value);
+            container.set_fill(value);
         }
-        if let Some(Some(value)) = color(element, style, "border-color")? {
-            frame = frame.with_stroke(Some(Stroke::new(
-                number(element, style, "border-width")?.unwrap_or(1.0),
-                value,
-            )));
+        let border_color = color(element, style, "border-color")?;
+        let border_width = number(element, style, "border-width")?;
+        if border_color.is_some() || border_width.is_some() {
+            let current = container.frame().stroke();
+            let resolved_color = match border_color {
+                Some(color) => color,
+                None => current.map(|stroke| stroke.color),
+            };
+            container.set_stroke(resolved_color.map(|color| {
+                Stroke::new(
+                    border_width
+                        .or_else(|| current.map(|stroke| stroke.width))
+                        .unwrap_or(1.0),
+                    color,
+                )
+            }));
         }
         if let Some(value) = number(element, style, "corner-radius")? {
-            frame = frame.with_rounding(CornerRadii::same(value));
+            container.set_rounding(CornerRadii::same(value));
         }
-        Ok(FrameContainer::new(frame, child))
+        if has_any_property(
+            element,
+            style,
+            &[
+                "shadow-color",
+                "shadow-offset",
+                "shadow-blur",
+                "shadow-spread",
+            ],
+        ) {
+            let current = container.frame().shadow();
+            let offset =
+                optional_vector(element, style, "shadow-offset")?.unwrap_or(current.offset);
+            let color = color(element, style, "shadow-color")?
+                .unwrap_or(Some(current.color))
+                .unwrap_or(Color32::transparent());
+            container.set_shadow(Shadow {
+                offset,
+                blur: number(element, style, "shadow-blur")?.unwrap_or(current.blur),
+                spread: number(element, style, "shadow-spread")?.unwrap_or(current.spread),
+                color,
+            });
+        }
+        if bool_property(element, style, "clip-content")?.unwrap_or(false) {
+            container.set_clip(FrameClip::FillRect);
+        }
+        Ok(container)
     }
 
     fn build_canvas(
@@ -4019,6 +4065,16 @@ fn vector(
         .transpose()
 }
 
+fn margin(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    name: &str,
+) -> Result<Option<Margin>, DeclarativeError> {
+    property(element, style, name)
+        .map(|value| parse_margin(value, element, name))
+        .transpose()
+}
+
 fn optional_vector(
     element: &UiElement,
     style: &ResolvedStyle,
@@ -4238,6 +4294,42 @@ fn parse_vector(value: &str, element: &UiElement, name: &str) -> Result<Vec2, De
         _ => Err(build_error(
             element,
             format!("'{name}' expects one value or 'vertical horizontal'"),
+        )),
+    }
+}
+
+fn parse_margin(value: &str, element: &UiElement, name: &str) -> Result<Margin, DeclarativeError> {
+    let values = value
+        .split(|character: char| character == ',' || character.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| parse_number(part, element, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    match values.as_slice() {
+        [all] => Ok(Margin::same(*all)),
+        [vertical, horizontal] => Ok(Margin::symmetric(*horizontal, *vertical)),
+        [top, right, bottom, left] => Ok(Margin::new(*left, *right, *top, *bottom)),
+        _ => Err(build_error(
+            element,
+            format!(
+                "'{name}' expects one value, 'vertical horizontal', or 'top right bottom left'"
+            ),
+        )),
+    }
+}
+
+fn parse_frame_role(value: &str, element: &UiElement) -> Result<FrameRole, DeclarativeError> {
+    match value {
+        "none" => Ok(FrameRole::None),
+        "group" => Ok(FrameRole::Group),
+        "window" => Ok(FrameRole::Window),
+        "canvas" => Ok(FrameRole::Canvas),
+        "surface" => Ok(FrameRole::Surface),
+        "elevated" => Ok(FrameRole::Elevated),
+        _ => Err(build_error(
+            element,
+            format!(
+                "'frame-role' must be none, group, window, canvas, surface, or elevated, got '{value}'"
+            ),
         )),
     }
 }
@@ -4608,6 +4700,35 @@ mod tests {
             .err()
             .expect("frame content is required");
         assert!(error.to_string().contains("exactly one child"));
+    }
+
+    #[test]
+    fn builds_managed_frame_with_margins_shadow_and_clip() {
+        let mut output = build(
+            r##"
+            <Frame frame-role="surface" padding="4 8 6 10" outer-margin="3 5"
+                   background="#112233" border-color="#445566" border-width="2"
+                   corner-radius="7" shadow-color="#00000080" shadow-offset="2 4"
+                   shadow-blur="12" shadow-spread="1" clip-content="true">
+              <Label text="Content"/>
+            </Frame>
+            "##,
+        );
+        let root = output.take_root();
+        let frame = root
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .expect("frame root");
+
+        assert_eq!(frame.role(), Some(FrameRole::Surface));
+        assert_eq!(frame.clip(), FrameClip::FillRect);
+        assert_eq!(
+            frame.frame().inner_margin(),
+            Margin::new(10.0, 8.0, 4.0, 6.0)
+        );
+        assert_eq!(frame.frame().outer_margin(), Margin::symmetric(5.0, 3.0));
+        assert_eq!(frame.frame().shadow().blur, 12.0);
+        assert_eq!(frame.frame().shadow().offset, Vec2::new(2.0, 4.0));
     }
 
     #[test]

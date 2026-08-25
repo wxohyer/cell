@@ -13,7 +13,7 @@ pub use crate::font::{
     FontFamily, FontFamilyList, FontManager, FontRequest, FontResolutionStatus, FontRole,
     FontSourceKind,
 };
-pub use crate::frame::{Frame, FrameRects, Margin, Shadow};
+pub use crate::frame::{Frame, FrameRects, FrameRole, Margin, Shadow};
 pub use crate::motion::{InteractionMotion, MotionTheme, TransitionSpec};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;

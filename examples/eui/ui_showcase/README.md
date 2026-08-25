@@ -57,6 +57,8 @@ Showcase 默认使用 `dirty`，避免组件实验室空闲时持续占用 CPU�
 自定义工厂仅属于示例应用，不会把 `eui_components` 或产品结构反向引入 `eui`。
 `EditorWorkspaceShell` 预览同时覆盖 Activity Bar 与 Side Bar：48 px rail、Primary/Global
 分组、Badge、Tooltip、键盘切换、再次点击折叠、Overflow 以及右键固定/隐藏。
+Layout 页面包含使用共享命名 image atlas 的 NineSlice Frame Brush，用于核对四角、边缘和
+中心拉伸，并显示 16 shared vertices 的性能契约。
 
 ## 验收证据
 

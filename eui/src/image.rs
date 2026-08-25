@@ -5,6 +5,28 @@ use std::rc::Rc;
 
 use math::{Rect, Vec2};
 
+/// Source-pixel borders preserved by a nine-slice image brush.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NineSlice {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    pub fill_center: bool,
+}
+
+impl NineSlice {
+    pub fn new(left: f32, right: f32, top: f32, bottom: f32) -> Self {
+        Self {
+            left,
+            right,
+            top,
+            bottom,
+            fill_center: true,
+        }
+    }
+}
+
 /// Bounding rectangle of atlas texels changed since the previous GPU sync.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextureDirtyRegion {

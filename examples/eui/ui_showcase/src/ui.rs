@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use cell_console::{ConsoleLineKind, ConsoleSession};
 use cell_core::control::{ControlService, Permission, Principal};
 use eui::{
-    BuildOutput, Collapse, DeclarativeError, DeclarativeUi, Drawer, DrawerPlacement, Dropdown,
-    FontAtlas, FontRequest, Message, MessageConfig, MessageKind, TabView, UiActionKind,
-    UiActionValue, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
+    BuildOutput, Collapse, DeclarativeError, DeclarativeImageResource, DeclarativeUi,
+    DeclarativeUiResources, Drawer, DrawerPlacement, Dropdown, FontAtlas, FontRequest, Message,
+    MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime,
+    UiTextureAtlas, UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{
     ActiveStatGroups, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind, StatOverlay, StatSnapshot,
@@ -107,13 +108,26 @@ impl UiShowcase {
     fn build() -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_factories(&mut factories).expect("showcase factories must have unique valid tags");
-        let mut declarative = DeclarativeUi::new(
+        let images = Rc::new(RefCell::new(UiTextureAtlas::default()));
+        let frame_skin = images
+            .borrow_mut()
+            .insert_rgba8(16, 16, &frame_skin_pixels());
+        factories.set_image_resource(
+            "frame-skin",
+            DeclarativeImageResource {
+                handle: frame_skin,
+                size: Vec2::new(16.0, 16.0),
+            },
+        );
+        let resources =
+            DeclarativeUiResources::new(Rc::new(RefCell::new(FontAtlas::default())), images);
+        let mut declarative = DeclarativeUi::with_shared_resources(
             SHOWCASE_XML,
             SHOWCASE_CSS,
             &factories,
             default_view_model(),
             Color32::from_rgb(15, 19, 24),
-            FontAtlas::default(),
+            resources,
         )
         .expect("failed to build Cell EUI Showcase");
         let font_resolution = declarative
@@ -747,6 +761,28 @@ impl UiShowcase {
                 }
             });
     }
+}
+
+fn frame_skin_pixels() -> Vec<u8> {
+    let mut pixels = vec![0; 16 * 16 * 4];
+    for y in 0..16 {
+        for x in 0..16 {
+            let outside_x = !(4..12).contains(&x);
+            let outside_y = !(4..12).contains(&y);
+            let edge = outside_x || outside_y;
+            let corner = outside_x && outside_y;
+            let color = if corner {
+                [63, 178, 255, 255]
+            } else if edge {
+                [48, 68, 88, 255]
+            } else {
+                [25, 34, 44, 255]
+            };
+            let index = (y * 16 + x) * 4;
+            pixels[index..index + 4].copy_from_slice(&color);
+        }
+    }
+    pixels
 }
 
 impl Default for UiShowcase {

@@ -4,6 +4,7 @@
 
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
+use crate::image::{ImageHandle, NineSlice};
 use crate::style::{FrameVisuals, Style, Theme};
 
 /// Theme-managed frame presets shared by Rust and declarative construction.
@@ -16,6 +17,21 @@ pub enum FrameRole {
     Canvas,
     Surface,
     Elevated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NineSliceBrush {
+    pub image: ImageHandle,
+    pub slice: NineSlice,
+    pub tint: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FrameBrush {
+    #[default]
+    None,
+    Solid(Color32),
+    NineSlice(NineSliceBrush),
 }
 
 /// 描述内容周围的额外空间和视觉装饰。
@@ -45,7 +61,7 @@ pub enum FrameRole {
 pub struct Frame {
     inner_margin: Margin,
     outer_margin: Margin,
-    fill: Option<Color32>,
+    brush: FrameBrush,
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
@@ -66,7 +82,7 @@ impl Frame {
         Self {
             inner_margin: Margin::ZERO,
             outer_margin: Margin::ZERO,
-            fill: None,
+            brush: FrameBrush::None,
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
@@ -120,7 +136,7 @@ impl Frame {
         Self {
             inner_margin: inner,
             outer_margin: outer,
-            fill: visuals.fill,
+            brush: visuals.fill.map_or(FrameBrush::None, FrameBrush::Solid),
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
@@ -141,7 +157,12 @@ impl Frame {
 
     /// Set the fill color.
     pub fn with_fill(mut self, fill: impl Into<Option<Color32>>) -> Self {
-        self.fill = fill.into();
+        self.brush = fill.into().map_or(FrameBrush::None, FrameBrush::Solid);
+        self
+    }
+
+    pub fn with_brush(mut self, brush: FrameBrush) -> Self {
+        self.brush = brush;
         self
     }
 
@@ -166,9 +187,14 @@ impl Frame {
     /// Multiply every stored color by the given opacity.
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
-        if let Some(fill) = self.fill {
-            self.fill = Some(multiply_color_alpha(fill, alpha));
-        }
+        self.brush = match self.brush {
+            FrameBrush::None => FrameBrush::None,
+            FrameBrush::Solid(fill) => FrameBrush::Solid(multiply_color_alpha(fill, alpha)),
+            FrameBrush::NineSlice(mut brush) => {
+                brush.tint = multiply_color_alpha(brush.tint, alpha);
+                FrameBrush::NineSlice(brush)
+            }
+        };
         if let Some(stroke) = self.stroke {
             self.stroke = Some(Stroke {
                 color: multiply_color_alpha(stroke.color, alpha),
@@ -191,7 +217,14 @@ impl Frame {
 
     /// The configured fill color, if any.
     pub const fn fill(&self) -> Option<Color32> {
-        self.fill
+        match self.brush {
+            FrameBrush::Solid(fill) => Some(fill),
+            FrameBrush::None | FrameBrush::NineSlice(_) => None,
+        }
+    }
+
+    pub const fn brush(&self) -> FrameBrush {
+        self.brush
     }
 
     /// The configured stroke, if any.

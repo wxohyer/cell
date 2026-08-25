@@ -539,6 +539,54 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds a 3x3 image grid with 16 shared vertices instead of nine duplicated quads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_nine_slice_grid(
+        &mut self,
+        cols: [f32; 4],
+        rows: [f32; 4],
+        u: [f32; 4],
+        v: [f32; 4],
+        color: Color32,
+        mode: f32,
+        fill_center: bool,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let base = self.mesh.vertices.len() as u32;
+        for row in 0..4 {
+            for col in 0..4 {
+                self.mesh.vertices.push(
+                    Vertex::new(Vec2::new(cols[col], rows[row]), color)
+                        .with_clip(clip)
+                        .with_uv(Vec2::new(u[col], v[row]))
+                        .with_mode(mode),
+                );
+            }
+        }
+        let start = self.mesh.indices.len();
+        for row in 0..3 {
+            for col in 0..3 {
+                if row == 1 && col == 1 && !fill_center {
+                    continue;
+                }
+                let top_left = base + (row * 4 + col) as u32;
+                let top_right = top_left + 1;
+                let bottom_left = top_left + 4;
+                let bottom_right = bottom_left + 1;
+                self.mesh.indices.extend_from_slice(&[
+                    top_left,
+                    top_right,
+                    bottom_right,
+                    top_left,
+                    bottom_right,
+                    bottom_left,
+                ]);
+            }
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.mesh.vertices.len()
     }

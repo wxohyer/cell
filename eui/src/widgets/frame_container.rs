@@ -4,7 +4,7 @@ use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::{Frame, FrameRole, Margin, Shadow},
+    frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
     widgets::widget::{Widget, WidgetId, WidgetRef},
@@ -23,6 +23,7 @@ struct FrameOverrides {
     inner_margin: Option<Margin>,
     outer_margin: Option<Margin>,
     fill: Option<Option<Color32>>,
+    brush: Option<FrameBrush>,
     stroke: Option<Option<Stroke>>,
     rounding: Option<CornerRadii>,
     shadow: Option<Shadow>,
@@ -38,6 +39,9 @@ impl FrameOverrides {
         }
         if let Some(value) = self.fill {
             frame = frame.with_fill(value);
+        }
+        if let Some(value) = self.brush {
+            frame = frame.with_brush(value);
         }
         if let Some(value) = self.stroke {
             frame = frame.with_stroke(value);
@@ -175,8 +179,17 @@ impl FrameContainer {
     pub fn set_fill(&mut self, fill: Option<Color32>) {
         if self.role.is_some() {
             self.overrides.fill = Some(fill);
+            self.overrides.brush = None;
         }
         self.apply_frame(self.frame.with_fill(fill));
+    }
+
+    pub fn set_brush(&mut self, brush: FrameBrush) {
+        if self.role.is_some() {
+            self.overrides.brush = Some(brush);
+            self.overrides.fill = None;
+        }
+        self.apply_frame(self.frame.with_brush(brush));
     }
 
     pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
@@ -288,13 +301,44 @@ impl Widget for FrameContainer {
             None
         };
 
-        if self.frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
+        if shadow.is_some() {
             renderer.draw_rounded_rect_with_shadow(
                 fill_rect,
                 self.frame.rounding(),
-                self.frame.fill(),
-                stroke,
+                None,
+                None,
                 shadow,
+            );
+        }
+        match self.frame.brush() {
+            FrameBrush::None => {}
+            FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
+                fill_rect,
+                self.frame.rounding(),
+                Some(fill),
+                None,
+                None,
+            ),
+            FrameBrush::NineSlice(brush) => {
+                if let Some(info) = renderer.image_info(brush.image) {
+                    renderer.draw_nine_slice(
+                        fill_rect,
+                        &info,
+                        brush.slice,
+                        brush.tint,
+                        false,
+                        false,
+                    );
+                }
+            }
+        }
+        if stroke.is_some() {
+            renderer.draw_rounded_rect_with_shadow(
+                fill_rect,
+                self.frame.rounding(),
+                None,
+                stroke,
+                None,
             );
         }
 
@@ -363,6 +407,7 @@ impl Widget for FrameContainer {
 mod tests {
     use super::*;
     use crate::widgets::{Label, WidgetInvalidation};
+    use crate::{FontAtlas, NineSlice, NineSliceBrush, UiTextureAtlas};
 
     #[test]
     fn paint_only_frame_changes_do_not_request_layout() {
@@ -413,5 +458,26 @@ mod tests {
         frame.set_clip(FrameClip::FillRect);
 
         assert_eq!(frame.invalidation(), WidgetInvalidation::Paint);
+    }
+
+    #[test]
+    fn nine_slice_frame_uses_the_shared_grid_path() {
+        let mut atlas = UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_rgba8(16, 16, &[255; 16 * 16 * 4]);
+        let brush = FrameBrush::NineSlice(NineSliceBrush {
+            image: handle,
+            slice: NineSlice::new(4.0, 4.0, 4.0, 4.0),
+            tint: Color32::white(),
+        });
+        let mut frame =
+            FrameContainer::new(Frame::none().with_brush(brush), Box::new(Label::new("")));
+        frame.layout(Vec2::ZERO, Vec2::new(100.0, 60.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, Some(&atlas));
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.vertices.len(), 16);
+        assert_eq!(mesh.indices.len(), 54);
     }
 }

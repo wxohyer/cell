@@ -11,7 +11,8 @@ use std::{
 use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
-    FontFamilyList, Frame, FrameRole, Margin, Shadow,
+    FontFamilyList, Frame, FrameBrush, FrameRole, ImageHandle, Margin, NineSlice, NineSliceBrush,
+    Shadow,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox,
@@ -138,12 +139,20 @@ impl WidgetBindingAdapter {
 /// 绑定属性，避免构建器、绑定器分别维护重复的标签列表。
 pub struct WidgetFactoryRegistry {
     registrations: HashMap<String, FactoryRegistration>,
+    images: HashMap<String, DeclarativeImageResource>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeclarativeImageResource {
+    pub handle: ImageHandle,
+    pub size: Vec2,
 }
 
 impl Default for WidgetFactoryRegistry {
     fn default() -> Self {
         let mut registry = Self {
             registrations: HashMap::new(),
+            images: HashMap::new(),
         };
         registry.register_builtins();
         registry
@@ -154,6 +163,18 @@ impl WidgetFactoryRegistry {
     /// Creates a registry containing every EUI built-in descriptor.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_image_resource(
+        &mut self,
+        name: impl Into<String>,
+        resource: DeclarativeImageResource,
+    ) -> Option<DeclarativeImageResource> {
+        self.images.insert(name.into(), resource)
+    }
+
+    pub fn image_resource(&self, name: &str) -> Option<DeclarativeImageResource> {
+        self.images.get(name).copied()
     }
 
     pub fn register<F>(
@@ -1636,6 +1657,27 @@ impl Builder<'_> {
         }
         if let Some(value) = color(element, style, "background")? {
             container.set_fill(value);
+        }
+        if let Some(name) = property(element, style, "background-image") {
+            let resource = self.factories.image_resource(name).ok_or_else(|| {
+                build_error(
+                    element,
+                    format!("background-image '{name}' is not registered"),
+                )
+            })?;
+            let mut slice = property(element, style, "nine-slice")
+                .map(|value| parse_nine_slice(value, element, "nine-slice"))
+                .transpose()?
+                .unwrap_or_default();
+            slice.fill_center = bool_property(element, style, "fill-center")?.unwrap_or(true);
+            let tint = color(element, style, "image-tint")?
+                .flatten()
+                .unwrap_or(Color32::white());
+            container.set_brush(FrameBrush::NineSlice(NineSliceBrush {
+                image: resource.handle,
+                slice,
+                tint,
+            }));
         }
         let border_color = color(element, style, "border-color")?;
         let border_width = number(element, style, "border-width")?;
@@ -4317,6 +4359,21 @@ fn parse_margin(value: &str, element: &UiElement, name: &str) -> Result<Margin, 
     }
 }
 
+fn parse_nine_slice(
+    value: &str,
+    element: &UiElement,
+    name: &str,
+) -> Result<NineSlice, DeclarativeError> {
+    let margin = parse_margin(value, element, name)?;
+    Ok(NineSlice {
+        left: margin.left,
+        right: margin.right,
+        top: margin.top,
+        bottom: margin.bottom,
+        fill_center: true,
+    })
+}
+
 fn parse_frame_role(value: &str, element: &UiElement) -> Result<FrameRole, DeclarativeError> {
     match value {
         "none" => Ok(FrameRole::None),
@@ -4729,6 +4786,39 @@ mod tests {
         assert_eq!(frame.frame().outer_margin(), Margin::symmetric(5.0, 3.0));
         assert_eq!(frame.frame().shadow().blur, 12.0);
         assert_eq!(frame.frame().shadow().offset, Vec2::new(2.0, 4.0));
+    }
+
+    #[test]
+    fn builds_named_nine_slice_frame_brush() {
+        let mut atlas = crate::UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_rgba8(16, 16, &[255; 16 * 16 * 4]);
+        let mut registry = WidgetFactoryRegistry::new();
+        registry.set_image_resource(
+            "panel-skin",
+            DeclarativeImageResource {
+                handle,
+                size: Vec2::new(16.0, 16.0),
+            },
+        );
+        let document = UiDocument::parse(
+            r##"
+            <Frame background-image="panel-skin" nine-slice="4" image-tint="#ccddee"
+                   fill-center="false"><Label text="Content"/></Frame>
+            "##,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let root = output.take_root();
+        let frame = root
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .expect("frame root");
+        let FrameBrush::NineSlice(brush) = frame.frame().brush() else {
+            panic!("nine-slice brush expected");
+        };
+        assert_eq!(brush.image, handle);
+        assert_eq!(brush.slice.left, 4.0);
+        assert!(!brush.slice.fill_center);
     }
 
     #[test]

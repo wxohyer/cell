@@ -41,9 +41,9 @@ pub mod widgets;
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
-    DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet, UiBinding, UiDocument,
-    UiElement, UiValue, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy,
-    WidgetDescriptor, WidgetFactoryRegistry,
+    DeclarativeImageResource, DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet,
+    UiBinding, UiDocument, UiElement, UiValue, WidgetBindingAdapter, WidgetBuildContext,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
@@ -53,9 +53,11 @@ pub use font::{
     FontSourceKind, SharedFontAtlas,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
-pub use frame::{Frame, FrameRects, FrameRole, Margin, Shadow};
+pub use frame::{Frame, FrameBrush, FrameRects, FrameRole, Margin, NineSliceBrush, Shadow};
 /// UI 图片图集相关的类型。
-pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas};
+pub use image::{
+    ImageHandle, ImageInfo, NineSlice, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas,
+};
 /// Canonical platform-independent input frame consumed by [`UiRuntime`].
 pub use input::UiInputFrame;
 /// UI 交互缓动的公共类型。

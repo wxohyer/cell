@@ -160,6 +160,12 @@ elevated 主题角色；运行时切换 Theme 时会重新解析角色，同时�
 spread 和 `clip-content`。四值 Margin 使用 `top right bottom left` 顺序。当前 clip 是矩形
 fill rect 裁剪，不承诺圆角 stencil 裁剪。
 
+复杂美术皮肤使用 `FrameBrush::NineSlice`，普通卡片仍使用默认 analytic solid brush。
+`NineSlice` 位于公共 image 层，`ImageNineSlice` 保留为兼容别名。九宫格使用共享 4×4 网格：
+固定 16 个顶点、最多 54 个索引和一个 primitive range；声明式应用通过
+`WidgetFactoryRegistry::set_image_resource` 注册与共享 image atlas 对应的命名资源，再使用
+`background-image`、`nine-slice`、`image-tint` 和 `fill-center`。
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点

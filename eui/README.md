@@ -28,6 +28,7 @@
   支持运行时增删子节点，并用 `LayoutParticipation` 区分正常布局流与覆盖层；
 - 由 `math` 提供几何、颜色和 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
+- Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。
 
 ## 设计边界
 

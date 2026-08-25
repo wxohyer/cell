@@ -56,6 +56,10 @@ vertex/index buffer 使用二次幂容量复用。内容未变时写入 0 字节
 更新不得触发布局；Margin 与 stroke width 才改变内容几何。约束小于 Frame 总边距时，
 各层矩形按轴折叠为零尺寸，避免异常几何进入 Mesh。
 
+NineSlice Image/Frame 使用 4×4 共享网格，而不是九个重复 quad：完整中心为 16 vertices /
+54 indices，关闭中心为 16 vertices / 48 indices，并保持一个 primitive range。它只用于复杂
+皮肤，不替换普通 analytic Frame；图片资源仍通过现有 image atlas 合批和增量脏矩形上传。
+
 ## 观测口径
 
 `UiFrameTimings` 记录 layout、interaction、mesh、访问节点数、实际推进 Widget 数、布局

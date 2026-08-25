@@ -14,7 +14,7 @@ use crate::widgets::Widget;
 use crate::frame::Shadow;
 
 use crate::font::{FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout};
-use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
+use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
@@ -696,6 +696,93 @@ impl<'a> Renderer<'a> {
         self.builder
             .add_quad_with_attributes(rect, tint, uv_min, uv_max, IMAGE_MODE, [0.0; 4], clip);
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        tint: Color32,
+        flip_x: bool,
+        flip_y: bool,
+    ) {
+        let size = rect.size();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return;
+        }
+        let image_width = info.size.x.max(1.0);
+        let image_height = info.size.y.max(1.0);
+        let (source_left, source_right) =
+            fit_borders(slice.left.max(0.0), slice.right.max(0.0), image_width);
+        let (source_top, source_bottom) =
+            fit_borders(slice.top.max(0.0), slice.bottom.max(0.0), image_height);
+        let (mut left, mut right) = if flip_x {
+            (source_right, source_left)
+        } else {
+            (source_left, source_right)
+        };
+        let (mut top, mut bottom) = if flip_y {
+            (source_bottom, source_top)
+        } else {
+            (source_top, source_bottom)
+        };
+        (left, right) = fit_borders(left, right, size.x);
+        (top, bottom) = fit_borders(top, bottom, size.y);
+
+        let cols = [
+            rect.min.x,
+            rect.min.x + left,
+            rect.max.x - right,
+            rect.max.x,
+        ];
+        let rows = [
+            rect.min.y,
+            rect.min.y + top,
+            rect.max.y - bottom,
+            rect.max.y,
+        ];
+        let uv_width = info.uv_max.x - info.uv_min.x;
+        let uv_height = info.uv_max.y - info.uv_min.y;
+        let mut u = [
+            info.uv_min.x,
+            info.uv_min.x + uv_width * (source_left / image_width),
+            info.uv_max.x - uv_width * (source_right / image_width),
+            info.uv_max.x,
+        ];
+        let mut v = [
+            info.uv_min.y,
+            info.uv_min.y + uv_height * (source_top / image_height),
+            info.uv_max.y - uv_height * (source_bottom / image_height),
+            info.uv_max.y,
+        ];
+        if flip_x {
+            u.reverse();
+        }
+        if flip_y {
+            v.reverse();
+        }
+        let clip = self.current_clip();
+        self.builder.add_nine_slice_grid(
+            cols,
+            rows,
+            u,
+            v,
+            tint,
+            IMAGE_MODE,
+            slice.fill_center,
+            clip,
+        );
+    }
+}
+
+fn fit_borders(first: f32, second: f32, available: f32) -> (f32, f32) {
+    let total = first + second;
+    if total <= available || total <= f32::EPSILON {
+        return (first, second);
+    }
+    let scale = available.max(0.0) / total;
+    (first * scale, second * scale)
 }
 
 fn uniform_corner_radius(radii: CornerRadii) -> Option<f32> {

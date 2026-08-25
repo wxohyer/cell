@@ -1488,6 +1488,9 @@ impl Builder<'_> {
             if let Some(value) = number(element, style, "splitter-size")? {
                 target.splitter_size = value;
             }
+            if let Some(value) = number(element, style, "splitter-highlight-size")? {
+                target.splitter_highlight_size = value;
+            }
             if let Some(value) = number(element, style, "splitter-hit-extend")? {
                 target.splitter_hit_extend = value.max(0.0);
             }
@@ -4606,7 +4609,7 @@ mod tests {
     fn builds_dock_splitter_visual_and_hit_width_independently() {
         let mut output = build(
             r#"
-            <DockPanel splitter-size="1" splitter-hit-extend="5">
+            <DockPanel splitter-size="1" splitter-highlight-size="4" splitter-hit-extend="5">
               <Left size="180" resizable="true"><Label text="Side"/></Left>
               <Center><Label text="Content"/></Center>
             </DockPanel>
@@ -4618,6 +4621,7 @@ mod tests {
             .downcast_ref::<DockPanel>()
             .expect("dock root");
         assert_eq!(dock.style().splitter_size, 1.0);
+        assert_eq!(dock.style().splitter_highlight_size, 4.0);
         assert_eq!(dock.style().splitter_hit_extend, 5.0);
     }
 

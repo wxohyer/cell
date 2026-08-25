@@ -53,6 +53,7 @@ pub struct DockPanelStyle {
     pub container: ContainerStyle,
     pub padding: Vec2,
     pub splitter_size: f32,
+    pub splitter_highlight_size: f32,
     pub splitter_hit_extend: f32,
     pub splitter_color: Color32,
     pub splitter_hover_color: Color32,
@@ -64,9 +65,10 @@ impl Default for DockPanelStyle {
         Self {
             container: ContainerStyle::default(),
             padding: Vec2::splat(12.0),
-            // VS Code-style sash: a one-pixel visual separator with a larger,
-            // invisible hit target for reliable pointer interaction.
-            splitter_size: 1.0,
+            // VS Code-style sash: a four-pixel resting gutter that turns into
+            // the hover/drag highlight, plus a larger invisible hit target.
+            splitter_size: 4.0,
+            splitter_highlight_size: 4.0,
             splitter_hit_extend: 3.0,
             splitter_color: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
             splitter_hover_color: Color32::from_rgb(0, 122, 204),
@@ -79,6 +81,7 @@ impl DockPanelStyle {
     fn normalize_layout_metrics(&mut self) {
         self.padding = metrics::size(self.padding);
         self.splitter_size = metrics::extent(self.splitter_size);
+        self.splitter_highlight_size = metrics::extent(self.splitter_highlight_size);
         self.splitter_hit_extend = metrics::extent(self.splitter_hit_extend);
         self.container.border_width = metrics::extent(self.container.border_width);
     }
@@ -1005,6 +1008,8 @@ impl Widget for DockPanel {
         }
 
         for (index, splitter) in self.splitters.iter().enumerate() {
+            let highlighted =
+                self.dragging_splitter == Some(index) || self.hovered_splitter == Some(index);
             let color = if self.dragging_splitter == Some(index) {
                 self.style.splitter_active_color
             } else if self.hovered_splitter == Some(index) {
@@ -1012,15 +1017,19 @@ impl Widget for DockPanel {
             } else {
                 self.style.splitter_color
             };
-            renderer.draw_rect(splitter.visual, Some(color), None);
+            let paint_rect = if highlighted {
+                self.splitter_highlight_rect(splitter)
+            } else {
+                splitter.visual
+            };
+            renderer.draw_rect(paint_rect, Some(color), None);
 
-            let handle_color =
-                if self.dragging_splitter == Some(index) || self.hovered_splitter == Some(index) {
-                    color
-                } else {
-                    Color32::from_rgba_unmultiplied(140, 150, 172, 170)
-                };
-            self.render_splitter_handle(renderer, splitter.visual, splitter.axis, handle_color);
+            let handle_color = if highlighted {
+                Color32::from_rgba_unmultiplied(220, 235, 248, 210)
+            } else {
+                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
+            };
+            self.render_splitter_handle(renderer, paint_rect, splitter.axis, handle_color);
         }
     }
 
@@ -1138,26 +1147,40 @@ impl DockPanel {
         axis: SplitterAxis,
         color: Color32,
     ) {
-        let radius = 1.25;
-        let gap = 5.0;
-        let center = (rect.min + rect.max) * 0.5;
-
-        match axis {
-            SplitterAxis::Horizontal => {
-                let start = center.x - gap;
-                for i in 0..3 {
-                    let position = Vec2::new(start + i as f32 * gap, center.y);
-                    renderer.draw_circle(position, radius, Some(color), None);
-                }
-            }
-            SplitterAxis::Vertical => {
-                let start = center.y - gap;
-                for i in 0..3 {
-                    let position = Vec2::new(center.x, start + i as f32 * gap);
-                    renderer.draw_circle(position, radius, Some(color), None);
-                }
-            }
+        let radius = 1.2;
+        for center in splitter_handle_centers(rect, axis) {
+            renderer.draw_circle(center, radius, Some(color), None);
         }
+    }
+
+    fn splitter_highlight_rect(&self, splitter: &Splitter) -> Rect {
+        let center = (splitter.visual.min + splitter.visual.max) * 0.5;
+        let highlight_size = self
+            .style
+            .splitter_highlight_size
+            .max(self.style.splitter_size);
+        let size = match splitter.axis {
+            SplitterAxis::Horizontal => Vec2::new(splitter.visual.width(), highlight_size),
+            SplitterAxis::Vertical => Vec2::new(highlight_size, splitter.visual.height()),
+        };
+        Rect::from_center_size(center, size)
+    }
+}
+
+fn splitter_handle_centers(rect: Rect, axis: SplitterAxis) -> [Vec2; 3] {
+    let gap = 4.5;
+    let center = (rect.min + rect.max) * 0.5;
+    match axis {
+        SplitterAxis::Horizontal => [
+            Vec2::new(center.x - gap, center.y),
+            center,
+            Vec2::new(center.x + gap, center.y),
+        ],
+        SplitterAxis::Vertical => [
+            Vec2::new(center.x, center.y - gap),
+            center,
+            Vec2::new(center.x, center.y + gap),
+        ],
     }
 }
 
@@ -1227,19 +1250,39 @@ mod tests {
     }
 
     #[test]
-    fn default_splitter_has_a_thin_visual_and_larger_hit_target() {
+    fn default_splitter_matches_vscode_resting_and_highlight_widths() {
         let mut panel = DockPanel::new();
         panel.set_left(
             DockItem::new(Label::new("Explorer"), DockSize::Pixels(160.0)).resizable(true),
         );
+        panel.set_top(DockItem::new(Label::new("Toolbar"), DockSize::Pixels(48.0)).resizable(true));
         panel.set_center(Label::new("Editor"));
         panel.layout(Vec2::ZERO, Vec2::new(640.0, 480.0));
 
-        let splitter = &panel.splitters[0];
-        assert_eq!(splitter.visual.width(), 1.0);
-        assert!(splitter.hit.width() > splitter.visual.width());
-        assert_eq!(splitter.hit.min.x, splitter.visual.min.x);
-        assert!(splitter.hit.max.x > splitter.visual.max.x);
+        for splitter in &panel.splitters {
+            let highlight = panel.splitter_highlight_rect(splitter);
+            let handle_centers = splitter_handle_centers(highlight, splitter.axis);
+            match splitter.axis {
+                SplitterAxis::Horizontal => {
+                    assert_eq!(splitter.visual.height(), 4.0);
+                    assert_eq!(highlight.height(), 4.0);
+                    assert_eq!(highlight.width(), splitter.visual.width());
+                    assert_eq!(handle_centers[1].x - handle_centers[0].x, 4.5);
+                    assert_eq!(handle_centers[2].x - handle_centers[1].x, 4.5);
+                }
+                SplitterAxis::Vertical => {
+                    assert_eq!(splitter.visual.width(), 4.0);
+                    assert_eq!(highlight.width(), 4.0);
+                    assert_eq!(highlight.height(), splitter.visual.height());
+                    assert_eq!(handle_centers[1].y - handle_centers[0].y, 4.5);
+                    assert_eq!(handle_centers[2].y - handle_centers[1].y, 4.5);
+                }
+            }
+            assert_eq!(
+                (highlight.min + highlight.max) * 0.5,
+                (splitter.visual.min + splitter.visual.max) * 0.5
+            );
+        }
     }
 
     #[test]

@@ -140,10 +140,11 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 
 ## DockPanel splitter
 
-`DockPanel` 将 splitter 的视觉宽度与命中宽度分开：`splitter-size` 控制实际绘制线宽，
+`DockPanel` 将 splitter 的静态线宽、激活高亮和命中宽度分开：`splitter-size` 控制静态
+分隔线，`splitter-highlight-size` 控制 hover/active 时以原边界为中心覆盖的 sash 宽度，
 `splitter-hit-extend` 只向中心内容区扩展透明拖拽区域，不侵入相邻面板的滚动条与内容。
-这样可以使用类似 VS Code 的 1 px 静态分隔线，同时保留易于抓取的拖拽热区；hover 与 active
-颜色分别由对应 splitter 属性控制。`Panel` 与 `ScrollView` 的滚动条默认以 overlay 方式绘制，
+默认值对应 VS Code 的 4 px 静态 sash 槽、同宽蓝色激活态和中间三个分离的圆点手柄；
+hover 与 active 颜色分别由对应 splitter 属性控制。`Panel` 与 `ScrollView` 的滚动条默认以 overlay 方式绘制，
 不改变 viewport 尺寸；仅在指针进入所属滚动容器或正在拖拽时显示。
 
 ## Modal、Popover 与 Popconfirm

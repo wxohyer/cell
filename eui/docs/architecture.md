@@ -104,7 +104,7 @@ OptionalSingle 等 child policy。
 `Panel`、`VBox`、`HBox`、`GridPanel` 和 `WrapBox` 专注于布局。视觉装饰通过
 `Frame`/`FrameContainer` 组合，避免容器根据具体 Widget 类型分支。动态容器提供
 `remove_child`、`pop`、`clear` 和受控的可变子节点访问，结构变化统一请求 Layout 失效。
-`DockPanel` 的 splitter 使用 1 px 默认绘制线和独立扩展命中区，hover/active 采用编辑器
+`DockPanel` 的 splitter 使用 4 px 默认 sash 槽和独立扩展命中区，hover/active 采用编辑器
 强调色；视觉宽度不再等于可拖拽宽度。
 
 `Theme` 聚合语义色、共享尺寸、Frame 视觉和 `MotionTheme`。运行时主题切换沿统一

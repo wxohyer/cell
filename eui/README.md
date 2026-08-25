@@ -33,7 +33,9 @@
 - 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。
 - Widget 公共状态统一描述 visibility、enabled、FocusPolicy、TabIndex 与 Semantics；Scene
   可生成过滤隐藏节点并标记焦点/禁用状态的 `SemanticsNode` 树；
-  Scene 维护稳定 ID 路径索引，并通过 callback-scoped `with_widget/with_widget_mut` 访问树节点。
+  Scene 维护稳定 ID 路径索引，并通过 callback-scoped `with_widget/with_widget_mut` 访问树节点；
+  不改变 ID 或子树结构的高频状态更新可使用 `with_widget_mut_preserving_structure`，保留路径
+  索引并依赖 Widget 的 Paint/Layout invalidation 更新输出。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
 - GPU 提交由 `render` 或应用 runtime 完成。

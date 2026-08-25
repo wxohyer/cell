@@ -58,6 +58,8 @@ pub struct UiShowcase {
     declarative: DeclarativeUi,
     ids: ShowcaseIds,
     metric_elapsed_ms: f64,
+    metric_cpu_total_ms: f64,
+    metric_sample_count: u32,
     pending_model_sync: bool,
     last_search_query: String,
     layout_item_serial: usize,
@@ -150,7 +152,7 @@ impl UiShowcase {
             })
             .flatten()
             .expect("runtime-console must remain a ConsoleDrawer");
-        let frame_control = UiFrameControl::default();
+        let frame_control = UiFrameControl::dirty();
         let mut control = ControlService::default();
         frame_control
             .register(control.registry_mut())
@@ -165,6 +167,8 @@ impl UiShowcase {
             declarative,
             ids,
             metric_elapsed_ms: 0.0,
+            metric_cpu_total_ms: 0.0,
+            metric_sample_count: 0,
             pending_model_sync: false,
             last_search_query: String::new(),
             layout_item_serial: 6,
@@ -195,9 +199,13 @@ impl UiShowcase {
     }
 
     fn set_model_text(&mut self, path: &str, value: impl Into<String>) {
+        let value = UiValue::Text(value.into());
+        if self.declarative.view_model().get(path) == Some(&value) {
+            return;
+        }
         self.declarative
             .view_model_mut()
-            .insert(path.to_owned(), UiValue::Text(value.into()));
+            .insert(path.to_owned(), value);
         self.pending_model_sync = true;
     }
 
@@ -715,9 +723,10 @@ impl UiShowcase {
             format!("{fps:.1} FPS · {:.2} ms CPU", stats.cpu_frame_ms),
         );
 
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.live_stat_overlay,
-            |widget| {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.live_stat_overlay, |widget| {
                 if let Some(overlay) = widget.as_any_mut().downcast_mut::<StatOverlay>() {
                     overlay.set_stats(
                         ActiveStatGroups {
@@ -736,8 +745,7 @@ impl UiShowcase {
                         },
                     );
                 }
-            },
-        );
+            });
     }
 }
 
@@ -810,10 +818,20 @@ impl EuiApplication for UiShowcase {
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         if stats.frame_interval_ms.is_finite() && stats.frame_interval_ms > 0.0 {
             self.metric_elapsed_ms += stats.frame_interval_ms;
+            self.metric_cpu_total_ms += stats.cpu_frame_ms.max(0.0);
+            self.metric_sample_count += 1;
         }
         if self.metric_elapsed_ms >= METRIC_REFRESH_MS {
-            self.metric_elapsed_ms %= METRIC_REFRESH_MS;
-            self.publish_host_metrics(stats);
+            let sample_count = f64::from(self.metric_sample_count.max(1));
+            let averaged = HostFrameStats {
+                frame_interval_ms: self.metric_elapsed_ms / sample_count,
+                cpu_frame_ms: self.metric_cpu_total_ms / sample_count,
+                ui: stats.ui,
+            };
+            self.metric_elapsed_ms = 0.0;
+            self.metric_cpu_total_ms = 0.0;
+            self.metric_sample_count = 0;
+            self.publish_host_metrics(averaged);
         }
     }
 
@@ -1354,6 +1372,32 @@ mod tests {
             showcase.declarative.view_model().get("metrics.meshes"),
             Some(&UiValue::Text("18 ranges".into()))
         );
+    }
+
+    #[test]
+    fn host_metrics_publish_the_sampling_window_average() {
+        let mut showcase = UiShowcase::build();
+        showcase.observe_host_frame(HostFrameStats {
+            frame_interval_ms: 125.0,
+            cpu_frame_ms: 2.0,
+            ..HostFrameStats::default()
+        });
+        showcase.observe_host_frame(HostFrameStats {
+            frame_interval_ms: 125.0,
+            cpu_frame_ms: 12.0,
+            ..HostFrameStats::default()
+        });
+
+        assert_eq!(
+            showcase.declarative.view_model().get("metrics.frame"),
+            Some(&UiValue::Text("8.0 FPS · 7.00 ms CPU".into()))
+        );
+    }
+
+    #[test]
+    fn showcase_defaults_to_event_driven_redraw() {
+        let showcase = UiShowcase::build();
+        assert_eq!(showcase.frame_control.policy(), FramePolicy::Dirty);
     }
 
     #[test]

@@ -16,6 +16,11 @@ Widget 只通过 `WidgetInvalidation` 报告三种状态：
 `visit_children` 是 Scene 完整遍历子树的唯一入口。尺寸、结构、浮层集合或焦点作用域
 变化必须在同一事务中提交相应失效，不能依靠下一次指针事件偶然修正。
 
+已知不改变 Widget ID 或子树结构的高频状态更新可以使用
+`UiScene::with_widget_mut_preserving_structure`。该路径保留稳定路径索引，由目标 Widget
+报告 Paint/Layout invalidation；增删子节点、替换 ID 或改变结构时仍必须使用普通
+`with_widget_mut`，确保索引重建。
+
 ## CPU Mesh 保留
 
 `UiScene` 拥有最终 `Arc<UiMesh>`。没有失效时，`UiFrame` 与 `UiRuntime::render` 只克隆

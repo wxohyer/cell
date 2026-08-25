@@ -480,6 +480,31 @@ impl UiScene {
         visit_widget_mut(self.root.as_mut(), id, visitor)
     }
 
+    /// Mutates widget state without invalidating the stable widget-path index.
+    ///
+    /// The visitor must not change the widget ID or child structure. The
+    /// widget remains responsible for reporting the appropriate Paint/Layout
+    /// invalidation through [`Widget::invalidation`]. This is intended for
+    /// high-frequency value updates such as diagnostic overlays where a full
+    /// tree-index rebuild would be unrelated work.
+    pub fn with_widget_mut_preserving_structure<R>(
+        &mut self,
+        id: WidgetId,
+        visitor: impl FnOnce(&mut dyn Widget) -> R,
+    ) -> Option<R> {
+        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
+            return None;
+        }
+        let path = (!self.widget_index_dirty)
+            .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
+            .flatten();
+        self.dirty = true;
+        if let Some(path) = path {
+            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
+        }
+        visit_widget_mut(self.root.as_mut(), id, visitor)
+    }
+
     // Unit tests are being migrated to callback-scoped access. Keep this
     // test-only reference helper out of the production API and binary.
     #[cfg(test)]
@@ -2924,6 +2949,39 @@ mod tests {
 
         assert!(scene.duplicate_widget_ids().any(|id| id == duplicate_id));
         assert_eq!(scene.with_widget(duplicate_id, Widget::id), None);
+    }
+
+    #[test]
+    fn structure_preserving_widget_mutation_reuses_the_widget_index() {
+        let label = Label::new("before");
+        let label_id = label.id();
+        let mut root = Panel::new();
+        root.add_child(Box::new(label));
+        let mut scene = UiScene::new(root);
+        scene.render(Vec2::new(240.0, 140.0));
+
+        assert!(!scene.widget_index_dirty);
+        scene.with_widget_mut_preserving_structure(label_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Label>()
+                .expect("label ID must still resolve")
+                .set_text("after");
+        });
+
+        assert!(!scene.widget_index_dirty);
+        scene.render(Vec2::new(240.0, 140.0));
+        assert_eq!(
+            scene.with_widget(label_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Label>()
+                    .expect("label type must remain stable")
+                    .text()
+                    .to_owned()
+            }),
+            Some("after".to_owned())
+        );
     }
 
     #[test]

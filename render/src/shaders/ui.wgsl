@@ -118,6 +118,27 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         return vec4<f32>(input.color.rgb, input.color.a * coverage);
     }
 
+    if (input.mode > 5.5) {
+        let sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
+        let distance_range = max(input.data.x, 0.0001);
+        let distance_px = (sampled.a - 0.5) * 2.0 * distance_range;
+        let distance_aa = max(fwidth(distance_px), 0.5);
+        var coverage = 1.0 - smoothstep(-distance_aa, distance_aa, distance_px);
+        if (input.mode > 7.5) {
+            let glow_width = max(input.data.y, distance_aa);
+            let outside = smoothstep(-distance_aa, distance_aa, distance_px);
+            coverage = outside * (1.0 - smoothstep(0.0, glow_width, max(distance_px, 0.0)));
+        } else if (input.mode > 6.5) {
+            let half_stroke = max(input.data.y * 0.5, 0.0);
+            coverage = 1.0 - smoothstep(
+                max(half_stroke - distance_aa, 0.0),
+                half_stroke + distance_aa,
+                abs(distance_px),
+            );
+        }
+        return vec4<f32>(input.color.rgb, input.color.a * coverage);
+    }
+
     if (input.mode > 4.5) {
         let sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         let tint = input.color;

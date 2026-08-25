@@ -166,6 +166,12 @@ fill rect 裁剪，不承诺圆角 stencil 裁剪。
 `WidgetFactoryRegistry::set_image_resource` 注册与共享 image atlas 对应的命名资源，再使用
 `background-image`、`nine-slice`、`image-tint` 和 `fill-center`。
 
+SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range；声明式资源也可
+提供 `sdf_distance_range`。存在有效 range 时，Frame 使用 `SdfNineSlice` shader mode，
+从纹理 alpha 解码有符号距离，并以 `fwidth` 生成屏幕空间 AA。`sdf-fill`、
+`sdf-stroke-color/width` 和 `sdf-glow-color/width` 分别生成可选 grid pass。该路径面向复杂
+单色皮肤；普通 Frame 仍优先使用无纹理 analytic SDF。
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点

@@ -331,6 +331,41 @@ impl Widget for FrameContainer {
                     );
                 }
             }
+            FrameBrush::SdfNineSlice(brush) => {
+                if let Some(info) = renderer.image_info(brush.image) {
+                    let range = if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
+                        brush.distance_range
+                    } else {
+                        info.sdf_distance_range.unwrap_or(1.0)
+                    };
+                    if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
+                        renderer.draw_sdf_glow_nine_slice(
+                            fill_rect,
+                            &info,
+                            brush.slice,
+                            range,
+                            glow.width,
+                            glow.color,
+                        );
+                    }
+                    renderer.draw_sdf_fill_nine_slice(
+                        fill_rect,
+                        &info,
+                        brush.slice,
+                        range,
+                        brush.fill,
+                    );
+                    if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
+                        renderer.draw_sdf_stroke_nine_slice(
+                            fill_rect,
+                            &info,
+                            brush.slice,
+                            range,
+                            stroke,
+                        );
+                    }
+                }
+            }
         }
         if stroke.is_some() {
             renderer.draw_rounded_rect_with_shadow(
@@ -407,7 +442,7 @@ impl Widget for FrameContainer {
 mod tests {
     use super::*;
     use crate::widgets::{Label, WidgetInvalidation};
-    use crate::{FontAtlas, NineSlice, NineSliceBrush, UiTextureAtlas};
+    use crate::{FontAtlas, NineSlice, NineSliceBrush, SdfBrush, SdfGlow, UiTextureAtlas};
 
     #[test]
     fn paint_only_frame_changes_do_not_request_layout() {
@@ -479,5 +514,36 @@ mod tests {
 
         assert_eq!(mesh.vertices.len(), 16);
         assert_eq!(mesh.indices.len(), 54);
+    }
+
+    #[test]
+    fn sdf_frame_emits_fill_stroke_and_glow_grid_modes() {
+        let mut atlas = UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_sdf_rgba8(16, 16, &[128; 16 * 16 * 4], 12.0);
+        let brush = FrameBrush::SdfNineSlice(SdfBrush {
+            image: handle,
+            slice: NineSlice::new(4.0, 4.0, 4.0, 4.0),
+            distance_range: 0.0,
+            fill: Color32::white(),
+            stroke: Some(Stroke::new(2.0, Color32::from_rgb(20, 30, 40))),
+            glow: Some(SdfGlow {
+                color: Color32::from_rgba_unmultiplied(30, 60, 90, 120),
+                width: 6.0,
+            }),
+        });
+        let mut frame =
+            FrameContainer::new(Frame::none().with_brush(brush), Box::new(Label::new("")));
+        frame.layout(Vec2::ZERO, Vec2::new(100.0, 60.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, Some(&atlas));
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.vertices.len(), 48);
+        assert_eq!(mesh.indices.len(), 162);
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 6.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 7.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 8.0));
+        assert!(mesh.vertices.iter().all(|vertex| vertex.data[0] == 12.0));
     }
 }

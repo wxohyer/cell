@@ -26,12 +26,29 @@ pub struct NineSliceBrush {
     pub tint: Color32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdfGlow {
+    pub color: Color32,
+    pub width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdfBrush {
+    pub image: ImageHandle,
+    pub slice: NineSlice,
+    pub distance_range: f32,
+    pub fill: Color32,
+    pub stroke: Option<Stroke>,
+    pub glow: Option<SdfGlow>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FrameBrush {
     #[default]
     None,
     Solid(Color32),
     NineSlice(NineSliceBrush),
+    SdfNineSlice(SdfBrush),
 }
 
 /// 描述内容周围的额外空间和视觉装饰。
@@ -194,6 +211,18 @@ impl Frame {
                 brush.tint = multiply_color_alpha(brush.tint, alpha);
                 FrameBrush::NineSlice(brush)
             }
+            FrameBrush::SdfNineSlice(mut brush) => {
+                brush.fill = multiply_color_alpha(brush.fill, alpha);
+                if let Some(mut stroke) = brush.stroke {
+                    stroke.color = multiply_color_alpha(stroke.color, alpha);
+                    brush.stroke = Some(stroke);
+                }
+                if let Some(mut glow) = brush.glow {
+                    glow.color = multiply_color_alpha(glow.color, alpha);
+                    brush.glow = Some(glow);
+                }
+                FrameBrush::SdfNineSlice(brush)
+            }
         };
         if let Some(stroke) = self.stroke {
             self.stroke = Some(Stroke {
@@ -219,7 +248,7 @@ impl Frame {
     pub const fn fill(&self) -> Option<Color32> {
         match self.brush {
             FrameBrush::Solid(fill) => Some(fill),
-            FrameBrush::None | FrameBrush::NineSlice(_) => None,
+            FrameBrush::None | FrameBrush::NineSlice(_) | FrameBrush::SdfNineSlice(_) => None,
         }
     }
 

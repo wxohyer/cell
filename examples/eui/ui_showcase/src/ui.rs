@@ -117,6 +117,18 @@ impl UiShowcase {
             DeclarativeImageResource {
                 handle: frame_skin,
                 size: Vec2::new(16.0, 16.0),
+                sdf_distance_range: None,
+            },
+        );
+        let sdf_frame = images
+            .borrow_mut()
+            .insert_sdf_rgba8(32, 32, &sdf_frame_pixels(12.0), 12.0);
+        factories.set_image_resource(
+            "sdf-frame",
+            DeclarativeImageResource {
+                handle: sdf_frame,
+                size: Vec2::new(32.0, 32.0),
+                sdf_distance_range: Some(12.0),
             },
         );
         let resources =
@@ -780,6 +792,31 @@ fn frame_skin_pixels() -> Vec<u8> {
             };
             let index = (y * 16 + x) * 4;
             pixels[index..index + 4].copy_from_slice(&color);
+        }
+    }
+    pixels
+}
+
+fn sdf_frame_pixels(distance_range: f32) -> Vec<u8> {
+    let mut pixels = vec![0; 32 * 32 * 4];
+    let center = 15.5;
+    let half = 11.5;
+    let radius = 6.0;
+    for y in 0..32 {
+        for x in 0..32 {
+            let px = (x as f32 - center).abs() - (half - radius);
+            let py = (y as f32 - center).abs() - (half - radius);
+            let outside_x = px.max(0.0);
+            let outside_y = py.max(0.0);
+            let distance = (outside_x * outside_x + outside_y * outside_y).sqrt()
+                + px.max(py).min(0.0)
+                - radius;
+            let encoded = (0.5 + distance / (2.0 * distance_range)).clamp(0.0, 1.0);
+            let index = (y * 32 + x) * 4;
+            pixels[index] = 0;
+            pixels[index + 1] = 0;
+            pixels[index + 2] = 0;
+            pixels[index + 3] = (encoded * 255.0).round() as u8;
         }
     }
     pixels

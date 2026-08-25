@@ -59,6 +59,11 @@ Showcase 默认使用 `dirty`，避免组件实验室空闲时持续占用 CPU�
 分组、Badge、Tooltip、键盘切换、再次点击折叠、Overflow 以及右键固定/隐藏。
 Layout 页面包含使用共享命名 image atlas 的 NineSlice Frame Brush，用于核对四角、边缘和
 中心拉伸，并显示 16 shared vertices 的性能契约。
+同页 SDF Frame 使用 atlas distance metadata 与运行时 shader 解码，独立展示 fill、stroke、
+glow 和缩放边缘；它用于视觉验收，不代表普通 Frame 默认切换为纹理路径。
+
+Frame CPU mesh 对比使用 `cargo bench -p eui --bench frame_render`，分别覆盖 1000 个
+analytic、NineSlice 和 SDF fill/stroke/glow Frame。
 
 ## 验收证据
 

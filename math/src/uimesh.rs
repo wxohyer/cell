@@ -549,6 +549,7 @@ impl UiMeshBuilder {
         v: [f32; 4],
         color: Color32,
         mode: f32,
+        data: [f32; 4],
         fill_center: bool,
         clip: Option<Rect>,
     ) -> &mut Self {
@@ -559,7 +560,8 @@ impl UiMeshBuilder {
                     Vertex::new(Vec2::new(cols[col], rows[row]), color)
                         .with_clip(clip)
                         .with_uv(Vec2::new(u[col], v[row]))
-                        .with_mode(mode),
+                        .with_mode(mode)
+                        .with_data(data),
                 );
             }
         }

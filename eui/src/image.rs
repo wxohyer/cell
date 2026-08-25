@@ -87,6 +87,8 @@ pub struct ImageInfo {
     pub uv_max: Vec2,
     /// 图集内的像素位置与尺寸，便于进一步计算九宫格等布局。
     pub pixel_rect: Rect,
+    /// Encoded signed-distance range in source pixels, when this is an SDF asset.
+    pub sdf_distance_range: Option<f32>,
 }
 
 impl Default for ImageInfo {
@@ -96,6 +98,7 @@ impl Default for ImageInfo {
             uv_min: Vec2::ZERO,
             uv_max: Vec2::ZERO,
             pixel_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            sdf_distance_range: None,
         }
     }
 }
@@ -103,6 +106,7 @@ impl Default for ImageInfo {
 #[derive(Clone, Debug)]
 struct AtlasEntry {
     rect: (u32, u32, u32, u32),
+    sdf_distance_range: Option<f32>,
 }
 
 /// UI 纹理图集，负责将多张 RGBA 图片打包到同一张贴图中，并提供 UV 查询能力。
@@ -172,6 +176,30 @@ impl UiTextureAtlas {
 
     /// 向图集中插入一张 RGBA8 图像并返回句柄。
     pub fn insert_rgba8(&mut self, width: u32, height: u32, pixels: &[u8]) -> ImageHandle {
+        self.insert_rgba8_with_sdf_range(width, height, pixels, None)
+    }
+
+    pub fn insert_sdf_rgba8(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        distance_range: f32,
+    ) -> ImageHandle {
+        assert!(
+            distance_range.is_finite() && distance_range > 0.0,
+            "SDF distance range must be finite and positive"
+        );
+        self.insert_rgba8_with_sdf_range(width, height, pixels, Some(distance_range))
+    }
+
+    fn insert_rgba8_with_sdf_range(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        sdf_distance_range: Option<f32>,
+    ) -> ImageHandle {
         assert_eq!(
             pixels.len() as u32,
             width * height * 4,
@@ -185,6 +213,7 @@ impl UiTextureAtlas {
         let handle = ImageHandle(self.entries.len() as u32);
         self.entries.push(AtlasEntry {
             rect: (x, y, width, height),
+            sdf_distance_range,
         });
         self.dirty = true;
         self.dirty_region = Some(self.dirty_region.map_or(
@@ -219,6 +248,7 @@ impl UiTextureAtlas {
                 Vec2::new(rect.0 as f32, rect.1 as f32),
                 Vec2::new((rect.0 + rect.2) as f32, (rect.1 + rect.3) as f32),
             ),
+            sdf_distance_range: entry.sdf_distance_range,
         })
     }
 
@@ -345,5 +375,16 @@ mod tests {
             })
         );
         assert_eq!(atlas.take_dirty_region(), None);
+    }
+
+    #[test]
+    fn sdf_entries_preserve_their_distance_range_metadata() {
+        let mut atlas = UiTextureAtlas::new(16, 16);
+        let handle = atlas.insert_sdf_rgba8(4, 4, &[128; 4 * 4 * 4], 12.0);
+
+        assert_eq!(
+            atlas.image_info(handle).unwrap().sdf_distance_range,
+            Some(12.0)
+        );
     }
 }

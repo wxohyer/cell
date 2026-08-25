@@ -18,6 +18,9 @@ use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
+const SDF_FILL_MODE: f32 = 6.0;
+const SDF_STROKE_MODE: f32 = 7.0;
+const SDF_GLOW_MODE: f32 = 8.0;
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -707,6 +710,84 @@ impl<'a> Renderer<'a> {
         flip_x: bool,
         flip_y: bool,
     ) {
+        self.draw_nine_slice_mode(
+            rect, info, slice, tint, flip_x, flip_y, IMAGE_MODE, [0.0; 4],
+        );
+    }
+
+    pub fn draw_sdf_fill_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        color: Color32,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            color,
+            false,
+            false,
+            SDF_FILL_MODE,
+            [distance_range.max(1.0e-3), 0.0, 0.0, 0.0],
+        );
+    }
+
+    pub fn draw_sdf_stroke_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        stroke: Stroke,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            stroke.color,
+            false,
+            false,
+            SDF_STROKE_MODE,
+            [distance_range.max(1.0e-3), stroke.width.max(0.0), 0.0, 0.0],
+        );
+    }
+
+    pub fn draw_sdf_glow_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        width: f32,
+        color: Color32,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            color,
+            false,
+            false,
+            SDF_GLOW_MODE,
+            [distance_range.max(1.0e-3), width.max(0.0), 0.0, 0.0],
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_nine_slice_mode(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        tint: Color32,
+        flip_x: bool,
+        flip_y: bool,
+        mode: f32,
+        data: [f32; 4],
+    ) {
         let size = rect.size();
         if size.x <= 0.0 || size.y <= 0.0 {
             return;
@@ -769,7 +850,8 @@ impl<'a> Renderer<'a> {
             u,
             v,
             tint,
-            IMAGE_MODE,
+            mode,
+            data,
             slice.fill_center,
             clip,
         );

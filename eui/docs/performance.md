@@ -60,6 +60,17 @@ NineSlice Image/Frame 使用 4×4 共享网格，而不是九个重复 quad：�
 54 indices，关闭中心为 16 vertices / 48 indices，并保持一个 primitive range。它只用于复杂
 皮肤，不替换普通 analytic Frame；图片资源仍通过现有 image atlas 合批和增量脏矩形上传。
 
+可选 `SdfNineSlice` 从 atlas alpha 通道恢复有符号距离，range 随 atlas entry/声明式资源保存；
+fill、stroke、glow 分别是 16 顶点 grid pass，并与普通图片共享 pipeline/bind group。UI shader
+用距离导数而不是固定纹理 alpha 做 AA。SDF 路径不会替代普通 analytic Frame，只有复杂且
+需要缩放的单色皮肤才承担纹理采样与额外 pass 成本。
+
+Frame mesh 基准命令为 `cargo bench -p eui --bench frame_render`。2026-08-26 的本机 1000
+Frame 样本中，analytic fill+stroke+shadow 为约 65.6 µs、单 pass NineSlice 为约 68.0 µs，
+而 SDF fill+stroke+glow 三 pass 为约 326.7 µs。该结果只衡量 CPU mesh 生成，不是 GPU
+timestamp；它确认 NineSlice 可作为接近 analytic 的复杂皮肤路径，同时 SDF 多 pass 必须
+保持显式 opt-in。
+
 ## 观测口径
 
 `UiFrameTimings` 记录 layout、interaction、mesh、访问节点数、实际推进 Widget 数、布局

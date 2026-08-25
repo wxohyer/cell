@@ -12,7 +12,7 @@ use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
     FontFamilyList, Frame, FrameBrush, FrameRole, ImageHandle, Margin, NineSlice, NineSliceBrush,
-    Shadow,
+    SdfBrush, SdfGlow, Shadow,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox,
@@ -146,6 +146,7 @@ pub struct WidgetFactoryRegistry {
 pub struct DeclarativeImageResource {
     pub handle: ImageHandle,
     pub size: Vec2,
+    pub sdf_distance_range: Option<f32>,
 }
 
 impl Default for WidgetFactoryRegistry {
@@ -1673,11 +1674,37 @@ impl Builder<'_> {
             let tint = color(element, style, "image-tint")?
                 .flatten()
                 .unwrap_or(Color32::white());
-            container.set_brush(FrameBrush::NineSlice(NineSliceBrush {
-                image: resource.handle,
-                slice,
-                tint,
-            }));
+            let sdf_range = number(element, style, "sdf-range")?
+                .or(resource.sdf_distance_range)
+                .filter(|range| range.is_finite() && *range > 0.0);
+            if let Some(distance_range) = sdf_range {
+                let fill = color(element, style, "sdf-fill")?.flatten().unwrap_or(tint);
+                let stroke_color = color(element, style, "sdf-stroke-color")?.flatten();
+                let stroke_width = number(element, style, "sdf-stroke-width")?.unwrap_or(0.0);
+                let glow_color = color(element, style, "sdf-glow-color")?.flatten();
+                let glow_width = number(element, style, "sdf-glow-width")?.unwrap_or(0.0);
+                container.set_brush(FrameBrush::SdfNineSlice(SdfBrush {
+                    image: resource.handle,
+                    slice,
+                    distance_range,
+                    fill,
+                    stroke: stroke_color
+                        .filter(|_| stroke_width > 0.0)
+                        .map(|color| Stroke::new(stroke_width, color)),
+                    glow: glow_color
+                        .filter(|_| glow_width > 0.0)
+                        .map(|color| SdfGlow {
+                            color,
+                            width: glow_width,
+                        }),
+                }));
+            } else {
+                container.set_brush(FrameBrush::NineSlice(NineSliceBrush {
+                    image: resource.handle,
+                    slice,
+                    tint,
+                }));
+            }
         }
         let border_color = color(element, style, "border-color")?;
         let border_width = number(element, style, "border-width")?;
@@ -4798,6 +4825,7 @@ mod tests {
             DeclarativeImageResource {
                 handle,
                 size: Vec2::new(16.0, 16.0),
+                sdf_distance_range: None,
             },
         );
         let document = UiDocument::parse(
@@ -4819,6 +4847,43 @@ mod tests {
         assert_eq!(brush.image, handle);
         assert_eq!(brush.slice.left, 4.0);
         assert!(!brush.slice.fill_center);
+    }
+
+    #[test]
+    fn builds_sdf_frame_brush_from_resource_metadata() {
+        let mut atlas = crate::UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_sdf_rgba8(16, 16, &[128; 16 * 16 * 4], 10.0);
+        let mut registry = WidgetFactoryRegistry::new();
+        registry.set_image_resource(
+            "sdf-panel",
+            DeclarativeImageResource {
+                handle,
+                size: Vec2::new(16.0, 16.0),
+                sdf_distance_range: Some(10.0),
+            },
+        );
+        let document = UiDocument::parse(
+            r##"
+            <Frame background-image="sdf-panel" nine-slice="4" sdf-fill="#112233"
+                   sdf-stroke-color="#abcdef" sdf-stroke-width="2"
+                   sdf-glow-color="#33669980" sdf-glow-width="6">
+              <Label text="Content"/>
+            </Frame>
+            "##,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let root = output.take_root();
+        let frame = root
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .expect("frame root");
+        let FrameBrush::SdfNineSlice(brush) = frame.frame().brush() else {
+            panic!("SDF brush expected");
+        };
+        assert_eq!(brush.distance_range, 10.0);
+        assert_eq!(brush.stroke.unwrap().width, 2.0);
+        assert_eq!(brush.glow.unwrap().width, 6.0);
     }
 
     #[test]

@@ -29,6 +29,7 @@
 - 由 `math` 提供几何、颜色和 UI 网格数据。
 - 显式生成控件级 Mesh 快照并导出带层级、UV 与贴图的 glTF 诊断场景；常规帧仍保持合批。
 - Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。
+- SDF NineSlice 是显式 opt-in 路径，atlas metadata、UI shader 和 CPU glTF 烘焙共享距离解码语义。
 
 ## 设计边界
 

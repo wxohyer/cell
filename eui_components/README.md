@@ -12,6 +12,9 @@
   输入；只接收展示模型，不执行命令；
 - `EditorWorkspaceShell`：菜单/工具栏、三栏工作区、页签、状态栏、附件、浮层和 Modal
   的应用工作区外壳。
+- `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
+  图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
+- `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，使用隐藏页签栏的 `TabView` 保留页面状态。
 
 ## 边界
 
@@ -41,6 +44,35 @@ app/* 或 arena/* -> eui_components -> eui
 `eui_winit`。应用通过适配器把领域数据转换为组件 ViewModel，并消费组件输出。
 
 完整分层见 [UI 分层与组合控件边界](../docs/architecture/ui-layering.md)。
+
+## Activity Bar 与 Side Bar
+
+`ActivityBar` 只维护工作区入口状态，不拥有业务服务或持久化。应用消费
+`SelectionChanged`、`Expanded`、`Collapsed` 和 `ViewChanged`，或将它与
+`EditorWorkspaceShell + SideBarHost` 组合。再次点击 active 项会折叠 Side Bar；空间不足时
+active 项优先保留，其余入口进入 Overflow。工作区组合保留 4 px VS Code 风格 splitter，
+可拖动调整 Side Bar 宽度并输出 `Resized` Action。
+
+```rust
+use eui_components::{ActivityBar, ActivityIcon, ActivityItem};
+
+let mut activity = ActivityBar::new();
+activity.add_item(ActivityItem::new(
+    "explorer",
+    "Explorer",
+    ActivityIcon::glyph("E"),
+));
+activity.set_active_key(Some("explorer"));
+
+let state = activity.state();       // 由 app/* 序列化和保存
+activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 状态
+```
+
+状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
+
+声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`ActivityItem`、
+`SideBarHost` 和 `SideBarPage` 标签。业务页面仍通过共享 `WidgetBuildContext` 构建，因此页面
+内部的 ID、绑定和命令会进入同一份声明式索引。
 
 ## LogView 示例
 

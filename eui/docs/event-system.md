@@ -13,7 +13,9 @@
 按传播顺序合并结果，同一种单值请求以后到的处理器为准。
 
 `UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer 包含
-Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up 的情况下结束。Pointer/Wheel
+Primary/Secondary button 以及 Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up
+的情况下结束。Secondary button 使用同一命中与传播路径，但不会进入旧控件的主按钮
+`WidgetInteraction`，自定义控件可直接处理它以打开 Context Menu。Pointer/Wheel
 沿命中路径传播；键盘、文字、输入法和编辑命令沿当前焦点路径传播；FocusOut/FocusIn
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
@@ -55,6 +57,7 @@ Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再�
 
 - `input::UiInputFrame` 把 Tab / Shift+Tab 转换为向前/向后的焦点导航，不把原始
   `WindowEvent` 暴露给 EUI 或应用控件。
+- 左右方向键和上下方向键均保留为语义 `UiKey`；纵向导航控件不需要访问 Winit key code。
 - `FocusManager` 统一维护逻辑焦点、来源、`focus_visible`、导航请求和 FocusScope：指针
   点击可以建立文本编辑焦点，只有键盘顺序导航显示焦点视觉；Modal 打开时 Tab 在其
   子树循环，并自动选择 scope 内第一个可聚焦节点，关闭后在同一帧恢复此前的稳定焦点。

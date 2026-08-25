@@ -8,4 +8,5 @@ readme = "README.md"
 [dependencies]
 eui = { path = "../eui" }
 math = { path = "../math" }
+serde = { workspace = true }
 uuid = { workspace = true, features = ["v4", "js"] }

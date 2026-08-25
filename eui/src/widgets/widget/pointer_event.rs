@@ -14,10 +14,18 @@ pub enum PointerEventKind {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerButton {
+    #[default]
+    Primary,
+    Secondary,
+}
+
 /// 指针事件负载，描述鼠标或触摸的细节。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerEvent {
     pub kind: PointerEventKind,
+    pub button: PointerButton,
     pub position: Vec2,
     pub pressed: bool,
 }

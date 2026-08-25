@@ -1,7 +1,7 @@
 use crate::widgets::focus::FocusOrigin;
 
 use super::{
-    pointer_event::PointerEventKind,
+    pointer_event::{PointerButton, PointerEventKind},
     pointer_state::PointerState,
     text_edit_state::TextEditState,
     ui_event::{UiCommand, UiEvent, UiEventKind, UiFocusEventKind, UiKey},
@@ -23,13 +23,16 @@ impl WidgetInteraction {
     /// Converts one routed event into the retained interaction snapshot used by
     /// controls that have not yet moved their state machine directly into
     /// `Widget::handle_event`.
-    pub(crate) fn from_event(event: &UiEvent, focused: bool, focus_visible: bool) -> Option<Self> {
+    pub fn from_event(event: &UiEvent, focused: bool, focus_visible: bool) -> Option<Self> {
         let mut interaction = Self {
             focus: focused,
             focus_visible: focused && focus_visible,
             ..Self::default()
         };
         match &event.kind {
+            UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Secondary => {
+                return None;
+            }
             UiEventKind::Pointer(pointer) => match pointer.kind {
                 // Enter is a routed boundary notification, not a retained input
                 // transaction. The following Down/Move carries the same position.
@@ -82,6 +85,18 @@ impl WidgetInteraction {
                 UiKey::ArrowRight => {
                     interaction.text_edit = Some(TextEditState {
                         move_right: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowUp => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_up: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowDown => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_down: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }

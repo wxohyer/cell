@@ -15,6 +15,8 @@ pub enum UiKey {
     Delete,
     ArrowLeft,
     ArrowRight,
+    ArrowUp,
+    ArrowDown,
     Home,
     End,
 }

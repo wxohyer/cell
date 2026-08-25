@@ -31,6 +31,9 @@ pub struct UiInputFrame {
     pointer_pressed: bool,
     pointer_released: bool,
     pointer_down: bool,
+    secondary_pointer_pressed: bool,
+    secondary_pointer_released: bool,
+    secondary_pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
     cancel: bool,
@@ -41,6 +44,8 @@ pub struct UiInputFrame {
     delete: u32,
     move_left: u32,
     move_right: u32,
+    move_up: u32,
+    move_down: u32,
     move_to_start: bool,
     move_to_end: bool,
     select_all: bool,
@@ -72,6 +77,18 @@ impl UiInputFrame {
 
     pub fn pointer_down(&self) -> bool {
         self.pointer_down
+    }
+
+    pub fn secondary_pointer_pressed(&self) -> bool {
+        self.secondary_pointer_pressed
+    }
+
+    pub fn secondary_pointer_released(&self) -> bool {
+        self.secondary_pointer_released
+    }
+
+    pub fn secondary_pointer_down(&self) -> bool {
+        self.secondary_pointer_down
     }
 
     pub fn scroll_delta(&self) -> Vec2 {
@@ -117,6 +134,14 @@ impl UiInputFrame {
 
     pub fn move_right_count(&self) -> u32 {
         self.move_right
+    }
+
+    pub fn move_up_count(&self) -> u32 {
+        self.move_up
+    }
+
+    pub fn move_down_count(&self) -> u32 {
+        self.move_down
     }
 
     pub fn move_to_start_requested(&self) -> bool {
@@ -173,6 +198,9 @@ pub struct UiInputCollector {
     pointer_pressed: bool,
     pointer_released: bool,
     pointer_down: bool,
+    secondary_pointer_pressed: bool,
+    secondary_pointer_released: bool,
+    secondary_pointer_down: bool,
     scroll_delta: Vec2,
     activate: bool,
     cancel: bool,
@@ -183,6 +211,8 @@ pub struct UiInputCollector {
     delete: u32,
     move_left: u32,
     move_right: u32,
+    move_up: u32,
+    move_down: u32,
     move_to_start: bool,
     move_to_end: bool,
     select_all: bool,
@@ -213,6 +243,16 @@ impl UiInputCollector {
     pub fn primary_released(&mut self) {
         self.pointer_released = true;
         self.pointer_down = false;
+    }
+
+    pub fn secondary_pressed(&mut self) {
+        self.secondary_pointer_pressed = true;
+        self.secondary_pointer_down = true;
+    }
+
+    pub fn secondary_released(&mut self) {
+        self.secondary_pointer_released = true;
+        self.secondary_pointer_down = false;
     }
 
     pub fn scroll(&mut self, delta: Vec2) {
@@ -289,6 +329,12 @@ impl UiInputCollector {
             NamedKey::ArrowRight => {
                 self.move_right = self.move_right.saturating_add(1);
             }
+            NamedKey::ArrowUp => {
+                self.move_up = self.move_up.saturating_add(1);
+            }
+            NamedKey::ArrowDown => {
+                self.move_down = self.move_down.saturating_add(1);
+            }
             NamedKey::Home => {
                 self.move_to_start = true;
             }
@@ -309,6 +355,9 @@ impl UiInputCollector {
         self.pointer_released |= self.pointer_down;
         self.pointer_down = false;
         self.pointer_pressed = false;
+        self.secondary_pointer_released |= self.secondary_pointer_down;
+        self.secondary_pointer_down = false;
+        self.secondary_pointer_pressed = false;
         self.pointer_left = true;
         self.window_focused = Some(false);
         self.ime_preedit = None;
@@ -351,6 +400,9 @@ impl UiInputCollector {
             pointer_pressed: self.pointer_pressed,
             pointer_released: self.pointer_released,
             pointer_down: self.pointer_down,
+            secondary_pointer_pressed: self.secondary_pointer_pressed,
+            secondary_pointer_released: self.secondary_pointer_released,
+            secondary_pointer_down: self.secondary_pointer_down,
             scroll_delta: self.scroll_delta,
             activate: self.activate,
             cancel: self.cancel,
@@ -361,6 +413,8 @@ impl UiInputCollector {
             delete: self.delete,
             move_left: self.move_left,
             move_right: self.move_right,
+            move_up: self.move_up,
+            move_down: self.move_down,
             move_to_start: self.move_to_start,
             move_to_end: self.move_to_end,
             select_all: self.select_all,
@@ -380,6 +434,8 @@ impl UiInputCollector {
         self.pointer_left = false;
         self.pointer_pressed = false;
         self.pointer_released = false;
+        self.secondary_pointer_pressed = false;
+        self.secondary_pointer_released = false;
         self.scroll_delta = Vec2::ZERO;
         self.activate = false;
         self.cancel = false;
@@ -388,6 +444,8 @@ impl UiInputCollector {
         self.delete = 0;
         self.move_left = 0;
         self.move_right = 0;
+        self.move_up = 0;
+        self.move_down = 0;
         self.move_to_start = false;
         self.move_to_end = false;
         self.select_all = false;
@@ -450,6 +508,7 @@ mod tests {
     fn focus_loss_releases_a_held_pointer() {
         let mut collector = UiInputCollector::default();
         collector.primary_pressed();
+        collector.secondary_pressed();
         let _ = collector.next_frame(None);
         collector.focus_lost();
 
@@ -457,6 +516,21 @@ mod tests {
         assert!(frame.pointer_left());
         assert!(frame.pointer_released());
         assert!(!frame.pointer_down());
+        assert!(frame.secondary_pointer_released());
+        assert!(!frame.secondary_pointer_down());
+    }
+
+    #[test]
+    fn vertical_arrows_are_normalized_and_transient() {
+        let mut collector = UiInputCollector::default();
+        collector.named_key_pressed(NamedKey::ArrowUp);
+        collector.named_key_pressed(NamedKey::ArrowDown);
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.move_up_count(), 1);
+        assert_eq!(frame.move_down_count(), 1);
+        let next = collector.next_frame(None);
+        assert_eq!(next.move_up_count(), 0);
+        assert_eq!(next.move_down_count(), 0);
     }
 
     #[test]

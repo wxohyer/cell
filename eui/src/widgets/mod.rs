@@ -117,7 +117,7 @@ pub use segmented::{
 pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
 pub use slider::{Slider, SliderResponse, SliderStyle};
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
-pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};
+pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
@@ -127,9 +127,10 @@ pub use widget::{
     WidgetVisibility,
 };
 pub use widget::{
-    EventContext, LayoutConstraints, LayoutParticipation, PointerCaptureRequest, PointerEvent,
-    PointerEventKind, PointerState, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent,
-    UiWheelEvent, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
+    EventContext, LayoutConstraints, LayoutParticipation, PointerButton, PointerCaptureRequest,
+    PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand, UiCommandEvent,
+    UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey,
+    UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+    WidgetRef, WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

@@ -302,6 +302,12 @@ impl InputManager {
                     } else {
                         self.ui.primary_released();
                     }
+                } else if *button == MouseButton::Right {
+                    if *state == ElementState::Pressed {
+                        self.ui.secondary_pressed();
+                    } else {
+                        self.ui.secondary_released();
+                    }
                 }
                 return self.handle_input_event(InputEvent::MouseButton {
                     button: *button,

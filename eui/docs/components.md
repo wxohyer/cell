@@ -132,6 +132,20 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 `TreeView` 用于层级数据。节点内容按 20 px 缩进，但 hover、selection 与命中区域覆盖完整行；
 展开状态使用 Chevron 和连接线表达。指针选择不显示 Focus 外环，只有 Tab 导航显示。
 
+## TabView 页面宿主模式
+
+`TabView` 的 `Tab` 可声明稳定 `key`，通过 `selected-key` 选择页面。设置
+`tab-bar="hidden"` 后，页签栏不再绘制或参与命中，当前页面填满内容区域；这适合由
+Activity Bar、Navigation Rail 或业务路由驱动的保状态页面容器。没有 `key` 的旧用法仍保留
+随机 `TabId`，Selection Action 在存在 key 时输出 `UiSelectionKey::Text`。
+
+```xml
+<TabView tab-bar="hidden" selected-key="explorer">
+  <Tab key="explorer" title="Explorer"><Panel/></Tab>
+  <Tab key="search" title="Search"><Panel/></Tab>
+</TabView>
+```
+
 ## Retainer
 
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点

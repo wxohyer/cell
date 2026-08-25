@@ -223,6 +223,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(20.0, 20.0),
                 pressed: true,
             }),
@@ -238,6 +239,7 @@ mod tests {
         let cancel = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Cancel,
+                button: Default::default(),
                 position: Vec2::new(200.0, 20.0),
                 pressed: false,
             }),

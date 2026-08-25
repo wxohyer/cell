@@ -20,10 +20,10 @@ use super::focus::{FocusManager, FocusOrigin};
 use super::overlay::{OverlayDismissReason, OverlayEntry, OverlayKind, OverlayManager};
 use super::widget::event_context::EventOutput;
 use super::widget::{
-    EventContext, PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState,
-    SemanticsNode, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiEventPhase,
-    UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
-    Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetState, WidgetUpdate,
+    EventContext, PointerButton, PointerCaptureRequest, PointerEvent, PointerEventKind,
+    PointerState, SemanticsNode, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind,
+    UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent,
+    UiWheelEvent, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetState, WidgetUpdate,
 };
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};
@@ -152,6 +152,8 @@ impl WidgetTreeIndex {
 pub struct UiInput {
     pub pointer: Option<PointerState>,
     pub pointer_pressed: bool,
+    pub secondary_pointer_pressed: bool,
+    pub secondary_pointer_released: bool,
     pub activate: bool,
     /// Semantic cancellation request, normally produced by Escape.
     pub cancel: bool,
@@ -836,6 +838,8 @@ impl UiScene {
             // on animation or statistics frames while the pointer is still.
             if moved
                 || input.pointer_pressed
+                || input.secondary_pointer_pressed
+                || input.secondary_pointer_released
                 || pointer.released
                 || previous_hover_path != hover_path
             {
@@ -856,6 +860,7 @@ impl UiScene {
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
+                    PointerButton::Primary,
                     PointerEventKind::Down,
                     &path,
                     &mut frame,
@@ -873,6 +878,7 @@ impl UiScene {
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
+                    PointerButton::Primary,
                     PointerEventKind::Up,
                     &path,
                     &mut frame,
@@ -892,6 +898,7 @@ impl UiScene {
                 dispatch_pointer_event_on_path(
                     self.root_mut(),
                     pointer,
+                    PointerButton::Primary,
                     PointerEventKind::Move,
                     &path,
                     &mut frame,
@@ -899,6 +906,26 @@ impl UiScene {
                 if let Some(request) = frame.pointer_capture_request.take() {
                     self.pointer_capture = pointer_capture_path(&path, request);
                 }
+            }
+            if input.secondary_pointer_pressed {
+                dispatch_pointer_event_on_path(
+                    self.root_mut(),
+                    pointer,
+                    PointerButton::Secondary,
+                    PointerEventKind::Down,
+                    &hover_path,
+                    &mut frame,
+                );
+            }
+            if input.secondary_pointer_released {
+                dispatch_pointer_event_on_path(
+                    self.root_mut(),
+                    pointer,
+                    PointerButton::Secondary,
+                    PointerEventKind::Up,
+                    &hover_path,
+                    &mut frame,
+                );
             }
             self.last_pointer_position = Some(pointer.position);
         } else {
@@ -916,6 +943,7 @@ impl UiScene {
                         pressed: false,
                         released: false,
                     },
+                    PointerButton::Primary,
                     PointerEventKind::Cancel,
                     &path,
                     &mut frame,
@@ -1247,6 +1275,8 @@ fn input_is_idle(
     window_focused: bool,
 ) -> bool {
     if input.pointer_pressed
+        || input.secondary_pointer_pressed
+        || input.secondary_pointer_released
         || input.activate
         || input.cancel
         || input.text_edit.is_some()
@@ -1672,6 +1702,7 @@ fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
 fn dispatch_pointer_event_on_path(
     root: &mut dyn Widget,
     pointer: PointerState,
+    button: PointerButton,
     kind: PointerEventKind,
     path: &[WidgetId],
     frame: &mut UiFrame,
@@ -1679,6 +1710,7 @@ fn dispatch_pointer_event_on_path(
     let event = UiEvent {
         kind: UiEventKind::Pointer(PointerEvent {
             kind,
+            button,
             position: pointer.position,
             pressed: pointer.pressed,
         }),
@@ -1705,6 +1737,7 @@ fn dispatch_pointer_boundary_events(
         dispatch_pointer_event_on_path(
             root,
             pointer,
+            PointerButton::Primary,
             PointerEventKind::Leave,
             &previous[..=depth],
             frame,
@@ -1714,6 +1747,7 @@ fn dispatch_pointer_boundary_events(
         dispatch_pointer_event_on_path(
             root,
             pointer,
+            PointerButton::Primary,
             PointerEventKind::Enter,
             &current[..=depth],
             frame,
@@ -1815,6 +1849,8 @@ fn semantic_input_events(
         (UiKey::Delete, edit.delete as u32),
         (UiKey::ArrowLeft, edit.move_left as u32),
         (UiKey::ArrowRight, edit.move_right as u32),
+        (UiKey::ArrowUp, edit.move_up as u32),
+        (UiKey::ArrowDown, edit.move_down as u32),
         (UiKey::Home, u32::from(edit.move_to_start)),
         (UiKey::End, u32::from(edit.move_to_end)),
     ] {
@@ -2510,6 +2546,8 @@ mod tests {
                     released: false,
                 }),
                 pointer_pressed: true,
+                secondary_pointer_pressed: false,
+                secondary_pointer_released: false,
                 activate: false,
                 cancel: false,
                 text_edit: None,
@@ -2560,6 +2598,8 @@ mod tests {
                     released: false,
                 }),
                 pointer_pressed: true,
+                secondary_pointer_pressed: false,
+                secondary_pointer_released: false,
                 activate: false,
                 cancel: false,
                 text_edit: None,
@@ -2611,6 +2651,8 @@ mod tests {
                     released: false,
                 }),
                 pointer_pressed: true,
+                secondary_pointer_pressed: false,
+                secondary_pointer_released: false,
                 activate: false,
                 cancel: false,
                 text_edit: None,

@@ -7,8 +7,9 @@ use eui::{
     WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
-    ConsoleDrawer, EditorWorkspaceShell, EditorWorkspaceShellStyle, LogEntry, LogKind, LogView,
-    StatOverlay, WorkspaceChrome, WorkspacePane,
+    ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, ConsoleDrawer,
+    EditorWorkspaceShell, EditorWorkspaceShellStyle, LogEntry, LogKind, LogView, SideBarHost,
+    StatOverlay, WorkspaceChrome, WorkspacePane, register_declarative_factories,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -19,6 +20,7 @@ const SURFACE: Color32 = Color32::from_rgb(26, 31, 39);
 const BORDER: Color32 = Color32::from_rgb(58, 69, 83);
 
 pub fn register_factories(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
+    register_declarative_factories(registry)?;
     registry.register("GeneralNative", |_, _| factory(build_general_native()))?;
     registry.register(
         "NavigationNative",
@@ -565,16 +567,65 @@ fn build_workspace_shell() -> WidgetRef {
             )),
         )
     };
+    let mut sidebar = SideBarHost::new();
+    for (key, title, content) in [
+        (
+            "explorer",
+            "EXPLORER",
+            "CELL\n  app\n  eui\n  examples\n  docs",
+        ),
+        ("search", "SEARCH", "Search files\nNo query entered"),
+        ("source", "SOURCE CONTROL", "Changes\nWorking tree clean"),
+        ("debug", "RUN AND DEBUG", "Create a launch configuration"),
+    ] {
+        sidebar.add_page(
+            key,
+            title,
+            Box::new(Label::with_style(
+                content,
+                LabelStyle {
+                    text_color: MUTED,
+                    padding: Vec2::new(12.0, 10.0),
+                    font_size: 11.0,
+                    ..LabelStyle::default()
+                },
+            )),
+        );
+    }
+    sidebar.set_active_key("explorer");
+
+    let mut activity = ActivityBar::new();
+    for item in [
+        ActivityItem::new("explorer", "Explorer", ActivityIcon::glyph("▱"))
+            .with_keybinding("⇧⌘E")
+            .with_order(0),
+        ActivityItem::new("search", "Search", ActivityIcon::glyph("⌕"))
+            .with_badge(ActivityBadge::Count(9))
+            .with_keybinding("⇧⌘F")
+            .with_order(1),
+        ActivityItem::new("source", "Source Control", ActivityIcon::glyph("⑂")).with_order(2),
+        ActivityItem::new("debug", "Run and Debug", ActivityIcon::glyph("▷")).with_order(3),
+        ActivityItem::new("account", "Accounts", ActivityIcon::glyph("●"))
+            .with_group(ActivityGroup::Global)
+            .with_order(0),
+        ActivityItem::new("settings", "Manage", ActivityIcon::glyph("⚙"))
+            .with_group(ActivityGroup::Global)
+            .with_order(1),
+    ] {
+        activity.add_item(item);
+    }
+    activity.set_active_key(Some("explorer"));
+
     let style = EditorWorkspaceShellStyle {
         preferred_size: Vec2::new(920.0, 330.0),
-        left_width: 180.0,
+        left_width: 220.0,
         right_width: 220.0,
         compact_left_width: 160.0,
         compact_right_width: 190.0,
         ..EditorWorkspaceShellStyle::default()
     };
-    let shell = EditorWorkspaceShell::new(
-        pane("Library", "组件树\nGeneral\nData Entry\nFeedback"),
+    let mut shell = EditorWorkspaceShell::new(
+        WorkspacePane::new("Explorer", Box::new(sidebar)),
         pane("Preview", "EditorWorkspaceShell 中央预览区"),
         pane("Inspector", "Theme: Dark\nScale: 100%\nPlatform: Desktop"),
     )
@@ -586,6 +637,7 @@ fn build_workspace_shell() -> WidgetRef {
         status_left: "eui_components".to_owned(),
         status_right: "review".to_owned(),
     });
+    shell.set_activity_bar(Some(Box::new(activity)));
     Box::new(shell)
 }
 

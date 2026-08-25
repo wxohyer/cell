@@ -4,15 +4,24 @@
 //! not own application services, commands, persistence, platform event loops,
 //! or GPU submission.
 
+mod activity_bar;
 mod console_drawer;
+mod declarative;
 mod editor_workspace;
 mod log_view;
+mod side_bar_host;
 mod stat_overlay;
 mod theme;
 
+pub use activity_bar::{
+    ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityGroup, ActivityIcon,
+    ActivityItem,
+};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
+pub use declarative::register_declarative_factories;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
+pub use side_bar_host::{SideBarHost, SideBarHostStyle, SideBarPageInfo};
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};

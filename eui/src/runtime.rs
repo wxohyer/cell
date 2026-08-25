@@ -224,6 +224,8 @@ impl UiRuntime {
             UiInput {
                 pointer,
                 pointer_pressed: input.pointer_pressed(),
+                secondary_pointer_pressed: input.secondary_pointer_pressed(),
+                secondary_pointer_released: input.secondary_pointer_released(),
                 activate: input.activate_requested(),
                 cancel: input.cancel_requested(),
                 text_edit,
@@ -255,6 +257,8 @@ impl UiRuntime {
             UiInput {
                 pointer,
                 pointer_pressed: self.pointer_pressed_event,
+                secondary_pointer_pressed: false,
+                secondary_pointer_released: false,
                 activate: self.activate_requested,
                 cancel: false,
                 text_edit,
@@ -294,6 +298,8 @@ fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
         delete: input.delete_count() as usize,
         move_left: input.move_left_count() as usize,
         move_right: input.move_right_count() as usize,
+        move_up: input.move_up_count() as usize,
+        move_down: input.move_down_count() as usize,
         move_to_start: input.move_to_start_requested(),
         move_to_end: input.move_to_end_requested(),
         select_all: input.select_all_requested(),
@@ -311,6 +317,8 @@ fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
         || state.delete != 0
         || state.move_left != 0
         || state.move_right != 0
+        || state.move_up != 0
+        || state.move_down != 0
         || state.move_to_start
         || state.move_to_end
         || state.select_all

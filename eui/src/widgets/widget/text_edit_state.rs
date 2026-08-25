@@ -11,6 +11,9 @@ pub struct TextEditState {
     pub move_left: usize,
     /// 光标向右移动的步数。
     pub move_right: usize,
+    /// Vertical navigation requests retained for list-like controls.
+    pub move_up: usize,
+    pub move_down: usize,
     /// 是否将光标移动到文本起始。
     pub move_to_start: bool,
     /// 是否将光标移动到文本末尾。

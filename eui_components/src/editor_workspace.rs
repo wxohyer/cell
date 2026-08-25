@@ -1,8 +1,13 @@
-use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation, WidgetRef};
+use eui::{
+    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, UiAction,
+    UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, Widget,
+    WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate, WidgetVisibility,
+};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::theme::srgb;
+use crate::{ActivityBar, SideBarHost};
 
 pub struct WorkspacePane {
     pub title: String,
@@ -62,8 +67,16 @@ pub struct EditorWorkspaceShellStyle {
     pub tab_height: f32,
     pub status_height: f32,
     pub compact_breakpoint: f32,
+    pub activity_bar_width: f32,
     pub left_width: f32,
     pub compact_left_width: f32,
+    pub left_min_width: f32,
+    pub left_max_width: f32,
+    pub splitter_size: f32,
+    pub splitter_hit_extend: f32,
+    pub splitter_color: Color32,
+    pub splitter_hover_color: Color32,
+    pub splitter_active_color: Color32,
     pub right_width: f32,
     pub compact_right_width: f32,
     pub background: Color32,
@@ -86,8 +99,16 @@ impl Default for EditorWorkspaceShellStyle {
             tab_height: 28.0,
             status_height: 22.0,
             compact_breakpoint: 1200.0,
+            activity_bar_width: 48.0,
             left_width: 232.0,
             compact_left_width: 210.0,
+            left_min_width: 160.0,
+            left_max_width: 480.0,
+            splitter_size: 4.0,
+            splitter_hit_extend: 3.0,
+            splitter_color: srgb(43, 48, 56),
+            splitter_hover_color: srgb(0, 122, 204),
+            splitter_active_color: srgb(0, 122, 204),
             right_width: 320.0,
             compact_right_width: 290.0,
             background: srgb(18, 18, 18),
@@ -109,6 +130,12 @@ pub struct EditorWorkspaceShell {
     style: EditorWorkspaceShellStyle,
     chrome: WorkspaceChrome,
     left: WorkspacePane,
+    activity_bar: Option<WidgetRef>,
+    left_width_override: Option<f32>,
+    side_splitter_bounds: Rect,
+    side_splitter_hovered: bool,
+    side_splitter_dragging: bool,
+    side_splitter_grab_offset: f32,
     center: WorkspacePane,
     right: WorkspacePane,
     header_action: Option<WidgetRef>,
@@ -126,6 +153,12 @@ impl EditorWorkspaceShell {
             style: EditorWorkspaceShellStyle::default(),
             chrome: WorkspaceChrome::default(),
             left,
+            activity_bar: None,
+            left_width_override: None,
+            side_splitter_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            side_splitter_hovered: false,
+            side_splitter_dragging: false,
+            side_splitter_grab_offset: 0.0,
             center,
             right,
             header_action: None,
@@ -148,6 +181,11 @@ impl EditorWorkspaceShell {
 
     pub fn set_header_action(&mut self, action: Option<WidgetRef>) {
         self.header_action = action;
+        self.dirty = true;
+    }
+
+    pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
+        self.activity_bar = activity_bar;
         self.dirty = true;
     }
 
@@ -185,17 +223,120 @@ impl EditorWorkspaceShell {
     }
 
     fn pane_widths(&self, width: f32) -> (f32, f32) {
-        if width < self.style.compact_breakpoint {
+        let (left, right) = if width < self.style.compact_breakpoint {
             (
                 self.style.compact_left_width,
                 self.style.compact_right_width,
             )
         } else {
             (self.style.left_width, self.style.right_width)
+        };
+        (
+            self.left_width_override
+                .unwrap_or(left)
+                .clamp(self.style.left_min_width, self.style.left_max_width),
+            right,
+        )
+    }
+
+    fn side_splitter_hit_bounds(&self) -> Rect {
+        Rect::from_min_max(
+            self.side_splitter_bounds.min,
+            Vec2::new(
+                self.side_splitter_bounds.max.x + self.style.splitter_hit_extend,
+                self.side_splitter_bounds.max.y,
+            ),
+        )
+    }
+
+    fn update_side_splitter(&mut self, interaction: WidgetInteraction) -> WidgetUpdate {
+        let Some(pointer) = interaction.pointer else {
+            if self.side_splitter_hovered {
+                self.side_splitter_hovered = false;
+                self.dirty = true;
+            }
+            return WidgetUpdate::default();
+        };
+        let hit = rect_contains(self.side_splitter_hit_bounds(), pointer.position);
+        if self.side_splitter_hovered != hit {
+            self.side_splitter_hovered = hit;
+            self.dirty = true;
         }
+        if pointer.pressed && hit && !self.side_splitter_dragging {
+            self.side_splitter_dragging = true;
+            self.side_splitter_grab_offset = pointer.position.x - self.side_splitter_bounds.min.x;
+            self.dirty = true;
+        }
+        let mut output = WidgetUpdate::default();
+        if self.side_splitter_dragging && pointer.pressed {
+            let activity_width = self
+                .activity_bar
+                .as_ref()
+                .map(|_| self.style.activity_bar_width)
+                .unwrap_or(0.0);
+            let next = (pointer.position.x
+                - self.bounds.min.x
+                - activity_width
+                - self.side_splitter_grab_offset)
+                .clamp(self.style.left_min_width, self.style.left_max_width);
+            if self.left_width_override != Some(next) {
+                self.left_width_override = Some(next);
+                self.dirty = true;
+                output.layout_requested = true;
+                output
+                    .actions
+                    .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                        UiActionValue::DockSize {
+                            region: UiDockRegion::Left,
+                            size: next,
+                        },
+                    ));
+            }
+        }
+        if pointer.released && self.side_splitter_dragging {
+            self.side_splitter_dragging = false;
+            self.dirty = true;
+        }
+        if hit || self.side_splitter_dragging {
+            output.cursor_icon = Some(CursorIcon::EwResize);
+        }
+        output
+    }
+
+    fn sync_activity_navigation(&mut self) -> bool {
+        let Some(activity) = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+        else {
+            return false;
+        };
+        let active_key = activity.active_key().map(str::to_owned);
+        let visible = activity.sidebar_visible();
+        let Some(sidebar) = self
+            .left
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<SideBarHost>()
+        else {
+            return false;
+        };
+        let mut changed = sidebar.is_visible() != visible;
+        sidebar.set_visible(visible);
+        if let Some(key) = active_key {
+            changed |= sidebar.active_key() != Some(key.as_str());
+            sidebar.set_active_key(&key);
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
 
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(activity_bar) = &self.activity_bar {
+            visitor(activity_bar.as_ref());
+        }
         visitor(self.left.content());
         visitor(self.center.content());
         visitor(self.right.content());
@@ -214,6 +355,9 @@ impl EditorWorkspaceShell {
     }
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(activity_bar) = &mut self.activity_bar {
+            visitor(activity_bar.as_mut());
+        }
         visitor(self.left.content_mut());
         visitor(self.center.content_mut());
         visitor(self.right.content_mut());
@@ -247,18 +391,58 @@ impl Widget for EditorWorkspaceShell {
             self.bounds = next;
             self.dirty = true;
         }
-        let (left_width, right_width) = self.pane_widths(max_size.x);
+        let (configured_left_width, right_width) = self.pane_widths(max_size.x);
+        let activity_bar_width = self
+            .activity_bar
+            .as_ref()
+            .map(|_| self.style.activity_bar_width)
+            .unwrap_or(0.0);
+        let left_width = if self.left.content().visibility() == WidgetVisibility::Collapsed {
+            0.0
+        } else {
+            configured_left_width
+        };
         let content_top = origin.y + self.style.shell_height;
         let pane_top = content_top + self.style.tab_height;
+        let left_owns_title = self.left.content().as_any().is::<SideBarHost>();
+        let left_pane_top = if left_owns_title {
+            content_top
+        } else {
+            pane_top
+        };
         let content_bottom = origin.y + max_size.y - self.style.status_height;
-        let center_left = origin.x + left_width;
+        let left_origin_x = origin.x + activity_bar_width;
+        let center_left = left_origin_x + left_width;
+        let splitter_size = if left_width > 0.0 {
+            self.style.splitter_size
+        } else {
+            0.0
+        };
+        let center_left = center_left + splitter_size;
         let center_right = origin.x + max_size.x - right_width;
         let center_width = (center_right - center_left).max(320.0);
 
         self.left.content_mut().layout(
-            Vec2::new(origin.x, pane_top),
-            Vec2::new(left_width, (content_bottom - pane_top).max(0.0)),
+            Vec2::new(left_origin_x, left_pane_top),
+            Vec2::new(left_width, (content_bottom - left_pane_top).max(0.0)),
         );
+        if let Some(activity_bar) = &mut self.activity_bar {
+            activity_bar.layout(
+                Vec2::new(origin.x, content_top),
+                Vec2::new(activity_bar_width, (content_bottom - content_top).max(0.0)),
+            );
+        }
+        self.side_splitter_bounds = if splitter_size > 0.0 {
+            Rect::from_min_max(
+                Vec2::new(left_origin_x + left_width, content_top),
+                Vec2::new(center_left, content_bottom),
+            )
+        } else {
+            Rect::from_min_max(
+                Vec2::new(center_left, content_top),
+                Vec2::new(center_left, content_bottom),
+            )
+        };
         self.center.content_mut().layout(
             Vec2::new(center_left, pane_top),
             Vec2::new(center_width, (content_bottom - pane_top).max(0.0)),
@@ -300,11 +484,29 @@ impl Widget for EditorWorkspaceShell {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let (left_width, right_width) = self.pane_widths(self.bounds.width());
+        let (configured_left_width, right_width) = self.pane_widths(self.bounds.width());
+        let activity_bar_width = self
+            .activity_bar
+            .as_ref()
+            .map(|_| self.style.activity_bar_width)
+            .unwrap_or(0.0);
+        let left_width = if self.left.content().visibility() == WidgetVisibility::Collapsed {
+            0.0
+        } else {
+            configured_left_width
+        };
         let content_top = self.bounds.min.y + self.style.shell_height;
         let pane_top = content_top + self.style.tab_height;
+        let left_owns_title = self.left.content().as_any().is::<SideBarHost>();
         let content_bottom = self.bounds.max.y - self.style.status_height;
-        let center_left = self.bounds.min.x + left_width;
+        let left_origin_x = self.bounds.min.x + activity_bar_width;
+        let center_left = left_origin_x + left_width;
+        let splitter_size = if left_width > 0.0 {
+            self.style.splitter_size
+        } else {
+            0.0
+        };
+        let center_left = center_left + splitter_size;
         let center_right = self.bounds.max.x - right_width;
 
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
@@ -319,6 +521,30 @@ impl Widget for EditorWorkspaceShell {
             Some(srgb(21, 21, 21)),
             None,
         );
+        if splitter_size > 0.0 {
+            let splitter_color = if self.side_splitter_dragging {
+                self.style.splitter_active_color
+            } else if self.side_splitter_hovered {
+                self.style.splitter_hover_color
+            } else {
+                self.style.splitter_color
+            };
+            renderer.draw_rect(self.side_splitter_bounds, Some(splitter_color), None);
+            let center = (self.side_splitter_bounds.min + self.side_splitter_bounds.max) * 0.5;
+            let handle_color = if self.side_splitter_dragging || self.side_splitter_hovered {
+                Color32::from_rgba_unmultiplied(220, 235, 248, 210)
+            } else {
+                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
+            };
+            for offset in [-4.5, 0.0, 4.5] {
+                renderer.draw_circle(
+                    Vec2::new(center.x, center.y + offset),
+                    1.2,
+                    Some(handle_color),
+                    None,
+                );
+            }
+        }
         renderer.draw_rect(
             Rect::from_min_max(
                 Vec2::new(
@@ -357,11 +583,14 @@ impl Widget for EditorWorkspaceShell {
             Some(self.style.chrome_background),
             Some(StrokeStyle::new(self.style.border, 1.0)),
         );
-        for (left, width) in [
-            (self.bounds.min.x, self.left.tab_width),
+        let mut active_tabs = vec![
             (center_left, self.center.tab_width),
             (center_right, self.right.tab_width),
-        ] {
+        ];
+        if !left_owns_title {
+            active_tabs.insert(0, (left_origin_x, self.left.tab_width));
+        }
+        for (left, width) in active_tabs {
             renderer.draw_rect(
                 Rect::from_min_max(
                     Vec2::new(left, pane_top - 1.0),
@@ -418,11 +647,14 @@ impl Widget for EditorWorkspaceShell {
                 None,
             );
         }
-        for (x, title) in [
-            (self.bounds.min.x, &self.left.title),
+        let mut pane_titles = vec![
             (center_left, &self.center.title),
             (center_right, &self.right.title),
-        ] {
+        ];
+        if !left_owns_title {
+            pane_titles.insert(0, (left_origin_x, &self.left.title));
+        }
+        for (x, title) in pane_titles {
             renderer.draw_text(
                 Vec2::new(x + 10.0, content_top + 8.0),
                 title,
@@ -446,6 +678,9 @@ impl Widget for EditorWorkspaceShell {
             None,
         );
 
+        if let Some(activity_bar) = &self.activity_bar {
+            renderer.render_widget(activity_bar.as_ref());
+        }
         renderer.render_widget(self.left.content());
         renderer.render_widget(self.center.content());
         renderer.render_widget(self.right.content());
@@ -461,6 +696,31 @@ impl Widget for EditorWorkspaceShell {
         if let Some(child) = &self.modal {
             renderer.render_widget(child.as_ref());
         }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, _event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &_event.kind
+            && pointer.button == PointerButton::Primary
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+            if let Some(interaction) =
+                WidgetInteraction::from_event(_event, ctx.is_focused(), ctx.is_focus_visible())
+            {
+                ctx.apply_widget_update(self.update_side_splitter(interaction));
+            }
+        } else if ctx.phase() == UiEventPhase::Bubble && self.sync_activity_navigation() {
+            ctx.request_layout();
+        }
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.side_splitter_bounds.width() > 0.0
+            && rect_contains(self.side_splitter_hit_bounds(), position)
     }
 
     fn is_dirty(&self) -> bool {
@@ -502,6 +762,10 @@ impl Widget for EditorWorkspaceShell {
     }
 }
 
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
 #[cfg(test)]
 mod tests {
     use eui::{Label, Widget};
@@ -532,5 +796,73 @@ mod tests {
         assert!(ids.contains(&center_id));
         assert!(ids.contains(&right_id));
         assert!(ids.contains(&overlay_id));
+    }
+
+    #[test]
+    fn shell_synchronizes_activity_selection_and_sidebar_visibility() {
+        let mut sidebar = SideBarHost::new();
+        sidebar.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        sidebar.add_page("search", "SEARCH", Box::new(Label::new("results")));
+        let mut activity = ActivityBar::new();
+        activity.add_item(crate::ActivityItem::new(
+            "explorer",
+            "Explorer",
+            crate::ActivityIcon::glyph("E"),
+        ));
+        activity.add_item(crate::ActivityItem::new(
+            "search",
+            "Search",
+            crate::ActivityIcon::glyph("S"),
+        ));
+        activity.set_active_key(Some("search"));
+        activity.set_sidebar_visible(false);
+
+        let mut shell = EditorWorkspaceShell::new(
+            WorkspacePane::new("Explorer", Box::new(sidebar)),
+            WorkspacePane::new("Editor", Box::new(Label::new("editor"))),
+            WorkspacePane::new("Inspector", Box::new(Label::new("inspector"))),
+        );
+        shell.set_activity_bar(Some(Box::new(activity)));
+
+        assert!(shell.sync_activity_navigation());
+        let sidebar = shell
+            .left
+            .content()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        assert_eq!(sidebar.active_key(), Some("search"));
+        assert!(!sidebar.is_visible());
+    }
+
+    #[test]
+    fn shell_splitter_resizes_the_sidebar_and_reports_the_clamped_width() {
+        let mut shell = EditorWorkspaceShell::new(
+            WorkspacePane::new("Explorer", Box::new(Label::new("files"))),
+            WorkspacePane::new("Editor", Box::new(Label::new("editor"))),
+            WorkspacePane::new("Inspector", Box::new(Label::new("inspector"))),
+        );
+        shell.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+        let start = (shell.side_splitter_bounds.min + shell.side_splitter_bounds.max) * 0.5;
+        shell.update_side_splitter(WidgetInteraction {
+            pointer: Some(eui::PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+        let output = shell.update_side_splitter(WidgetInteraction {
+            pointer: Some(eui::PointerState {
+                position: start + Vec2::new(80.0, 0.0),
+                pressed: true,
+                released: false,
+            }),
+            ..WidgetInteraction::default()
+        });
+
+        assert!(shell.left_width_override.is_some_and(|width| width > 232.0));
+        assert_eq!(output.actions[0].kind, UiActionKind::Resized);
+        assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
     }
 }

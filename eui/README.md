@@ -20,6 +20,7 @@
 - 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
   fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Drawer、Tree 等控件；
+- `TabView` 支持应用稳定 key、`selected-key` 与隐藏页签栏，可作为外部导航控件驱动的保状态页面宿主；
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
   `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；

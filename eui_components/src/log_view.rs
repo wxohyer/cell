@@ -584,6 +584,7 @@ mod tests {
         let cancel = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Cancel,
+                button: Default::default(),
                 position: Vec2::ZERO,
                 pressed: false,
             }),

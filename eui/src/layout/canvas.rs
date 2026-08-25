@@ -664,6 +664,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(100.0, 100.0),
                 pressed: true,
             }),
@@ -676,6 +677,7 @@ mod tests {
         let move_event = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Move,
+                button: Default::default(),
                 position: Vec2::new(80.0, 120.0),
                 pressed: true,
             }),
@@ -698,6 +700,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(100.0, 100.0),
                 pressed: true,
             }),
@@ -710,6 +713,7 @@ mod tests {
         let cancel = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Cancel,
+                button: Default::default(),
                 position: Vec2::new(900.0, 900.0),
                 pressed: false,
             }),
@@ -735,6 +739,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(150.0, 150.0),
                 pressed: true,
             }),
@@ -746,6 +751,7 @@ mod tests {
         let move_event = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Move,
+                button: Default::default(),
                 position: Vec2::new(100.0, 150.0),
                 pressed: true,
             }),

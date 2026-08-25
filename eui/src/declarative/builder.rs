@@ -24,9 +24,9 @@ use crate::{
         InputNumber, Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView,
         ListViewStyle, Menu, MenuEntry, MenuMode, Message, MessageConfig, MessageKind,
         NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
-        SegmentedControl, Select, SelectOption, Slider, Switch, TabView, TextInput, TimePicker,
-        TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame, UiScene, Widget,
-        WidgetId, WidgetRef,
+        SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
+        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame,
+        UiScene, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -3200,6 +3200,17 @@ impl Builder<'_> {
                 target.container.border_width = value;
             }
         }
+        let tab_bar = property(element, style, "tab-bar").unwrap_or("visible");
+        tabs.set_tab_bar_visibility(match tab_bar {
+            "visible" => TabBarVisibility::Visible,
+            "hidden" => TabBarVisibility::Hidden,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("TabView 'tab-bar' must be visible or hidden, got '{value}'"),
+                ));
+            }
+        });
 
         for page in &element.children {
             if page.tag != "Tab" {
@@ -3208,9 +3219,23 @@ impl Builder<'_> {
             let title = page.attribute("title").or_else(|| page.attribute("text"));
             let title = title.ok_or_else(|| build_error(page, "Tab requires a title"))?;
             let content = only_child(page)?;
-            tabs.push(title, self.build_element(content)?);
+            let mut tab = TabPage::with_widget(title, self.build_element(content)?);
+            if let Some(key) = page.attribute("key") {
+                if tabs.pages().iter().any(|page| page.key() == Some(key)) {
+                    return Err(build_error(page, format!("duplicate Tab key '{key}'")));
+                }
+                tab.set_key(Some(key.to_owned()));
+            }
+            tabs.push_page(tab);
         }
-        if let Some(selected) = usize_attribute(element, "selected")?
+        if let Some(selected_key) = property(element, style, "selected-key") {
+            if !tabs.set_active_key(selected_key) {
+                return Err(build_error(
+                    element,
+                    format!("selected-key '{selected_key}' does not name a Tab"),
+                ));
+            }
+        } else if let Some(selected) = usize_attribute(element, "selected")?
             && let Some(page) = tabs.pages().get(selected)
         {
             tabs.set_active(page.id());
@@ -4623,6 +4648,43 @@ mod tests {
         assert_eq!(dock.style().splitter_size, 1.0);
         assert_eq!(dock.style().splitter_highlight_size, 4.0);
         assert_eq!(dock.style().splitter_hit_extend, 5.0);
+    }
+
+    #[test]
+    fn builds_hidden_tab_view_with_stable_selected_key() {
+        let mut output = build(
+            r#"
+            <TabView tab-bar="hidden" selected-key="search">
+              <Tab key="explorer" title="Explorer"><Label text="Files"/></Tab>
+              <Tab key="search" title="Search"><Label text="Results"/></Tab>
+            </TabView>
+            "#,
+        );
+        let root = output.take_root();
+        let tabs = root
+            .as_any()
+            .downcast_ref::<TabView>()
+            .expect("tab view root");
+        assert_eq!(tabs.tab_bar_visibility(), TabBarVisibility::Hidden);
+        assert_eq!(tabs.active_key(), Some("search"));
+    }
+
+    #[test]
+    fn rejects_duplicate_declarative_tab_keys() {
+        let source = r#"
+            <TabView>
+              <Tab key="same" title="One"><Label text="One"/></Tab>
+              <Tab key="same" title="Two"><Label text="Two"/></Tab>
+            </TabView>
+            "#;
+        let error = match UiDocument::parse(source)
+            .unwrap()
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        {
+            Ok(_) => panic!("duplicate keys must fail"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("duplicate Tab key 'same'"));
     }
 
     #[test]

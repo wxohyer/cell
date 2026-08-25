@@ -59,6 +59,7 @@ cargo run -p eui_test
 ## 详细文档
 
 - [架构与帧生命周期](docs/architecture.md)
+- [图层管理规范](docs/layer-management.md)
 - [事件系统](docs/event-system.md)
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)

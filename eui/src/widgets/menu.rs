@@ -19,6 +19,7 @@ use super::{
 use crate::{
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 菜单的排列方式，与常见导航菜单的 horizontal、vertical、inline 对应。
@@ -228,15 +229,20 @@ pub struct Menu {
     pressed_key: Option<String>,
     pointer_down: bool,
     selectable: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Menu {
     pub fn new() -> Self {
-        Self::with_style(MenuStyle::default())
+        Self::themed(MenuStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: MenuStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: MenuStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             entries: Vec::new(),
@@ -249,6 +255,7 @@ impl Menu {
             pressed_key: None,
             pointer_down: false,
             selectable: true,
+            theme_managed,
             dirty: true,
         }
     }
@@ -339,6 +346,7 @@ impl Menu {
     }
 
     pub fn style_mut(&mut self) -> &mut MenuStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -726,6 +734,13 @@ impl Widget for Menu {
         self.dirty = false;
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = MenuStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -768,38 +783,46 @@ pub struct MenuStyle {
     pub chevron_size: f32,
 }
 
-impl Default for MenuStyle {
-    fn default() -> Self {
+impl MenuStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            background: Color32::from_rgb(255, 255, 255),
+            background: palette.surface,
             border_color: None,
             border_width: 1.0,
             corner_radii: CornerRadii::ZERO,
-            item_corner_radii: CornerRadii::same(8.0),
+            item_corner_radii: CornerRadii::same(metrics.corner_radius),
             padding: Vec2::new(4.0, 4.0),
             item_padding: Vec2::new(16.0, 0.0),
             item_height: 40.0,
             item_spacing: 4.0,
             inline_indent: 24.0,
             min_width: 180.0,
-            font_size: 14.0,
+            font_size: theme.typography.text.font_size,
             extra_font_size: 12.0,
-            text_color: Color32::from_rgb(31, 31, 31),
-            extra_text_color: Color32::from_rgb(140, 140, 140),
-            disabled_text_color: Color32::from_rgb(190, 190, 190),
-            group_text_color: Color32::from_rgb(120, 120, 120),
-            hover_background: Color32::from_rgb(245, 245, 245),
-            hover_text_color: Color32::from_rgb(31, 31, 31),
-            selected_background: Color32::from_rgb(230, 244, 255),
-            selected_text_color: Color32::from_rgb(22, 119, 255),
-            danger_text_color: Color32::from_rgb(255, 77, 79),
-            danger_hover_color: Color32::from_rgb(255, 77, 79),
-            divider_color: Color32::from_rgb(235, 235, 235),
-            active_bar_color: Color32::from_rgb(22, 119, 255),
+            text_color: palette.text,
+            extra_text_color: palette.muted,
+            disabled_text_color: palette.muted,
+            group_text_color: palette.muted,
+            hover_background: palette.elevated,
+            hover_text_color: palette.text,
+            selected_background: palette.elevated,
+            selected_text_color: palette.accent,
+            danger_text_color: palette.danger,
+            danger_hover_color: palette.danger,
+            divider_color: palette.border,
+            active_bar_color: palette.accent,
             active_bar_size: 2.0,
             icon_gap: 10.0,
             chevron_size: 7.0,
         }
+    }
+}
+
+impl Default for MenuStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -1121,5 +1144,16 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(event.open_changed, Some(("assets".into(), false)));
+    }
+
+    #[test]
+    fn managed_menu_follows_runtime_theme() {
+        let mut menu = Menu::new();
+        menu.apply_theme(&Theme::light());
+        assert_eq!(menu.style().background, Theme::light().palette.surface);
+        assert_eq!(
+            menu.style().selected_text_color,
+            Theme::light().palette.accent
+        );
     }
 }

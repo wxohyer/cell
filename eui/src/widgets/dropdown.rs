@@ -18,6 +18,7 @@ use crate::{
     frame::Shadow,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 下拉菜单的打开方式。
@@ -103,25 +104,29 @@ pub struct Dropdown {
     close_on_select: bool,
     auto_adjust_overflow: bool,
     arrow: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Dropdown {
     pub fn new(label: impl Into<String>) -> Self {
-        Self::with_style(label, DropdownStyle::default())
+        Self::themed(
+            label.into(),
+            DropdownStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(label: impl Into<String>, style: DropdownStyle) -> Self {
+        Self::themed(label.into(), style, false)
+    }
+
+    fn themed(label: String, style: DropdownStyle, theme_managed: bool) -> Self {
         let mut menu = Menu::new();
         menu.set_selectable(false);
-        {
-            let style = menu.style_mut();
-            style.corner_radii = CornerRadii::same(8.0);
-            style.border_color = Some(Color32::from_rgb(240, 240, 240));
-        }
         Self {
             id: Uuid::new_v4(),
-            label: label.into(),
+            label,
             menu,
             style,
             trigger: DropdownTrigger::Click,
@@ -141,6 +146,7 @@ impl Dropdown {
             close_on_select: true,
             auto_adjust_overflow: true,
             arrow: false,
+            theme_managed,
             dirty: true,
         }
     }
@@ -273,6 +279,7 @@ impl Dropdown {
     }
 
     pub fn style_mut(&mut self) -> &mut DropdownStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -646,6 +653,14 @@ impl Widget for Dropdown {
         self.menu.mark_clean();
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = DropdownStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        self.menu.apply_theme(theme);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -678,21 +693,23 @@ pub struct DropdownStyle {
     pub chevron_size: f32,
 }
 
-impl Default for DropdownStyle {
-    fn default() -> Self {
+impl DropdownStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            size: Vec2::new(120.0, 36.0),
+            size: Vec2::new(120.0, metrics.control_height),
             padding: Vec2::new(12.0, 0.0),
-            font_size: 14.0,
-            text_color: Color32::from_rgb(31, 31, 31),
-            disabled_text_color: Color32::from_rgb(180, 180, 180),
-            background: Color32::from_rgb(255, 255, 255),
-            hover_background: Color32::from_rgb(245, 245, 245),
-            open_background: Color32::from_rgb(240, 240, 240),
-            disabled_background: Color32::from_rgb(250, 250, 250),
-            border_color: Some(Color32::from_rgb(217, 217, 217)),
+            font_size: theme.typography.text.font_size,
+            text_color: palette.text,
+            disabled_text_color: palette.muted,
+            background: palette.field,
+            hover_background: palette.elevated,
+            open_background: palette.surface,
+            disabled_background: palette.surface,
+            border_color: Some(palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(6.0),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
             popup_min_width: 160.0,
             popup_min_height: 40.0,
             popup_offset: 6.0,
@@ -700,11 +717,17 @@ impl Default for DropdownStyle {
                 offset: Vec2::new(0.0, 6.0),
                 spread: 0.0,
                 blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 28),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 40),
             }),
             arrow_size: 8.0,
             chevron_size: 6.0,
         }
+    }
+}
+
+impl Default for DropdownStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -959,5 +982,15 @@ mod tests {
 
         assert_eq!(event.menu.open_changed, Some(("export".into(), true)));
         assert!(after.height() > before.height());
+    }
+
+    #[test]
+    fn managed_dropdown_follows_runtime_theme_and_disabled_state_contract() {
+        let mut dropdown = Dropdown::new("Theme");
+        dropdown.apply_theme(&Theme::light());
+        assert_eq!(dropdown.style().background, Theme::light().palette.field);
+        dropdown.set_disabled(true);
+        assert!(!dropdown.is_focusable());
+        assert!(!Widget::is_enabled(&dropdown));
     }
 }

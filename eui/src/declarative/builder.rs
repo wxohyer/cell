@@ -21,15 +21,16 @@ use crate::{
         AutoComplete, AutoCompleteOption, Badge, BadgeRibbon, BadgeRibbonPlacement,
         BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button, ButtonStyle, ButtonVisual,
         Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger,
-        ColorFormat, ColorPicker, DatePicker, DateValue, Drawer, DrawerPlacement, Dropdown,
-        DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber,
+        ColorFormat, ColorPicker, ContextMenu, DatePicker, DateValue, Drawer, DrawerPlacement,
+        Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber,
         Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
-        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
-        NavigationMenuItem, NavigationSubMenu, RadioButton, RetainerPanel, SegmentedControl,
-        Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, TextInput,
-        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
-        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
-        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef,
+        MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind,
+        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RadioButton, RetainerPanel,
+        SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
+        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography,
+        TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
+        TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId,
+        WidgetRef,
     },
 };
 
@@ -387,8 +388,8 @@ impl WidgetFactoryRegistry {
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
-            Activated, Cancelled, Closed, Collapsed, Completed, Expanded, Opened, SelectionChanged,
-            Submitted, ValueChanged,
+            Activated, Cancelled, Closed, Collapsed, Completed, Dismissed, Expanded, Highlighted,
+            Opened, SelectionChanged, Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -764,6 +765,15 @@ impl WidgetFactoryRegistry {
             build_dropdown,
             &["placement", "trigger", "open"],
             &[Opened, Closed, SelectionChanged],
+            KeyedMultiple
+        );
+        builtin!(
+            "ContextMenu",
+            None,
+            None,
+            build_context_menu,
+            &["open"],
+            &[Highlighted, SelectionChanged, Dismissed],
             KeyedMultiple
         );
         let keyed_actions = &[Activated, SelectionChanged, Expanded, Collapsed];
@@ -4258,7 +4268,28 @@ impl Builder<'_> {
         );
         dropdown.set_arrow(bool_attribute(element, "arrow")?.unwrap_or(false));
 
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "font-size",
+                "color",
+                "disabled-color",
+                "background",
+                "hover-background",
+                "open-background",
+                "disabled-background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "popup-min-width",
+                "popup-offset",
+                "arrow-size",
+            ],
+        ) {
             let target = dropdown.style_mut();
             if let Some(value) = size(element, style)? {
                 target.size = value;
@@ -4307,7 +4338,24 @@ impl Builder<'_> {
             }
         }
 
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "popup-background",
+                "popup-border-color",
+                "popup-color",
+                "popup-hover-background",
+                "popup-hover-color",
+                "popup-danger-color",
+                "popup-padding",
+                "popup-item-padding",
+                "popup-item-height",
+                "popup-item-corner-radius",
+                "popup-corner-radius",
+                "popup-font-size",
+            ],
+        ) {
             let target = dropdown.menu_mut().style_mut();
             if let Some(value) = color(element, style, "popup-background")?.flatten() {
                 target.background = value;
@@ -4358,6 +4406,76 @@ impl Builder<'_> {
             dropdown.set_open(true);
         }
         Ok(dropdown)
+    }
+
+    fn build_context_menu(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ContextMenu, DeclarativeError> {
+        let mut menu = ContextMenu::themed();
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "color",
+                "disabled-color",
+                "hover-background",
+                "font-size",
+                "item-height",
+                "padding",
+                "min-width",
+            ],
+        ) {
+            let target = menu.style_mut();
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+                target.disabled_text_color = value;
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.highlight_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "item-height")? {
+                target.item_height = value.max(1.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.outer_padding = value;
+            }
+            if let Some(value) = number(element, style, "min-width")? {
+                target.min_width = value.max(1.0);
+            }
+        }
+        for child in &element.children {
+            if child.tag != "MenuItem" {
+                return Err(build_error(child, "ContextMenu children must use MenuItem"));
+            }
+            let label = child
+                .attribute("label")
+                .filter(|value| !value.is_empty())
+                .unwrap_or(child.text.as_str());
+            let mut item = ContextMenuItem::new(label);
+            item.enabled = !bool_attribute(child, "disabled")?.unwrap_or(false);
+            menu.add_item(item);
+        }
+        menu.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(menu)
     }
 
     fn build_segmented(
@@ -5207,7 +5325,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 40);
+        assert_eq!(descriptors.len(), 41);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(
@@ -5829,6 +5947,29 @@ mod tests {
             Color32::from_rgb(0, 21, 41)
         );
         assert_eq!(dropdown.style().popup_min_width, 188.0);
+    }
+
+    #[test]
+    fn builds_context_menu_with_disabled_items_and_theme_ownership() {
+        let mut output = build(
+            r#"<ContextMenu id="menu" open="true"><MenuItem label="Open"/><MenuItem label="Disabled" disabled="true"/></ContextMenu>"#,
+        );
+        let id = output.id("menu").unwrap();
+        let mut scene = scene_from(&mut output);
+        let menu = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ContextMenu>())
+            .unwrap();
+        assert!(menu.is_visible());
+        assert_eq!(menu.items().len(), 2);
+        assert!(!menu.items()[1].enabled);
+
+        scene.set_theme(Theme::light()).unwrap();
+        let menu = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<ContextMenu>())
+            .unwrap();
+        assert_eq!(menu.style().background, Theme::light().palette.elevated);
     }
 
     #[test]

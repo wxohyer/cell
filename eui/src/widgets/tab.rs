@@ -7,6 +7,7 @@ use crate::{
     layout::container::{ContainerStyle, draw_container_background},
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 use super::{
@@ -152,29 +153,36 @@ pub struct TabStyle {
 
 impl Default for TabStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl TabStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             container: ContainerStyle::default(),
             outer_padding: Vec2::splat(12.0),
             tab_padding: Vec2::new(16.0, 8.0),
             tab_spacing: 8.0,
-            bar_background: Color32::from_rgb(42, 42, 48),
+            bar_background: palette.surface,
             bar_content_gap: 8.0,
-            font_size: 16.0,
+            font_size: theme.typography.text.font_size,
             tab_min_width: 80.0,
             tab_bar_height: 36.0,
             tab_corner_radii: CornerRadii::new(8.0, 8.0, 0.0, 0.0),
-            active_tab_color: Color32::from_rgb(58, 130, 247),
-            inactive_tab_color: Color32::from_rgb(64, 64, 72),
-            hover_tab_color: Color32::from_rgb(90, 90, 104),
-            active_text_color: Color32::from_rgb(240, 240, 255),
-            inactive_text_color: Color32::from_rgb(210, 210, 220),
-            hover_text_color: Color32::from_rgb(255, 255, 255),
+            active_tab_color: palette.elevated,
+            inactive_tab_color: palette.surface,
+            hover_tab_color: palette.elevated,
+            active_text_color: palette.text,
+            inactive_text_color: palette.muted,
+            hover_text_color: palette.text,
             close_button_size: Vec2::new(16.0, 16.0),
             close_button_padding: 6.0,
             close_icon_thickness: 2.0,
-            close_icon_color: Color32::from_rgba_unmultiplied(255, 255, 255, 160),
-            close_icon_hover_color: Color32::from_rgba_unmultiplied(255, 255, 255, 220),
-            close_icon_pressed_color: Color32::from_rgba_unmultiplied(200, 200, 220, 240),
+            close_icon_color: palette.muted,
+            close_icon_hover_color: palette.text,
+            close_icon_pressed_color: palette.accent,
             content_padding: Vec2::new(12.0, 12.0),
         }
     }
@@ -202,15 +210,20 @@ pub struct TabView {
     pressed_tab: Option<usize>,
     hovered_close: Option<usize>,
     pressed_close: Option<usize>,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl TabView {
     pub fn new() -> Self {
-        Self::with_style(TabStyle::default())
+        Self::themed(TabStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: TabStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: TabStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             pages: Vec::new(),
@@ -225,6 +238,7 @@ impl TabView {
             pressed_tab: None,
             hovered_close: None,
             pressed_close: None,
+            theme_managed,
             dirty: true,
         }
     }
@@ -238,6 +252,7 @@ impl TabView {
     }
 
     pub fn style_mut(&mut self) -> &mut TabStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -823,6 +838,16 @@ impl Widget for TabView {
             && rect_contains(self.tab_bar_bounds(), position)
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TabStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        for page in &mut self.pages {
+            page.content_mut().apply_theme(theme);
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -893,5 +918,13 @@ mod tests {
                 ..
             } if key == "search"
         ));
+    }
+
+    #[test]
+    fn managed_tab_view_follows_runtime_theme() {
+        let mut tabs = TabView::new();
+        tabs.apply_theme(&Theme::light());
+        assert_eq!(tabs.style().bar_background, Theme::light().palette.surface);
+        assert_eq!(tabs.style().active_text_color, Theme::light().palette.text);
     }
 }

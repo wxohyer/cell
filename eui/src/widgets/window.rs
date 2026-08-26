@@ -15,6 +15,7 @@ use crate::frame::Shadow;
 use crate::layout::Panel;
 use crate::motion::MotionTheme;
 use crate::renderer::{Renderer, StrokeStyle};
+use crate::style::Theme;
 
 /// 窗口交互事件：描述一次更新中状态是否发生变化。
 #[derive(Clone, Debug, Default)]
@@ -106,19 +107,31 @@ pub struct Window {
     resize_start_position: Vec2,
     resize_start_size: Vec2,
     pointer_down: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Window {
     pub fn new(title: impl Into<String>) -> Self {
-        let style = WindowStyle::default();
+        Self::themed(
+            title.into(),
+            WindowStyle::from_theme(&Theme::default()),
+            true,
+        )
+    }
+
+    pub fn with_style(title: impl Into<String>, style: WindowStyle) -> Self {
+        Self::themed(title.into(), style, false)
+    }
+
+    fn themed(title: String, style: WindowStyle, theme_managed: bool) -> Self {
         let mut content = Panel::new();
         content.set_padding(12.0);
         content.set_spacing(8.0);
 
         let mut window = Self {
             id: Uuid::new_v4(),
-            title: title.into(),
+            title,
             style,
             content,
             position: Vec2::ZERO,
@@ -157,6 +170,7 @@ impl Window {
             resize_start_position: Vec2::ZERO,
             resize_start_size: Vec2::ZERO,
             pointer_down: false,
+            theme_managed,
             dirty: true,
         };
         window.recalculate_bounds();
@@ -184,6 +198,7 @@ impl Window {
     }
 
     pub fn style_mut(&mut self) -> &mut WindowStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -1125,6 +1140,14 @@ impl Widget for Window {
         Some(self.content_bounds())
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = WindowStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        self.content.apply_theme(theme);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1163,29 +1186,41 @@ pub struct WindowStyle {
 
 impl Default for WindowStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl WindowStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
-            background: Color32::from_rgba_unmultiplied(32, 34, 42, 240),
-            border_color: Color32::from_rgb(90, 92, 100),
+            background: palette.elevated,
+            border_color: palette.border,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(14.0),
+            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             shadow: Some(Shadow {
                 offset: Vec2::new(0.0, 12.0),
                 spread: 0.0,
                 blur: 28.0,
                 color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
             }),
-            title_bar_color: Color32::from_rgb(56, 59, 68),
-            title_text_color: Color32::from_rgb(220, 220, 230),
-            title_font_size: 18.0,
+            title_bar_color: palette.surface,
+            title_text_color: palette.text,
+            title_font_size: theme.typography.text.font_size,
             title_bar_height: 32.0,
-            title_bar_corner_radii: CornerRadii::new(14.0, 14.0, 0.0, 0.0),
+            title_bar_corner_radii: CornerRadii::new(
+                theme.metrics.overlay_corner_radius,
+                theme.metrics.overlay_corner_radius,
+                0.0,
+                0.0,
+            ),
             padding: Vec2::new(12.0, 10.0),
             button_size: Vec2::new(24.0, 24.0),
             button_spacing: 6.0,
-            button_idle_color: Color32::from_rgba_unmultiplied(80, 82, 92, 200),
-            button_hover_color: Color32::from_rgba_unmultiplied(110, 112, 124, 220),
-            button_pressed_color: Color32::from_rgba_unmultiplied(60, 62, 72, 220),
-            button_icon_color: Color32::from_rgb(230, 232, 240),
+            button_idle_color: palette.surface,
+            button_hover_color: palette.elevated,
+            button_pressed_color: palette.field,
+            button_icon_color: palette.text,
             button_icon_font_size: 16.0,
             button_icon_line_width: 2.0,
             button_corner_radii: CornerRadii::same(6.0),

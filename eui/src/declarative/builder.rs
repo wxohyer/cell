@@ -25,12 +25,12 @@ use crate::{
         Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber,
         Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
         MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind,
-        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RadioButton, RetainerPanel,
-        SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
-        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography,
-        TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
-        TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId,
-        WidgetRef,
+        Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
+        Popover, RadioButton, RetainerPanel, SegmentedControl, Select, SelectOption, Slider,
+        Switch, TabBarVisibility, TabPage, TabView, TextInput, TimePicker, TimeValue, TreeNode,
+        TreeView, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
+        TypographyEditable, TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind,
+        UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
     },
 };
 
@@ -388,8 +388,8 @@ impl WidgetFactoryRegistry {
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
-            Activated, Cancelled, Closed, Collapsed, Completed, Dismissed, Expanded, Highlighted,
-            Opened, SelectionChanged, Submitted, ValueChanged,
+            Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, Dismissed, Expanded,
+            Highlighted, Moved, Opened, Resized, SelectionChanged, Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -727,6 +727,24 @@ impl WidgetFactoryRegistry {
             NoChildren
         );
         builtin!(
+            "Popover",
+            None,
+            None,
+            build_popover,
+            &["text", "open"],
+            &[Closed],
+            NoChildren
+        );
+        builtin!(
+            "Popconfirm",
+            None,
+            None,
+            build_popconfirm,
+            &["text", "confirm-text", "cancel-text", "open"],
+            &[Confirmed, Cancelled, Closed],
+            NoChildren
+        );
+        builtin!(
             "Drawer",
             None,
             None,
@@ -748,6 +766,34 @@ impl WidgetFactoryRegistry {
             ],
             &[Closed],
             Single
+        );
+        builtin!(
+            "Modal",
+            None,
+            None,
+            build_modal,
+            &["open", "dismiss-on-background", "dismiss-on-escape"],
+            &[Dismissed],
+            Single
+        );
+        builtin!(
+            "Window",
+            None,
+            None,
+            build_window,
+            &[
+                "title",
+                "open",
+                "position",
+                "size",
+                "closable",
+                "collapsible",
+                "resizable",
+                "horizontal-scroll",
+                "vertical-scroll"
+            ],
+            &[Moved, Resized, Expanded, Collapsed, Closed],
+            Multiple
         );
         builtin!(
             "Collapse",
@@ -3722,6 +3768,167 @@ impl Builder<'_> {
         Ok(message)
     }
 
+    fn build_popover(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Popover, DeclarativeError> {
+        let mut popover = Popover::new(element_text(element));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "background",
+                "color",
+                "font-size",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            let target = popover.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background_color = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+        }
+        popover.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(popover)
+    }
+
+    fn build_popconfirm(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Popconfirm, DeclarativeError> {
+        let mut popconfirm = Popconfirm::new(element_text(element));
+        popconfirm.set_button_labels(
+            property(element, style, "confirm-text").unwrap_or("确定"),
+            property(element, style, "cancel-text").unwrap_or("取消"),
+        );
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "background",
+                "color",
+                "font-size",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            let target = popconfirm.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background_color = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.text_color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+            if let Some(value) = number(element, style, "border-width")? {
+                target.border_width = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+        }
+        popconfirm.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(popconfirm)
+    }
+
+    fn build_modal(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Modal, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut modal = if has_any_property(element, style, &["mask-color", "padding"]) {
+            let mut target = ModalStyle::from_theme(&crate::Theme::default());
+            if let Some(value) = color(element, style, "mask-color")?.flatten() {
+                target.overlay_color = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.content_padding = value;
+            }
+            Modal::with_style(content, target)
+        } else {
+            Modal::new(content)
+        };
+        modal.set_dismiss_on_background(
+            bool_property(element, style, "dismiss-on-background")?.unwrap_or(true),
+        );
+        modal.set_dismiss_on_escape(
+            bool_property(element, style, "dismiss-on-escape")?.unwrap_or(true),
+        );
+        modal.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(modal)
+    }
+
+    fn build_window(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Window, DeclarativeError> {
+        let mut window = Window::new(property(element, style, "title").unwrap_or("Window"));
+        if let Some(value) = vector(element, style, "position")? {
+            window.set_position(value);
+        }
+        if let Some(value) = vector(element, style, "size")? {
+            window.set_size(value);
+        }
+        window.set_open(bool_property(element, style, "open")?.unwrap_or(true));
+        window.set_closable(bool_property(element, style, "closable")?.unwrap_or(true));
+        window.set_collapsible(bool_property(element, style, "collapsible")?.unwrap_or(true));
+        window.set_resizable(bool_property(element, style, "resizable")?.unwrap_or(true));
+        window.set_horizontal_scroll(
+            bool_property(element, style, "horizontal-scroll")?.unwrap_or(false),
+        );
+        window
+            .set_vertical_scroll(bool_property(element, style, "vertical-scroll")?.unwrap_or(true));
+        for child in &element.children {
+            window.content_mut().add_child(self.build_element(child)?);
+        }
+        Ok(window)
+    }
+
     fn build_drawer(
         &mut self,
         element: &UiElement,
@@ -5325,7 +5532,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 41);
+        assert_eq!(descriptors.len(), 45);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(

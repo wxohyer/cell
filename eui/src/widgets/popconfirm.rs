@@ -6,24 +6,14 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
-        WidgetVisibility, estimate_text_size,
+        EventContext, PointerEventKind, SemanticsRole, UiEvent, UiEventKind, UiEventPhase, UiKey,
+        Widget, WidgetId, WidgetSemantics, WidgetUpdate, WidgetVisibility, estimate_text_size,
     },
 };
 use crate::{
-    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum PopconfirmEvent {
-    #[default]
-    None,
-    Opened,
-    Confirmed,
-    Cancelled,
-    Closed,
-}
 
 #[derive(Clone, Debug)]
 pub struct Popconfirm {
@@ -37,41 +27,47 @@ pub struct Popconfirm {
     confirm_bounds: Rect,
     cancel_bounds: Rect,
     visible: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Popconfirm {
     pub fn new(message: impl Into<String>) -> Self {
-        Self::with_style(message, PopconfirmStyle::default())
+        Self::themed(
+            message.into(),
+            PopconfirmStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(message: impl Into<String>, style: PopconfirmStyle) -> Self {
+        Self::themed(message.into(), style, false)
+    }
+
+    fn themed(message: String, style: PopconfirmStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style,
-            message: message.into(),
+            message,
             confirm_text: "确定".to_string(),
             cancel_text: "取消".to_string(),
             message_origin: Vec2::ZERO,
             confirm_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cancel_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: false,
+            theme_managed,
             dirty: true,
         }
     }
 
-    pub fn set_visible(&mut self, visible: bool) -> PopconfirmEvent {
-        if self.visible != visible {
-            self.visible = visible;
-            self.dirty = true;
-            if visible {
-                return PopconfirmEvent::Opened;
-            } else {
-                return PopconfirmEvent::Closed;
-            }
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        if self.visible == visible {
+            return false;
         }
-        PopconfirmEvent::None
+        self.visible = visible;
+        self.dirty = true;
+        true
     }
 
     pub fn is_visible(&self) -> bool {
@@ -105,6 +101,7 @@ impl Popconfirm {
     }
 
     pub fn style_mut(&mut self) -> &mut PopconfirmStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -139,34 +136,6 @@ impl Popconfirm {
             self.dirty = true;
         }
     }
-
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> PopconfirmEvent {
-        if !self.visible {
-            return PopconfirmEvent::None;
-        }
-
-        if let Some(pointer) = interaction.pointer {
-            let inside = rect_contains(self.bounds, pointer.position);
-            if pointer.pressed && !inside {
-                self.visible = false;
-                self.dirty = true;
-                return PopconfirmEvent::Closed;
-            }
-            if pointer.released {
-                if rect_contains(self.confirm_bounds, pointer.position) {
-                    self.visible = false;
-                    self.dirty = true;
-                    return PopconfirmEvent::Confirmed;
-                } else if rect_contains(self.cancel_bounds, pointer.position) {
-                    self.visible = false;
-                    self.dirty = true;
-                    return PopconfirmEvent::Cancelled;
-                }
-            }
-        }
-
-        PopconfirmEvent::None
-    }
 }
 
 impl Widget for Popconfirm {
@@ -186,20 +155,49 @@ impl Widget for Popconfirm {
         }
     }
 
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let kind = match Popconfirm::update_interaction(self, interaction) {
-            PopconfirmEvent::None => return WidgetUpdate::default(),
-            PopconfirmEvent::Opened => UiActionKind::Opened,
-            PopconfirmEvent::Confirmed => UiActionKind::Confirmed,
-            PopconfirmEvent::Cancelled => UiActionKind::Cancelled,
-            PopconfirmEvent::Closed => UiActionKind::Closed,
-        };
-        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if !self.visible || ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) => match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up => {
+                    ctx.release_pointer();
+                    let action = if rect_contains(self.confirm_bounds, pointer.position) {
+                        Some(UiActionKind::Confirmed)
+                    } else if rect_contains(self.cancel_bounds, pointer.position) {
+                        Some(UiActionKind::Cancelled)
+                    } else {
+                        None
+                    };
+                    if let Some(action) = action {
+                        self.set_visible(false);
+                        ctx.emit_action(action);
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                }
+                PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            },
+            UiEventKind::Key(key) if matches!(key.key, UiKey::Enter | UiKey::Space) => {
+                self.set_visible(false);
+                ctx.emit_action(UiActionKind::Confirmed);
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+            UiEventKind::Key(_)
+            | UiEventKind::Wheel(_)
+            | UiEventKind::Text(_)
+            | UiEventKind::Ime(_)
+            | UiEventKind::Focus(_)
+            | UiEventKind::Command(_) => {}
+        }
+    }
+
+    fn is_focusable(&self) -> bool {
+        self.visible
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -257,7 +255,7 @@ impl Widget for Popconfirm {
             bounds: self.bounds,
             pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
             dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
-            focus_scope: false,
+            focus_scope: true,
             portal: true,
             creates_stacking_context: false,
         })
@@ -267,7 +265,7 @@ impl Widget for Popconfirm {
         &mut self,
         _reason: super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
-        (self.set_visible(false) == PopconfirmEvent::Closed).then(|| {
+        self.set_visible(false).then(|| {
             WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
@@ -286,6 +284,13 @@ impl Widget for Popconfirm {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = PopconfirmStyle::from_theme(theme);
+            self.dirty = true;
+        }
     }
 }
 
@@ -347,37 +352,94 @@ pub struct PopconfirmStyle {
     pub button_border_width: f32,
 }
 
-impl Default for PopconfirmStyle {
-    fn default() -> Self {
+impl PopconfirmStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             size: Vec2::new(260.0, 160.0),
             padding: Vec2::new(18.0, 18.0),
-            background_color: Color32::from_rgb(40, 42, 54),
-            text_color: Color32::from_rgb(220, 224, 235),
-            font_size: 16.0,
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+            background_color: palette.elevated,
+            text_color: palette.text,
+            font_size: theme.typography.text.font_size,
+            border_color: Some(palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(12.0),
+            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             shadow: Some(crate::frame::Shadow {
                 offset: Vec2::new(0.0, 8.0),
                 spread: 0.0,
                 blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
             }),
             button_width: 96.0,
-            button_height: 32.0,
+            button_height: theme.metrics.control_height_compact,
             button_spacing: 12.0,
-            button_font_size: 15.0,
-            primary_button_color: Color32::from_rgb(64, 126, 255),
-            primary_button_text_color: Color32::from_rgb(236, 240, 255),
-            secondary_button_color: Color32::from_rgb(58, 60, 72),
-            secondary_button_text_color: Color32::from_rgb(220, 224, 235),
-            button_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+            button_font_size: theme.typography.text.font_size,
+            primary_button_color: palette.accent,
+            primary_button_text_color: palette.surface,
+            secondary_button_color: palette.surface,
+            secondary_button_text_color: palette.text,
+            button_border_color: palette.border,
             button_border_width: 1.0,
         }
     }
 }
 
+impl Default for PopconfirmStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PointerState, UiActionKind, UiInput, UiScene};
+
+    #[test]
+    fn managed_popconfirm_follows_theme_and_pointer_confirmation_uses_routed_action() {
+        let mut confirm = Popconfirm::new("Delete?");
+        confirm.set_visible(true);
+        confirm.apply_theme(&Theme::light());
+        assert_eq!(
+            confirm.style().background_color,
+            Theme::light().palette.elevated
+        );
+        let mut scene = UiScene::new(confirm);
+        let size = Vec2::new(400.0, 260.0);
+        scene.update(size, UiInput::default());
+        let point = Vec2::new(260.0 - 18.0 - 48.0, 160.0 - 18.0 - 16.0);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: point,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: point,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Confirmed)
+        );
+    }
 }

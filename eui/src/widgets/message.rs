@@ -16,6 +16,7 @@ use crate::{
     frame::Shadow,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +185,7 @@ pub struct Message {
     pointer_down: Option<MessageId>,
     spinner_phase: f32,
     pending_events: Vec<MessageEvent>,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -195,10 +197,14 @@ impl Default for Message {
 
 impl Message {
     pub fn new() -> Self {
-        Self::with_style(MessageStyle::default())
+        Self::themed(MessageStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: MessageStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: MessageStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -212,6 +218,7 @@ impl Message {
             pointer_down: None,
             spinner_phase: 0.0,
             pending_events: Vec::new(),
+            theme_managed,
             dirty: true,
         }
     }
@@ -262,6 +269,7 @@ impl Message {
     }
 
     pub fn style_mut(&mut self) -> &mut MessageStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -726,6 +734,14 @@ impl Widget for Message {
             .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = MessageStyle::from_theme(theme);
+            self.relayout_items();
+            self.dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -788,38 +804,45 @@ pub struct MessageStyle {
     pub close_color: Color32,
 }
 
-impl Default for MessageStyle {
-    fn default() -> Self {
+impl MessageStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             min_width: 180.0,
             max_width: 480.0,
             item_height: 44.0,
             gap: 10.0,
             horizontal_padding: 14.0,
-            background: Color32::from_rgb(37, 40, 48),
-            text_color: Color32::from_rgb(232, 236, 244),
+            background: palette.elevated,
+            text_color: palette.text,
             font_size: 13.0,
-            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+            border_color: palette.border,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
+            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             shadow: Shadow {
                 offset: Vec2::new(0.0, 6.0),
                 spread: 0.0,
                 blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
             },
             icon_size: 18.0,
             icon_font_size: 12.0,
             icon_gap: 10.0,
-            icon_text_color: Color32::white(),
-            info_color: Color32::from_rgb(22, 119, 255),
-            success_color: Color32::from_rgb(82, 196, 26),
-            warning_color: Color32::from_rgb(250, 173, 20),
-            error_color: Color32::from_rgb(255, 77, 79),
+            icon_text_color: palette.surface,
+            info_color: palette.accent,
+            success_color: palette.success,
+            warning_color: palette.warning,
+            error_color: palette.danger,
             close_size: 16.0,
             close_gap: 8.0,
-            close_color: Color32::from_rgb(145, 153, 168),
+            close_color: palette.muted,
         }
+    }
+}
+
+impl Default for MessageStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 

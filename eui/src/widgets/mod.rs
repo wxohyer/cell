@@ -101,13 +101,13 @@ pub use message::{
     Message, MessageCloseReason, MessageConfig, MessageEvent, MessageId, MessageItem, MessageKind,
     MessageStyle,
 };
-pub use modal::{Modal, ModalEvent, ModalStyle};
+pub use modal::{Modal, ModalStyle};
 pub use overlay::{
     OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry, OverlayKind,
     OverlayLayer, OverlayManager, OverlayPointerPolicy,
 };
-pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
-pub use popover::{Popover, PopoverEvent, PopoverStyle};
+pub use popconfirm::{Popconfirm, PopconfirmStyle};
+pub use popover::{Popover, PopoverStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use retainer::{RetainerPanel, RetainerUpdateMode};

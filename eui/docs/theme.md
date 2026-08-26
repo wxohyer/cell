@@ -36,7 +36,8 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
 `SegmentedControl`、`Slider`、`Switch`、`TextInput`、`AutoComplete`、`InputNumber`、`Label`、`Divider`、
 `ProgressBar`、`Badge`、`Collapse`、`ColorPicker`、`Select`、`TimePicker`、`DatePicker`、
-`Menu`、`ContextMenu`、`Dropdown`、`TabView`、`ListView` 与 `TreeView`
+`Menu`、`ContextMenu`、`Dropdown`、`TabView`、`Popover`、`Popconfirm`、`Modal`、`Drawer`、
+`Window`、`Message`、`ListView` 与 `TreeView`
 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
 

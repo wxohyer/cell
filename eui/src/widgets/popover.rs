@@ -5,23 +5,12 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind,
-    widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
-        WidgetVisibility,
-    },
+    widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate, WidgetVisibility},
 };
 use crate::{
-    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum PopoverEvent {
-    #[default]
-    None,
-    Opened,
-    Closed,
-}
 
 #[derive(Clone, Debug)]
 pub struct Popover {
@@ -31,38 +20,43 @@ pub struct Popover {
     content: String,
     text_origin: Vec2,
     visible: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Popover {
     pub fn new(content: impl Into<String>) -> Self {
-        Self::with_style(content, PopoverStyle::default())
+        Self::themed(
+            content.into(),
+            PopoverStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(content: impl Into<String>, style: PopoverStyle) -> Self {
+        Self::themed(content.into(), style, false)
+    }
+
+    fn themed(content: String, style: PopoverStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style,
-            content: content.into(),
+            content,
             text_origin: Vec2::ZERO,
             visible: false,
+            theme_managed,
             dirty: true,
         }
     }
 
-    pub fn set_visible(&mut self, visible: bool) -> PopoverEvent {
-        if self.visible != visible {
-            self.visible = visible;
-            self.dirty = true;
-            if visible {
-                PopoverEvent::Opened
-            } else {
-                PopoverEvent::Closed
-            }
-        } else {
-            PopoverEvent::None
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        if self.visible == visible {
+            return false;
         }
+        self.visible = visible;
+        self.dirty = true;
+        true
     }
 
     pub fn is_visible(&self) -> bool {
@@ -83,6 +77,7 @@ impl Popover {
     }
 
     pub fn style_mut(&mut self) -> &mut PopoverStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -153,23 +148,6 @@ impl Popover {
         let allowance = half_width * (1.0 - dy / arrow.y);
         (point.x - center_x).abs() <= allowance
     }
-
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> PopoverEvent {
-        if !self.visible {
-            return PopoverEvent::None;
-        }
-
-        if let Some(pointer) = interaction.pointer {
-            let inside = self.contains_point(pointer.position);
-            if pointer.pressed && !inside {
-                self.visible = false;
-                self.dirty = true;
-                return PopoverEvent::Closed;
-            }
-        }
-
-        PopoverEvent::None
-    }
 }
 
 impl Widget for Popover {
@@ -187,20 +165,6 @@ impl Widget for Popover {
         } else {
             WidgetVisibility::Collapsed
         }
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let kind = match Popover::update_interaction(self, interaction) {
-            PopoverEvent::None => return WidgetUpdate::default(),
-            PopoverEvent::Opened => UiActionKind::Opened,
-            PopoverEvent::Closed => UiActionKind::Closed,
-        };
-        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -288,7 +252,7 @@ impl Widget for Popover {
         &mut self,
         _reason: super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
-        (self.set_visible(false) == PopoverEvent::Closed).then(|| {
+        self.set_visible(false).then(|| {
             WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed))
         })
     }
@@ -308,6 +272,13 @@ impl Widget for Popover {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = PopoverStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -324,28 +295,50 @@ pub struct PopoverStyle {
     pub arrow_size: Vec2,
 }
 
-impl Default for PopoverStyle {
-    fn default() -> Self {
+impl PopoverStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             size: Vec2::new(220.0, 148.0),
             padding: Vec2::new(16.0, 16.0),
-            background_color: Color32::from_rgb(255, 255, 255),
-            text_color: Color32::from_rgb(31, 31, 31),
-            font_size: 14.0,
-            border_color: Some(Color32::from_rgb(240, 240, 240)),
+            background_color: theme.palette.elevated,
+            text_color: theme.palette.text,
+            font_size: theme.typography.text.font_size,
+            border_color: Some(theme.palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
+            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             shadow: Some(crate::frame::Shadow {
                 offset: Vec2::new(0.0, 8.0),
                 spread: 0.0,
                 blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 36),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 64),
             }),
             arrow_size: Vec2::new(18.0, 10.0),
         }
     }
 }
 
+impl Default for PopoverStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_popover_follows_runtime_theme() {
+        let mut popover = Popover::new("Details");
+        popover.apply_theme(&Theme::light());
+        assert_eq!(
+            popover.style().background_color,
+            Theme::light().palette.elevated
+        );
+        assert_eq!(popover.style().text_color, Theme::light().palette.text);
+    }
 }

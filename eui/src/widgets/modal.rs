@@ -10,7 +10,7 @@ use super::{
         UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate, WidgetVisibility,
     },
 };
-use crate::renderer::Renderer;
+use crate::{renderer::Renderer, style::Theme};
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +23,12 @@ pub struct ModalStyle {
 
 impl Default for ModalStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ModalStyle {
+    pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
             content_padding: Vec2::splat(32.0),
@@ -30,13 +36,6 @@ impl Default for ModalStyle {
             dismiss_on_escape: true,
         }
     }
-}
-
-/// 模态层可以触发的事件类型。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModalEvent {
-    None,
-    Dismissed,
 }
 
 /// 屏蔽背景交互的模态容器，可以承载任意子控件。
@@ -47,28 +46,32 @@ pub struct Modal {
     bounds: Rect,
     content_bounds: Rect,
     visible: bool,
+    theme_managed: bool,
     dirty: bool,
     background_pressed: bool,
 }
 
 impl Modal {
     pub fn new(content: WidgetRef) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            content,
-            style: ModalStyle::default(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            visible: true,
-            dirty: true,
-            background_pressed: false,
-        }
+        Self::themed(content, ModalStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(content: WidgetRef, style: ModalStyle) -> Self {
-        let mut modal = Self::new(content);
-        modal.style = style;
-        modal
+        Self::themed(content, style, false)
+    }
+
+    fn themed(content: WidgetRef, style: ModalStyle, theme_managed: bool) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            content,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            visible: true,
+            theme_managed,
+            dirty: true,
+            background_pressed: false,
+        }
     }
 
     pub fn set_content(&mut self, content: WidgetRef) {
@@ -97,6 +100,7 @@ impl Modal {
     }
 
     pub fn style_mut(&mut self) -> &mut ModalStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -111,6 +115,14 @@ impl Modal {
             self.dirty = true;
             self.background_pressed = false;
         }
+    }
+
+    pub fn set_dismiss_on_background(&mut self, dismiss: bool) {
+        self.style.dismiss_on_background = dismiss;
+    }
+
+    pub fn set_dismiss_on_escape(&mut self, dismiss: bool) {
+        self.style.dismiss_on_escape = dismiss;
     }
 }
 
@@ -269,6 +281,14 @@ impl Widget for Modal {
 
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.content_bounds())
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ModalStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        self.content.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

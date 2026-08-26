@@ -180,13 +180,16 @@ impl ControlRegistry {
         self.completions(prefix)
             .into_iter()
             .filter(|entry| match entry {
-                EntrySnapshot::Variable(variable) => policy
-                    .check(
-                        principal,
-                        variable.spec.read_permission,
-                        variable.spec.flags,
-                    )
-                    .is_ok(),
+                EntrySnapshot::Variable(variable) => {
+                    !variable.spec.flags.sensitive
+                        && policy
+                            .check(
+                                principal,
+                                variable.spec.read_permission,
+                                variable.spec.flags,
+                            )
+                            .is_ok()
+                }
                 EntrySnapshot::Command(command) => policy
                     .check(principal, command.permission, command.flags)
                     .is_ok(),

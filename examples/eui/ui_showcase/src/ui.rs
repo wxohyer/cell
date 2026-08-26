@@ -383,6 +383,8 @@ impl UiShowcase {
     fn refresh_console_suggestions(&mut self) -> bool {
         let query = self.console_command_text().trim().to_ascii_lowercase();
         let suggestions = [
+            ("list", "列出全部系统变量与命令"),
+            ("help", "列出目录或查看指定条目"),
             ("ui.frame status", "显示当前帧策略"),
             ("ui.frame dirty", "仅在 UI 变脏时重绘"),
             ("ui.frame max", "跟随窗口事件循环尽快重绘"),

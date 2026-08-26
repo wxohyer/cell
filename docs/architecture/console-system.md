@@ -59,6 +59,12 @@ flowchart LR
 Control 到宿主帧策略的正式适配器；命令权限、历史与分发仍由 Core 负责，真正的 deadline、
 前后台节流和 dirty 休眠由 `render::FrameScheduler` 执行。
 
+Core 内建 `list [prefix]` 作为统一系统目录命令。无前缀时，它返回当前 Principal 有权
+发现的全部系统变量、领域命令，以及 `get`、`set`、`reset`、`save`、`describe`、`list`
+和 `help` 内建命令；结果按名称稳定排序并保留结构化 `Entries` payload，因此终端、EUI
+和远程适配器使用同一目录与补全来源。权限不足、Release 不可用或未开放远程访问的领域
+条目不会出现在结果中；敏感变量也不会进入结构化目录 payload，避免通过列表旁路泄露值。
+
 `arena/cell_eui_console` 还验证 `stat fps` 和 `stat drawcalls` 会话命令。统计值来自 Host
 和 Renderer 的真实帧快照，并以 Core 只读 observed 变量暴露；`stat` 只切换当前会话
 浮层，不成为修改应用领域状态的 Core 命令。没有场景资源 Provider 时，`stat scene`

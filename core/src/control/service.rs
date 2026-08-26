@@ -4,10 +4,11 @@ use std::sync::{Arc, mpsc};
 
 use super::policy::{ControlAuthorizer, ControlPolicy};
 use super::{
-    BuildMode, CommandState, ControlError, ControlEvent, ControlEventKind, ControlOperation,
-    ControlPayload, ControlRegistry, ControlRequest, ControlResponse, ControlValue, EntryKind,
-    EntrySnapshot, HistoryEntry, ParsedLine, Persistence, Principal, PrincipalOrigin, RequestId,
-    SettingsImportReport, SettingsSnapshot, ValueSource, VariableSnapshot, parse_line, split_args,
+    ArgumentSpec, BuildMode, CommandSpec, CommandState, ControlError, ControlEvent,
+    ControlEventKind, ControlOperation, ControlPayload, ControlRegistry, ControlRequest,
+    ControlResponse, ControlValue, EntryFlags, EntryKind, EntrySnapshot, HistoryEntry, ParsedLine,
+    Permission, Persistence, Principal, PrincipalOrigin, RequestId, SettingsImportReport,
+    SettingsSnapshot, ValueKind, ValueSource, VariableSnapshot, parse_line, split_args,
 };
 
 #[derive(Clone, Debug)]
@@ -327,20 +328,37 @@ impl ControlService {
                 let entry = self
                     .registry
                     .entry(&name)
+                    .or_else(|| builtin_entry(&name))
                     .ok_or_else(|| ControlError::NotFound(name.clone()))?;
                 self.check_entry(&request.principal, &entry, policy)?;
                 let message = describe_entry(&entry);
                 Ok((ControlPayload::Entry(entry), message, false))
             }
             ControlOperation::List { prefix } => {
-                let entries = self
-                    .registry
-                    .visible_entries(&prefix, &request.principal, policy);
-                let message = entries
+                let mut entries =
+                    self.registry
+                        .visible_entries(&prefix, &request.principal, policy);
+                entries.extend(
+                    builtin_entries(&prefix).into_iter().filter(|entry| {
+                        self.check_entry(&request.principal, entry, policy).is_ok()
+                    }),
+                );
+                entries.sort_by(|left, right| left.name().cmp(right.name()));
+                let variable_count = entries
+                    .iter()
+                    .filter(|entry| entry.kind() == EntryKind::Variable)
+                    .count();
+                let command_count = entries.len() - variable_count;
+                let catalog = entries
                     .iter()
                     .map(|entry| format!("{}\t{}", entry.name(), entry.kind()))
                     .collect::<Vec<_>>()
                     .join("\n");
+                let message = if catalog.is_empty() {
+                    "0 variables, 0 commands".to_owned()
+                } else {
+                    format!("{variable_count} variables, {command_count} commands\n{catalog}")
+                };
                 Ok((ControlPayload::Entries(entries), message, false))
             }
             ControlOperation::Invoke { name, arguments } => {
@@ -546,6 +564,56 @@ fn describe_entry(entry: &EntrySnapshot) -> String {
     }
 }
 
+fn builtin_entry(name: &str) -> Option<EntrySnapshot> {
+    builtin_entries(name)
+        .into_iter()
+        .find(|entry| entry.name() == name)
+}
+
+fn builtin_entries(prefix: &str) -> Vec<EntrySnapshot> {
+    let remote = EntryFlags::default().allow_remote();
+    let string = ValueKind::Text;
+    [
+        CommandSpec::new("describe")
+            .with_description("Describe a registered variable or command")
+            .with_argument(ArgumentSpec::required("name", string))
+            .with_permission(Permission::Read)
+            .with_flags(remote),
+        CommandSpec::new("get")
+            .with_description("Read the current value of a variable")
+            .with_argument(ArgumentSpec::required("name", string))
+            .with_permission(Permission::Read)
+            .with_flags(remote),
+        CommandSpec::new("help")
+            .with_description("List controls or describe one control")
+            .with_argument(ArgumentSpec::optional("name", string))
+            .with_permission(Permission::Read)
+            .with_flags(remote),
+        CommandSpec::new("list")
+            .with_description("List all visible system variables and commands")
+            .with_argument(ArgumentSpec::optional("prefix", string))
+            .with_permission(Permission::Read)
+            .with_flags(remote),
+        CommandSpec::new("reset")
+            .with_description("Reset a variable's session value")
+            .with_argument(ArgumentSpec::required("name", string))
+            .with_flags(remote),
+        CommandSpec::new("save")
+            .with_description("Commit a variable to its persistent layer")
+            .with_argument(ArgumentSpec::required("name", string))
+            .with_flags(remote),
+        CommandSpec::new("set")
+            .with_description("Set a variable in the session layer")
+            .with_argument(ArgumentSpec::required("name", string))
+            .with_argument(ArgumentSpec::variadic("value", string))
+            .with_flags(remote),
+    ]
+    .into_iter()
+    .filter(|command| command.name.starts_with(prefix))
+    .map(EntrySnapshot::Command)
+    .collect()
+}
+
 fn variable_response(name: String, snapshot: VariableSnapshot) -> (ControlPayload, String, bool) {
     if snapshot.spec.flags.sensitive {
         (
@@ -642,6 +710,77 @@ mod tests {
         assert_eq!(
             *observed.lock().unwrap(),
             Some(("world:7".to_owned(), vec![ControlValue::Float(0.25)]))
+        );
+    }
+
+    #[test]
+    fn list_catalog_includes_registered_entries_and_builtin_commands() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("render.vsync", true)
+                    .with_description("Synchronize presentation"),
+            )
+            .unwrap();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("remote.token", "secret")
+                    .with_flags(EntryFlags::default().sensitive()),
+            )
+            .unwrap();
+        service
+            .registry_mut()
+            .register_command(
+                CommandSpec::new("render.reload").with_description("Reload rendering resources"),
+                |_| Ok(CommandOutput::completed("reloaded")),
+            )
+            .unwrap();
+
+        let response = service.execute_line(developer(), "local", "list");
+        let ControlPayload::Entries(entries) = response.payload else {
+            panic!("list must return a structured catalog");
+        };
+        assert!(
+            entries
+                .windows(2)
+                .all(|pair| pair[0].name() < pair[1].name())
+        );
+        assert!(entries.iter().any(|entry| entry.name() == "render.vsync"));
+        assert!(entries.iter().any(|entry| entry.name() == "render.reload"));
+        assert!(entries.iter().any(|entry| entry.name() == "list"));
+        assert!(entries.iter().any(|entry| entry.name() == "help"));
+        assert!(!entries.iter().any(|entry| entry.name() == "remote.token"));
+        assert!(response.message.starts_with("1 variables, 8 commands\n"));
+
+        let help = service.execute_line(developer(), "local", "help list");
+        assert_eq!(help.status, ControlStatus::Succeeded);
+        assert!(help.message.contains("List all visible system variables"));
+    }
+
+    #[test]
+    fn list_catalog_respects_prefix_and_principal_permissions() {
+        let mut service = ControlService::default();
+        let reader = Principal::local("observer", Permission::Read);
+
+        let response = service.execute_line(reader, "local", "list s");
+        let ControlPayload::Entries(entries) = response.payload else {
+            panic!("list must return entries");
+        };
+        assert!(
+            entries.is_empty(),
+            "reader must not discover write builtins"
+        );
+        assert_eq!(response.message, "0 variables, 0 commands");
+
+        let response = service.execute_line(developer(), "local", "list s");
+        let ControlPayload::Entries(entries) = response.payload else {
+            panic!("list must return entries");
+        };
+        assert_eq!(
+            entries.iter().map(EntrySnapshot::name).collect::<Vec<_>>(),
+            ["save", "set"]
         );
     }
 

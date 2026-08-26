@@ -936,6 +936,9 @@ impl Widget for ScrollView {
         // hover state avoids the resulting scrollbar flicker.
         let container_hover_changed = match pointer.kind {
             PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
+            PointerEventKind::Leave if ctx.target() == self.id => {
+                self.set_scrollbar_container_hovered(false)
+            }
             _ => self.set_scrollbar_container_hovered(rect_contains(self.bounds, pointer.position)),
         };
         if container_hover_changed {
@@ -1054,5 +1057,28 @@ mod tests {
 
         assert!(view.vertical_scrollbar.container_hovered);
         assert!(view.horizontal_scrollbar.container_hovered);
+    }
+
+    #[test]
+    fn owning_leave_clears_hover_even_inside_overlapping_chrome() {
+        let mut view = ScrollView::new();
+        view.layout(Vec2::ZERO, Vec2::new(120.0, 100.0));
+        view.set_scrollbar_container_hovered(true);
+        let path = [view.id];
+        let event = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Leave,
+                button: Default::default(),
+                position: Vec2::new(118.0, 40.0),
+                pressed: false,
+            }),
+            target: view.id,
+        };
+        let mut ctx = EventContext::new(UiEventPhase::Target, view.id, view.id, &path);
+
+        view.handle_event(&mut ctx, &event);
+
+        assert!(!view.vertical_scrollbar.container_hovered);
+        assert!(!view.horizontal_scrollbar.container_hovered);
     }
 }

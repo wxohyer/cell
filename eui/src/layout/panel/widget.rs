@@ -165,6 +165,11 @@ impl Panel {
         self.viewport
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_visible_scrollbar(&self) -> bool {
+        self.vertical_scrollbar.is_visible() || self.horizontal_scrollbar.is_visible()
+    }
+
     /// Scroll by logical pixels, returning whether either axis changed.
     pub fn scroll_by(&mut self, delta: Vec2) -> bool {
         let before = self.scroll_offset();
@@ -892,6 +897,9 @@ impl Widget for Panel {
         };
         let container_hover_changed = match pointer.kind {
             PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
+            PointerEventKind::Leave if ctx.target() == self.id => {
+                self.set_scrollbar_container_hovered(false)
+            }
             _ => self.set_scrollbar_container_hovered(rect_contains(self.bounds, pointer.position)),
         };
         if container_hover_changed {

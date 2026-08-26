@@ -1,5 +1,6 @@
 use super::Panel;
 use crate::font::FontAtlas;
+use crate::layout::{DockItem, DockPanel, DockSize};
 use crate::widgets::widget::Widget;
 use crate::widgets::{
     Label, Modal,
@@ -292,4 +293,77 @@ fn scrolled_child_hit_testing_uses_inverse_translation_without_layout() {
             .any(|action| action.source == button_id)
     );
     assert_eq!(scene.widget(button_id).unwrap().bounds(), button_bounds);
+}
+
+#[test]
+fn dock_splitter_hover_hides_neighbor_panel_scrollbar() {
+    let mut scroll_panel = Panel::new();
+    scroll_panel.set_padding(0.0);
+    scroll_panel.set_spacing(0.0);
+    for index in 0..24 {
+        scroll_panel.push(Label::new(format!("row {index}")));
+    }
+    let scroll_panel_id = scroll_panel.id();
+
+    let mut dock = DockPanel::new();
+    dock.set_left(DockItem::new(scroll_panel, DockSize::Pixels(120.0)).resizable(true));
+    dock.set_center(Label::new("editor"));
+    let mut scene = UiScene::new(dock);
+    let size = Vec2::new(320.0, 140.0);
+    scene.update(size, UiInput::default());
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(40.0, 60.0),
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene
+            .widget(scroll_panel_id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Panel>()
+            .unwrap()
+            .has_visible_scrollbar()
+    );
+
+    let splitter_position = (0..320)
+        .map(|x| Vec2::new(x as f32 + 0.5, 60.0))
+        .find(|position| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<DockPanel>()
+                .unwrap()
+                .hit_test_splitter(*position)
+        })
+        .expect("left splitter hot zone");
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: splitter_position,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(
+        !scene
+            .widget(scroll_panel_id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Panel>()
+            .unwrap()
+            .has_visible_scrollbar(),
+        "splitter chrome must replace neighboring scrollbar chrome"
+    );
 }

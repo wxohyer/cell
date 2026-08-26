@@ -105,6 +105,21 @@ impl ScrollView {
         self.content.as_mut()
     }
 
+    /// Mutably accesses content without invalidating the ScrollView. This is
+    /// intended for composite widgets that first ask the child whether a
+    /// mutation changed anything, then call [`Self::invalidate_content_layout`]
+    /// only for a real size change.
+    pub fn content_mut_untracked(&mut self) -> Option<&mut WidgetRef> {
+        self.content.as_mut()
+    }
+
+    /// Invalidates content measurement after a mutation performed through
+    /// [`Self::content_mut_preserving_layout`] reports a real size change.
+    pub fn invalidate_content_layout(&mut self) {
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
     /// 替换当前的子控件。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);

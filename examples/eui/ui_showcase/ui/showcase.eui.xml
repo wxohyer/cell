@@ -109,9 +109,9 @@
             <HBox class="kv"><Label class="muted key">Viewport</Label><Label class="value" bind="runtime.viewport"/></HBox>
             <HBox class="kv"><Label class="muted key">Font</Label><Label class="value" bind="runtime.font-family"/></HBox>
             <HBox class="kv"><Label class="muted key">Font Source</Label><Label class="value" bind="runtime.font-source"/></HBox>
-            <HBox class="kv"><Label class="muted key">Draw Call</Label><Label class="value" bind="metrics.draw-calls"/></HBox>
-            <HBox class="kv"><Label class="muted key">Meshes</Label><Label class="value" bind="metrics.meshes"/></HBox>
-            <HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox>
+            <HBox class="kv"><Label class="muted key">Draw Call</Label><Label class="value">Live overlay</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Meshes</Label><Label class="value">Live overlay</Label></HBox>
+            <HBox class="kv"><Label class="muted key">Frame</Label><Label class="value">Dirty = event driven</Label></HBox>
             <Label class="warning-note">● 来自 EuiApplication::observe_host_frame</Label>
           </VBox></Frame>
           <Label class="rail-section group-gap">EVIDENCE</Label>
@@ -281,7 +281,7 @@
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
             <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 47 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
-            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><HBox class="kv"><Label class="muted key">Draw calls</Label><Label class="value" bind="metrics.draw-calls"/></HBox><HBox class="kv"><Label class="muted key">Primitive ranges</Label><Label class="value" bind="metrics.meshes"/></HBox><HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><Label class="muted">实时数据仅更新 PassThrough StatOverlay，避免周期性重建基础场景。</Label><Label class="value">Dirty 模式显示 redraw cadence，不等同显示器刷新率。</Label></VBox></Frame>
           </VBox></Panel></Tab>
         </TabView>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>

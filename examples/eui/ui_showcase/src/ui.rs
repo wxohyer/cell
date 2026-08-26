@@ -392,12 +392,25 @@ impl UiShowcase {
     }
 
     fn sync_frame_policy_labels(&mut self) {
-        let label = frame_policy_label(self.frame_control.policy());
+        let policy = self.frame_control.policy();
+        let label = frame_policy_label(policy);
         self.set_model_text("runtime.frame-policy", label.clone());
         self.with_console_drawer_mut(|drawer| {
             drawer.set_target_label("ui_showcase · local");
             drawer.set_policy_label(label);
         });
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ids.live_stat_overlay, |widget| {
+                if let Some(overlay) = widget.as_any_mut().downcast_mut::<StatOverlay>() {
+                    overlay.set_rate_label(if policy == FramePolicy::Dirty {
+                        "Redraw Hz"
+                    } else {
+                        "FPS"
+                    });
+                }
+            });
     }
 
     fn navigate(&mut self, page: usize, label: &str) -> bool {
@@ -736,19 +749,6 @@ impl UiShowcase {
         } else {
             0.0
         };
-        self.set_model_text(
-            "metrics.draw-calls",
-            format!("{} submitted", stats.ui.draw_calls),
-        );
-        self.set_model_text(
-            "metrics.meshes",
-            format!("{} ranges", stats.ui.primitive_ranges),
-        );
-        self.set_model_text(
-            "metrics.frame",
-            format!("{fps:.1} FPS · {:.2} ms CPU", stats.cpu_frame_ms),
-        );
-
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -1208,18 +1208,6 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             UiValue::Text(WEB_RUNTIME_CAPTION.into()),
         ),
         (
-            "metrics.draw-calls".into(),
-            UiValue::Text("waiting for host".into()),
-        ),
-        (
-            "metrics.meshes".into(),
-            UiValue::Text("waiting for host".into()),
-        ),
-        (
-            "metrics.frame".into(),
-            UiValue::Text("waiting for host".into()),
-        ),
-        (
             "status.text".into(),
             UiValue::Text(format!(
                 "Design implementation · {PLATFORM_LABEL} runtime ready"
@@ -1577,14 +1565,20 @@ mod tests {
         stats.ui.draw_calls = 3;
         stats.ui.primitive_ranges = 18;
         showcase.observe_host_frame(stats);
-        assert_eq!(
-            showcase.declarative.view_model().get("metrics.draw-calls"),
-            Some(&UiValue::Text("3 submitted".into()))
-        );
-        assert_eq!(
-            showcase.declarative.view_model().get("metrics.meshes"),
-            Some(&UiValue::Text("18 ranges".into()))
-        );
+        let snapshot = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(showcase.ids.live_stat_overlay, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<StatOverlay>()
+                    .map(StatOverlay::snapshot)
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(snapshot.ui_draw_calls, 3);
+        assert_eq!(snapshot.ui_primitive_ranges, 18);
     }
 
     #[test]
@@ -1601,16 +1595,71 @@ mod tests {
             ..HostFrameStats::default()
         });
 
-        assert_eq!(
-            showcase.declarative.view_model().get("metrics.frame"),
-            Some(&UiValue::Text("8.0 FPS · 7.00 ms CPU".into()))
-        );
+        let snapshot = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(showcase.ids.live_stat_overlay, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<StatOverlay>()
+                    .map(StatOverlay::snapshot)
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(snapshot.fps, 8.0);
+        assert_eq!(snapshot.cpu_frame_ms, 7.0);
+    }
+
+    #[test]
+    fn host_metric_refresh_reuses_the_static_showcase_mesh() {
+        let mut showcase = UiShowcase::build();
+        assert!(showcase.execute("nav-composites"));
+        let mut frame = showcase.benchmark_frame(0.0);
+        for _ in 0..120 {
+            if !frame.animations_active {
+                break;
+            }
+            frame = showcase.benchmark_frame(1.0 / 60.0);
+        }
+
+        showcase.observe_host_frame(HostFrameStats {
+            frame_interval_ms: 250.0,
+            cpu_frame_ms: 4.0,
+            ..HostFrameStats::default()
+        });
+        let activated = showcase.benchmark_frame(1.0 / 60.0);
+        assert!(activated.mesh_changed);
+        showcase.observe_host_frame(HostFrameStats {
+            frame_interval_ms: 250.0,
+            cpu_frame_ms: 5.0,
+            ..HostFrameStats::default()
+        });
+        let refreshed = showcase.benchmark_frame(1.0 / 60.0);
+
+        assert!(refreshed.mesh_changed);
+        assert!(refreshed.timings.base_mesh_reused);
+        assert_eq!(refreshed.timings.layout_passes, 0);
     }
 
     #[test]
     fn showcase_defaults_to_event_driven_redraw() {
         let showcase = UiShowcase::build();
         assert_eq!(showcase.frame_control.policy(), FramePolicy::Dirty);
+        assert_eq!(
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(showcase.ids.live_stat_overlay, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<StatOverlay>()
+                        .map(|overlay| overlay.rate_label().to_owned())
+                })
+                .flatten(),
+            Some("Redraw Hz".to_owned())
+        );
     }
 
     #[test]

@@ -127,7 +127,7 @@ impl CellEuiConsole {
     ) -> Option<R> {
         self.runtime
             .scene_mut()
-            .with_widget_mut(id, |widget| {
+            .with_widget_mut_preserving_structure(id, |widget| {
                 widget.as_any_mut().downcast_mut::<T>().map(visitor)
             })
             .flatten()

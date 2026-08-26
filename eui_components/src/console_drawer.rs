@@ -382,6 +382,14 @@ impl ConsoleDrawer {
             .expect("ConsoleDrawer must retain its content")
     }
 
+    fn content_mut_untracked(&mut self) -> &mut ConsoleDrawerContent {
+        self.drawer
+            .content_mut_untracked()
+            .as_any_mut()
+            .downcast_mut::<ConsoleDrawerContent>()
+            .expect("ConsoleDrawer must retain its content")
+    }
+
     pub fn ids(&self) -> ConsoleDrawerIds {
         self.content().ids(self.id)
     }
@@ -420,7 +428,7 @@ impl ConsoleDrawer {
     }
 
     pub fn set_command_text(&mut self, text: impl Into<String>) {
-        self.content_mut().command.set_text(text);
+        self.content_mut_untracked().command.set_text(text);
     }
 
     pub fn search_text(&self) -> &str {
@@ -428,16 +436,16 @@ impl ConsoleDrawer {
     }
 
     pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
-        self.content_mut().output.set_rows(rows);
+        self.content_mut_untracked().output.set_rows(rows);
     }
 
     pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        self.content_mut().output.set_filter(query, kinds);
+        self.content_mut_untracked().output.set_filter(query, kinds);
     }
 
     pub fn set_target_label(&mut self, label: impl Into<String>) {
         let label = label.into();
-        let content = self.content_mut();
+        let content = self.content_mut_untracked();
         if content.target_label != label {
             content.target_label = label;
             content.dirty = true;
@@ -446,7 +454,7 @@ impl ConsoleDrawer {
 
     pub fn set_policy_label(&mut self, label: impl Into<String>) {
         let label = label.into();
-        let content = self.content_mut();
+        let content = self.content_mut_untracked();
         if content.policy_label != label {
             content.policy_label = label;
             content.dirty = true;
@@ -648,6 +656,24 @@ mod tests {
         console.set_rows([LogEntry::new(1, LogKind::Success, "ready")]);
         assert_ne!(ids.output, ids.command);
         assert_eq!(console.content().output.rows().len(), 1);
+    }
+
+    #[test]
+    fn identical_console_rows_do_not_invalidate_drawer_layout() {
+        let rows = vec![LogEntry::new(1, LogKind::Success, "ready")];
+        let mut console = ConsoleDrawer::new();
+        console.set_open(true);
+        console.set_rows(rows.clone());
+        console
+            .drawer
+            .update_frame(0.0, eui::MotionTheme::disabled());
+        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        console.mark_clean();
+
+        console.set_rows(rows);
+
+        assert!(!console.is_dirty());
+        assert_eq!(console.invalidation(), WidgetInvalidation::Clean);
     }
 
     #[test]

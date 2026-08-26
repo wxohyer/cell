@@ -198,6 +198,13 @@ impl Drawer {
         &mut self.content
     }
 
+    /// Mutably accesses content without invalidating the Drawer. Composite
+    /// wrappers use this for child setters that perform their own no-op check
+    /// and report invalidation through the retained subtree.
+    pub fn content_mut_untracked(&mut self) -> &mut WidgetRef {
+        &mut self.content
+    }
+
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;

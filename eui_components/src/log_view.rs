@@ -344,7 +344,7 @@ impl LogBody {
         &mut self.style
     }
 
-    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
+    fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> bool {
         let rows = rows.into_iter().collect::<Vec<_>>();
         let append_from = self.store.rows.len();
         let append_only = rows.len() >= append_from
@@ -368,6 +368,7 @@ impl LogBody {
             self.dirty = true;
             self.layout_dirty = true;
         }
+        changed
     }
 
     pub fn rows(&self) -> &[LogEntry] {
@@ -400,7 +401,7 @@ impl LogBody {
 
     /// Updates a matching sequence or appends it when absent. Returns true when
     /// an existing row was replaced.
-    pub fn upsert(&mut self, row: LogEntry) -> bool {
+    fn upsert(&mut self, row: LogEntry) -> (bool, bool) {
         let existed = self.store.sequence_index.contains_key(&row.sequence);
         let changed = self.store.upsert(row);
         if changed || !existed {
@@ -408,7 +409,7 @@ impl LogBody {
             self.dirty = true;
             self.layout_dirty = true;
         }
-        existed && changed
+        (existed && changed, changed || !existed)
     }
 
     /// Retains at most the newest `max_rows` entries.
@@ -432,12 +433,14 @@ impl LogBody {
         changed
     }
 
-    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        if self.store.set_filter(query.into(), kinds) {
+    fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) -> bool {
+        let changed = self.store.set_filter(query.into(), kinds);
+        if changed {
             self.validate_selection();
             self.dirty = true;
             self.layout_dirty = true;
         }
+        changed
     }
 
     pub fn set_viewport(&mut self, viewport: Rect) {
@@ -756,8 +759,16 @@ impl LogView {
             .expect("LogView must retain its LogBody content")
     }
 
-    fn preserve_tail_for_data_change(&mut self) {
-        self.pending_follow_tail |= self.follow_tail && self.is_at_tail();
+    fn body_mut_untracked(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut_untracked()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn commit_data_layout_change(&mut self, follow_tail: bool) {
+        self.pending_follow_tail |= follow_tail;
+        self.scroll.invalidate_content_layout();
     }
 
     pub fn style(&self) -> &LogViewStyle {
@@ -773,8 +784,10 @@ impl LogView {
     }
 
     pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
-        self.preserve_tail_for_data_change();
-        self.body_mut().set_rows(rows);
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        if self.body_mut_untracked().set_rows(rows) {
+            self.commit_data_layout_change(follow_tail);
+        }
     }
 
     pub fn rows(&self) -> &[LogEntry] {
@@ -782,33 +795,55 @@ impl LogView {
     }
 
     pub fn append(&mut self, row: LogEntry) -> bool {
-        self.preserve_tail_for_data_change();
-        self.body_mut().append(row)
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let changed = self.body_mut_untracked().append(row);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        changed
     }
 
     pub fn extend(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> usize {
-        self.preserve_tail_for_data_change();
-        self.body_mut().extend(rows)
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let appended = self.body_mut_untracked().extend(rows);
+        if appended > 0 {
+            self.commit_data_layout_change(follow_tail);
+        }
+        appended
     }
 
     pub fn upsert(&mut self, row: LogEntry) -> bool {
-        self.preserve_tail_for_data_change();
-        self.body_mut().upsert(row)
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let (replaced, changed) = self.body_mut_untracked().upsert(row);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        replaced
     }
 
     pub fn truncate(&mut self, max_rows: usize) -> bool {
-        self.preserve_tail_for_data_change();
-        self.body_mut().truncate(max_rows)
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let changed = self.body_mut_untracked().truncate(max_rows);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        changed
     }
 
     pub fn clear(&mut self) -> bool {
-        self.pending_follow_tail = true;
-        self.body_mut().clear()
+        let changed = self.body_mut_untracked().clear();
+        if changed {
+            self.pending_follow_tail = self.follow_tail;
+            self.scroll.invalidate_content_layout();
+        }
+        changed
     }
 
     pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        self.pending_follow_tail = self.follow_tail;
-        self.body_mut().set_filter(query, kinds);
+        if self.body_mut_untracked().set_filter(query, kinds) {
+            self.pending_follow_tail = self.follow_tail;
+            self.scroll.invalidate_content_layout();
+        }
     }
 
     /// Compatibility hook for older external ScrollView integrations. The
@@ -1420,6 +1455,22 @@ mod tests {
 
         assert_eq!(view.scroll_offset().y, 0.0);
         assert!(!view.is_at_tail());
+    }
+
+    #[test]
+    fn identical_data_and_filter_sync_remain_clean() {
+        let rows = (0..128).map(row).collect::<Vec<_>>();
+        let mut view = LogView::new();
+        view.set_rows(rows.clone());
+        view.set_filter("row", Vec::new());
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        view.mark_clean();
+
+        view.set_rows(rows);
+        view.set_filter("row", Vec::new());
+
+        assert!(!view.is_dirty());
+        assert_eq!(view.invalidation(), WidgetInvalidation::Clean);
     }
 
     #[test]

@@ -12,10 +12,11 @@ use cell_core::control::{
 };
 use eui::widgets::UiPropertyValue;
 use eui::{
-    Inspector, InspectorCategory, InspectorProperty, InspectorValue, ListItem, ListView, Modal,
-    Panel, SizeBox, TextInput, TreeNode, TreeNodeId, TreeView, UiActionKind, UiActionValue,
-    UiFrame, UiMeshSnapshot, UiRuntime, UiScene, UiSelectionKey, Widget, WidgetId,
+    Inspector, InspectorCategory, InspectorProperty, InspectorValue, Modal, Panel, SizeBox,
+    TreeNode, TreeNodeId, TreeView, UiActionKind, UiActionValue, UiFrame, UiMeshSnapshot,
+    UiRuntime, UiScene, UiSelectionKey, Widget, WidgetId,
 };
+use eui_components::{CommandInput, CommandSuggestion};
 use eui_components::{LogEntry, LogKind, LogView, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats, UiDebugMode};
 use input::{InputConfig, InputFrame};
@@ -48,8 +49,6 @@ pub struct CellEuiConsole {
     principal: Principal,
     tree_entries: HashMap<TreeNodeId, String>,
     selected_entry: Option<String>,
-    suggestion_names: Vec<String>,
-    selected_suggestion: usize,
     filter_query: String,
     tasks: Vec<TaskAnimation>,
     stable_command_text: String,
@@ -94,8 +93,6 @@ impl CellEuiConsole {
             principal,
             tree_entries,
             selected_entry: initial_name,
-            suggestion_names: Vec::new(),
-            selected_suggestion: 0,
             filter_query: String::new(),
             tasks: Vec::new(),
             stable_command_text: String::new(),
@@ -147,14 +144,16 @@ impl CellEuiConsole {
     }
 
     fn command_text(&self) -> String {
-        self.with_widget::<TextInput, _>(self.active_command_id(), |input| input.text().to_owned())
-            .unwrap_or_default()
+        self.with_widget::<CommandInput, _>(self.active_command_id(), |input| {
+            input.text().to_owned()
+        })
+        .unwrap_or_default()
     }
 
     fn set_command_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         for id in [self.ids.command, self.ids.popup_command] {
-            self.with_widget_mut::<TextInput, _>(id, |input| {
+            self.with_widget_mut::<CommandInput, _>(id, |input| {
                 input.set_text(text.clone());
                 input.clear_error();
             });
@@ -175,6 +174,12 @@ impl CellEuiConsole {
         }
     }
 
+    fn active_command_focus_id(&self) -> WidgetId {
+        let command_id = self.active_command_id();
+        self.with_widget::<CommandInput, _>(command_id, |input| input.auto_complete().input_id())
+            .unwrap_or(command_id)
+    }
+
     fn set_popup_open(&mut self, open: bool) -> bool {
         let text = self.command_text();
         let changed = self
@@ -192,7 +197,7 @@ impl CellEuiConsole {
         }
         self.set_command_text(text);
         self.refresh_suggestions();
-        self.runtime.focus_widget(self.active_command_id());
+        self.runtime.focus_widget(self.active_command_focus_id());
         true
     }
 
@@ -208,6 +213,11 @@ impl CellEuiConsole {
         let line = line.trim().to_owned();
         if line.is_empty() {
             return false;
+        }
+        for id in [self.ids.command, self.ids.popup_command] {
+            self.with_widget_mut::<CommandInput, _>(id, |input| {
+                input.push_history(line.clone());
+            });
         }
         if let Some(request) = parse_ui_mesh_export_request(&line) {
             match request {
@@ -369,56 +379,28 @@ impl CellEuiConsole {
         suggestions.dedup_by(|left, right| left.0 == right.0);
         suggestions.truncate(3);
 
-        self.suggestion_names = suggestions.iter().map(|(name, _)| name.clone()).collect();
-        self.selected_suggestion = self
-            .selected_suggestion
-            .min(self.suggestion_names.len().saturating_sub(1));
-
-        let selected_index = self.selected_suggestion;
-        for list_id in [self.ids.suggestions, self.ids.popup_suggestions] {
-            self.with_widget_mut::<ListView, _>(list_id, |list| {
-                list.clear_items();
-                let mut selected = None;
-                for (index, (name, secondary)) in suggestions.iter().enumerate() {
-                    let id =
-                        list.add_item(ListItem::new(name).with_key(name).with_secondary(secondary));
-                    if index == selected_index {
-                        selected = Some(id);
-                    }
-                }
-                list.set_selected(selected);
+        let suggestions = suggestions
+            .into_iter()
+            .map(|(name, secondary)| CommandSuggestion::from_value(name).with_secondary(secondary))
+            .collect::<Vec<_>>();
+        for command_id in [self.ids.command, self.ids.popup_command] {
+            self.with_widget_mut::<CommandInput, _>(command_id, |input| {
+                input.set_suggestions(suggestions.clone());
             });
         }
         true
     }
 
-    fn move_suggestion(&mut self, delta: isize) -> bool {
-        if self.suggestion_names.is_empty() {
-            let history = if delta < 0 {
-                self.session.previous_input()
-            } else {
-                self.session.next_input()
-            };
-            if let Some(history) = history {
-                self.set_command_text(history);
-                self.refresh_suggestions();
-                return true;
-            }
-            return false;
-        }
-        let len = self.suggestion_names.len() as isize;
-        self.selected_suggestion =
-            (self.selected_suggestion as isize + delta).rem_euclid(len) as usize;
-        self.refresh_suggestions()
-    }
-
     fn accept_suggestion(&mut self) -> bool {
-        let Some(name) = self.suggestion_names.get(self.selected_suggestion).cloned() else {
+        let id = self.active_command_id();
+        let Some(name) = self
+            .with_widget_mut::<CommandInput, _>(id, CommandInput::accept_completion)
+            .flatten()
+        else {
             return false;
         };
         self.set_command_text(name);
-        self.runtime.focus_widget(self.active_command_id());
-        self.refresh_suggestions();
+        self.runtime.focus_widget(self.active_command_focus_id());
         true
     }
 
@@ -554,8 +536,6 @@ impl EuiApplication for CellEuiConsole {
                     actions: [
                         (name: "focus-console", consume: true, bindings: [(type: "keyboard", key: "Backquote")]),
                         (name: "close-console-popup", consume: true, bindings: [(type: "keyboard", key: "Escape")]),
-                        (name: "history-previous", consume: true, bindings: [(type: "keyboard", key: "ArrowUp")]),
-                        (name: "history-next", consume: true, bindings: [(type: "keyboard", key: "ArrowDown")]),
                         (name: "accept-completion", consume: true, bindings: [(type: "keyboard", key: "Tab")]),
                     ],
                 )],
@@ -573,13 +553,7 @@ impl EuiApplication for CellEuiConsole {
             self.set_popup_open(false);
         }
         let command_focused =
-            self.runtime.scene().focused_widget() == Some(self.active_command_id());
-        if command_focused && input.just_triggered("history-previous") {
-            self.move_suggestion(-1);
-        }
-        if command_focused && input.just_triggered("history-next") {
-            self.move_suggestion(1);
-        }
+            self.runtime.scene().focused_widget() == Some(self.active_command_focus_id());
         if command_focused && input.just_triggered("accept-completion") {
             self.accept_suggestion();
         }
@@ -642,21 +616,13 @@ impl EuiApplication for CellEuiConsole {
                     self.session.clear_output();
                     changed |= self.sync_output();
                 }
-                (
-                    source,
-                    UiActionKind::SelectionChanged,
-                    UiActionValue::Item {
-                        index,
-                        key: Some(key),
-                        ..
-                    },
-                ) if [self.ids.suggestions, self.ids.popup_suggestions].contains(&source) => {
-                    self.selected_suggestion = index;
-                    self.set_command_text(key);
-                    changed |= self.refresh_suggestions();
-                }
                 (source, UiActionKind::Dismissed, _) if source == self.ids.popup => {
-                    self.runtime.focus_widget(self.ids.command);
+                    let focus_id = self
+                        .with_widget::<CommandInput, _>(self.ids.command, |input| {
+                            input.auto_complete().input_id()
+                        })
+                        .unwrap_or(self.ids.command);
+                    self.runtime.focus_widget(focus_id);
                     changed = true;
                 }
                 (
@@ -1103,8 +1069,8 @@ mod tests {
             .unwrap_or(false)
         );
         assert!(
-            app.with_widget::<ListView, _>(app.ids.suggestions, |suggestions| {
-                !suggestions.items().is_empty()
+            app.with_widget::<CommandInput, _>(app.ids.command, |input| {
+                !input.suggestions().is_empty()
             })
             .unwrap_or(false)
         );
@@ -1273,16 +1239,16 @@ mod tests {
         app.update(&eui::UiInputFrame::default(), Vec2::new(1440.0, 900.0));
         assert_eq!(
             app.runtime.scene().focused_widget(),
-            Some(app.ids.popup_command)
+            Some(app.active_command_focus_id())
         );
         assert!(
-            app.with_widget::<ListView, _>(app.ids.popup_suggestions, |suggestions| {
-                !suggestions.items().is_empty()
+            app.with_widget::<CommandInput, _>(app.ids.popup_command, |input| {
+                !input.suggestions().is_empty()
             })
             .unwrap_or(false)
         );
 
-        app.with_widget_mut::<TextInput, _>(app.ids.popup_command, |input| {
+        app.with_widget_mut::<CommandInput, _>(app.ids.popup_command, |input| {
             input.set_text("render.fo§");
         });
         app.restore_command_before_shortcut();

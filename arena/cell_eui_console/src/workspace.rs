@@ -1,8 +1,11 @@
 use eui::{
-    Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal, ModalStyle, Renderer,
-    StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId, WidgetInvalidation,
+    AutoCompleteStyle, Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal,
+    ModalStyle, Renderer, StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId,
+    WidgetInvalidation,
 };
-use eui_components::{EditorWorkspaceShell, LogView, StatOverlay, WorkspaceChrome, WorkspacePane};
+use eui_components::{
+    CommandInput, EditorWorkspaceShell, LogView, StatOverlay, WorkspaceChrome, WorkspacePane,
+};
 use math::{CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -13,11 +16,9 @@ pub struct WorkspaceIds {
     pub namespace_tree: WidgetId,
     pub output_view: WidgetId,
     pub filter: WidgetId,
-    pub suggestions: WidgetId,
     pub command: WidgetId,
     pub execute: WidgetId,
     pub popup: WidgetId,
-    pub popup_suggestions: WidgetId,
     pub popup_command: WidgetId,
     pub popup_execute: WidgetId,
     pub clear: WidgetId,
@@ -67,19 +68,12 @@ pub fn build_workspace(
         style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
     }
 
-    let mut suggestion_style = compact_list_style();
-    suggestion_style.min_width = 620.0;
-    suggestion_style.row_height = 22.0;
-    suggestion_style.background = Some(Color32::from_rgb(24, 24, 24));
-    let suggestions = ListView::with_style(suggestion_style);
-    let suggestions_id = suggestions.id();
-
-    let mut command = TextInput::with_style(input_style(Vec2::new(680.0, 28.0)));
+    let mut command = CommandInput::with_style(command_input_style(Vec2::new(680.0, 28.0)));
     command.set_placeholder("输入命令或变量名称");
     let command_id = command.id();
     let execute = Button::new("执行").with_style(primary_button_style());
     let execute_id = execute.id();
-    let center = ConsoleCenterPane::new(output, suggestions, command, execute);
+    let center = ConsoleCenterPane::new(output, command, execute);
 
     let mut filter = TextInput::with_style(input_style(Vec2::new(238.0, 22.0)));
     filter.set_placeholder("过滤输出日志");
@@ -88,7 +82,6 @@ pub fn build_workspace(
     let clear_id = clear.id();
 
     let popup = ConsoleCommandPopup::new();
-    let popup_suggestions = popup.suggestions.id();
     let popup_command = popup.command.id();
     let popup_execute = popup.execute.id();
     let mut popup = Modal::with_style(
@@ -129,11 +122,9 @@ pub fn build_workspace(
             namespace_tree: namespace_tree_id,
             output_view,
             filter: filter_id,
-            suggestions: suggestions_id,
             command: command_id,
             execute: execute_id,
             popup: popup_id,
-            popup_suggestions,
             popup_command,
             popup_execute,
             clear: clear_id,
@@ -227,7 +218,10 @@ impl Widget for ConsoleLeftPane {
         if self.dirty {
             WidgetInvalidation::Layout
         } else {
-            WidgetInvalidation::Clean
+            self.session_list
+                .invalidation()
+                .max(self.namespace_filter.invalidation())
+                .max(self.namespace_tree.invalidation())
         }
     }
     fn mark_clean(&mut self) {
@@ -258,19 +252,17 @@ struct ConsoleCenterPane {
     id: WidgetId,
     bounds: Rect,
     output: LogView,
-    suggestions: ListView,
-    command: TextInput,
+    command: CommandInput,
     execute: Button,
     dirty: bool,
 }
 
 impl ConsoleCenterPane {
-    fn new(output: LogView, suggestions: ListView, command: TextInput, execute: Button) -> Self {
+    fn new(output: LogView, command: CommandInput, execute: Button) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             output,
-            suggestions,
             command,
             execute,
             dirty: true,
@@ -292,21 +284,17 @@ impl Widget for ConsoleCenterPane {
             self.bounds = next;
             self.dirty = true;
         }
-        let output_bottom = origin.y + max_size.y - 100.0;
+        let output_bottom = origin.y + max_size.y - 48.0;
         self.output.layout(
             origin,
             Vec2::new(max_size.x, (output_bottom - origin.y).max(160.0)),
         );
-        self.suggestions.layout(
-            Vec2::new(origin.x + 8.0, output_bottom + 6.0),
-            Vec2::new((max_size.x - 16.0).max(240.0), 46.0),
-        );
         self.command.layout(
-            Vec2::new(origin.x + 8.0, origin.y + max_size.y - 40.0),
+            Vec2::new(origin.x + 8.0, origin.y + max_size.y - 38.0),
             Vec2::new((max_size.x - 98.0).max(220.0), 28.0),
         );
         self.execute.layout(
-            Vec2::new(origin.x + max_size.x - 82.0, origin.y + max_size.y - 40.0),
+            Vec2::new(origin.x + max_size.x - 82.0, origin.y + max_size.y - 38.0),
             Vec2::new(74.0, 28.0),
         );
     }
@@ -318,48 +306,43 @@ impl Widget for ConsoleCenterPane {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(
             Rect::from_min_max(
-                Vec2::new(self.bounds.min.x, self.bounds.max.y - 100.0),
+                Vec2::new(self.bounds.min.x, self.bounds.max.y - 48.0),
                 self.bounds.max,
             ),
             Some(Color32::from_rgb(27, 27, 27)),
             Some(StrokeStyle::new(Color32::from_rgb(52, 52, 52), 1.0)),
         );
         renderer.render_widget(&self.output);
-        renderer.render_widget(&self.suggestions);
         renderer.render_widget(&self.command);
         renderer.render_widget(&self.execute);
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.output.is_dirty()
-            || self.suggestions.is_dirty()
-            || self.command.is_dirty()
-            || self.execute.is_dirty()
+        self.dirty || self.output.is_dirty() || self.command.is_dirty() || self.execute.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
         if self.dirty {
             WidgetInvalidation::Layout
         } else {
-            WidgetInvalidation::Clean
+            self.output
+                .invalidation()
+                .max(self.command.invalidation())
+                .max(self.execute.invalidation())
         }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.output.mark_clean();
-        self.suggestions.mark_clean();
         self.command.mark_clean();
         self.execute.mark_clean();
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.output);
-        visitor(&self.suggestions);
         visitor(&self.command);
         visitor(&self.execute);
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.output);
-        visitor(&mut self.suggestions);
         visitor(&mut self.command);
         visitor(&mut self.execute);
     }
@@ -374,24 +357,18 @@ impl Widget for ConsoleCenterPane {
 struct ConsoleCommandPopup {
     id: WidgetId,
     bounds: Rect,
-    suggestions: ListView,
-    command: TextInput,
+    command: CommandInput,
     execute: Button,
     dirty: bool,
 }
 
 impl ConsoleCommandPopup {
     fn new() -> Self {
-        let mut suggestion_style = compact_list_style();
-        suggestion_style.min_width = 760.0;
-        suggestion_style.row_height = 26.0;
-        suggestion_style.background = Some(Color32::from_rgb(24, 24, 24));
-        let mut command = TextInput::with_style(input_style(Vec2::new(680.0, 32.0)));
+        let mut command = CommandInput::with_style(command_input_style(Vec2::new(680.0, 32.0)));
         command.set_placeholder("输入 Console 命令…");
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            suggestions: ListView::with_style(suggestion_style),
             command,
             execute: Button::new("执行").with_style(primary_button_style()),
             dirty: true,
@@ -404,7 +381,7 @@ impl Widget for ConsoleCommandPopup {
         self.id
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(860.0, 190.0)
+        Vec2::new(860.0, 96.0)
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -422,10 +399,6 @@ impl Widget for ConsoleCommandPopup {
         self.execute.layout(
             Vec2::new(inner_right - 78.0, origin.y + 46.0),
             Vec2::new(78.0, 28.0),
-        );
-        self.suggestions.layout(
-            Vec2::new(inner_left, origin.y + 86.0),
-            Vec2::new((inner_right - inner_left).max(240.0), 90.0),
         );
     }
 
@@ -462,37 +435,30 @@ impl Widget for ConsoleCommandPopup {
             9.5,
             None,
         );
-        renderer.render_widget(&self.suggestions);
         renderer.render_widget(&self.command);
         renderer.render_widget(&self.execute);
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty
-            || self.suggestions.is_dirty()
-            || self.command.is_dirty()
-            || self.execute.is_dirty()
+        self.dirty || self.command.is_dirty() || self.execute.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.is_dirty() {
+        if self.dirty {
             WidgetInvalidation::Layout
         } else {
-            WidgetInvalidation::Clean
+            self.command.invalidation().max(self.execute.invalidation())
         }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.suggestions.mark_clean();
         self.command.mark_clean();
         self.execute.mark_clean();
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.suggestions);
         visitor(&self.command);
         visitor(&self.execute);
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.suggestions);
         visitor(&mut self.command);
         visitor(&mut self.execute);
     }
@@ -519,6 +485,21 @@ fn input_style(min_size: Vec2) -> TextInputStyle {
         placeholder_color: Color32::from_rgb(112, 112, 112),
         caret_color: Color32::from_rgb(22, 139, 210),
         ..TextInputStyle::default()
+    }
+}
+
+fn command_input_style(min_size: Vec2) -> AutoCompleteStyle {
+    AutoCompleteStyle {
+        input: input_style(min_size),
+        popup_gap: 3.0,
+        option_height: 26.0,
+        max_visible_options: 6,
+        popup_background: Color32::from_rgb(24, 24, 24),
+        popup_border: Color32::from_rgb(59, 59, 59),
+        hover_background: Color32::from_rgba_unmultiplied(22, 139, 210, 48),
+        text_color: Color32::from_rgb(210, 210, 210),
+        secondary_color: Color32::from_rgb(125, 125, 125),
+        ..AutoCompleteStyle::default()
     }
 }
 

@@ -7,6 +7,8 @@
 ## 当前组件
 
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
+- `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
+  有界本地历史导航；不拥有命令注册表或执行服务；
 - `StatOverlay`：FPS、CPU 帧耗时和 EUI Draw Call/Mesh 快照展示；
 - `ConsoleDrawer`：从状态栏向上展开的 Console portal，包含日志搜索、虚拟化输出和命令
   输入；只接收展示模型，不执行命令；
@@ -26,13 +28,15 @@
 
 `eui_components` 不负责：
 
-- `ControlService`、权限判定、命令执行、Console 历史或领域对象所有权；
+- `ControlService`、权限判定、命令执行、持久化 Console 历史或领域对象所有权；
 - winit 事件循环、系统剪贴板、窗口生命周期、GPU surface 或帧提交；
 - 持久化、网络、认证以及 `app/*` 的组合根职责。
 
 `ConsoleDrawer` 直接组合 EUI 正式 `Drawer` 的 Bottom placement：进入边界只布局一次，
 动画阶段复用 Portal mesh 平移，并通过 viewport bottom inset 保留 22 px 状态栏。它不显示
-遮罩，指针只在抽屉矩形内被阻断。应用负责把
+遮罩，指针只在抽屉矩形内被阻断。命令栏使用 `CommandInput`，应用通过
+`set_command_suggestions` 更新候选，并可通过 `accept_command_completion` 接受当前补全。
+应用负责把
 `cell_console::ConsoleLine` 转换成 `LogEntry`，并在打开时把焦点交给命令输入框。
 
 `StatOverlay` 激活后使用 `PassThrough` Portal，不参与指针阻断；高频统计刷新只更新浮层

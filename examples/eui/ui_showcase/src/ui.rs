@@ -9,7 +9,8 @@ use eui::{
     UiTextureAtlas, UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{
-    ActiveStatGroups, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind, StatOverlay, StatSnapshot,
+    ActiveStatGroups, CommandSuggestion, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind,
+    StatOverlay, StatSnapshot,
 };
 use eui_control::{FramePolicy, UiFrameControl};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
@@ -221,6 +222,7 @@ impl UiShowcase {
             });
         showcase.sync_frame_policy_labels();
         showcase.sync_console_output();
+        showcase.refresh_console_suggestions();
         showcase
     }
 
@@ -297,9 +299,20 @@ impl UiShowcase {
         }
         self.with_console_drawer_mut(|drawer| drawer.set_open(open));
         if open {
-            self.declarative
-                .runtime_mut()
-                .focus_widget(self.console_ids.command);
+            self.refresh_console_suggestions();
+            let focus_id = self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.console_drawer, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ConsoleDrawer>()
+                        .map(ConsoleDrawer::command_focus_id)
+                })
+                .flatten()
+                .unwrap_or(self.console_ids.command);
+            self.declarative.runtime_mut().focus_widget(focus_id);
             self.set_status("Console::Opened · ` 关闭 · 输入 ui.frame status 查看绘制策略");
         } else {
             if let Some(previous) = self.console_restore_focus.take() {
@@ -367,6 +380,27 @@ impl UiShowcase {
             .is_some()
     }
 
+    fn refresh_console_suggestions(&mut self) -> bool {
+        let query = self.console_command_text().trim().to_ascii_lowercase();
+        let suggestions = [
+            ("ui.frame status", "显示当前帧策略"),
+            ("ui.frame dirty", "仅在 UI 变脏时重绘"),
+            ("ui.frame max", "跟随窗口事件循环尽快重绘"),
+            ("ui.frame fixed 30", "固定 30 FPS"),
+            ("ui.frame fixed 60", "固定 60 FPS"),
+            ("ui.frame fixed 120", "固定 120 FPS"),
+            ("clear", "清空 Console 输出"),
+        ]
+        .into_iter()
+        .filter(|(command, _)| !query.is_empty() && command.starts_with(&query))
+        .map(|(command, description)| {
+            CommandSuggestion::from_value(command).with_secondary(description)
+        })
+        .collect();
+        self.with_console_drawer_mut(|drawer| drawer.set_command_suggestions(suggestions))
+            .is_some()
+    }
+
     fn submit_console(&mut self, line: impl Into<String>) -> bool {
         let line = line.into();
         let line = line.trim();
@@ -385,6 +419,7 @@ impl UiShowcase {
             );
         }
         self.with_console_drawer_mut(|drawer| drawer.set_command_text(String::new()));
+        self.refresh_console_suggestions();
         self.sync_frame_policy_labels();
         self.sync_console_output();
         self.set_status(format!("Console::Executed · {line}"));
@@ -869,6 +904,7 @@ impl EuiApplication for UiShowcase {
                     enabled: true,
                     actions: [
                         (name: "toggle-console", consume: true, bindings: [(type: "keyboard", key: "Backquote")]),
+                        (name: "accept-console-completion", consume: true, bindings: [(type: "keyboard", key: "Tab")]),
                     ],
                 )],
             )"#,
@@ -879,6 +915,11 @@ impl EuiApplication for UiShowcase {
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         if input.just_triggered("toggle-console") {
             self.toggle_console();
+        } else if self.console_open() && input.just_triggered("accept-console-completion") {
+            let completed = self
+                .with_console_drawer_mut(ConsoleDrawer::accept_command_completion)
+                .flatten();
+            let _ = completed;
         } else if self.console_open() && input.ui().cancel_requested() {
             self.set_console_open(false);
         }
@@ -950,6 +991,12 @@ impl EuiApplication for UiShowcase {
         });
         if search_changed {
             changed |= self.sync_console_filter();
+        }
+        let command_changed = frame.actions.iter().any(|action| {
+            action.source == self.console_ids.command && action.kind == UiActionKind::ValueChanged
+        });
+        if command_changed {
+            changed |= self.refresh_console_suggestions();
         }
         let command_submitted = frame.actions.iter().find_map(|action| {
             (action.source == self.console_ids.command && action.kind == UiActionKind::Submitted)
@@ -1172,6 +1219,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("filters.query".into(), UiValue::Text(String::new())),
         ("demo.name".into(), UiValue::Text("Print String".into())),
+        ("demo.component".into(), UiValue::Text(String::new())),
         ("demo.count".into(), UiValue::Number(42.0)),
         ("demo.time".into(), UiValue::Text("13:30:56".into())),
         ("demo.date".into(), UiValue::Text("2026-08-18".into())),
@@ -1552,6 +1600,23 @@ mod tests {
                 line.kind == ConsoleLineKind::Success && line.text.contains("dirty")
             })
         );
+    }
+
+    #[test]
+    fn console_completion_is_filtered_and_closes_after_accept_or_submit() {
+        let mut showcase = UiShowcase::build();
+        showcase.with_console_drawer_mut(|drawer| drawer.set_command_text("ui.frame f"));
+        showcase.refresh_console_suggestions();
+        let completed = showcase
+            .with_console_drawer_mut(ConsoleDrawer::accept_command_completion)
+            .flatten();
+        assert_eq!(completed.as_deref(), Some("ui.frame fixed 30"));
+
+        assert!(showcase.submit_console("ui.frame fixed 30"));
+        let next = showcase
+            .with_console_drawer_mut(ConsoleDrawer::accept_command_completion)
+            .flatten();
+        assert!(next.is_none());
     }
 
     #[test]

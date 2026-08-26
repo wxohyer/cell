@@ -57,7 +57,7 @@
               <VBox class="nav-group">
                 <Button class="nav-button" text="General · 7" on-click="nav-general"/>
                 <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
-                <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
+                <Button class="nav-button" text="Data Entry · 11" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
                 <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
                 <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
@@ -139,7 +139,7 @@
             <UniformGridPanel class="category-grid" columns="3">
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Typography</Label><Label class="accent-caption">7 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Dropdown · Tabs</Label><Label class="accent-caption">5 components · →</Label></VBox></Frame>
-              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">10 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">11 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover · Drawer</Label><Label class="danger-pill">5 OVERLAYS</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Layout &amp; Container</Label><Label class="muted">Dock · Grid · Panel · Window</Label><Label class="accent-pill">13 LAYOUTS</Label></VBox></Frame>
@@ -208,8 +208,8 @@
           </VBox></Panel></Tab>
 
           <Tab title="Data Entry"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">DATA ENTRY · 10 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
-            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
+            <Label class="eyebrow">DATA ENTRY · 11 COMPONENTS</Label><Label class="hero-title small-title">数据录入</Label>
+            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">TextInput / InputNumber / TimePicker / DatePicker</Label><HBox class="demo-row"><TextInput class="wide-input" bind="demo.name" placeholder="组件名称"/><InputNumber class="number-input" bind="demo.count" min="0" max="999" value="42"/><TimePicker class="picker" bind="demo.time" value="13:30:56" format="HH:mm:ss"/><DatePicker class="picker" bind="demo.date" value="2026-08-18" format="YYYY-MM-DD"/></HBox><Label class="page-title">AutoComplete · 自由输入与受控候选</Label><AutoComplete class="wide-input" bind="demo.component" placeholder="搜索 EUI 组件"><Option value="TextInput" label="TextInput" secondary="Data Entry"/><Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/><Option value="TreeView" label="TreeView" secondary="Data Display"/><Option value="Drawer" label="Drawer" secondary="Feedback"/></AutoComplete><Label class="page-title">Switch / Slider</Label><HBox class="demo-row"><Switch class="demo-switch" bind="demo.enabled" checked="true"/><Slider class="wide-slider" bind="demo.progress" min="0" max="100" value="62"/><Label class="value" bind="demo.progress"/></HBox></VBox></Frame>
             <DataEntryNative/>
           </VBox></Panel></Tab>
 

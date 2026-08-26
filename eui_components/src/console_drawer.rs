@@ -1,15 +1,15 @@
 //! Reusable runtime console composed on top of EUI's production Drawer.
 
 use eui::{
-    Drawer, DrawerPlacement, DrawerStyle, LayoutParticipation, Margin, Renderer, SemanticsRole,
-    StrokeStyle, TextInput, TextInputStyle, Theme, Widget, WidgetId, WidgetInvalidation,
-    WidgetSemantics, WidgetVisibility,
+    AutoCompleteStyle, Drawer, DrawerPlacement, DrawerStyle, LayoutParticipation, Margin, Renderer,
+    SemanticsRole, StrokeStyle, TextInput, TextInputStyle, Theme, Widget, WidgetId,
+    WidgetInvalidation, WidgetSemantics, WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    LogEntry, LogKind, LogView,
+    CommandInput, CommandSuggestion, LogEntry, LogKind, LogView,
     theme::{srgb, srgb_alpha},
 };
 
@@ -66,7 +66,7 @@ struct ConsoleDrawerContent {
     style: ConsoleDrawerStyle,
     search: TextInput,
     output: LogView,
-    command: TextInput,
+    command: CommandInput,
     target_label: String,
     policy_label: String,
     dirty: bool,
@@ -100,11 +100,15 @@ impl ConsoleDrawerContent {
             output_style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
         }
 
-        let mut command = TextInput::with_style(console_input_style(
-            Vec2::new(720.0, 28.0),
-            style.command_background,
-            style,
-        ));
+        let mut command = CommandInput::with_style(AutoCompleteStyle {
+            input: console_input_style(Vec2::new(720.0, 28.0), style.command_background, style),
+            popup_background: style.command_background,
+            popup_border: style.border,
+            hover_background: srgb_alpha(32, 145, 214, 48),
+            text_color: style.text,
+            secondary_color: style.muted_text,
+            ..AutoCompleteStyle::default()
+        });
         command.set_placeholder("输入系统命令，例如 ui.frame fixed 60");
 
         Self {
@@ -137,8 +141,14 @@ impl ConsoleDrawerContent {
         self.style = style;
         *self.search.style_mut() =
             console_input_style(Vec2::new(300.0, 28.0), style.toolbar_background, style);
-        *self.command.style_mut() =
+        let command_style = self.command.auto_complete_mut().style_mut();
+        command_style.input =
             console_input_style(Vec2::new(720.0, 28.0), style.command_background, style);
+        command_style.popup_background = style.command_background;
+        command_style.popup_border = style.border;
+        command_style.hover_background = srgb_alpha(32, 145, 214, 48);
+        command_style.text_color = style.text;
+        command_style.secondary_color = style.muted_text;
         let output_style = self.output.scroll_style_mut();
         output_style.background = Some(style.background);
         output_style.scrollbar.thumb_pressed_color = style.accent;
@@ -427,8 +437,26 @@ impl ConsoleDrawer {
         self.content().command.text()
     }
 
+    pub fn command_focus_id(&self) -> WidgetId {
+        self.content().command.auto_complete().input_id()
+    }
+
     pub fn set_command_text(&mut self, text: impl Into<String>) {
         self.content_mut_untracked().command.set_text(text);
+    }
+
+    pub fn set_command_suggestions(&mut self, suggestions: Vec<CommandSuggestion>) {
+        self.content_mut_untracked()
+            .command
+            .set_suggestions(suggestions);
+    }
+
+    pub fn accept_command_completion(&mut self) -> Option<String> {
+        self.content_mut_untracked().command.accept_completion()
+    }
+
+    pub fn set_command_history(&mut self, history: impl IntoIterator<Item = String>) {
+        self.content_mut_untracked().command.set_history(history);
     }
 
     pub fn search_text(&self) -> &str {
@@ -656,6 +684,19 @@ mod tests {
         console.set_rows([LogEntry::new(1, LogKind::Success, "ready")]);
         assert_ne!(ids.output, ids.command);
         assert_eq!(console.content().output.rows().len(), 1);
+    }
+
+    #[test]
+    fn console_command_accepts_application_owned_completion() {
+        let mut console = ConsoleDrawer::new();
+        console.set_command_text("render.f");
+        console.set_command_suggestions(vec![CommandSuggestion::new("render.fov", "render.fov")]);
+
+        assert_eq!(
+            console.accept_command_completion().as_deref(),
+            Some("render.fov")
+        );
+        assert_eq!(console.command_text(), "render.fov");
     }
 
     #[test]

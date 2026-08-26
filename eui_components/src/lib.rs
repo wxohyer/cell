@@ -5,6 +5,7 @@
 //! or GPU submission.
 
 mod activity_bar;
+mod command_input;
 mod console_drawer;
 mod declarative;
 mod editor_workspace;
@@ -17,6 +18,7 @@ pub use activity_bar::{
     ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityGroup, ActivityIcon,
     ActivityItem,
 };
+pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
 pub use editor_workspace::{

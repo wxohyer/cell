@@ -97,6 +97,14 @@ impl ScrollView {
         self.content.as_mut()
     }
 
+    /// Mutably accesses content for a paint-only state change such as hover or
+    /// text selection. Callers must use [`Self::content_mut`] when preferred
+    /// size or child structure can change.
+    pub fn content_mut_preserving_layout(&mut self) -> Option<&mut WidgetRef> {
+        self.dirty = true;
+        self.content.as_mut()
+    }
+
     /// 替换当前的子控件。
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = Some(content);

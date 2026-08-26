@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use eui::widgets::ScrollView;
 use eui::widgets::widget::{
     EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, estimate_text_size,
 };
@@ -245,7 +246,7 @@ impl LogStore {
     }
 }
 
-pub struct LogView {
+struct LogBody {
     id: WidgetId,
     store: LogStore,
     style: LogViewStyle,
@@ -258,12 +259,12 @@ pub struct LogView {
     layout_dirty: bool,
 }
 
-impl LogView {
-    pub fn new() -> Self {
+impl LogBody {
+    fn new() -> Self {
         Self::with_style(LogViewStyle::default())
     }
 
-    pub fn with_style(style: LogViewStyle) -> Self {
+    fn with_style(style: LogViewStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
             store: LogStore::default(),
@@ -420,19 +421,24 @@ impl LogView {
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
+    #[cfg(test)]
     fn visible_rows(&self) -> impl Iterator<Item = (usize, &LogEntry)> {
-        let viewport = self.viewport;
+        self.visible_rows_in(self.viewport)
+    }
+
+    fn visible_rows_in(&self, viewport: Rect) -> impl Iterator<Item = (usize, &LogEntry)> {
         let origin_y = self.bounds.min.y + self.style.content_padding;
-        let row_height = self.style.row_height;
-        self.store
-            .visible_indices
-            .iter()
-            .filter_map(|index| self.store.rows.get(*index))
-            .enumerate()
-            .filter(move |(index, _)| {
-                let y = origin_y + *index as f32 * row_height;
-                y + row_height >= viewport.min.y && y <= viewport.max.y
-            })
+        let row_height = self.style.row_height.max(1.0);
+        let count = self.filtered_count();
+        let first =
+            (((viewport.min.y - origin_y) / row_height).floor() as isize - 1).max(0) as usize;
+        let end = (((viewport.max.y - origin_y) / row_height).ceil() as isize + 1).max(0) as usize;
+        let range = first.min(count)..end.min(count);
+        range.filter_map(|visible_index| {
+            self.store
+                .row(visible_index)
+                .map(|row| (visible_index, row))
+        })
     }
 
     fn filtered_row(&self, index: usize) -> Option<&LogEntry> {
@@ -551,6 +557,171 @@ fn compact_text(text: &str) -> String {
         .join("  ·  ")
 }
 
+/// Scrollable, virtualized application log built from EUI's retained
+/// [`ScrollView`] and a private fixed-row content widget.
+pub struct LogView {
+    id: WidgetId,
+    scroll: ScrollView,
+    bounds: Rect,
+    follow_tail: bool,
+    pending_follow_tail: bool,
+}
+
+impl LogView {
+    pub fn new() -> Self {
+        Self::with_style(LogViewStyle::default())
+    }
+
+    pub fn with_style(style: LogViewStyle) -> Self {
+        let body = LogBody::with_style(style);
+        let mut scroll = ScrollView::with_content(Box::new(body));
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_allow_horizontal_scroll(false);
+        let scroll_style = scroll.style_mut();
+        scroll_style.background = None;
+        scroll_style.border_color = None;
+        scroll_style.border_width = 0.0;
+        scroll_style.shadow = None;
+        Self {
+            id: Uuid::new_v4(),
+            scroll,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            follow_tail: true,
+            pending_follow_tail: true,
+        }
+    }
+
+    fn body(&self) -> &LogBody {
+        self.scroll
+            .content()
+            .and_then(|content| content.as_any().downcast_ref::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn body_mut(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn body_mut_preserving_layout(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut_preserving_layout()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn preserve_tail_for_data_change(&mut self) {
+        self.pending_follow_tail |= self.follow_tail && self.is_at_tail();
+    }
+
+    pub fn style(&self) -> &LogViewStyle {
+        self.body().style()
+    }
+
+    pub fn style_mut(&mut self) -> &mut LogViewStyle {
+        self.body_mut().style_mut()
+    }
+
+    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
+        self.preserve_tail_for_data_change();
+        self.body_mut().set_rows(rows);
+    }
+
+    pub fn rows(&self) -> &[LogEntry] {
+        self.body().rows()
+    }
+
+    pub fn append(&mut self, row: LogEntry) -> bool {
+        self.preserve_tail_for_data_change();
+        self.body_mut().append(row)
+    }
+
+    pub fn extend(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> usize {
+        self.preserve_tail_for_data_change();
+        self.body_mut().extend(rows)
+    }
+
+    pub fn upsert(&mut self, row: LogEntry) -> bool {
+        self.preserve_tail_for_data_change();
+        self.body_mut().upsert(row)
+    }
+
+    pub fn truncate(&mut self, max_rows: usize) -> bool {
+        self.preserve_tail_for_data_change();
+        self.body_mut().truncate(max_rows)
+    }
+
+    pub fn clear(&mut self) -> bool {
+        self.pending_follow_tail = true;
+        self.body_mut().clear()
+    }
+
+    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
+        self.pending_follow_tail = self.follow_tail;
+        self.body_mut().set_filter(query, kinds);
+    }
+
+    /// Compatibility hook for older external ScrollView integrations. The
+    /// internal LogBody now derives its visible range from the renderer clip.
+    pub fn set_viewport(&mut self, viewport: Rect) {
+        self.body_mut_preserving_layout().set_viewport(viewport);
+    }
+
+    pub fn filtered_count(&self) -> usize {
+        self.body().filtered_count()
+    }
+
+    pub fn select_all(&mut self) {
+        self.body_mut_preserving_layout().select_all();
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.body().selected_text()
+    }
+
+    pub fn scroll_id(&self) -> WidgetId {
+        self.scroll.id()
+    }
+
+    pub fn scroll_offset(&self) -> Vec2 {
+        self.scroll.scroll_offset()
+    }
+
+    pub fn set_scroll_offset(&mut self, offset: Vec2) {
+        self.pending_follow_tail = false;
+        self.scroll.set_scroll_offset(offset);
+    }
+
+    pub fn vertical_scroll_range(&self) -> f32 {
+        self.scroll.vertical_scroll_range()
+    }
+
+    pub fn set_follow_tail(&mut self, follow: bool) {
+        self.follow_tail = follow;
+        if follow {
+            self.pending_follow_tail = true;
+        }
+    }
+
+    pub fn follows_tail(&self) -> bool {
+        self.follow_tail
+    }
+
+    pub fn is_at_tail(&self) -> bool {
+        (self.scroll.scroll_offset().y - self.scroll.vertical_scroll_range()).abs() <= 0.5
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.pending_follow_tail = true;
+        self.scroll.set_scroll_offset(Vec2::new(
+            self.scroll.scroll_offset().x,
+            self.scroll.vertical_scroll_range(),
+        ));
+    }
+}
+
 impl Default for LogView {
     fn default() -> Self {
         Self::new()
@@ -563,15 +734,81 @@ impl Widget for LogView {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        self.body().preferred_size()
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        self.scroll.layout(origin, max_size);
+        if self.pending_follow_tail {
+            let offset = Vec2::new(
+                self.scroll.scroll_offset().x,
+                self.scroll.vertical_scroll_range(),
+            );
+            self.scroll.set_scroll_offset(offset);
+            self.scroll.layout(origin, max_size);
+            self.pending_follow_tail = false;
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.render_widget(&self.scroll);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.scroll.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.scroll.invalidation()
+    }
+
+    fn mark_clean(&mut self) {
+        self.scroll.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.scroll);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.scroll);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Default for LogBody {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for LogBody {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
         Vec2::new(
             900.0,
             self.style.content_padding * 2.0
                 + self.filtered_count().max(1) as f32 * self.style.row_height,
         )
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -599,7 +836,8 @@ impl Widget for LogView {
             return;
         }
 
-        for (visible_index, row) in self.visible_rows() {
+        let viewport = renderer.clip_rect().unwrap_or(self.viewport);
+        for (visible_index, row) in self.visible_rows_in(viewport) {
             let y = self.bounds.min.y
                 + self.style.content_padding
                 + visible_index as f32 * self.style.row_height;
@@ -779,22 +1017,25 @@ mod tests {
         ));
 
         assert_eq!(view.filtered_count(), 2_048);
-        let viewport_rows = (600.0 / view.style.row_height).ceil() as usize + 2;
-        assert!(view.visible_rows().count() <= viewport_rows);
+        let viewport_rows = (600.0 / view.style().row_height).ceil() as usize + 4;
+        assert!(view.body().visible_rows().count() <= viewport_rows);
     }
 
     #[test]
     fn selection_copies_unicode_text_across_filtered_rows() {
         let mut view = LogView::new();
         view.set_rows([row(1), LogEntry::new(2, LogKind::Info, "渲染 完成")]);
-        view.selection_anchor = Some(TextPosition {
-            sequence: 1,
-            byte: 4,
-        });
-        view.selection_head = Some(TextPosition {
-            sequence: 2,
-            byte: "渲染".len(),
-        });
+        {
+            let body = view.body_mut_preserving_layout();
+            body.selection_anchor = Some(TextPosition {
+                sequence: 1,
+                byte: 4,
+            });
+            body.selection_head = Some(TextPosition {
+                sequence: 2,
+                byte: "渲染".len(),
+            });
+        }
 
         assert_eq!(view.selected_text().as_deref(), Some("1\n渲染"));
     }
@@ -813,17 +1054,18 @@ mod tests {
     fn pointer_cancel_ends_selection_drag_without_clearing_selection() {
         let mut view = LogView::new();
         view.set_rows([row(1)]);
-        view.pointer_selecting = true;
-        view.selection_anchor = Some(TextPosition {
+        let body = view.body_mut_preserving_layout();
+        body.pointer_selecting = true;
+        body.selection_anchor = Some(TextPosition {
             sequence: 1,
             byte: 0,
         });
-        view.selection_head = Some(TextPosition {
+        body.selection_head = Some(TextPosition {
             sequence: 1,
             byte: 2,
         });
-        let view_id = view.id();
-        let path = [view_id];
+        let body_id = body.id();
+        let path = [body_id];
         let cancel = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Cancel,
@@ -831,15 +1073,15 @@ mod tests {
                 position: Vec2::ZERO,
                 pressed: false,
             }),
-            target: view_id,
+            target: body_id,
         };
 
-        let mut ctx = EventContext::new(UiEventPhase::Target, view_id, view_id, &path);
-        view.handle_event(&mut ctx, &cancel);
+        let mut ctx = EventContext::new(UiEventPhase::Target, body_id, body_id, &path);
+        body.handle_event(&mut ctx, &cancel);
 
-        assert!(!view.pointer_selecting);
-        assert!(view.selection_anchor.is_some());
-        assert!(view.selection_head.is_some());
+        assert!(!body.pointer_selecting);
+        assert!(body.selection_anchor.is_some());
+        assert!(body.selection_head.is_some());
     }
 
     #[test]
@@ -860,14 +1102,17 @@ mod tests {
     fn append_and_filter_preserve_selection_by_sequence() {
         let mut view = LogView::new();
         view.set_rows([row(10), row(20)]);
-        view.selection_anchor = Some(TextPosition {
-            sequence: 10,
-            byte: 0,
-        });
-        view.selection_head = Some(TextPosition {
-            sequence: 20,
-            byte: 3,
-        });
+        {
+            let body = view.body_mut_preserving_layout();
+            body.selection_anchor = Some(TextPosition {
+                sequence: 10,
+                byte: 0,
+            });
+            body.selection_head = Some(TextPosition {
+                sequence: 20,
+                byte: 3,
+            });
+        }
 
         assert!(view.append(row(30)));
         assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
@@ -876,5 +1121,24 @@ mod tests {
         assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
         assert!(view.truncate(2));
         assert!(view.selected_text().is_none());
+    }
+
+    #[test]
+    fn internal_scroll_follows_tail_until_the_user_scrolls_away() {
+        let mut view = LogView::new();
+        view.set_rows((0..100).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert!(view.vertical_scroll_range() > 0.0);
+        assert!(view.is_at_tail());
+
+        view.set_scroll_offset(Vec2::ZERO);
+        assert!(!view.is_at_tail());
+        assert!(view.append(row(100)));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert_eq!(view.scroll_offset().y, 0.0);
+
+        view.scroll_to_end();
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert!(view.is_at_tail());
     }
 }

@@ -683,6 +683,13 @@ impl<'a> Renderer<'a> {
         self.clip_stack.last().copied()
     }
 
+    /// Returns the active source-space clip used by the current paint pass.
+    /// Virtualized widgets use this to derive their visible item range without
+    /// receiving scroll-container internals through a separate side channel.
+    pub fn clip_rect(&self) -> Option<Rect> {
+        self.current_clip()
+    }
+
     fn push_gradient_quad(
         &mut self,
         rect: Rect,

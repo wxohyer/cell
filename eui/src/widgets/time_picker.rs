@@ -14,6 +14,7 @@ use super::{
 use crate::{
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// 无日期的时分秒值。
@@ -157,7 +158,9 @@ pub struct TimePicker {
     open: bool,
     hovered: Option<TimeItem>,
     pointer_down: bool,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for TimePicker {
@@ -168,10 +171,14 @@ impl Default for TimePicker {
 
 impl TimePicker {
     pub fn new() -> Self {
-        Self::with_style(TimePickerStyle::default())
+        Self::themed(TimePickerStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: TimePickerStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: TimePickerStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -196,7 +203,9 @@ impl TimePicker {
             open: false,
             hovered: None,
             pointer_down: false,
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -355,7 +364,9 @@ impl TimePicker {
     }
 
     pub fn style_mut(&mut self) -> &mut TimePickerStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -785,14 +796,11 @@ impl Widget for TimePicker {
             self.field_bounds.max,
         );
         self.update_popup_bounds();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
-        if self.open {
-            Rect::from_min_max(self.field_bounds.min, self.popup_bounds.max)
-        } else {
-            self.field_bounds
-        }
+        self.bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -901,8 +909,27 @@ impl Widget for TimePicker {
         self.dirty
     }
 
+    fn invalidation(&self) -> super::widget::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            super::widget::WidgetInvalidation::Paint
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TimePickerStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -1036,38 +1063,46 @@ pub struct TimePickerStyle {
     pub confirm_text_color: Color32,
 }
 
-impl Default for TimePickerStyle {
-    fn default() -> Self {
+impl TimePickerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            size: Vec2::new(190.0, 36.0),
+            size: Vec2::new(190.0, metrics.control_height),
             padding: Vec2::new(12.0, 0.0),
-            font_size: 14.0,
-            text_color: Color32::from_rgb(220, 224, 235),
-            placeholder_color: Color32::from_rgb(139, 146, 161),
-            background: Color32::from_rgb(36, 38, 48),
-            disabled_background: Color32::from_rgb(48, 50, 59),
-            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-            focus_border_color: Color32::from_rgb(64, 150, 255),
+            font_size: theme.typography.text.font_size,
+            text_color: palette.text,
+            placeholder_color: palette.muted,
+            background: palette.field,
+            disabled_background: palette.surface,
+            border_color: palette.border,
+            focus_border_color: palette.accent,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(7.0),
-            icon_color: Color32::from_rgb(164, 172, 190),
-            clear_color: Color32::from_rgb(164, 172, 190),
-            popup_background: Color32::from_rgb(40, 42, 52),
-            popup_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 35),
-            popup_corner_radii: CornerRadii::same(7.0),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            icon_color: palette.muted,
+            clear_color: palette.muted,
+            popup_background: palette.elevated,
+            popup_border_color: palette.border,
+            popup_corner_radii: CornerRadii::same(metrics.overlay_corner_radius),
             popup_padding: Vec2::new(8.0, 8.0),
             popup_gap: 6.0,
             column_width: 52.0,
             row_height: 28.0,
             visible_rows: 7,
-            item_hover_background: Color32::from_rgb(58, 60, 72),
-            item_selected_background: Color32::from_rgb(22, 119, 255),
+            item_hover_background: palette.surface,
+            item_selected_background: palette.accent,
             footer_height: 36.0,
             confirm_width: 48.0,
             footer_font_size: 13.0,
-            accent_color: Color32::from_rgb(64, 150, 255),
-            confirm_text_color: Color32::white(),
+            accent_color: palette.accent,
+            confirm_text_color: palette.surface,
         }
+    }
+}
+
+impl Default for TimePickerStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -1164,5 +1199,17 @@ mod tests {
             frame.actions,
             vec![UiAction::new(picker_id, UiActionKind::Opened)]
         );
+    }
+
+    #[test]
+    fn managed_time_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds() {
+        let mut picker = TimePicker::new();
+        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
+        picker.set_open(true);
+        assert_eq!(picker.bounds().height(), picker.style().size.y);
+
+        picker.apply_theme(&Theme::light());
+        assert_eq!(picker.style().background, Theme::light().palette.field);
+        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Layout);
     }
 }

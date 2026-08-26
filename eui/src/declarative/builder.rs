@@ -20,16 +20,16 @@ use crate::{
     widgets::{
         AutoComplete, AutoCompleteOption, Badge, BadgeRibbon, BadgeRibbonPlacement,
         BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button, ButtonStyle, ButtonVisual,
-        Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ColorFormat,
-        ColorPicker, DatePicker, DateValue, Drawer, DrawerPlacement, Dropdown, DropdownPlacement,
-        DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber, Inspector, InspectorStyle,
-        Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode, Message,
-        MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu,
-        RetainerPanel, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
-        TabPage, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle,
-        Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
-        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
-        Widget, WidgetId, WidgetRef,
+        Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger,
+        ColorFormat, ColorPicker, DatePicker, DateValue, Drawer, DrawerPlacement, Dropdown,
+        DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber,
+        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
+        MenuEntry, MenuMode, Message, MessageConfig, MessageKind, NavigationMenuGroup,
+        NavigationMenuItem, NavigationSubMenu, RadioButton, RetainerPanel, SegmentedControl,
+        Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, TextInput,
+        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
+        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
+        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -521,6 +521,24 @@ impl WidgetFactoryRegistry {
             build_button,
             &["text", "enabled", "bind", "on-click"],
             &[Activated],
+            NoChildren
+        );
+        builtin!(
+            "Checkbox",
+            Some(Checked),
+            Some(checkbox_binding()),
+            build_checkbox,
+            &["text", "checked", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "RadioButton",
+            Some(Checked),
+            Some(radio_button_binding()),
+            build_radio_button,
+            &["text", "checked", "disabled", "bind"],
+            &[SelectionChanged],
             NoChildren
         );
         builtin!(
@@ -1358,6 +1376,48 @@ fn apply_switch_binding(
     true
 }
 
+fn apply_checkbox_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Checkbox>() else {
+        return false;
+    };
+    if widget.is_checked() == value {
+        return false;
+    }
+    widget.set_checked(value);
+    true
+}
+
+fn apply_radio_button_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<RadioButton>() else {
+        return false;
+    };
+    if widget.is_selected() == value {
+        return false;
+    }
+    widget.set_selected(value);
+    true
+}
+
 fn apply_segmented_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -1448,6 +1508,32 @@ fn badge_binding() -> WidgetBindingAdapter {
 
 fn switch_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_switch_binding, standard_binding_value_from_action)
+}
+
+fn checkbox_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_checkbox_binding, standard_binding_value_from_action)
+}
+
+fn radio_button_binding_value_from_action(
+    _widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    match (property, action.kind, &action.value) {
+        (
+            BindingProperty::Checked,
+            UiActionKind::SelectionChanged,
+            crate::widgets::UiActionValue::Bool(value),
+        ) => Some(UiValue::Bool(*value)),
+        _ => None,
+    }
+}
+
+fn radio_button_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_radio_button_binding,
+        radio_button_binding_value_from_action,
+    )
 }
 
 fn segmented_binding() -> WidgetBindingAdapter {
@@ -1914,9 +2000,110 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Button, DeclarativeError> {
-        let mut target = ButtonStyle::default();
-        apply_button_style(element, style, &mut target)?;
-        Ok(Button::new(element_text(element)).with_style(target))
+        let visual_properties = [
+            "background",
+            "color",
+            "border-color",
+            "hover-background",
+            "hover-color",
+            "focus-background",
+            "pressed-background",
+            "padding",
+            "width",
+            "height",
+            "font-size",
+            "corner-radius",
+            "border-width",
+        ];
+        let mut button = if has_any_property(element, style, &visual_properties) {
+            let mut target = ButtonStyle::default();
+            apply_button_style(element, style, &mut target)?;
+            Button::new(element_text(element)).with_style(target)
+        } else {
+            Button::new(element_text(element))
+        };
+        button.set_enabled(bool_property(element, style, "enabled")?.unwrap_or(true));
+        Ok(button)
+    }
+
+    fn build_checkbox(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Checkbox, DeclarativeError> {
+        let mut control = Checkbox::new(element_text(element));
+        control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "spacing",
+                "font-size",
+                "color",
+            ],
+        ) {
+            let target = control.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.min_size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "spacing")? {
+                target.spacing = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.normal.label_color = value;
+            }
+        }
+        Ok(control)
+    }
+
+    fn build_radio_button(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<RadioButton, DeclarativeError> {
+        let mut control = RadioButton::new(element_text(element));
+        control.set_selected(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "spacing",
+                "font-size",
+                "color",
+            ],
+        ) {
+            let target = control.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.min_size = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
+            if let Some(value) = number(element, style, "spacing")? {
+                target.spacing = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.normal.label_color = value;
+            }
+        }
+        Ok(control)
     }
 
     fn build_label(
@@ -5020,7 +5207,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 38);
+        assert_eq!(descriptors.len(), 40);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(
@@ -5805,6 +5992,35 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
             .unwrap();
         assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
+    }
+
+    #[test]
+    fn declarative_checkbox_and_radio_share_checked_binding_contract() {
+        let mut output = build(
+            r#"<VBox><Checkbox id="check" text="Check" bind="demo.check"/><RadioButton id="radio" text="Radio" bind="demo.radio"/></VBox>"#,
+        );
+        let check = output.id("check").unwrap();
+        let radio = output.id("radio").unwrap();
+        let mut scene = scene_from(&mut output);
+        let values = BTreeMap::from([
+            ("demo.check".into(), UiValue::Bool(true)),
+            ("demo.radio".into(), UiValue::Bool(true)),
+        ]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        assert!(
+            scene
+                .widget(check)
+                .and_then(|widget| widget.as_any().downcast_ref::<Checkbox>())
+                .unwrap()
+                .is_checked()
+        );
+        assert!(
+            scene
+                .widget(radio)
+                .and_then(|widget| widget.as_any().downcast_ref::<RadioButton>())
+                .unwrap()
+                .is_selected()
+        );
     }
 
     #[test]

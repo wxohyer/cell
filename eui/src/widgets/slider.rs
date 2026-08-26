@@ -27,6 +27,7 @@ pub struct Slider {
     min: f32,
     max: f32,
     step: Option<f32>,
+    enabled: bool,
     style: SliderStyle,
     bounds: Rect,
     dragging: bool,
@@ -54,6 +55,7 @@ impl Slider {
             min,
             max: max.max(min + f32::EPSILON),
             step: None,
+            enabled: true,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dragging: false,
@@ -89,6 +91,24 @@ impl Slider {
             self.value = quantized;
             self.dirty = true;
         }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
+        self.enabled = enabled;
+        if !enabled {
+            self.dragging = false;
+            self.hovered = false;
+            self.focus_visible = false;
+            self.motion.snap_to(false, false, false);
+        }
+        self.dirty = true;
     }
 
     pub fn style(&self) -> &SliderStyle {
@@ -180,6 +200,10 @@ impl Slider {
     pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SliderResponse {
         let mut response = SliderResponse::default();
 
+        if !self.enabled {
+            return response;
+        }
+
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
@@ -254,7 +278,11 @@ impl Widget for Slider {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
     }
 
     fn semantics(&self) -> WidgetSemantics {
@@ -642,5 +670,28 @@ mod tests {
         slider.apply_theme(&Theme::light());
         assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
         assert_eq!(slider.style().handle_color, Theme::light().palette.text);
+    }
+
+    #[test]
+    fn disabled_slider_leaves_focus_and_pointer_interaction() {
+        let mut slider = Slider::new(0.0, 100.0);
+        slider.layout(Vec2::ZERO, slider.preferred_size());
+        slider.set_enabled(false);
+
+        let response = slider.update_interaction(WidgetInteraction {
+            pointer: Some(PointerState {
+                position: Vec2::new(100.0, 14.0),
+                pressed: true,
+                released: false,
+            }),
+            focus: true,
+            focus_visible: true,
+            ..WidgetInteraction::default()
+        });
+
+        assert!(!slider.is_focusable());
+        assert!(!Widget::is_enabled(&slider));
+        assert!(!response.drag_started);
+        assert_eq!(slider.value(), 0.0);
     }
 }

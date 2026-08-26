@@ -66,6 +66,7 @@ cargo run -p eui_test
 - [架构与帧生命周期](docs/architecture.md)
 - [图层管理规范](docs/layer-management.md)
 - [事件系统](docs/event-system.md)
+- [组件统一契约](docs/component-contract.md)
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)

@@ -533,7 +533,11 @@ impl Widget for Dropdown {
     }
 
     fn is_focusable(&self) -> bool {
-        true
+        !self.disabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        !self.disabled
     }
 
     fn preferred_size(&self) -> Vec2 {

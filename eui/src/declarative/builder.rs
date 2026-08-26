@@ -4236,7 +4236,21 @@ impl Builder<'_> {
         if let Some(value) = number(element, style, "value")? {
             slider.set_value(value);
         }
-        {
+        if let Some(step) = number(element, style, "step")? {
+            slider.set_step(Some(step));
+        }
+        slider.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "track-color",
+                "fill-color",
+                "handle-color",
+            ],
+        ) {
             let target = slider.style_mut();
             if let Some(value) = size(element, style)? {
                 target.preferred_size = value;
@@ -5770,6 +5784,27 @@ mod tests {
         );
         assert!(output.capture_bindings(&scene, &frame, &mut values));
         assert_eq!(values["floor.height"], UiValue::Number(3000.0));
+    }
+
+    #[test]
+    fn declarative_slider_applies_its_declared_step_disabled_and_theme_contract() {
+        let mut output =
+            build(r#"<Slider id="gain" min="0" max="10" value="3" step="2" disabled="true"/>"#);
+        let id = output.id("gain").unwrap();
+        let mut scene = scene_from(&mut output);
+        let slider = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
+            .unwrap();
+        assert_eq!(slider.value(), 4.0);
+        assert!(!Widget::is_enabled(slider));
+
+        scene.set_theme(Theme::light()).unwrap();
+        let slider = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
+            .unwrap();
+        assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
     }
 
     #[test]

@@ -15,22 +15,23 @@ use crate::{
     SdfBrush, SdfGlow, Shadow,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
-        VBox,
+        VBox, WrapBox,
     },
     widgets::{
         AutoComplete, AutoCompleteOption, Badge, BadgeRibbon, BadgeRibbonPlacement,
         BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button, ButtonStyle, ButtonVisual,
         Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger,
-        ColorFormat, ColorPicker, ContextMenu, DatePicker, DateValue, Drawer, DrawerPlacement,
-        Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber,
-        Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu,
-        MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind,
-        Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
-        Popover, RadioButton, RetainerPanel, SegmentedControl, Select, SelectOption, Slider,
-        Switch, TabBarVisibility, TabPage, TabView, TextInput, TimePicker, TimeValue, TreeNode,
-        TreeView, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
-        TypographyEditable, TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind,
-        UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
+        ColorFormat, ColorPicker, ContextMenu, DatePicker, DateValue, Divider, DividerOrientation,
+        Drawer, DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip,
+        FrameContainer, Icon, Image, ImageSource, InputNumber, Inspector, InspectorStyle, Label,
+        LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
+        MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
+        ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
+        Popover, ProgressBar, RadioButton, RetainerPanel, ScrollView, SegmentedControl, Select,
+        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
+        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
+        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
+        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
     },
 };
 
@@ -455,6 +456,15 @@ impl WidgetFactoryRegistry {
             Multiple
         );
         builtin!(
+            "WrapBox",
+            None,
+            None,
+            build_wrap_box,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
             "GridPanel",
             None,
             None,
@@ -506,6 +516,15 @@ impl WidgetFactoryRegistry {
                 |builder, element, _| Ok(Box::new(builder.build_retainer(element)?)),
             );
         }
+        builtin!(
+            "ScrollView",
+            None,
+            None,
+            build_scroll_view,
+            &["padding", "horizontal-scroll", "vertical-scroll"],
+            &[],
+            Single
+        );
         builtin!(
             "Canvas",
             None,
@@ -566,6 +585,15 @@ impl WidgetFactoryRegistry {
             Some(label_binding()),
             build_label,
             &["text"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Text",
+            Some(Text),
+            Some(text_binding()),
+            build_text,
+            &["text", "bind"],
             &[],
             NoChildren
         );
@@ -635,6 +663,33 @@ impl WidgetFactoryRegistry {
             None,
             build_icon,
             &["text", "svg-path", "view-box", "svg-mode"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Image",
+            None,
+            None,
+            build_image,
+            &["source"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Divider",
+            None,
+            None,
+            build_divider,
+            &["orientation"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "ProgressBar",
+            Some(Value),
+            Some(progress_bar_binding()),
+            build_progress_bar,
+            &["value", "min", "max", "bind"],
             &[],
             NoChildren
         );
@@ -1194,6 +1249,21 @@ fn apply_label_binding(
     true
 }
 
+fn apply_text_binding(widget: &mut dyn Widget, property: BindingProperty, value: &UiValue) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Text>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.content() == value {
+        return false;
+    }
+    widget.set_content(value);
+    true
+}
+
 fn apply_typography_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -1411,6 +1481,27 @@ fn apply_badge_binding(
     true
 }
 
+fn apply_progress_bar_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<ProgressBar>() else {
+        return false;
+    };
+    if (f64::from(widget.value()) - value).abs() <= f64::EPSILON {
+        return false;
+    }
+    widget.set_value(value as f32);
+    true
+}
+
 fn apply_switch_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -1503,6 +1594,10 @@ fn label_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
 }
 
+fn text_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_text_binding, standard_binding_value_from_action)
+}
+
 fn typography_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
 }
@@ -1560,6 +1655,13 @@ fn slider_binding() -> WidgetBindingAdapter {
 
 fn badge_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_badge_binding, standard_binding_value_from_action)
+}
+
+fn progress_bar_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_progress_bar_binding,
+        standard_binding_value_from_action,
+    )
 }
 
 fn switch_binding() -> WidgetBindingAdapter {
@@ -1756,6 +1858,23 @@ impl Builder<'_> {
         Ok(retainer)
     }
 
+    fn build_scroll_view(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ScrollView, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut scroll = ScrollView::with_content(content);
+        scroll.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(8.0)));
+        scroll.set_allow_horizontal_scroll(
+            bool_property(element, style, "horizontal-scroll")?.unwrap_or(true),
+        );
+        scroll.set_allow_vertical_scroll(
+            bool_property(element, style, "vertical-scroll")?.unwrap_or(true),
+        );
+        Ok(scroll)
+    }
+
     fn build_dock(
         &mut self,
         element: &UiElement,
@@ -1853,6 +1972,21 @@ impl Builder<'_> {
             box_layout.add_child(self.build_element(child)?);
         }
         Ok(box_layout)
+    }
+
+    fn build_wrap_box(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<WrapBox, DeclarativeError> {
+        let mut wrap = WrapBox::new();
+        wrap.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        let spacing = vector(element, style, "spacing")?.unwrap_or(Vec2::splat(8.0));
+        wrap.set_spacing(spacing);
+        for child in &element.children {
+            wrap.add_child(self.build_element(child)?);
+        }
+        Ok(wrap)
     }
 
     fn build_grid(
@@ -2221,6 +2355,36 @@ impl Builder<'_> {
         })
     }
 
+    fn build_text(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Text, DeclarativeError> {
+        let mut text = Text::themed(element_text(element));
+        if has_any_property(
+            element,
+            style,
+            &["color", "font-size", "font-family", "line-height"],
+        ) {
+            let target = text.style_mut();
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "line-height")? {
+                target.line_height = value.max(0.1);
+            }
+            if let Some(value) = property(element, style, "font-family") {
+                target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+                    build_error(element, format!("invalid font-family '{value}': {error}"))
+                })?);
+            }
+        }
+        Ok(text)
+    }
+
     fn build_typography(
         &self,
         element: &UiElement,
@@ -2375,7 +2539,19 @@ impl Builder<'_> {
                     .unwrap_or_else(|| element_text(element)),
             )
         };
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "size",
+                "font-size",
+                "color",
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
             let target = icon.style_mut();
             if let Some(value) = number(element, style, "size")? {
                 target.size = value.max(1.0);
@@ -2421,6 +2597,116 @@ impl Builder<'_> {
             icon.set_svg_options(options);
         }
         Ok(icon)
+    }
+
+    fn build_image(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Image, DeclarativeError> {
+        let source = property(element, style, "source")
+            .map(|name| {
+                self.factories
+                    .image_resource(name)
+                    .map(|resource| ImageSource::new(resource.handle, resource.size))
+                    .ok_or_else(|| build_error(element, format!("unknown image resource '{name}'")))
+            })
+            .transpose()?;
+        let mut image = Image::new(source);
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "min-width",
+                "min-height",
+                "background",
+                "color",
+            ],
+        ) {
+            let target = image.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.desired_size = Some(value);
+            }
+            let min_width = number(element, style, "min-width")?;
+            let min_height = number(element, style, "min-height")?;
+            if min_width.is_some() || min_height.is_some() {
+                target.min_size = Some(Vec2::new(
+                    min_width.unwrap_or(0.0),
+                    min_height.unwrap_or(0.0),
+                ));
+            }
+            if let Some(value) = color(element, style, "background")? {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.tint = value;
+            }
+        }
+        Ok(image)
+    }
+
+    fn build_divider(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Divider, DeclarativeError> {
+        let orientation = match property(element, style, "orientation").unwrap_or("horizontal") {
+            "horizontal" => DividerOrientation::Horizontal,
+            "vertical" => DividerOrientation::Vertical,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Divider orientation must be horizontal or vertical, got '{value}'"),
+                ));
+            }
+        };
+        let mut divider = Divider::new(orientation);
+        if has_any_property(element, style, &["color", "width", "height"]) {
+            let target = divider.style_mut();
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.color = Some(value);
+            }
+            if let Some(value) = number(element, style, "width")? {
+                target.length = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "height")? {
+                target.thickness = value.max(0.0);
+            }
+        }
+        Ok(divider)
+    }
+
+    fn build_progress_bar(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ProgressBar, DeclarativeError> {
+        let min = number(element, style, "min")?.unwrap_or(0.0);
+        let max = number(element, style, "max")?.unwrap_or(100.0);
+        let mut progress = ProgressBar::new(min, max);
+        progress.set_value(number(element, style, "value")?.unwrap_or(min));
+        if has_any_property(
+            element,
+            style,
+            &["width", "height", "background", "color", "border-color"],
+        ) {
+            let target = progress.style_mut();
+            if let Some(value) = size(element, style)? {
+                target.preferred_size = value;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.background = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.fill_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")? {
+                target.border_color = value;
+            }
+        }
+        Ok(progress)
     }
 
     fn build_badge(
@@ -5532,7 +5818,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 45);
+        assert_eq!(descriptors.len(), 51);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(

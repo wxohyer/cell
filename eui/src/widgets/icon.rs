@@ -9,6 +9,7 @@ use super::widget::{Widget, WidgetId};
 use crate::font::FontId;
 use crate::image::ImageHandle;
 use crate::renderer::{Renderer, StrokeStyle};
+use crate::style::Theme;
 
 /// 基础图标控件，支持字体符号渲染与背景装饰。
 #[derive(Clone, Debug)]
@@ -21,6 +22,7 @@ pub struct Icon {
     content: IconContent,
     style: IconStyle,
     bounds: Rect,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -33,7 +35,9 @@ enum IconContent {
 
 impl Icon {
     pub fn new(symbol: impl Into<String>) -> Self {
-        Self::with_style(symbol, IconStyle::default())
+        let mut icon = Self::with_style(symbol, IconStyle::from_theme(&Theme::default()));
+        icon.theme_managed = true;
+        icon
     }
 
     pub fn with_style(symbol: impl Into<String>, style: IconStyle) -> Self {
@@ -46,12 +50,15 @@ impl Icon {
             content: IconContent::Glyph,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme_managed: false,
             dirty: true,
         }
     }
 
     pub fn from_image(handle: ImageHandle) -> Self {
-        Self::image_with_style(handle, IconStyle::default())
+        let mut icon = Self::image_with_style(handle, IconStyle::from_theme(&Theme::default()));
+        icon.theme_managed = true;
+        icon
     }
 
     pub fn image_with_style(handle: ImageHandle, style: IconStyle) -> Self {
@@ -64,12 +71,15 @@ impl Icon {
             content: IconContent::Image,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme_managed: false,
             dirty: true,
         }
     }
 
     pub fn from_svg(icon: Arc<SvgIcon>) -> Self {
-        Self::svg_with_style(icon, IconStyle::default())
+        let mut widget = Self::svg_with_style(icon, IconStyle::from_theme(&Theme::default()));
+        widget.theme_managed = true;
+        widget
     }
 
     pub fn svg_with_style(icon: Arc<SvgIcon>, style: IconStyle) -> Self {
@@ -82,6 +92,7 @@ impl Icon {
             content: IconContent::Svg,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme_managed: false,
             dirty: true,
         }
     }
@@ -169,6 +180,7 @@ impl Icon {
     }
 
     pub fn style_mut(&mut self) -> &mut IconStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -299,6 +311,13 @@ impl Widget for Icon {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = IconStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -317,15 +336,21 @@ pub struct IconStyle {
 
 impl Default for IconStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl IconStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             size: 32.0,
             font_size: 22.0,
-            color: Color32::from_rgb(220, 224, 235),
+            color: theme.palette.text,
             font: FontId::default(),
-            background_color: Some(Color32::from_rgb(36, 38, 46)),
-            border_color: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 25)),
+            background_color: Some(theme.palette.surface),
+            border_color: Some(theme.palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(6.0),
+            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
             image_tint: Color32::white(),
             stretch_image: false,
         }

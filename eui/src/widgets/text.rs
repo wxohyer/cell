@@ -9,6 +9,7 @@ use super::widget::{
 use crate::{
     font::{FontFamilyList, FontRequest, FontRole, TextLayoutOptions},
     renderer::Renderer,
+    style::Theme,
 };
 
 /// 最基础的文本控件，仅负责展示一段静态文本
@@ -18,16 +19,30 @@ pub struct Text {
     content: String,
     style: TextStyle,
     bounds: Rect,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Text {
     pub fn new(content: impl Into<String>, style: TextStyle) -> Self {
+        Self::with_theme_ownership(content.into(), style, false)
+    }
+
+    pub fn themed(content: impl Into<String>) -> Self {
+        Self::with_theme_ownership(
+            content.into(),
+            TextStyle::from_theme(&Theme::default()),
+            true,
+        )
+    }
+
+    fn with_theme_ownership(content: String, style: TextStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
-            content: content.into(),
+            content,
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            theme_managed,
             dirty: true,
         }
     }
@@ -49,6 +64,8 @@ impl Text {
     }
 
     pub fn style_mut(&mut self) -> &mut TextStyle {
+        self.theme_managed = false;
+        self.dirty = true;
         &mut self.style
     }
 }
@@ -124,6 +141,13 @@ impl Widget for Text {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TextStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 /// 文本样式：目前仅包含颜色与字号
@@ -139,11 +163,17 @@ pub struct TextStyle {
 
 impl Default for TextStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl TextStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            color: Color32::white(),
-            font_size: 14.0,
-            line_height: 1.571_428_5,
-            font_role: FontRole::Body,
+            color: theme.palette.text,
+            font_size: theme.typography.text.font_size,
+            line_height: theme.typography.text.line_height,
+            font_role: theme.typography.text.font_role,
             font_families: None,
         }
     }

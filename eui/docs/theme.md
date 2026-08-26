@@ -37,7 +37,7 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 `SegmentedControl`、`Slider`、`Switch`、`TextInput`、`AutoComplete`、`InputNumber`、`Label`、`Divider`、
 `ProgressBar`、`Badge`、`Collapse`、`ColorPicker`、`Select`、`TimePicker`、`DatePicker`、
 `Menu`、`ContextMenu`、`Dropdown`、`TabView`、`Popover`、`Popconfirm`、`Modal`、`Drawer`、
-`Window`、`Message`、`ListView` 与 `TreeView`
+`Window`、`Message`、`Text`、`Icon`、`Image`、`ListView` 与 `TreeView`
 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
 

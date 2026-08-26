@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::image::{ImageHandle, ImageInfo, NineSlice};
 use crate::renderer::Renderer;
+use crate::style::Theme;
 
 use super::widget::{Widget, WidgetId};
 
@@ -146,6 +147,12 @@ pub struct ImageStyle {
 
 impl Default for ImageStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ImageStyle {
+    pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             tint: Color32::white(),
             background: None,
@@ -194,6 +201,7 @@ pub struct Image {
     source: Option<ImageSource>,
     style: ImageStyle,
     bounds: Rect,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -202,17 +210,18 @@ impl Image {
         Self {
             id: Uuid::new_v4(),
             source,
-            style: ImageStyle::default(),
+            style: ImageStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme_managed: true,
             dirty: true,
         }
     }
 
     pub fn with_style(source: Option<ImageSource>, style: ImageStyle) -> Self {
-        Self {
-            style,
-            ..Self::new(source)
-        }
+        let mut image = Self::new(source);
+        image.style = style;
+        image.theme_managed = false;
+        image
     }
 
     pub fn set_source(&mut self, source: Option<ImageSource>) {
@@ -227,6 +236,7 @@ impl Image {
     }
 
     pub fn style_mut(&mut self) -> &mut ImageStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -561,6 +571,13 @@ impl Widget for Image {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ImageStyle::from_theme(theme);
+            self.dirty = true;
+        }
     }
 }
 

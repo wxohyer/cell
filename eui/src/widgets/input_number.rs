@@ -7,7 +7,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+        EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetInvalidation,
         WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
@@ -424,7 +424,7 @@ impl InputNumber {
         changed
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> InputNumberEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> InputNumberEvent {
         let mut result = InputNumberEvent::None;
 
         if !self.enabled {
@@ -566,9 +566,9 @@ impl Widget for InputNumber {
         WidgetUpdate::default()
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1081,10 +1081,10 @@ mod tests {
         input.layout(Vec2::ZERO, Vec2::new(220.0, 64.0));
         input.mark_clean();
 
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         input.advance_motion(0.06, MotionTheme::default());
         assert!(input.motion.hover() >= 0.0);
@@ -1150,14 +1150,14 @@ mod tests {
         assert!(input.is_focusable());
         input.set_value(12.0);
         input.set_read_only(true);
-        let event = input.update_interaction(WidgetInteraction {
+        let event = input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             text_edit: Some(TextEditState {
                 insert: Some("34".into()),
                 ..TextEditState::default()
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(event, InputNumberEvent::None);
         assert!((input.value() - 12.0).abs() < f64::EPSILON);

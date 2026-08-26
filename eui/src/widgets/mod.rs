@@ -134,10 +134,10 @@ pub use widget::{
     WidgetVisibility,
 };
 pub use widget::{
-    EventContext, LayoutConstraints, LayoutParticipation, PointerButton, PointerCaptureRequest,
-    PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand, UiCommandEvent,
-    UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey,
-    UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
-    WidgetRef, WidgetUpdate,
+    EventContext, EventState, LayoutConstraints, LayoutParticipation, PointerButton,
+    PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand,
+    UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent,
+    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+    WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

@@ -4,11 +4,11 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiAction, UiActionKind, UiActionValue,
+    UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
     widget::{
-        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
         WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
@@ -136,7 +136,7 @@ impl RadioButton {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> RadioButtonEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> RadioButtonEvent {
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -223,23 +223,6 @@ impl Widget for RadioButton {
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = RadioButton::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        match event {
-            RadioButtonEvent::None => WidgetUpdate::default(),
-            RadioButtonEvent::Selected => WidgetUpdate::default().with_action(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Bool(true)),
-            ),
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -504,7 +487,7 @@ mod tests {
         let bounds = radio.bounds();
         let pointer_pos = Vec2::new(bounds.min.x + 5.0, bounds.min.y + 5.0);
 
-        let press = WidgetInteraction {
+        let press = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: true,
@@ -517,7 +500,7 @@ mod tests {
         };
         assert_eq!(radio.update_interaction(press), RadioButtonEvent::None);
 
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: false,
@@ -533,7 +516,7 @@ mod tests {
         assert!(radio.is_selected());
 
         // 再次点击不会取消选择
-        let press_again = WidgetInteraction {
+        let press_again = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: true,
@@ -549,7 +532,7 @@ mod tests {
             RadioButtonEvent::None
         );
 
-        let release_again = WidgetInteraction {
+        let release_again = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: false,

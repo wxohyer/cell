@@ -7,7 +7,7 @@ use super::{
     UiAction, UiActionKind,
     cursor::CursorIcon,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -601,7 +601,7 @@ impl Window {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> WindowEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> WindowEvent {
         let mut event = WindowEvent::default();
         if !self.open {
             self.dragging = false;
@@ -945,9 +945,9 @@ impl Widget for Window {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {

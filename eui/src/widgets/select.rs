@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     widget::{
-        SemanticsRole, TextEditState, Widget, WidgetId, WidgetInteraction, WidgetInvalidation,
+        EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetInvalidation,
         WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
@@ -421,7 +421,7 @@ impl Select {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SelectEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> SelectEvent {
         if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
             self.focus_visible = interaction.focus_visible;
@@ -541,9 +541,9 @@ impl Widget for Select {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -952,7 +952,7 @@ mod tests {
     fn select_opens_only_once_per_press() {
         let mut select = Select::new(vec!["A".into()]);
         select.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
-        let pressed = WidgetInteraction {
+        let pressed = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(10.0, 10.0),
                 pressed: true,

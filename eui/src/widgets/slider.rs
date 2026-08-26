@@ -7,7 +7,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate,
     },
 };
@@ -197,7 +197,7 @@ impl Slider {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SliderResponse {
+    pub fn update_interaction(&mut self, interaction: EventState) -> SliderResponse {
         let mut response = SliderResponse::default();
 
         if !self.enabled {
@@ -298,9 +298,9 @@ impl Widget for Slider {
         WidgetUpdate::default()
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -635,7 +635,7 @@ mod tests {
         ));
         slider.layout(Vec2::ZERO, slider.preferred_size());
         slider.mark_clean();
-        let response = slider.update_interaction(WidgetInteraction {
+        let response = slider.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(100.0, 14.0),
                 pressed: true,
@@ -643,7 +643,7 @@ mod tests {
             }),
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert!(response.drag_started);
         assert!((slider.value() - 50.0).abs() < 1.0);
@@ -678,7 +678,7 @@ mod tests {
         slider.layout(Vec2::ZERO, slider.preferred_size());
         slider.set_enabled(false);
 
-        let response = slider.update_interaction(WidgetInteraction {
+        let response = slider.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(100.0, 14.0),
                 pressed: true,
@@ -686,7 +686,7 @@ mod tests {
             }),
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
 
         assert!(!slider.is_focusable());

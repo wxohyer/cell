@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -433,7 +433,7 @@ impl DatePicker {
         self.format_value(value)
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> DatePickerEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> DatePickerEvent {
         if !self.enabled {
             return DatePickerEvent::None;
         }
@@ -527,9 +527,9 @@ impl Widget for DatePicker {
         self.id
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1076,7 +1076,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::widget::{EventState, PointerState};
     use crate::widgets::{Panel, UiInput, UiScene};
 
     #[test]
@@ -1108,7 +1108,7 @@ mod tests {
         picker.set_value(Some(DateValue::from_ymd(2026, 8, 15).unwrap()));
         picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
         assert_eq!(
-            picker.update_interaction(WidgetInteraction {
+            picker.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: Vec2::new(10.0, 10.0),
                     pressed: true,
@@ -1119,7 +1119,7 @@ mod tests {
             DatePickerEvent::Opened
         );
         let grid = picker.grid_bounds();
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: grid.min
                     + Vec2::new(picker.cell_width() * 5.5, picker.style.cell_height * 2.5),

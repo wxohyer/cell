@@ -13,8 +13,8 @@ use crate::{
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetSemantics,
-        WidgetUpdate, estimate_text_size,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
     },
 };
 
@@ -398,7 +398,7 @@ impl TabView {
         None
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TabEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> TabEvent {
         let mut event = TabEvent::None;
         if self.tab_bar_visibility == TabBarVisibility::Hidden {
             return event;
@@ -494,9 +494,9 @@ impl Widget for TabView {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -890,22 +890,22 @@ mod tests {
         tabs.push_page(TabPage::new("Search", Label::new("results")).with_key("search"));
         tabs.layout(Vec2::ZERO, Vec2::new(320.0, 240.0));
         let second = tabs.layouts[1].bounds;
-        tabs.update_interaction(WidgetInteraction {
+        tabs.update_interaction(EventState {
             pointer: Some(super::super::widget::PointerState {
                 position: (second.min + second.max) * 0.5,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
-        let update = tabs.update_runtime(
-            WidgetInteraction {
+        let update = tabs.apply_event_state(
+            EventState {
                 pointer: Some(super::super::widget::PointerState {
                     position: (second.min + second.max) * 0.5,
                     pressed: false,
                     released: true,
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             },
             0.0,
             MotionTheme::default(),

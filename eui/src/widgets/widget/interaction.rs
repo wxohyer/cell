@@ -7,9 +7,9 @@ use super::{
     ui_event::{UiCommand, UiEvent, UiEventKind, UiFocusEventKind, UiKey},
 };
 
-/// 控件更新交互时使用的统一结构。
+/// One-event normalized state shared by retained component state machines.
 #[derive(Clone, Debug, Default)]
-pub struct WidgetInteraction {
+pub struct EventState {
     pub pointer: Option<PointerState>,
     /// Logical keyboard focus, used for editing and activation.
     pub focus: bool,
@@ -19,10 +19,8 @@ pub struct WidgetInteraction {
     pub text_edit: Option<TextEditState>,
 }
 
-impl WidgetInteraction {
-    /// Converts one routed event into the retained interaction snapshot used by
-    /// controls that have not yet moved their state machine directly into
-    /// `Widget::handle_event`.
+impl EventState {
+    /// Converts a routed event into the common retained state representation.
     pub fn from_event(event: &UiEvent, focused: bool, focus_visible: bool) -> Option<Self> {
         let mut interaction = Self {
             focus: focused,
@@ -54,8 +52,8 @@ impl WidgetInteraction {
                 PointerEventKind::Leave | PointerEventKind::Cancel => {}
             },
             UiEventKind::Key(key) => match key.key {
-                // Cancellation is a routed command. Legacy retained state
-                // machines do not have a lossless representation for it.
+                // Cancellation is handled by the Overlay Manager or by a
+                // component's direct routed handler.
                 UiKey::Escape => return None,
                 UiKey::Enter => {
                     interaction.text_edit = Some(TextEditState {

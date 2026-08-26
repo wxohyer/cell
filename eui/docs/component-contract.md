@@ -28,6 +28,7 @@
 
 ## 迁移规则
 
-迁移期间不增加第二套 Scene 分发分支。组件迁入 `handle_event` 后立即删除自己的生产
-`update_runtime` 路径；同一组件的旧 typed event 和 `update_interaction` 在其家族迁移提交中
-删除。最终版本删除 Widget 默认兼容适配、`WidgetInteraction` 和不再使用的导出。
+Scene 只调用 `Widget::handle_event`。公共事件先归一为单事件 `EventState`，再由组件状态机
+产生 `UiAction`；不再存在 `update_runtime`、`WidgetInteraction`、`WidgetEventMode` 或
+Scene Legacy 分发分支。具有复杂纯状态测试需求的组件可以保留 crate-private 状态转换函数，
+但不能形成第二条生产分发路径。

@@ -6,10 +6,9 @@ use editor::{
     NodeTemplate, PinDirection, PinType, PrintStringColor, RunState,
 };
 use eui::{
-    DetailsPanel, FontAtlas, InspectorCategory, InspectorEvent, InspectorProperty,
+    DetailsPanel, EventState, FontAtlas, InspectorCategory, InspectorEvent, InspectorProperty,
     InspectorResponse, InspectorValue, Message, MessageConfig, MessageKind, PointerState, Renderer,
     SharedFontAtlas, SharedImageAtlas, StrokeStyle, TextEditState, UiTextureAtlas, Widget,
-    WidgetInteraction,
 };
 use input::InputFrame;
 use math::{Color32, Rect, UiMesh, Vec2};
@@ -156,7 +155,7 @@ impl BlueprintUi {
         self.pointer = Some(pointer);
         let layout = EditorLayout::new(size);
         self.screen_messages.set_available_bounds(layout.canvas);
-        self.screen_messages.update_interaction(WidgetInteraction {
+        self.screen_messages.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: pointer,
                 pressed: false,
@@ -187,7 +186,7 @@ impl BlueprintUi {
     pub fn pointer_left(&mut self) {
         self.pointer = None;
         self.screen_messages
-            .update_interaction(WidgetInteraction::default());
+            .update_interaction(EventState::default());
         self.update_details_panel(None, None);
     }
 
@@ -198,7 +197,7 @@ impl BlueprintUi {
         let layout = EditorLayout::new(size);
         self.screen_messages.set_available_bounds(layout.canvas);
         if self.screen_messages.hit_test(pointer) {
-            self.screen_messages.update_interaction(WidgetInteraction {
+            self.screen_messages.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: pointer,
                     pressed: true,
@@ -323,7 +322,7 @@ impl BlueprintUi {
         let layout = EditorLayout::new(size);
         self.screen_messages.set_available_bounds(layout.canvas);
         if self.screen_messages.hit_test(pointer) {
-            self.screen_messages.update_interaction(WidgetInteraction {
+            self.screen_messages.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: pointer,
                     pressed: false,
@@ -681,7 +680,7 @@ impl BlueprintUi {
         pointer: Option<PointerState>,
         text_edit: Option<TextEditState>,
     ) {
-        let response = self.details_panel.update_interaction(WidgetInteraction {
+        let response = self.details_panel.update_interaction(EventState {
             pointer,
             focus: self.details_panel.has_text_focus(),
             text_edit,

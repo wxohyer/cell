@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -351,7 +351,7 @@ impl Menu {
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> MenuEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> MenuEvent {
         let mut event = MenuEvent::default();
         let pointer_key = interaction.pointer.and_then(|pointer| {
             self.rows
@@ -550,9 +550,9 @@ impl Widget for Menu {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1098,7 +1098,7 @@ mod tests {
         menu.layout(Vec2::ZERO, Vec2::new(240.0, 400.0));
         let home = menu.rows[0].bounds;
         let point = Vec2::new(home.min.x + 10.0, home.min.y + 10.0);
-        menu.update_interaction(WidgetInteraction {
+        menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: true,
@@ -1106,7 +1106,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let event = menu.update_interaction(WidgetInteraction {
+        let event = menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: false,
@@ -1127,7 +1127,7 @@ mod tests {
             .unwrap()
             .bounds;
         let point = Vec2::new(submenu.min.x + 10.0, submenu.min.y + 10.0);
-        menu.update_interaction(WidgetInteraction {
+        menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: true,
@@ -1135,7 +1135,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let event = menu.update_interaction(WidgetInteraction {
+        let event = menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: false,

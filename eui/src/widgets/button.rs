@@ -4,12 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiAction, UiActionKind,
+    UiActionKind,
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
-        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
+        EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInvalidation,
+        WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 use crate::{
@@ -139,7 +139,7 @@ impl Button {
     }
 
     /// 根据输入状态更新按钮，并返回一次性事件
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ButtonEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> ButtonEvent {
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -213,23 +213,6 @@ impl Widget for Button {
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Button::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        let kind = match event {
-            ButtonEvent::None => return WidgetUpdate::default(),
-            ButtonEvent::Pressed => UiActionKind::Pressed,
-            ButtonEvent::Released => UiActionKind::Released,
-            ButtonEvent::Clicked => UiActionKind::Activated,
-        };
-        WidgetUpdate::default().with_action(UiAction::new(self.id, kind))
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -468,7 +451,7 @@ mod tests {
 
         // simulate pointer press inside -> Pressed then Clicked on release
         let inside_pos = Vec2::new(b.min.x + 1.0, b.min.y + 1.0);
-        let interact_press = WidgetInteraction {
+        let interact_press = EventState {
             focus: true,
             focus_visible: true,
             pointer: Some(crate::widgets::widget::PointerState {
@@ -482,7 +465,7 @@ mod tests {
         let ev = btn.update_interaction(interact_press);
         assert_eq!(ev, ButtonEvent::Pressed);
 
-        let interact_release = WidgetInteraction {
+        let interact_release = EventState {
             focus: true,
             focus_visible: true,
             pointer: Some(crate::widgets::widget::PointerState {
@@ -498,7 +481,7 @@ mod tests {
 
         // when disabled no events should be produced
         btn.set_enabled(false);
-        let interact = WidgetInteraction {
+        let interact = EventState {
             focus: false,
             focus_visible: false,
             pointer: None,

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use eui::{
-    EventContext, OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayKind,
-    OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle,
-    UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey,
-    Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    EventContext, EventState, OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason,
+    OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, SemanticsRole,
+    StrokeStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
 use serde::{Deserialize, Serialize};
@@ -644,7 +644,7 @@ impl ActivityBar {
         }
     }
 
-    fn handle_popup_pointer(&mut self, interaction: &WidgetInteraction) -> Option<Vec<UiAction>> {
+    fn handle_popup_pointer(&mut self, interaction: &EventState) -> Option<Vec<UiAction>> {
         let pointer = interaction.pointer?;
         if self.popup.is_none() || !rect_contains(self.popup_bounds, pointer.position) {
             return None;
@@ -816,9 +816,9 @@ impl Widget for ActivityBar {
         self.bounds
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: eui::MotionTheme,
     ) -> WidgetUpdate {
@@ -934,9 +934,9 @@ impl Widget for ActivityBar {
             }
         }
         if let Some(interaction) =
-            WidgetInteraction::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.update_runtime(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
         }
     }
@@ -1252,8 +1252,8 @@ mod tests {
         bar.layout(Vec2::ZERO, Vec2::new(48.0, 120.0));
         bar.focused = Some(0);
 
-        let update = bar.update_runtime(
-            WidgetInteraction {
+        let update = bar.apply_event_state(
+            EventState {
                 focus: true,
                 focus_visible: true,
                 text_edit: Some(eui::TextEditState {
@@ -1261,7 +1261,7 @@ mod tests {
                     submit: true,
                     ..eui::TextEditState::default()
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             },
             0.0,
             eui::MotionTheme::default(),

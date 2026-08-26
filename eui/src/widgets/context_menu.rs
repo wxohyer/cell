@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -123,7 +123,7 @@ impl ContextMenu {
 
     pub fn update_interaction(
         &mut self,
-        interaction: super::widget::WidgetInteraction,
+        interaction: super::widget::EventState,
     ) -> ContextMenuEvent {
         let mut event = ContextMenuEvent::default();
 
@@ -235,9 +235,9 @@ impl Widget for ContextMenu {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {

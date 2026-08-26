@@ -7,9 +7,9 @@ use eui::{
     WidgetInvalidation, WidgetRef, Window, WrapBox,
 };
 use eui_components::{
-    ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, ConsoleDrawer,
-    EditorWorkspaceShell, EditorWorkspaceShellStyle, LogEntry, LogKind, LogView, SideBarHost,
-    StatOverlay, WorkspaceChrome, WorkspacePane, register_declarative_factories,
+    ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
+    EditorWorkspaceShellStyle, LogEntry, LogKind, LogView, SideBarHost, StatOverlay,
+    WorkspaceChrome, WorkspacePane, register_declarative_factories,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -43,9 +43,6 @@ pub fn register_factories(registry: &mut WidgetFactoryRegistry) -> Result<(), De
     registry.register("LogViewPreview", |_, _| factory(build_log_view()))?;
     registry.register("LiveStatOverlay", |_, _| {
         factory(Box::new(StatOverlay::new()))
-    })?;
-    registry.register("ConsoleDrawer", |_, _| {
-        factory(Box::new(ConsoleDrawer::new()))
     })?;
     registry.register("WorkspaceShellPreview", |_, _| {
         factory(build_workspace_shell())

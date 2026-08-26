@@ -15,14 +15,15 @@
 `UiEventKind` 覆盖 Pointer、Wheel、Key、Text、IME、Focus 与 Command。Pointer 包含
 Primary/Secondary button 以及 Down、Move、Up 和 Cancel；Cancel 表示指针流在没有匹配 Up
 的情况下结束。Secondary button 使用同一命中与传播路径，但不会进入旧控件的主按钮
-`WidgetInteraction`，自定义控件可直接处理它以打开 Context Menu。Pointer/Wheel
+`EventState`，自定义控件可直接处理它以打开 Context Menu。Pointer/Wheel
 沿命中路径传播；键盘、文字、输入法和编辑命令沿当前焦点路径传播；FocusOut/FocusIn
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
 
-Button、Checkbox、RadioButton 与 Switch 已直接消费 `Widget::handle_event`；其他尚未重写
-状态机的控件由 Widget 默认方法把路由事件适配到 `update_runtime`。Scene 不含
-`WidgetEventMode` 或 Legacy 分发分支，也不再每帧向整棵树广播聚合 `WidgetInteraction`。
+所有控件统一从 `Widget::handle_event` 进入；Widget 默认实现把单个路由事件归一为
+`EventState` 并调用组件状态机。需要 Capture/Bubble、次键或专用键盘语义的控件直接覆盖
+`handle_event`。Scene 不含 `WidgetEventMode` 或 Legacy 分发分支，也不再每帧向整棵树广播
+聚合交互快照。
 动画和计时器通过 `Widget::update_frame` 独立推进，不会重放输入。
 `WidgetUpdate` 与 `EventContext` 统一回传 Action、焦点、剪贴板、失效和光标请求；
 `ScrollView` 通过 `Widget::handle_scroll` 消费滚轮。控件专用事件数组和 `WidgetRole` 已删除，

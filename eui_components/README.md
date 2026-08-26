@@ -78,9 +78,9 @@ activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 
 
 状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
 
-声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`ActivityItem`、
-`SideBarHost` 和 `SideBarPage` 标签。业务页面仍通过共享 `WidgetBuildContext` 构建，因此页面
-内部的 ID、绑定和命令会进入同一份声明式索引。
+声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
+`CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay` 和 `EditorWorkspaceShell`。业务页面
+仍通过共享 `WidgetBuildContext` 构建，因此页面内部的 ID、绑定和命令会进入同一份声明式索引。
 
 ## LogView 示例
 

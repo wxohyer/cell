@@ -9,7 +9,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate,
     },
 };
@@ -251,7 +251,7 @@ impl TextInput {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TextInputEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> TextInputEvent {
         let mut event = TextInputEvent::default();
 
         if !self.enabled {
@@ -581,9 +581,9 @@ impl Widget for TextInput {
         WidgetUpdate::default()
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -999,7 +999,7 @@ mod tests {
     use super::*;
     use crate::{
         font::FontAtlas,
-        widgets::{PointerState, TextEditState, WidgetInteraction},
+        widgets::{EventState, PointerState, TextEditState},
     };
 
     #[test]
@@ -1008,7 +1008,7 @@ mod tests {
         input.set_text("中文 abc");
         input.select_all();
 
-        let event = input.update_interaction(WidgetInteraction {
+        let event = input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             text_edit: Some(TextEditState {
@@ -1028,7 +1028,7 @@ mod tests {
         let mut input = TextInput::new();
         input.set_text("hello");
 
-        let copied = input.update_interaction(WidgetInteraction {
+        let copied = input.update_interaction(EventState {
             focus: true,
             text_edit: Some(TextEditState {
                 select_all: true,
@@ -1036,19 +1036,19 @@ mod tests {
                 preedit: Some("拼音".into()),
                 ..TextEditState::default()
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(copied.clipboard_text.as_deref(), Some("hello"));
         assert_eq!(input.text(), "hello");
         assert_eq!(input.preedit(), "拼音");
 
-        let cut = input.update_interaction(WidgetInteraction {
+        let cut = input.update_interaction(EventState {
             focus: true,
             text_edit: Some(TextEditState {
                 cut: true,
                 ..TextEditState::default()
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(cut.clipboard_text.as_deref(), Some("hello"));
         assert!(cut.changed);
@@ -1068,7 +1068,7 @@ mod tests {
     fn trailing_space_advances_caret_by_its_layout_width() {
         let mut input = TextInput::new();
         input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             ..Default::default()
@@ -1086,7 +1086,7 @@ mod tests {
     fn caret_uses_stable_line_height_instead_of_glyph_bitmap_height() {
         let mut input = TextInput::new();
         input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             ..Default::default()
@@ -1111,7 +1111,7 @@ mod tests {
         input.set_text("abcdef");
         input.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
 
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(9.0, 16.0),
                 pressed: true,
@@ -1119,7 +1119,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(180.0, 16.0),
                 pressed: true,
@@ -1138,7 +1138,7 @@ mod tests {
         let mut input = TextInput::new();
         input.set_text("stable");
         input.set_read_only(true);
-        let event = input.update_interaction(WidgetInteraction {
+        let event = input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             text_edit: Some(TextEditState {
@@ -1162,7 +1162,7 @@ mod tests {
         input.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
         input.mark_clean();
 
-        input.update_interaction(WidgetInteraction {
+        input.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             ..Default::default()

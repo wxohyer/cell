@@ -4,11 +4,11 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiAction, UiActionKind, UiActionValue,
+    UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
     widget::{
-        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
         WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
@@ -138,7 +138,7 @@ impl Checkbox {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> CheckboxEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> CheckboxEvent {
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -226,23 +226,6 @@ impl Widget for Checkbox {
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Checkbox::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        match event {
-            CheckboxEvent::None => WidgetUpdate::default(),
-            CheckboxEvent::Changed(value) => WidgetUpdate::default().with_action(
-                UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(value)),
-            ),
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -551,7 +534,7 @@ mod tests {
         let bounds = checkbox.bounds();
         let pointer_pos = Vec2::new(bounds.min.x + 5.0, bounds.min.y + 5.0);
 
-        let press = WidgetInteraction {
+        let press = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: true,
@@ -565,7 +548,7 @@ mod tests {
         assert_eq!(checkbox.update_interaction(press), CheckboxEvent::None);
         assert!(checkbox.is_dirty());
 
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: false,

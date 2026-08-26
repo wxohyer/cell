@@ -12,13 +12,13 @@ use super::text_input::{TextInput, TextInputStyle};
 use super::{
     UiAction, UiActionKind, UiActionValue, UiPropertyValue,
     widget::{
-        SemanticsRole, TextEditState, Widget, WidgetId, WidgetInteraction, WidgetSemantics,
-        WidgetUpdate,
+        EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +172,7 @@ pub struct Inspector {
     content_bounds: Rect,
     active_editor: Option<EditorFocus>,
     pressed_category: Option<usize>,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -180,13 +181,21 @@ pub type DetailsPanel = Inspector;
 
 impl Inspector {
     pub fn new(title: impl Into<String>) -> Self {
-        Self::with_style(title, InspectorStyle::default())
+        Self::themed(
+            title.into(),
+            InspectorStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(title: impl Into<String>, style: InspectorStyle) -> Self {
+        Self::themed(title.into(), style, false)
+    }
+
+    fn themed(title: String, style: InspectorStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
-            title: title.into(),
+            title,
             subtitle: "检查并编辑当前选择".into(),
             empty_message: "未选择对象".into(),
             categories: Vec::new(),
@@ -195,6 +204,7 @@ impl Inspector {
             content_bounds: zero_rect(),
             active_editor: None,
             pressed_category: None,
+            theme_managed,
             dirty: true,
         }
     }
@@ -290,11 +300,12 @@ impl Inspector {
     }
 
     pub fn style_mut(&mut self) -> &mut InspectorStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> InspectorResponse {
+    pub fn update_interaction(&mut self, interaction: EventState) -> InspectorResponse {
         let mut response = InspectorResponse::default();
         let pointer = interaction.pointer;
 
@@ -429,9 +440,9 @@ impl Widget for Inspector {
         WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        mut interaction: WidgetInteraction,
+        mut interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -645,6 +656,19 @@ impl Widget for Inspector {
         }
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if !self.theme_managed {
+            return;
+        }
+        self.style = InspectorStyle::from_theme(theme);
+        for category in &mut self.categories {
+            for row in &mut category.rows {
+                row.editor = editor_for(&row.property, &self.style);
+            }
+        }
+        self.dirty = true;
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -699,6 +723,13 @@ pub struct InspectorStyle {
 
 impl Default for InspectorStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl InspectorStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             min_size: Vec2::new(280.0, 480.0),
             padding: Vec2::new(12.0, 8.0),
@@ -708,19 +739,19 @@ impl Default for InspectorStyle {
             label_width: 104.0,
             editor_margin_y: 3.0,
             vector_gap: 3.0,
-            background: Color32::from_rgb(27, 30, 36),
-            header_background: Color32::from_rgb(31, 35, 42),
-            category_background: Color32::from_rgb(39, 43, 51),
-            row_background: Color32::from_rgb(28, 31, 37),
-            empty_background: Color32::from_rgb(22, 24, 29),
-            border_color: Color32::from_rgb(49, 54, 63),
-            row_separator: Color32::from_rgb(38, 42, 49),
-            title_color: Color32::from_rgb(225, 230, 238),
-            category_text_color: Color32::from_rgb(205, 212, 222),
-            label_color: Color32::from_rgb(166, 175, 188),
-            value_color: Color32::from_rgb(218, 224, 232),
-            muted_color: Color32::from_rgb(112, 123, 138),
-            accent_color: Color32::from_rgb(46, 144, 205),
+            background: palette.surface,
+            header_background: palette.surface,
+            category_background: palette.elevated,
+            row_background: palette.surface,
+            empty_background: palette.canvas,
+            border_color: palette.border,
+            row_separator: palette.border,
+            title_color: palette.text,
+            category_text_color: palette.text,
+            label_color: palette.muted,
+            value_color: palette.text,
+            muted_color: palette.muted,
+            accent_color: palette.accent,
             title_offset: Vec2::new(14.0, 12.0),
             subtitle_offset: Vec2::new(14.0, 38.0),
             title_font_size: 15.0,
@@ -889,7 +920,7 @@ fn update_row(
     let key = row.property.key.clone();
     match &mut row.editor {
         PropertyEditor::Text(editor) => {
-            let event = editor.update_interaction(WidgetInteraction {
+            let event = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -909,7 +940,7 @@ fn update_row(
             }
         }
         PropertyEditor::Number(editor) => {
-            let event = editor.update_interaction(WidgetInteraction {
+            let event = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -925,7 +956,7 @@ fn update_row(
             }
         }
         PropertyEditor::Boolean(editor) => {
-            if let SwitchEvent::Toggled(value) = editor.update_interaction(WidgetInteraction {
+            if let SwitchEvent::Toggled(value) = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -943,7 +974,7 @@ fn update_row(
             for (component, editor) in editors.iter_mut().enumerate() {
                 let active = focus.is_some_and(|focus| focus.component == component);
                 changed |= !matches!(
-                    editor.update_interaction(WidgetInteraction {
+                    editor.update_interaction(EventState {
                         pointer,
                         focus: active,
                         focus_visible: active && focus_visible,
@@ -966,7 +997,7 @@ fn update_row(
             for (component, editor) in editors.iter_mut().enumerate() {
                 let active = focus.is_some_and(|focus| focus.component == component);
                 changed |= !matches!(
-                    editor.update_interaction(WidgetInteraction {
+                    editor.update_interaction(EventState {
                         pointer,
                         focus: active,
                         focus_visible: active && focus_visible,
@@ -1139,7 +1170,7 @@ mod tests {
     use crate::motion::MotionTheme;
 
     fn click(inspector: &mut Inspector, position: Vec2) -> InspectorResponse {
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: true,
@@ -1147,7 +1178,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: false,
@@ -1212,9 +1243,9 @@ mod tests {
         };
         let position = bounds.min + bounds.size() * 0.5;
 
-        Widget::update_runtime(
+        Widget::apply_event_state(
             &mut inspector,
-            WidgetInteraction {
+            EventState {
                 pointer: Some(PointerState {
                     position,
                     pressed: true,
@@ -1225,9 +1256,9 @@ mod tests {
             0.0,
             MotionTheme::default(),
         );
-        let output = Widget::update_runtime(
+        let output = Widget::apply_event_state(
             &mut inspector,
-            WidgetInteraction {
+            EventState {
                 pointer: Some(PointerState {
                     position,
                     pressed: false,
@@ -1261,7 +1292,7 @@ mod tests {
             PropertyEditor::Text(editor) => editor.bounds(),
             _ => panic!("expected text editor"),
         };
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: bounds.max - Vec2::new(4.0, bounds.height() * 0.5),
                 pressed: true,
@@ -1269,7 +1300,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let response = inspector.update_interaction(WidgetInteraction {
+        let response = inspector.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             text_edit: Some(TextEditState {

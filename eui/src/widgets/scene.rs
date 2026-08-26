@@ -2250,7 +2250,7 @@ mod tests {
             Button, ButtonStyle, Checkbox, ColorPicker, Drawer, Dropdown, DropdownTrigger, Label,
             MenuEntry, Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage,
             TabView, TextInput, UiActionKind, UiActionValue, VBox,
-            widget::{WidgetInteraction, WidgetRef},
+            widget::{EventState, WidgetRef},
         },
     };
     use math::{Color32, Rect, Vec2};
@@ -3508,9 +3508,9 @@ mod tests {
             self.0.mark_clean();
         }
 
-        fn update_runtime(
+        fn apply_event_state(
             &mut self,
-            interaction: WidgetInteraction,
+            interaction: EventState,
             _delta_seconds: f32,
             _motion_theme: MotionTheme,
         ) -> super::super::widget::WidgetUpdate {

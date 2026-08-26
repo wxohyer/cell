@@ -7,7 +7,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
     },
 };
@@ -203,7 +203,7 @@ impl ListView {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ListViewEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> ListViewEvent {
         let mut event = ListViewEvent::default();
         let mut hovered_changed = false;
         let mut selection_changed = false;
@@ -375,9 +375,9 @@ impl Widget for ListView {
         WidgetUpdate::default()
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -680,21 +680,21 @@ mod tests {
         assert!(list.secondary_origins[0].is_some());
 
         let center = Vec2::new(40.0, 20.0);
-        list.update_interaction(WidgetInteraction {
+        list.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: center,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
-        let event = list.update_interaction(WidgetInteraction {
+        let event = list.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: center,
                 pressed: false,
                 released: true,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(event.selected, Some(selected));
         assert_eq!(list.selected(), Some(selected));
@@ -710,10 +710,10 @@ mod tests {
         assert_eq!(list.style().background, Some(Theme::light().palette.field));
         list.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
         list.mark_clean();
-        list.update_interaction(WidgetInteraction {
+        list.update_interaction(EventState {
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         list.advance_motion(0.06, MotionTheme::default());
         assert_eq!(list.invalidation(), WidgetInvalidation::Paint);

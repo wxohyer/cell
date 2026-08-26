@@ -49,7 +49,7 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 50" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 55" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
@@ -63,8 +63,12 @@
                 <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
               </VBox>
             </CollapseItem>
-            <CollapseItem key="composites" label="COMPOSITES" extra="3">
+            <CollapseItem key="composites" label="COMPOSITES" extra="7">
               <VBox class="nav-group">
+                <Button class="nav-button" text="ActivityBar" on-click="nav-composites"/>
+                <Button class="nav-button" text="SideBarHost" on-click="nav-composites"/>
+                <Button class="nav-button" text="CommandInput" on-click="nav-composites"/>
+                <Button class="nav-button" text="ConsoleDrawer" on-click="nav-composites"/>
                 <Button class="nav-button" text="LogView" on-click="nav-composites"/>
                 <Button class="nav-button" text="StatOverlay" on-click="nav-composites"/>
                 <Button class="nav-button" text="EditorWorkspaceShell" on-click="nav-composites"/>
@@ -77,9 +81,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">47 + 3</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="50" value="50"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 47</Label><Label class="tiny">Composites 3</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">48 + 7</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="55" value="55"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 48</Label><Label class="tiny">Composites 7</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -133,7 +137,7 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">50 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">55 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
@@ -272,7 +276,7 @@
           </VBox></Panel></Tab>
 
           <Tab title="Composites"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">EUI_COMPONENTS · 3 COMPONENTS</Label><Label class="hero-title small-title">应用级组合控件</Label><Label class="hero-subtitle">复合组件保持真实工作台比例，不压缩成基础控件，也不把产品语义放回 eui。</Label>
+            <Label class="eyebrow">EUI_COMPONENTS · 7 COMPONENTS</Label><Label class="hero-title small-title">应用级组合控件</Label><Label class="hero-subtitle">ActivityBar · SideBarHost · CommandInput · ConsoleDrawer · LogView · StatOverlay · EditorWorkspaceShell</Label>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">LogView</Label><SizeBox height="132"><LogViewPreview/></SizeBox></VBox></Frame>
             <Frame class="preview-card"><HBox class="composite-row"><VBox class="stat-column"><Label class="page-title">StatOverlay · live host data</Label><LiveStatOverlay id="live-stat-overlay"/></VBox><VBox class="composite-note"><Label class="card-title">数据来源</Label><Label class="muted">frame_interval_ms</Label><Label class="muted">cpu_frame_ms</Label><Label class="muted">UiRenderStats</Label><Label class="warning-note">禁止模拟 GPU 时间或 FPS</Label></VBox></HBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">EditorWorkspaceShell</Label><WorkspaceShellPreview/></VBox></Frame>
@@ -280,7 +284,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 47 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 48 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><Label class="muted">实时数据仅更新 PassThrough StatOverlay，避免周期性重建基础场景。</Label><Label class="value">Dirty 模式显示 redraw cadence，不等同显示器刷新率。</Label></VBox></Frame>
           </VBox></Panel></Tab>
         </TabView>

@@ -7,7 +7,7 @@ use web_time::{SystemTime, UNIX_EPOCH};
 use super::{
     UiAction, UiActionKind, UiActionValue,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -624,7 +624,7 @@ impl TimePicker {
         self.format_value(value)
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TimePickerEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> TimePickerEvent {
         if !self.enabled {
             return TimePickerEvent::None;
         }
@@ -736,9 +736,9 @@ impl Widget for TimePicker {
         self.id
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1113,7 +1113,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::widget::{EventState, PointerState};
     use crate::widgets::{Panel, UiInput, UiScene};
 
     #[test]
@@ -1137,7 +1137,7 @@ mod tests {
     fn selecting_a_minute_emits_changed_and_closes() {
         let mut picker = TimePicker::new();
         picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
-        let press = WidgetInteraction {
+        let press = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(10.0, 10.0),
                 pressed: true,
@@ -1149,7 +1149,7 @@ mod tests {
         let popup_minute_x = picker.popup_bounds.min.x + picker.style.popup_padding.x + 52.0 + 12.0;
         let popup_minute_y =
             picker.popup_bounds.min.y + picker.style.popup_padding.y + 3.0 * 28.0 + 12.0;
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(popup_minute_x, popup_minute_y),
                 pressed: false,

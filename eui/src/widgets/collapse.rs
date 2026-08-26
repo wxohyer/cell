@@ -15,7 +15,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetRef,
         WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
@@ -491,7 +491,7 @@ impl Collapse {
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Option<CollapseEvent> {
+    pub fn update_interaction(&mut self, interaction: EventState) -> Option<CollapseEvent> {
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
@@ -652,9 +652,9 @@ impl Widget for Collapse {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1085,22 +1085,22 @@ mod tests {
         collapse.add_item(item("one", false)).unwrap();
         collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
         let pointer = Vec2::new(60.0, 20.0);
-        collapse.update_interaction(WidgetInteraction {
+        collapse.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: pointer,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         let event = collapse
-            .update_interaction(WidgetInteraction {
+            .update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: pointer,
                     pressed: false,
                     released: true,
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             })
             .unwrap();
         assert_eq!(event.key, "one");
@@ -1117,23 +1117,23 @@ mod tests {
         collapse.add_item(first).unwrap();
         collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
         let pointer = Vec2::new(120.0, 20.0);
-        collapse.update_interaction(WidgetInteraction {
+        collapse.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: pointer,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert!(
             collapse
-                .update_interaction(WidgetInteraction {
+                .update_interaction(EventState {
                     pointer: Some(PointerState {
                         position: pointer,
                         pressed: false,
                         released: true,
                     }),
-                    ..WidgetInteraction::default()
+                    ..EventState::default()
                 })
                 .is_none()
         );

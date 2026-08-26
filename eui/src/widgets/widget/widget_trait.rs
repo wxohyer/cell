@@ -12,7 +12,7 @@ use crate::{
 use super::{
     PointerEventKind, UiEventPhase,
     event_context::EventContext,
-    interaction::WidgetInteraction,
+    interaction::EventState,
     runtime_update::WidgetUpdate,
     state::{FocusPolicy, LayoutParticipation, WidgetSemantics, WidgetState, WidgetVisibility},
     ui_event::{UiEvent, UiEventKind},
@@ -254,10 +254,10 @@ pub trait Widget: Any {
     fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
         false
     }
-    /// Advances retained interaction state and emits widget-independent output.
-    fn update_runtime(
+    /// Applies the normalized state for one routed event and emits widget-independent output.
+    fn apply_event_state(
         &mut self,
-        _interaction: WidgetInteraction,
+        _interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -276,8 +276,7 @@ pub trait Widget: Any {
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    /// Handles one routed event. Controls still using `update_runtime` are
-    /// adapted here while their state machines migrate; Scene has no legacy branch.
+    /// Handles one routed event through the shared normalization path.
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Target
             && let UiEventKind::Pointer(pointer) = &event.kind
@@ -289,9 +288,9 @@ pub trait Widget: Any {
             }
         }
         if let Some(interaction) =
-            WidgetInteraction::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
-            let update = self.update_runtime(interaction, 0.0, ctx.motion_theme());
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
         }
     }

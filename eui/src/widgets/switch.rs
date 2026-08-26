@@ -4,11 +4,11 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    UiAction, UiActionKind, UiActionValue,
+    UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
     visual::lerp_color,
     widget::{
-        CheckedState, EventContext, SemanticsRole, UiEvent, Widget, WidgetId, WidgetInteraction,
+        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
         WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
@@ -154,7 +154,7 @@ impl Switch {
         lerp_color(off, on, self.selection_motion.value())
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SwitchEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> SwitchEvent {
         let before = (
             self.interaction.hovered(),
             self.interaction.focused(),
@@ -242,23 +242,6 @@ impl Widget for Switch {
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
-    }
-
-    fn update_runtime(
-        &mut self,
-        interaction: WidgetInteraction,
-        delta_seconds: f32,
-        motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        let event = Switch::update_interaction(self, interaction);
-        self.advance_motion(delta_seconds, motion_theme);
-        match event {
-            SwitchEvent::None => WidgetUpdate::default(),
-            SwitchEvent::Toggled(value) => WidgetUpdate::default().with_action(
-                UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(value)),
-            ),
-        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -436,22 +419,22 @@ mod tests {
         let off_x = switch.knob_bounds().min.x;
         let center = Vec2::new(19.0, 11.0);
 
-        switch.update_interaction(WidgetInteraction {
+        switch.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: center,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(
-            switch.update_interaction(WidgetInteraction {
+            switch.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: center,
                     pressed: false,
                     released: true,
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             }),
             SwitchEvent::Toggled(true)
         );

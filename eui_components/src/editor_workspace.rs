@@ -1,8 +1,7 @@
 use eui::{
-    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme,
-    UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
-    Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
-    WidgetVisibility,
+    CursorIcon, EventContext, EventState, PointerButton, PointerEventKind, Renderer, StrokeStyle,
+    Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate, WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -260,7 +259,7 @@ impl EditorWorkspaceShell {
         )
     }
 
-    fn update_side_splitter(&mut self, interaction: WidgetInteraction) -> WidgetUpdate {
+    fn update_side_splitter(&mut self, interaction: EventState) -> WidgetUpdate {
         let Some(pointer) = interaction.pointer else {
             if self.side_splitter_hovered {
                 self.side_splitter_hovered = false;
@@ -720,7 +719,7 @@ impl Widget for EditorWorkspaceShell {
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
             if let Some(interaction) =
-                WidgetInteraction::from_event(_event, ctx.is_focused(), ctx.is_focus_visible())
+                EventState::from_event(_event, ctx.is_focused(), ctx.is_focus_visible())
             {
                 ctx.apply_widget_update(self.update_side_splitter(interaction));
             }
@@ -863,21 +862,21 @@ mod tests {
         );
         shell.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
         let start = (shell.side_splitter_bounds.min + shell.side_splitter_bounds.max) * 0.5;
-        shell.update_side_splitter(WidgetInteraction {
+        shell.update_side_splitter(EventState {
             pointer: Some(eui::PointerState {
                 position: start,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
-        let output = shell.update_side_splitter(WidgetInteraction {
+        let output = shell.update_side_splitter(EventState {
             pointer: Some(eui::PointerState {
                 position: start + Vec2::new(80.0, 0.0),
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
 
         assert!(shell.left_width_override.is_some_and(|width| width > 232.0));

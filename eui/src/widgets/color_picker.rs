@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiColorSource,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
     },
 };
@@ -479,7 +479,7 @@ impl ColorPicker {
         Some(self.sync_value_from_hsva())
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> ColorPickerEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> ColorPickerEvent {
         if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
             self.focus_visible = interaction.focus_visible;
@@ -614,9 +614,9 @@ impl Widget for ColorPicker {
         self.id
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {

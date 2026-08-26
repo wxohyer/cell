@@ -12,7 +12,7 @@ use crate::{
     renderer::Renderer,
     widgets::{
         CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
-        widget::{LayoutConstraints, Widget, WidgetId, WidgetInteraction, WidgetRef, WidgetUpdate},
+        widget::{EventState, LayoutConstraints, Widget, WidgetId, WidgetRef, WidgetUpdate},
     },
 };
 
@@ -700,9 +700,9 @@ impl Widget for DockPanel {
         self.id
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -1210,9 +1210,9 @@ mod tests {
         let splitter = panel.splitters[0].hit;
         let start = splitter.min + splitter.size() * 0.5;
 
-        Widget::update_runtime(
+        Widget::apply_event_state(
             &mut panel,
-            WidgetInteraction {
+            EventState {
                 pointer: Some(PointerState {
                     position: start,
                     pressed: true,
@@ -1223,9 +1223,9 @@ mod tests {
             0.0,
             MotionTheme::default(),
         );
-        let output = Widget::update_runtime(
+        let output = Widget::apply_event_state(
             &mut panel,
-            WidgetInteraction {
+            EventState {
                 pointer: Some(PointerState {
                     position: start + Vec2::new(400.0, 0.0),
                     pressed: false,

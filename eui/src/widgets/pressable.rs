@@ -5,8 +5,8 @@ use math::{Rect, Vec2};
 use super::{
     focus::FocusOrigin,
     widget::{
-        EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind,
-        UiKey, WidgetInteraction,
+        EventContext, EventState, PointerEventKind, UiEvent, UiEventKind, UiEventPhase,
+        UiFocusEventKind, UiKey,
     },
 };
 
@@ -61,7 +61,7 @@ impl PressableState {
         &mut self,
         bounds: Rect,
         enabled: bool,
-        interaction: WidgetInteraction,
+        interaction: EventState,
     ) -> PressableResponse {
         if !enabled {
             self.reset();

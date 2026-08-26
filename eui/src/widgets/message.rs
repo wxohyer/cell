@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason,
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -390,7 +390,7 @@ impl Message {
         self.take_events()
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Vec<MessageEvent> {
+    pub fn update_interaction(&mut self, interaction: EventState) -> Vec<MessageEvent> {
         let Some(pointer) = interaction.pointer else {
             self.hovered = None;
             self.pointer_down = None;
@@ -668,9 +668,9 @@ impl Widget for Message {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -903,7 +903,7 @@ mod tests {
         let mut host = host();
         host.open(MessageConfig::new("hover", MessageKind::Info).with_duration(1.0));
         let bounds = host.items()[0].bounds;
-        host.update_interaction(WidgetInteraction {
+        host.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: bounds.min + Vec2::splat(4.0),
                 pressed: false,
@@ -913,7 +913,7 @@ mod tests {
         });
         host.advance(2.0);
         assert_eq!(host.items().len(), 1);
-        host.update_interaction(WidgetInteraction::default());
+        host.update_interaction(EventState::default());
         let events = host.advance(1.0);
         assert!(host.is_empty());
         assert!(events.iter().any(|event| matches!(
@@ -944,9 +944,9 @@ mod tests {
                 .with_duration(0.25),
         );
 
-        let opened = Widget::update_runtime(
+        let opened = Widget::apply_event_state(
             &mut host,
-            WidgetInteraction::default(),
+            EventState::default(),
             0.0,
             MotionTheme::default(),
         );
@@ -961,9 +961,9 @@ mod tests {
             }
         );
 
-        let closed = Widget::update_runtime(
+        let closed = Widget::apply_event_state(
             &mut host,
-            WidgetInteraction::default(),
+            EventState::default(),
             0.3,
             MotionTheme::default(),
         );

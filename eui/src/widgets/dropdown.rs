@@ -10,7 +10,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue, UiOpenSource,
     menu::{Menu, MenuEntry, MenuError, MenuEvent},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetSemantics, WidgetUpdate,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
     },
 };
@@ -284,7 +284,7 @@ impl Dropdown {
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> DropdownEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> DropdownEvent {
         let mut event = DropdownEvent::default();
         if self.disabled {
             return event;
@@ -369,7 +369,7 @@ impl Dropdown {
 
         // 打开触发器的同一次 release 不应立刻落到菜单项上。
         if was_open && self.open {
-            let menu_event = self.menu.update_interaction(WidgetInteraction {
+            let menu_event = self.menu.update_interaction(EventState {
                 pointer,
                 focus: interaction.focus,
                 focus_visible: interaction.focus_visible,
@@ -483,9 +483,9 @@ impl Widget for Dropdown {
         }
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -842,7 +842,7 @@ mod tests {
     use crate::widgets::{NavigationSubMenu, PointerState};
 
     fn click(dropdown: &mut Dropdown, position: Vec2) -> DropdownEvent {
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: true,
@@ -850,7 +850,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: false,
@@ -911,7 +911,7 @@ mod tests {
         dropdown.set_placement(DropdownPlacement::RightTop);
         dropdown.set_arrow(true);
 
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(50.0, 50.0),
                 ..Default::default()
@@ -923,7 +923,7 @@ mod tests {
         assert!(popup.min.x > trigger.max.x);
 
         let gap = Vec2::new((trigger.max.x + popup.min.x) * 0.5, trigger.min.y + 10.0);
-        let event = dropdown.update_interaction(WidgetInteraction {
+        let event = dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: gap,
                 ..Default::default()

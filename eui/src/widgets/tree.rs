@@ -9,7 +9,7 @@ use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        SemanticsRole, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetSemantics,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
     },
 };
@@ -209,7 +209,7 @@ impl TreeView {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TreeViewEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> TreeViewEvent {
         let mut event = TreeViewEvent::default();
         let previous_selected = self.selected;
         let previous_hover = self.hovered;
@@ -477,9 +477,9 @@ impl Widget for TreeView {
         WidgetUpdate::default()
     }
 
-    fn update_runtime(
+    fn apply_event_state(
         &mut self,
-        interaction: WidgetInteraction,
+        interaction: EventState,
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
@@ -845,10 +845,10 @@ mod tests {
         assert_eq!(tree.style().background, Some(Theme::light().palette.field));
         tree.layout(Vec2::ZERO, Vec2::new(240.0, 80.0));
         tree.mark_clean();
-        tree.update_interaction(WidgetInteraction {
+        tree.update_interaction(EventState {
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         tree.advance_motion(0.06, MotionTheme::default());
         assert_eq!(tree.invalidation(), WidgetInvalidation::Paint);

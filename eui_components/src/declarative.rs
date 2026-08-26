@@ -1,10 +1,12 @@
 use eui::{
-    DeclarativeError, UiActionKind, UiElement, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry,
+    BindingProperty, DeclarativeError, UiAction, UiActionKind, UiActionValue, UiElement, UiValue,
+    Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 
 use crate::{
-    ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, LogView, SideBarHost,
+    ActiveStatGroups, ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem,
+    CommandInput, CommandSuggestion, ConsoleDrawer, EditorWorkspaceShell, LogView, SideBarHost,
+    StatOverlay, WorkspacePane,
 };
 
 pub fn register_declarative_factories(
@@ -206,7 +208,143 @@ pub fn register_declarative_factories(
         }
         Ok(Box::new(log))
     })?;
+
+    let mut command_descriptor = WidgetDescriptor::custom("CommandInput");
+    command_descriptor.default_binding = Some(BindingProperty::Text);
+    command_descriptor.binding_properties = vec![BindingProperty::Text];
+    command_descriptor.properties = ["text", "placeholder", "bind"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    command_descriptor.actions = [UiActionKind::ValueChanged, UiActionKind::Submitted].to_vec();
+    command_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
+    registry.register_bindable_descriptor(
+        command_descriptor,
+        WidgetBindingAdapter::new(apply_command_binding, capture_command_binding),
+        |element, _style| {
+            let mut input = CommandInput::new();
+            input.set_text(element.attribute("text").unwrap_or_default());
+            if let Some(value) = element.attribute("placeholder") {
+                input.set_placeholder(value);
+            }
+            let suggestions = element
+                .children
+                .iter()
+                .map(|child| {
+                    if child.tag != "Suggestion" {
+                        return Err(build_error(
+                            child,
+                            "CommandInput children must use Suggestion",
+                        ));
+                    }
+                    let value = required(child, "value")?;
+                    let label = child.attribute("label").unwrap_or(value);
+                    let mut suggestion = CommandSuggestion::new(value, label);
+                    if let Some(secondary) = child.attribute("secondary") {
+                        suggestion = suggestion.with_secondary(secondary);
+                    }
+                    Ok(suggestion.with_disabled(boolean(
+                        child.attribute("disabled"),
+                        false,
+                        child,
+                        "disabled",
+                    )?))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            input.set_suggestions(suggestions);
+            Ok(Box::new(input))
+        },
+    )?;
+
+    let mut console_descriptor = WidgetDescriptor::custom("ConsoleDrawer");
+    console_descriptor.properties = ["open"].into_iter().map(str::to_owned).collect();
+    console_descriptor.actions = [UiActionKind::Opened, UiActionKind::Closed].to_vec();
+    registry.register_descriptor(console_descriptor, |element, _style| {
+        let mut console = ConsoleDrawer::new();
+        console.set_open(boolean(element.attribute("open"), false, element, "open")?);
+        Ok(Box::new(console))
+    })?;
+
+    let mut stat_descriptor = WidgetDescriptor::custom("StatOverlay");
+    stat_descriptor.properties = ["fps", "drawcalls"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    registry.register_descriptor(stat_descriptor, |element, _style| {
+        let mut overlay = StatOverlay::new();
+        overlay.set_stats(
+            ActiveStatGroups {
+                fps: boolean(element.attribute("fps"), false, element, "fps")?,
+                drawcalls: boolean(element.attribute("drawcalls"), false, element, "drawcalls")?,
+            },
+            Default::default(),
+        );
+        Ok(Box::new(overlay))
+    })?;
+
+    let mut workspace_descriptor = WidgetDescriptor::custom("EditorWorkspaceShell");
+    workspace_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
+    registry.register_composite_descriptor(workspace_descriptor, |context, element, _style| {
+        if element.children.len() != 3 {
+            return Err(build_error(
+                element,
+                "EditorWorkspaceShell requires LeftPane, CenterPane, and RightPane",
+            ));
+        }
+        let mut panes = Vec::new();
+        for (index, expected) in ["LeftPane", "CenterPane", "RightPane"].iter().enumerate() {
+            let pane = &element.children[index];
+            if pane.tag != *expected || pane.children.len() != 1 {
+                return Err(build_error(
+                    pane,
+                    format!("{expected} requires exactly one content child"),
+                ));
+            }
+            panes.push(WorkspacePane::new(
+                pane.attribute("title").unwrap_or(expected),
+                context.build_widget(&pane.children[0])?,
+            ));
+        }
+        let right = panes.pop().unwrap();
+        let center = panes.pop().unwrap();
+        let left = panes.pop().unwrap();
+        Ok(Box::new(EditorWorkspaceShell::new(left, center, right)))
+    })?;
     Ok(())
+}
+
+fn apply_command_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<CommandInput>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+fn capture_command_binding(
+    _widget: &dyn Widget,
+    property: BindingProperty,
+    action: &UiAction,
+) -> Option<UiValue> {
+    match (property, action.kind, &action.value) {
+        (
+            BindingProperty::Text,
+            UiActionKind::ValueChanged | UiActionKind::Submitted,
+            UiActionValue::Text(value),
+        ) => Some(UiValue::Text(value.clone())),
+        _ => None,
+    }
 }
 
 fn property<'a>(
@@ -309,5 +447,34 @@ mod tests {
         assert!(!log.follows_tail());
         assert_eq!(log.style().row_height, 24.0);
         assert_eq!(log.style().message_font_size, 12.0);
+    }
+
+    #[test]
+    fn registered_factories_cover_every_public_composite() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        for tag in [
+            "ActivityBar",
+            "CommandInput",
+            "ConsoleDrawer",
+            "EditorWorkspaceShell",
+            "LogView",
+            "SideBarHost",
+            "StatOverlay",
+        ] {
+            assert!(
+                registry.contains(tag),
+                "missing declarative composite {tag}"
+            );
+        }
+
+        let document = UiDocument::parse(
+            r#"<CommandInput id="command" bind="console.command"><Suggestion value="list" label="list" secondary="catalog"/></CommandInput>"#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let root = output.take_root();
+        let command = root.as_any().downcast_ref::<CommandInput>().unwrap();
+        assert_eq!(command.suggestions().len(), 1);
     }
 }

@@ -1,7 +1,8 @@
 use eui::{
-    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, UiAction,
-    UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, Widget,
-    WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate, WidgetVisibility,
+    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme,
+    UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, WidgetUpdate,
+    WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -92,6 +93,12 @@ pub struct EditorWorkspaceShellStyle {
 
 impl Default for EditorWorkspaceShellStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl EditorWorkspaceShellStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             preferred_size: Vec2::new(1440.0, 900.0),
             menu_height: 24.0,
@@ -106,20 +113,20 @@ impl Default for EditorWorkspaceShellStyle {
             left_max_width: 480.0,
             splitter_size: 4.0,
             splitter_hit_extend: 3.0,
-            splitter_color: srgb(43, 48, 56),
-            splitter_hover_color: srgb(0, 122, 204),
-            splitter_active_color: srgb(0, 122, 204),
+            splitter_color: theme.palette.border,
+            splitter_hover_color: theme.palette.accent,
+            splitter_active_color: theme.palette.accent,
             right_width: 320.0,
             compact_right_width: 290.0,
-            background: srgb(18, 18, 18),
-            chrome_background: srgb(32, 32, 32),
-            panel_background: srgb(27, 27, 27),
-            center_background: srgb(20, 20, 20),
-            border: srgb(52, 52, 52),
-            accent: srgb(22, 139, 210),
-            text: srgb(210, 210, 210),
-            muted_text: srgb(141, 141, 141),
-            target_text: srgb(112, 188, 132),
+            background: theme.palette.canvas,
+            chrome_background: theme.palette.surface,
+            panel_background: theme.palette.surface,
+            center_background: theme.palette.canvas,
+            border: theme.palette.border,
+            accent: theme.palette.accent,
+            text: theme.palette.text,
+            muted_text: theme.palette.muted,
+            target_text: theme.palette.success,
         }
     }
 }
@@ -142,6 +149,7 @@ pub struct EditorWorkspaceShell {
     center_accessory: Option<WidgetRef>,
     overlay: Option<WidgetRef>,
     modal: Option<WidgetRef>,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -165,12 +173,14 @@ impl EditorWorkspaceShell {
             center_accessory: None,
             overlay: None,
             modal: None,
+            theme_managed: true,
             dirty: true,
         }
     }
 
     pub fn with_style(mut self, style: EditorWorkspaceShellStyle) -> Self {
         self.style = style;
+        self.theme_managed = false;
         self
     }
 
@@ -218,6 +228,7 @@ impl EditorWorkspaceShell {
     }
 
     pub fn style_mut(&mut self) -> &mut EditorWorkspaceShellStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -751,6 +762,14 @@ impl Widget for EditorWorkspaceShell {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.children_mut(visitor);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = EditorWorkspaceShellStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        self.children_mut(&mut |child| child.apply_theme(theme));
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -41,6 +41,12 @@ pub struct ConsoleDrawerStyle {
 
 impl Default for ConsoleDrawerStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ConsoleDrawerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             preferred_height: 430.0,
             viewport_fraction: 0.48,
@@ -48,14 +54,14 @@ impl Default for ConsoleDrawerStyle {
             status_bar_height: 22.0,
             toolbar_height: 40.0,
             command_height: 38.0,
-            background: srgb(18, 19, 21),
-            toolbar_background: srgb(35, 35, 37),
-            command_background: srgb(24, 24, 25),
-            border: srgb(62, 63, 66),
-            accent: srgb(32, 145, 214),
-            text: srgb(214, 216, 220),
-            muted_text: srgb(145, 147, 152),
-            warning: srgb(241, 174, 42),
+            background: theme.palette.canvas,
+            toolbar_background: theme.palette.surface,
+            command_background: theme.palette.field,
+            border: theme.palette.border,
+            accent: theme.palette.accent,
+            text: theme.palette.text,
+            muted_text: theme.palette.muted,
+            warning: theme.palette.warning,
         }
     }
 }
@@ -333,6 +339,7 @@ pub struct ConsoleDrawer {
     id: WidgetId,
     style: ConsoleDrawerStyle,
     drawer: Drawer,
+    theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -371,6 +378,7 @@ impl ConsoleDrawer {
             id: Uuid::new_v4(),
             style,
             drawer,
+            theme_managed: true,
             dirty: true,
             layout_dirty: true,
         }
@@ -409,6 +417,7 @@ impl ConsoleDrawer {
     }
 
     pub fn style_mut(&mut self) -> &mut ConsoleDrawerStyle {
+        self.theme_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -589,6 +598,11 @@ impl Widget for ConsoleDrawer {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ConsoleDrawerStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
         self.drawer.apply_theme(theme);
     }
 

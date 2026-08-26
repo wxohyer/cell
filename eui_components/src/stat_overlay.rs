@@ -1,11 +1,9 @@
 use eui::{
     OverlayDescriptor, OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, Renderer,
-    StrokeStyle, Widget, WidgetId, WidgetInvalidation,
+    StrokeStyle, Theme, Widget, WidgetId, WidgetInvalidation,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
-
-use crate::theme::{srgb, srgb_alpha};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StatSnapshot {
@@ -44,14 +42,20 @@ pub struct StatOverlayStyle {
 
 impl Default for StatOverlayStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl StatOverlayStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             width: 252.0,
             panel_gap: 8.0,
-            background: srgb_alpha(10, 14, 18, 226),
-            border: srgb(68, 82, 94),
-            title: srgb(84, 178, 230),
-            label: srgb(156, 165, 173),
-            value: srgb(232, 238, 242),
+            background: theme.palette.elevated,
+            border: theme.palette.border,
+            title: theme.palette.accent,
+            label: theme.palette.muted,
+            value: theme.palette.text,
         }
     }
 }
@@ -63,15 +67,20 @@ pub struct StatOverlay {
     snapshot: StatSnapshot,
     rate_label: String,
     style: StatOverlayStyle,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl StatOverlay {
     pub fn new() -> Self {
-        Self::with_style(StatOverlayStyle::default())
+        Self::themed(StatOverlayStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: StatOverlayStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: StatOverlayStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -79,6 +88,7 @@ impl StatOverlay {
             snapshot: StatSnapshot::default(),
             rate_label: "FPS".to_owned(),
             style,
+            theme_managed,
             dirty: true,
         }
     }
@@ -116,6 +126,7 @@ impl StatOverlay {
     }
 
     pub fn style_mut(&mut self) -> &mut StatOverlayStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -270,6 +281,13 @@ impl Widget for StatOverlay {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = StatOverlayStyle::from_theme(theme);
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

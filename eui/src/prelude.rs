@@ -12,7 +12,7 @@ pub use crate::declarative::{
 };
 pub use crate::font::{
     FontFamily, FontFamilyList, FontManager, FontRequest, FontResolutionStatus, FontRole,
-    FontSourceKind,
+    FontSourceKind, FontStyle, FontWeight, TextLayoutOptions,
 };
 pub use crate::frame::{
     Frame, FrameBrush, FrameRects, FrameRole, Margin, NineSliceBrush, SdfBrush, SdfGlow, Shadow,
@@ -22,7 +22,7 @@ pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{
     FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
-    ThemeTypography,
+    ThemeTypography, TypographyToken,
 };
 
 pub use crate::widget_api::*;

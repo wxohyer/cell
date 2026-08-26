@@ -6,6 +6,10 @@
 已批准令牌；浅色主题是保持同等
 语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
 
+`ThemeTypography` 同时提供 Ant Design 归一化的排版 Token：正文 14 px / 1.5714，
+Title 1–5 为 38/30/24/20/16 px，并分别使用对应行高。`FontRole` 只负责字体族与 fallback；
+Typography Token 负责字号、行高和 `strong_weight`，两者不可混为同一个概念。
+
 声明式 Label 可用 `font-family` 覆盖语义角色；字体族由 `FontManager` 解析，Widget 不
 接触字体路径。详见[字体系统](fonts.md)。
 

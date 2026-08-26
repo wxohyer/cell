@@ -43,6 +43,7 @@ pub mod text;
 pub mod text_input;
 pub mod time_picker;
 pub mod tree;
+pub mod typography;
 mod visual;
 pub mod widget;
 pub mod window;
@@ -122,6 +123,10 @@ pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
+pub use typography::{
+    Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
+    TypographyStyle, TypographyTone, TypographyVariant,
+};
 pub use widget::{
     CheckedState, FocusPolicy, SemanticsNode, SemanticsRole, WidgetSemantics, WidgetState,
     WidgetVisibility,

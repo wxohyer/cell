@@ -2,6 +2,38 @@
 
 本页只记录复合控件的稳定语义；完整字段和类型以 Rustdoc 与源码为准。
 
+## Typography
+
+`Typography` 提供 Text、Paragraph 和 Title 1–5 三类语义排版，字号与行高采用
+Ant Design Typography 的全局 Token：正文 14 px / 1.5714，标题依次为
+38、30、24、20、16 px。`type` 支持 default、secondary、success、warning 与 danger，
+并支持 disabled、mark、code、keyboard、underline、delete、strong 和 italic。
+
+```xml
+<Typography variant="title" level="2">编辑器标题</Typography>
+<Typography variant="paragraph" type="secondary">
+  Paragraph 会在父容器约束宽度内换行。
+</Typography>
+<Typography code="true">cargo test -p eui</Typography>
+<Typography copyable="true">点击末尾动作复制</Typography>
+<Typography editable="true" edit-max-length="80">点击末尾动作编辑</Typography>
+<Typography variant="paragraph" ellipsis="true" ellipsis-rows="2"
+            expandable="true" collapsible="true" suffix=" [doc]">
+  长段落可按行省略，并由末尾动作展开或收起。
+</Typography>
+```
+
+Rust API 使用 `Typography::text`、`Typography::paragraph` 或
+`Typography::title(level, text)`。`TypographyCopyable` 可覆盖复制文本；复制通过
+`EventContext` 写入宿主剪贴板并发出 `Completed`。`TypographyEditable` 支持最大长度、文本/
+IME preedit、粘贴、Backspace、Enter 提交、Escape 取消与失焦提交；动作分别进入统一
+`UiAction` 流。`TypographyEllipsis` 提供 rows、suffix、expandable、collapsible 和自定义展开/
+收起文案。EUI 不复制 ReactNode、TooltipProps 或回调对象，而使用稳定数据配置与统一 Action。
+
+strong/italic 通过 `FontRequest` 的真实 weight/style face 选择实现。桌面系统字体自动注册
+Regular/Semibold 与 Normal/Italic 组合；WASM 使用应用注册的字体 variant，缺失时按既有
+fallback 链回退，不通过重复描边伪造粗体。
+
 ## Menu
 
 `Menu` 用于常驻导航，支持 horizontal、vertical 和 inline 模式。业务层通过稳定

@@ -1263,7 +1263,46 @@ fn frame_policy_label(policy: FramePolicy) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{SizeBox, WrapBox};
+    use eui::{FrameContainer, SizeBox, Typography, Widget, WidgetId, WrapBox};
+
+    fn typography_id(widget: &dyn Widget, prefix: &str) -> Option<WidgetId> {
+        if widget
+            .as_any()
+            .downcast_ref::<Typography>()
+            .is_some_and(|typography| typography.text_content().starts_with(prefix))
+        {
+            return Some(widget.id());
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = typography_id(child, prefix);
+            }
+        });
+        found
+    }
+
+    fn nearest_frame(
+        widget: &dyn Widget,
+        target: WidgetId,
+        ancestor: Option<(WidgetId, math::Rect)>,
+    ) -> Option<(WidgetId, math::Rect)> {
+        let ancestor = widget
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .map(|frame| (frame.id(), frame.bounds()))
+            .or(ancestor);
+        if widget.id() == target {
+            return ancestor;
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = nearest_frame(child, target, ancestor);
+            }
+        });
+        found
+    }
 
     #[test]
     fn showcase_builds_all_product_pages_and_native_factories() {
@@ -1384,6 +1423,62 @@ mod tests {
         let mut showcase = UiShowcase::build();
         let mesh = showcase.declarative.runtime_mut().render(INITIAL_SIZE);
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn expanded_typography_stays_inside_its_showcase_frame() {
+        let mut showcase = UiShowcase::build();
+        assert!(showcase.execute("nav-foundations"));
+        showcase.declarative.runtime_mut().render(INITIAL_SIZE);
+
+        let typography = typography_id(
+            showcase.declarative.runtime().scene().root(),
+            "Ellipsis 将长段落",
+        )
+        .expect("ellipsis typography");
+        showcase
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(typography, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Typography>()
+                    .unwrap()
+                    .set_expanded(true);
+            });
+        showcase.declarative.runtime_mut().render(INITIAL_SIZE);
+
+        let scene = showcase.declarative.runtime().scene();
+        let typography_bounds = scene
+            .with_widget(typography, Widget::bounds)
+            .expect("typography bounds");
+        let (frame_id, frame_bounds) =
+            nearest_frame(scene.root(), typography, None).expect("typography frame ancestor");
+        let measured_frame = scene
+            .with_widget(frame_id, |widget| {
+                widget.measure(eui::LayoutConstraints::loose(Vec2::new(
+                    frame_bounds.width(),
+                    f32::INFINITY,
+                )))
+            })
+            .expect("measured frame");
+        assert!(
+            typography_bounds.min.x >= frame_bounds.min.x - 0.5,
+            "typography={typography_bounds:?}, frame={frame_bounds:?}, measured={measured_frame:?}"
+        );
+        assert!(
+            typography_bounds.max.x <= frame_bounds.max.x + 0.5,
+            "typography={typography_bounds:?}, frame={frame_bounds:?}, measured={measured_frame:?}"
+        );
+        assert!(
+            typography_bounds.min.y >= frame_bounds.min.y - 0.5,
+            "typography={typography_bounds:?}, frame={frame_bounds:?}, measured={measured_frame:?}"
+        );
+        assert!(
+            typography_bounds.max.y <= frame_bounds.max.y + 0.5,
+            "typography={typography_bounds:?}, frame={frame_bounds:?}, measured={measured_frame:?}"
+        );
     }
 
     #[test]

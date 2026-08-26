@@ -49,13 +49,13 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 49" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 50" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
             <CollapseItem key="components" label="EUI COMPONENTS" extra="6">
               <VBox class="nav-group">
-                <Button class="nav-button" text="General · 6" on-click="nav-general"/>
+                <Button class="nav-button" text="General · 7" on-click="nav-general"/>
                 <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
                 <Button class="nav-button" text="Data Entry · 10" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
@@ -77,9 +77,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">46 + 3</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="49" value="49"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 46</Label><Label class="tiny">Composites 3</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">47 + 3</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="50" value="50"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 47</Label><Label class="tiny">Composites 3</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -99,7 +99,7 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">API CAPABILITY</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="chip-row"><Label class="value-accent">ALL 49</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-accent">ALL 50</Label><Label class="value-chip">XML / CSS</Label></HBox>
             <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
             <Label class="tiny">能力标签来自当前 API，不按设计稿虚构。</Label>
           </VBox></Frame>
@@ -133,11 +133,11 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">49 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">50 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
-              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Image</Label><Label class="accent-caption">6 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Typography</Label><Label class="accent-caption">7 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Dropdown · Tabs</Label><Label class="accent-caption">5 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">10 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
@@ -159,7 +159,39 @@
           <Tab title="Foundations"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">FOUNDATIONS</Label><Label class="hero-title small-title">视觉基础与全局验证矩阵</Label><Label class="hero-subtitle">颜色、字体、间距、圆角、焦点、动效和密度是全部组件的共同约束。</Label>
             <HBox class="foundation-row"><Label class="swatch canvas">Canvas #0F1318</Label><Label class="swatch surface">Surface #1A1F27</Label><Label class="swatch elevated">Elevated #222A34</Label><Label class="swatch accent-swatch">Accent #3FB2FF</Label></HBox>
-            <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Typography</Label><Label class="hero-title small-title">Heading · 26 px / 700</Label><Label class="value">Body · 13 px / regular · E7EDF5</Label><Label class="muted">Caption · 11 px / regular · 93A0B2</Label><Label class="code-label">Code · Rust API / XML / CSS</Label></VBox></Frame>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Typography · Ant Design normalized</Label>
+              <Typography variant="title" level="1">h1. EUI Typography</Typography>
+              <Typography variant="title" level="2">h2. Semantic hierarchy</Typography>
+              <Typography variant="title" level="3">h3. Retained text layout</Typography>
+              <Typography variant="title" level="4">h4. Desktop and Web</Typography>
+              <Typography variant="title" level="5">h5. Component token</Typography>
+              <Typography variant="paragraph">Paragraph 使用统一的 14 px 正文与 1.5714 行高，并在受约束宽度内自动换行。标题层级、正文和语义色均从 Theme Typography Token 解析。</Typography>
+              <HBox class="demo-row">
+                <Typography type="secondary">Secondary</Typography>
+                <Typography type="success">Success</Typography>
+                <Typography type="warning">Warning</Typography>
+                <Typography type="danger">Danger</Typography>
+                <Typography disabled="true">Disabled</Typography>
+              </HBox>
+              <HBox class="demo-row">
+                <Typography mark="true">Marked</Typography>
+                <Typography code="true">code()</Typography>
+                <Typography keyboard="true">⌘ K</Typography>
+                <Typography underline="true">Underline</Typography>
+                <Typography delete="true">Deleted</Typography>
+                <Typography strong="true">Strong</Typography>
+                <Typography italic="true">Italic</Typography>
+              </HBox>
+              <HBox class="demo-row">
+                <Typography copyable="true" copy-text="Copied from EUI Typography">Copyable text</Typography>
+                <Typography editable="true" edit-max-length="48">Editable text</Typography>
+              </HBox>
+              <Typography variant="paragraph" ellipsis="true" ellipsis-rows="2"
+                          expandable="true" collapsible="true" suffix=" [EUI]">
+                Ellipsis 将长段落限制为指定行数，通过末尾动作展开完整内容，也可以重新收起；展开和收起只改变 retained Typography 的显示状态，不丢失原始文本。
+              </Typography>
+            </VBox></Frame>
             <UniformGridPanel class="foundation-grid" columns="3"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Spacing</Label><Label class="muted">4 · 8 · 12 · 16 · 24 · 32</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Radius</Label><Label class="muted">6 control · 8 card · 10 overlay</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Focus</Label><Label class="muted">2 px Accent ring + 2 px gap</Label></VBox></Frame></UniformGridPanel>
           </VBox></Panel></Tab>
 
@@ -248,7 +280,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 45 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 47 EUI + 3 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><HBox class="kv"><Label class="muted key">Draw calls</Label><Label class="value" bind="metrics.draw-calls"/></HBox><HBox class="kv"><Label class="muted key">Primitive ranges</Label><Label class="value" bind="metrics.meshes"/></HBox><HBox class="kv"><Label class="muted key">Frame</Label><Label class="value" bind="metrics.frame"/></HBox></VBox></Frame>
           </VBox></Panel></Tab>
         </TabView>

@@ -13,7 +13,9 @@ use crate::widgets::Widget;
 
 use crate::frame::Shadow;
 
-use crate::font::{FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout};
+use crate::font::{
+    FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
+};
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
@@ -588,6 +590,22 @@ impl<'a> Renderer<'a> {
             }
             None => self.layout_text_with_role(text, font_size, origin, max_width, request.role),
         };
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_request_and_options(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> TextLayout {
+        let layout = self
+            .font
+            .layout_text_with_request_and_options(text, font_size, origin, options, request);
         self.draw_text_layout(&layout, color);
         layout
     }

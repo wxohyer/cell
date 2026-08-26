@@ -7,7 +7,7 @@ use crate::{
     frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -242,9 +242,23 @@ impl Widget for FrameContainer {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let content = self.content.preferred_size();
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         let margin = self.total_margin_size();
-        Vec2::new(content.x + margin.x, content.y + margin.y)
+        let content_constraints = LayoutConstraints::new(
+            Vec2::new(
+                (constraints.min.x - margin.x).max(0.0),
+                (constraints.min.y - margin.y).max(0.0),
+            ),
+            Vec2::new(
+                (constraints.max.x - margin.x).max(0.0),
+                (constraints.max.y - margin.y).max(0.0),
+            ),
+        );
+        let content = self.content.measure(content_constraints);
+        constraints.constrain(Vec2::new(content.x + margin.x, content.y + margin.y))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -441,7 +455,7 @@ impl Widget for FrameContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::{Label, WidgetInvalidation};
+    use crate::widgets::{Label, Typography, TypographyEllipsis, WidgetInvalidation};
     use crate::{FontAtlas, NineSlice, NineSliceBrush, SdfBrush, SdfGlow, UiTextureAtlas};
 
     #[test]
@@ -472,6 +486,41 @@ mod tests {
         assert!(frame.content_rect.min.y <= frame.content_rect.max.y);
         assert!(frame.fill_rect.min.x <= frame.fill_rect.max.x);
         assert!(frame.fill_rect.min.y <= frame.fill_rect.max.y);
+    }
+
+    #[test]
+    fn frame_measure_tracks_expanded_wrapped_typography_height() {
+        let mut paragraph = Typography::paragraph(
+            "Expanded typography must reflow the owning frame instead of painting outside it. \
+             Width-aware measurement keeps every wrapped line inside the parent container.",
+        );
+        paragraph.set_ellipsis(Some(TypographyEllipsis {
+            rows: 1,
+            expandable: true,
+            collapsible: true,
+            ..TypographyEllipsis::default()
+        }));
+
+        let mut frame = FrameContainer::new(
+            Frame::none().with_inner_margin(Margin::same(8.0)),
+            Box::new(paragraph),
+        );
+        let constraints = LayoutConstraints::loose(Vec2::new(220.0, f32::INFINITY));
+        let collapsed = frame.measure(constraints);
+
+        frame
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<Typography>()
+            .unwrap()
+            .set_expanded(true);
+        let expanded = frame.measure(constraints);
+        assert!(expanded.y > collapsed.y);
+
+        frame.layout(Vec2::ZERO, expanded);
+        let child_bounds = frame.content().bounds();
+        assert!(child_bounds.max.x <= frame.content_rect.max.x + 0.5);
+        assert!(child_bounds.max.y <= frame.content_rect.max.y + 0.5);
     }
 
     #[test]

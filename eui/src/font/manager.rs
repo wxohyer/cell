@@ -92,11 +92,29 @@ pub enum FontRole {
     Monospace,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct FontWeight(pub u16);
+
+impl FontWeight {
+    pub const REGULAR: Self = Self(400);
+    pub const SEMIBOLD: Self = Self(600);
+    pub const BOLD: Self = Self(700);
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum FontStyle {
+    #[default]
+    Normal,
+    Italic,
+}
+
 /// A request used by layout and fallback selection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontRequest {
     pub role: FontRole,
     pub families: Option<FontFamilyList>,
+    pub weight: FontWeight,
+    pub style: FontStyle,
 }
 
 impl FontRequest {
@@ -104,6 +122,8 @@ impl FontRequest {
         Self {
             role,
             families: None,
+            weight: FontWeight::REGULAR,
+            style: FontStyle::Normal,
         }
     }
 
@@ -111,7 +131,19 @@ impl FontRequest {
         Self {
             role: FontRole::Ui,
             families: Some(families),
+            weight: FontWeight::REGULAR,
+            style: FontStyle::Normal,
         }
+    }
+
+    pub fn with_weight(mut self, weight: FontWeight) -> Self {
+        self.weight = weight;
+        self
+    }
+
+    pub fn with_style(mut self, style: FontStyle) -> Self {
+        self.style = style;
+        self
     }
 }
 
@@ -149,6 +181,8 @@ pub struct FontRegistrationReport {
 struct FontFace {
     family_names: Vec<String>,
     source: FontSourceKind,
+    weight: FontWeight,
+    style: FontStyle,
     font: Arc<Font>,
 }
 
@@ -173,6 +207,8 @@ impl FontDatabase {
         source: FontSourceKind,
         data: impl std::ops::Deref<Target = [u8]> + Send + Sync + 'static,
         collection_index: u32,
+        weight: FontWeight,
+        style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
         let font = Font::from_bytes(
             data,
@@ -182,7 +218,7 @@ impl FontDatabase {
             },
         )
         .map_err(FontLoadError::Invalid)?;
-        self.register_parsed(family, source, Arc::new(font))
+        self.register_parsed(family, source, Arc::new(font), weight, style)
     }
 
     fn register_parsed(
@@ -190,11 +226,15 @@ impl FontDatabase {
         family: String,
         source: FontSourceKind,
         font: Arc<Font>,
+        weight: FontWeight,
+        style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
         let index = u16::try_from(self.faces.len()).map_err(|_| FontLoadError::TooManyFonts)?;
         self.faces.push(FontFace {
             family_names: vec![family],
             source,
+            weight,
+            style,
             font,
         });
         Ok(FontId(index))
@@ -246,6 +286,8 @@ impl FontManager {
                 BUILTIN_FAMILY.to_owned(),
                 FontSourceKind::BuiltIn,
                 font,
+                FontWeight::REGULAR,
+                FontStyle::Normal,
             )
         {
             manager.built_in = Some(id);
@@ -297,6 +339,25 @@ impl FontManager {
             FontSourceKind::Application,
             bytes.to_vec(),
             0,
+            FontWeight::REGULAR,
+            FontStyle::Normal,
+        )
+    }
+
+    pub fn register_font_variant(
+        &mut self,
+        family: impl Into<String>,
+        bytes: &[u8],
+        weight: FontWeight,
+        style: FontStyle,
+    ) -> Result<FontId, FontLoadError> {
+        self.database.register(
+            family.into(),
+            FontSourceKind::Application,
+            bytes.to_vec(),
+            0,
+            weight,
+            style,
         )
     }
 
@@ -311,6 +372,8 @@ impl FontManager {
             FontSourceKind::Application,
             bytes.to_vec(),
             collection_index,
+            FontWeight::REGULAR,
+            FontStyle::Normal,
         )
     }
 
@@ -320,12 +383,16 @@ impl FontManager {
         family: &str,
         bytes: &[u8],
         collection_index: u32,
+        weight: FontWeight,
+        style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
         self.database.register(
             family.to_owned(),
             FontSourceKind::System,
             bytes.to_vec(),
             collection_index,
+            weight,
+            style,
         )
     }
 
@@ -369,7 +436,7 @@ impl FontManager {
 
     pub(crate) fn resolve_chain(&self, request: &FontRequest) -> Vec<FontId> {
         let mut result = self.resolve_requested_chain(request);
-        result.extend(self.system_ui.iter().copied());
+        result.extend(self.sorted_faces(&self.system_ui, request));
         result.extend(self.system_fallbacks.iter().copied());
         if let Some(id) = self.built_in {
             result.push(id);
@@ -398,17 +465,31 @@ impl FontManager {
                                 .any(|candidate| candidate.eq_ignore_ascii_case(name))
                         })
                         .collect::<Vec<_>>();
-                    matches.sort_by_key(|(_, face)| face.source);
+                    matches.sort_by_key(|(_, face)| face_rank(face, request));
                     result.extend(matches.into_iter().map(|(index, _)| FontId(index as u16)));
                 }
                 FontFamily::SystemUi | FontFamily::SansSerif => {
-                    result.extend(self.system_ui.iter().copied());
+                    result.extend(self.sorted_faces(&self.system_ui, request));
                 }
-                FontFamily::Monospace => result.extend(self.monospace.iter().copied()),
+                FontFamily::Monospace => {
+                    result.extend(self.sorted_faces(&self.monospace, request));
+                }
             }
         }
         deduplicate(&mut result);
         result
+    }
+
+    fn sorted_faces(&self, ids: &[FontId], request: &FontRequest) -> Vec<FontId> {
+        let mut ids = ids.to_vec();
+        ids.sort_by_key(|id| {
+            self.database
+                .faces
+                .get(id.0 as usize)
+                .map(|face| face_rank(face, request))
+                .unwrap_or((FontSourceKind::BuiltIn, 1, u16::MAX))
+        });
+        ids
     }
 
     pub(crate) fn chain_with_primary(&self, primary: FontId) -> Vec<FontId> {
@@ -489,6 +570,14 @@ impl Default for FontManager {
     }
 }
 
+fn face_rank(face: &FontFace, request: &FontRequest) -> (FontSourceKind, u8, u16) {
+    (
+        face.source,
+        u8::from(face.style != request.style),
+        face.weight.0.abs_diff(request.weight.0),
+    )
+}
+
 fn deduplicate(ids: &mut Vec<FontId>) {
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(*id));
@@ -536,6 +625,45 @@ mod tests {
             manager.register_font("Broken", b"not a font"),
             Err(FontLoadError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn requested_weight_and_style_select_the_closest_registered_face() {
+        let mut manager = FontManager::empty();
+        let regular = manager
+            .register_font_variant(
+                "Typography Test",
+                BUILTIN_FONT,
+                FontWeight::REGULAR,
+                FontStyle::Normal,
+            )
+            .unwrap();
+        let semibold_italic = manager
+            .register_font_variant(
+                "Typography Test",
+                BUILTIN_FONT,
+                FontWeight::SEMIBOLD,
+                FontStyle::Italic,
+            )
+            .unwrap();
+        let families = FontFamilyList::new([FontFamily::named("Typography Test")]);
+
+        assert_eq!(
+            manager
+                .resolve_font(&FontRequest::families(families.clone()))
+                .font,
+            Some(regular)
+        );
+        assert_eq!(
+            manager
+                .resolve_font(
+                    &FontRequest::families(families)
+                        .with_weight(FontWeight::SEMIBOLD)
+                        .with_style(FontStyle::Italic)
+                )
+                .font,
+            Some(semibold_italic)
+        );
     }
 
     #[test]

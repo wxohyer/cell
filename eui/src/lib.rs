@@ -50,7 +50,7 @@ pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 pub use font::{
     FontAtlas, FontDatabase, FontFamily, FontFamilyList, FontId, FontLoadError, FontManager,
     FontRegistrationReport, FontRequest, FontResolution, FontResolutionStatus, FontRole,
-    FontSourceKind, SharedFontAtlas,
+    FontSourceKind, FontStyle, FontWeight, SharedFontAtlas, TextLayoutOptions,
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{
@@ -71,7 +71,7 @@ pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
 pub use style::{
     FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
-    ThemeTypography, ThemeValidationError, contrast_ratio,
+    ThemeTypography, ThemeValidationError, TypographyToken, contrast_ratio,
 };
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widget_api::*;

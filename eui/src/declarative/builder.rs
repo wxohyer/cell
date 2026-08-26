@@ -26,8 +26,10 @@ use crate::{
         ListViewStyle, Menu, MenuEntry, MenuMode, Message, MessageConfig, MessageKind,
         NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
         SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
-        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, UiActionKind, UiFrame,
-        UiScene, Widget, WidgetId, WidgetRef,
+        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography,
+        TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
+        TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId,
+        WidgetRef,
     },
 };
 
@@ -385,8 +387,8 @@ impl WidgetFactoryRegistry {
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
-            Activated, Closed, Collapsed, Expanded, Opened, SelectionChanged, Submitted,
-            ValueChanged,
+            Activated, Cancelled, Closed, Collapsed, Completed, Expanded, Opened, SelectionChanged,
+            Submitted, ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -547,6 +549,66 @@ impl WidgetFactoryRegistry {
             &["text"],
             &[],
             NoChildren
+        );
+        let mut typography_descriptor = builtin_descriptor(
+            "Typography",
+            Some(Text),
+            &[
+                "text",
+                "variant",
+                "level",
+                "type",
+                "disabled",
+                "mark",
+                "code",
+                "keyboard",
+                "underline",
+                "delete",
+                "strong",
+                "italic",
+                "copyable",
+                "copy-text",
+                "editable",
+                "editing",
+                "edit-max-length",
+                "ellipsis",
+                "ellipsis-rows",
+                "expandable",
+                "collapsible",
+                "expanded",
+                "suffix",
+                "expand-symbol",
+                "collapse-symbol",
+                "bind",
+            ],
+            &[
+                Completed,
+                Opened,
+                ValueChanged,
+                Submitted,
+                Cancelled,
+                Expanded,
+                Collapsed,
+            ],
+            NoChildren,
+        );
+        typography_descriptor.style_properties.extend(
+            [
+                "color",
+                "line-height",
+                "margin-top",
+                "margin-bottom",
+                "mark-background",
+                "code-background",
+                "code-border-color",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        self.add_builtin(
+            typography_descriptor,
+            Some(typography_binding()),
+            |builder, element, style| Ok(Box::new(builder.build_typography(element, style)?)),
         );
         builtin!(
             "Icon",
@@ -1041,6 +1103,25 @@ fn apply_label_binding(
     true
 }
 
+fn apply_typography_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Typography>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text_content() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
 fn apply_button_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -1268,6 +1349,10 @@ fn apply_segmented_binding(
 
 fn label_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
+}
+
+fn typography_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
 }
 
 fn button_binding() -> WidgetBindingAdapter {
@@ -1848,6 +1933,139 @@ impl Builder<'_> {
         } else {
             Label::new(element_text(element))
         })
+    }
+
+    fn build_typography(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Typography, DeclarativeError> {
+        let variant = match property(element, style, "variant").unwrap_or("text") {
+            "text" => TypographyVariant::Text,
+            "paragraph" => TypographyVariant::Paragraph,
+            "title" => {
+                TypographyVariant::title(u64_property(element, style, "level")?.unwrap_or(1) as u8)
+            }
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Typography variant must be text, paragraph, or title, got '{value}'"),
+                ));
+            }
+        };
+        let mut typography = Typography::new(element_text(element), variant);
+        typography.set_tone(match property(element, style, "type").unwrap_or("default") {
+            "default" => TypographyTone::Default,
+            "secondary" => TypographyTone::Secondary,
+            "success" => TypographyTone::Success,
+            "warning" => TypographyTone::Warning,
+            "danger" => TypographyTone::Danger,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "Typography type must be default, secondary, success, warning, or danger, got '{value}'"
+                    ),
+                ));
+            }
+        });
+        typography.set_disabled(bool_property(element, style, "disabled")?.unwrap_or(false));
+        typography.set_decorations(TypographyDecorations {
+            mark: bool_property(element, style, "mark")?.unwrap_or(false),
+            code: bool_property(element, style, "code")?.unwrap_or(false),
+            keyboard: bool_property(element, style, "keyboard")?.unwrap_or(false),
+            underline: bool_property(element, style, "underline")?.unwrap_or(false),
+            delete: bool_property(element, style, "delete")?.unwrap_or(false),
+            strong: bool_property(element, style, "strong")?.unwrap_or(false),
+            italic: bool_property(element, style, "italic")?.unwrap_or(false),
+        });
+        if bool_property(element, style, "copyable")?.unwrap_or(false) {
+            typography.set_copyable(Some(TypographyCopyable {
+                text: property(element, style, "copy-text").map(str::to_owned),
+            }));
+        }
+        if bool_property(element, style, "editable")?.unwrap_or(false) {
+            typography.set_editable(Some(TypographyEditable {
+                max_length: u64_property(element, style, "edit-max-length")?
+                    .map(|value| value as usize),
+            }));
+            typography.set_editing(bool_property(element, style, "editing")?.unwrap_or(false));
+        }
+        if bool_property(element, style, "ellipsis")?.unwrap_or(false)
+            || property(element, style, "ellipsis-rows").is_some()
+        {
+            typography.set_ellipsis(Some(TypographyEllipsis {
+                rows: u64_property(element, style, "ellipsis-rows")?.unwrap_or(1) as u16,
+                expandable: bool_property(element, style, "expandable")?.unwrap_or(false),
+                collapsible: bool_property(element, style, "collapsible")?.unwrap_or(false),
+                suffix: property(element, style, "suffix")
+                    .unwrap_or_default()
+                    .to_owned(),
+                expand_symbol: property(element, style, "expand-symbol")
+                    .unwrap_or("展开")
+                    .to_owned(),
+                collapse_symbol: property(element, style, "collapse-symbol")
+                    .unwrap_or("收起")
+                    .to_owned(),
+            }));
+            typography.set_expanded(bool_property(element, style, "expanded")?.unwrap_or(false));
+        }
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "color",
+                "font-size",
+                "line-height",
+                "font-family",
+                "margin-top",
+                "margin-bottom",
+                "padding",
+                "mark-background",
+                "code-background",
+                "code-border-color",
+                "corner-radius",
+            ],
+        ) {
+            let target = typography.style_mut();
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.color = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = number(element, style, "line-height")? {
+                target.line_height = value.max(0.1);
+            }
+            if let Some(value) = property(element, style, "font-family") {
+                target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+                    build_error(element, format!("invalid font-family '{value}': {error}"))
+                })?);
+            }
+            if let Some(value) = number(element, style, "margin-top")? {
+                target.margin_top = value.max(0.0);
+            }
+            if let Some(value) = number(element, style, "margin-bottom")? {
+                target.margin_bottom = value.max(0.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.inline_padding = value;
+            }
+            if let Some(value) = color(element, style, "mark-background")?.flatten() {
+                target.mark_background = value;
+            }
+            if let Some(value) = color(element, style, "code-background")?.flatten() {
+                target.code_background = value;
+            }
+            if let Some(value) = color(element, style, "code-border-color")?.flatten() {
+                target.code_border = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+        }
+        Ok(typography)
     }
 
     fn build_icon(
@@ -4624,7 +4842,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 36);
+        assert_eq!(descriptors.len(), 37);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(
@@ -4641,6 +4859,14 @@ mod tests {
                 .properties
                 .iter()
                 .any(|property| property == "on-click")
+        );
+        let typography = registry.descriptor("Typography").unwrap();
+        assert_eq!(typography.default_binding, Some(BindingProperty::Text));
+        assert!(
+            typography
+                .style_properties
+                .iter()
+                .any(|property| property == "line-height")
         );
         assert_eq!(button.actions, vec![UiActionKind::Activated]);
         assert_eq!(button.child_policy, WidgetChildPolicy::None);
@@ -5156,6 +5382,42 @@ mod tests {
                 .style()
                 .background,
             Some(Theme::light().palette.field)
+        );
+    }
+
+    #[test]
+    fn builds_antd_normalized_typography_from_xml_and_css() {
+        let styles =
+            StyleSheet::parse(".lead { line-height: 1.8; color: #52c41a; margin-bottom: 12; }")
+                .unwrap();
+        let mut output = UiDocument::parse(
+            r#"<Typography id="lead" class="lead" variant="title" level="2"
+                            type="success" underline="true" strong="true" copyable="true"
+                            ellipsis="true" ellipsis-rows="2" expandable="true">
+                 EUI Typography
+               </Typography>"#,
+        )
+        .unwrap()
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+        let root = output.take_root();
+        let typography = root
+            .as_any()
+            .downcast_ref::<Typography>()
+            .expect("Typography XML should build Typography");
+        assert_eq!(typography.variant(), TypographyVariant::Title(2));
+        assert_eq!(typography.tone(), TypographyTone::Success);
+        assert!(typography.decorations().underline);
+        assert!(typography.decorations().strong);
+        assert!(typography.copyable().is_some());
+        assert_eq!(typography.ellipsis().unwrap().rows, 2);
+        assert!(typography.ellipsis().unwrap().expandable);
+        assert_eq!(typography.style().font_size, 30.0);
+        assert_eq!(typography.style().line_height, 1.8);
+        assert_eq!(typography.style().margin_bottom, 12.0);
+        assert_eq!(
+            typography.style().color,
+            Color32::from_rgb(0x52, 0xc4, 0x1a)
         );
     }
 

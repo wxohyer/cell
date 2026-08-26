@@ -4,10 +4,10 @@ use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{
-    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_font,
+    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_options,
 };
 use crate::{
-    font::{FontFamilyList, FontRequest, FontRole},
+    font::{FontFamilyList, FontRequest, FontRole, TextLayoutOptions},
     renderer::Renderer,
 };
 
@@ -63,11 +63,17 @@ impl Widget for Text {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        estimate_text_size_with_font(
+        estimate_text_size_with_options(
             &self.content,
             self.style.font_size,
-            self.style.font_role,
-            self.style.font_families.as_ref(),
+            &FontRequest {
+                families: self.style.font_families.clone(),
+                ..FontRequest::role(self.style.font_role)
+            },
+            TextLayoutOptions {
+                line_height: self.style.line_height,
+                ..TextLayoutOptions::default()
+            },
         )
     }
 
@@ -87,15 +93,18 @@ impl Widget for Text {
 
     fn render(&self, renderer: &mut Renderer) {
         let request = FontRequest {
-            role: self.style.font_role,
             families: self.style.font_families.clone(),
+            ..FontRequest::role(self.style.font_role)
         };
-        renderer.draw_text_with_request(
+        renderer.draw_text_with_request_and_options(
             self.bounds.min,
             &self.content,
             self.style.color,
             self.style.font_size,
-            None,
+            TextLayoutOptions {
+                line_height: self.style.line_height,
+                ..TextLayoutOptions::default()
+            },
             &request,
         );
     }
@@ -123,6 +132,7 @@ impl Widget for Text {
 pub struct TextStyle {
     pub color: Color32,
     pub font_size: f32,
+    pub line_height: f32,
     pub font_role: FontRole,
     pub font_families: Option<FontFamilyList>,
 }
@@ -131,7 +141,8 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             color: Color32::white(),
-            font_size: 15.0,
+            font_size: 14.0,
+            line_height: 1.571_428_5,
             font_role: FontRole::Body,
             font_families: None,
         }

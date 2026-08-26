@@ -5,7 +5,9 @@ use std::{
 
 use math::Vec2;
 
-use crate::font::{FontAtlas, FontFamilyList, FontRole, SharedFontAtlas};
+use crate::font::{
+    FontAtlas, FontFamilyList, FontRequest, FontRole, SharedFontAtlas, TextLayoutOptions,
+};
 
 thread_local! {
     static ACTIVE_FONT_ATLAS: RefCell<Option<SharedFontAtlas>> = const { RefCell::new(None) };
@@ -57,6 +59,34 @@ pub fn estimate_text_size_with_font(
             let mut atlas = poisoned.into_inner();
             measure(&mut atlas, text, font_size, role, families)
         }
+    }
+}
+
+pub fn estimate_text_size_with_options(
+    text: &str,
+    font_size: f32,
+    request: &FontRequest,
+    options: TextLayoutOptions,
+) -> Vec2 {
+    if text.is_empty() {
+        return Vec2::ZERO;
+    }
+    let measure = |atlas: &mut FontAtlas| {
+        atlas
+            .layout_text_with_request_and_options(text, font_size, Vec2::ZERO, options, request)
+            .bounds
+            .size()
+    };
+    if let Some(shared) = ACTIVE_FONT_ATLAS.with(|active| active.borrow().clone())
+        && let Ok(mut atlas) = shared.try_borrow_mut()
+    {
+        return measure(&mut atlas);
+    }
+    static FONT_ATLAS: OnceLock<Mutex<FontAtlas>> = OnceLock::new();
+    let atlas = FONT_ATLAS.get_or_init(|| Mutex::new(FontAtlas::default()));
+    match atlas.lock() {
+        Ok(mut atlas) => measure(&mut atlas),
+        Err(poisoned) => measure(&mut poisoned.into_inner()),
     }
 }
 

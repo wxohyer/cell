@@ -20,7 +20,7 @@ mod system;
 
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
-    FontResolution, FontResolutionStatus, FontRole, FontSourceKind,
+    FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,
 };
 
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
@@ -40,6 +40,22 @@ pub struct TextGlyph {
 pub struct TextLayout {
     pub bounds: Rect,
     pub glyphs: Vec<TextGlyph>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLayoutOptions {
+    pub max_width: Option<f32>,
+    /// Unitless multiplier applied to the font size.
+    pub line_height: f32,
+}
+
+impl Default for TextLayoutOptions {
+    fn default() -> Self {
+        Self {
+            max_width: None,
+            line_height: 1.15,
+        }
+    }
 }
 
 /// 通过字形索引 + 像素大小作为缓存 key
@@ -63,6 +79,7 @@ struct TextLayoutKey {
     text: String,
     font_size_bits: u32,
     max_width_bits: Option<u32>,
+    line_height_bits: u32,
     chain: Box<[FontId]>,
 }
 
@@ -205,7 +222,16 @@ impl FontAtlas {
         font_id: FontId,
     ) -> TextLayout {
         let chain = self.manager.chain_with_primary(font_id);
-        self.layout_text_with_chain(text, font_size, origin, max_width, &chain)
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            origin,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
     }
 
     pub fn measure_text_with_role(
@@ -216,9 +242,18 @@ impl FontAtlas {
         role: FontRole,
     ) -> Vec2 {
         let chain = self.manager.resolve_chain(&FontRequest::role(role));
-        self.layout_text_with_chain(text, font_size, Vec2::ZERO, max_width, &chain)
-            .bounds
-            .size()
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
+        .bounds
+        .size()
     }
 
     pub fn measure_text_with_families(
@@ -229,9 +264,18 @@ impl FontAtlas {
         families: FontFamilyList,
     ) -> Vec2 {
         let chain = self.manager.resolve_chain(&FontRequest::families(families));
-        self.layout_text_with_chain(text, font_size, Vec2::ZERO, max_width, &chain)
-            .bounds
-            .size()
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
+        .bounds
+        .size()
     }
 
     /// Returns cumulative retained text-layout cache statistics.
@@ -251,8 +295,28 @@ impl FontAtlas {
         max_width: Option<f32>,
         request: &FontRequest,
     ) -> TextLayout {
+        self.layout_text_with_request_and_options(
+            text,
+            font_size,
+            origin,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            request,
+        )
+    }
+
+    pub fn layout_text_with_request_and_options(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> TextLayout {
         let chain = self.manager.resolve_chain(request);
-        self.layout_text_with_chain(text, font_size, origin, max_width, &chain)
+        self.layout_text_with_chain(text, font_size, origin, options, &chain)
     }
 
     fn layout_text_with_chain(
@@ -260,7 +324,7 @@ impl FontAtlas {
         text: &str,
         font_size: f32,
         origin: Vec2,
-        max_width: Option<f32>,
+        options: TextLayoutOptions,
         chain: &[FontId],
     ) -> TextLayout {
         if text.is_empty() || self.manager.database().is_empty() || chain.is_empty() {
@@ -271,11 +335,17 @@ impl FontAtlas {
         }
 
         let font_size = finite_non_negative(font_size);
-        let max_width = max_width.map(finite_non_negative);
+        let max_width = options.max_width.map(finite_non_negative);
+        let line_height = if options.line_height.is_finite() {
+            options.line_height.max(0.1)
+        } else {
+            TextLayoutOptions::default().line_height
+        };
         let key = TextLayoutKey {
             text: text.to_owned(),
             font_size_bits: font_size.to_bits(),
             max_width_bits: max_width.map(f32::to_bits),
+            line_height_bits: line_height.to_bits(),
             chain: chain.into(),
         };
         if let Some(layout) = self.text_layouts.get(&key) {
@@ -289,7 +359,7 @@ impl FontAtlas {
         layout.reset(&LayoutSettings {
             max_width: max_width.map(|width| width * scale_factor),
             max_height: None,
-            line_height: 1.15,
+            line_height,
             ..Default::default()
         });
 
@@ -352,7 +422,7 @@ impl FontAtlas {
                 logical_width = logical_width.max((width - line.padding / scale_factor).max(0.0));
             }
         }
-        let logical_height = (layout.height() / scale_factor).max(font_size * 1.15);
+        let logical_height = (layout.height() / scale_factor).max(font_size * line_height);
         let cached = TextLayout {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(logical_width, logical_height)),
             glyphs: glyph_quads,
@@ -709,6 +779,37 @@ mod tests {
             translated.glyphs[0].rect.min,
             first.glyphs[0].rect.min + Vec2::new(17.0, 23.0)
         );
+    }
+
+    #[test]
+    fn line_height_participates_in_layout_and_cache_identity() {
+        let mut atlas = FontAtlas::default();
+        let request = FontRequest::role(FontRole::Body);
+        let compact = atlas.layout_text_with_request_and_options(
+            "First line\nSecond line",
+            14.0,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width: Some(200.0),
+                line_height: 1.2,
+            },
+            &request,
+        );
+        let relaxed = atlas.layout_text_with_request_and_options(
+            "First line\nSecond line",
+            14.0,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width: Some(200.0),
+                line_height: 1.8,
+            },
+            &request,
+        );
+        let (_, misses, entries) = atlas.text_layout_cache_stats();
+
+        assert!(relaxed.bounds.height() > compact.bounds.height());
+        assert_eq!(misses, 2);
+        assert_eq!(entries, 2);
     }
 
     #[test]

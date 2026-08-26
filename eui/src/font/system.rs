@@ -3,6 +3,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::FontId;
 use super::{FontManager, FontRegistrationReport};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{FontStyle, FontWeight};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrationReport {
@@ -30,6 +32,36 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
             FontClass::SystemUi,
             &mut report,
         );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::SystemUi,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+            &mut report,
+        );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::SystemUi,
+            FontWeight::REGULAR,
+            FontStyle::Italic,
+            &mut report,
+        );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::SystemUi,
+            FontWeight::SEMIBOLD,
+            FontStyle::Italic,
+            &mut report,
+        );
     }
     register_query(
         manager,
@@ -41,8 +73,35 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
         },
         "system-ui",
         FontClass::SystemUi,
+        FontWeight::REGULAR,
+        FontStyle::Normal,
         &mut report,
     );
+    for (weight, style) in [
+        (FontWeight::SEMIBOLD, FontStyle::Normal),
+        (FontWeight::REGULAR, FontStyle::Italic),
+        (FontWeight::SEMIBOLD, FontStyle::Italic),
+    ] {
+        register_query(
+            manager,
+            &database,
+            &mut registered,
+            Query {
+                families: &[Family::SansSerif],
+                weight: fontdb::Weight(weight.0),
+                style: match style {
+                    FontStyle::Normal => fontdb::Style::Normal,
+                    FontStyle::Italic => fontdb::Style::Italic,
+                },
+                ..Query::default()
+            },
+            "system-ui",
+            FontClass::SystemUi,
+            weight,
+            style,
+            &mut report,
+        );
+    }
     for family in platform_fallback_families() {
         register_named(
             manager,
@@ -63,8 +122,35 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
         },
         "monospace",
         FontClass::Monospace,
+        FontWeight::REGULAR,
+        FontStyle::Normal,
         &mut report,
     );
+    for (weight, style) in [
+        (FontWeight::SEMIBOLD, FontStyle::Normal),
+        (FontWeight::REGULAR, FontStyle::Italic),
+        (FontWeight::SEMIBOLD, FontStyle::Italic),
+    ] {
+        register_query(
+            manager,
+            &database,
+            &mut registered,
+            Query {
+                families: &[Family::Monospace],
+                weight: fontdb::Weight(weight.0),
+                style: match style {
+                    FontStyle::Normal => fontdb::Style::Normal,
+                    FontStyle::Italic => fontdb::Style::Italic,
+                },
+                ..Query::default()
+            },
+            "monospace",
+            FontClass::Monospace,
+            weight,
+            style,
+            &mut report,
+        );
+    }
     report
 }
 
@@ -107,6 +193,42 @@ fn register_named(
         },
         family,
         class,
+        FontWeight::REGULAR,
+        FontStyle::Normal,
+        report,
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn register_named_variant(
+    manager: &mut FontManager,
+    database: &fontdb::Database,
+    registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
+    family: &str,
+    class: FontClass,
+    weight: FontWeight,
+    style: FontStyle,
+    report: &mut FontRegistrationReport,
+) {
+    use fontdb::{Family, Query};
+    register_query(
+        manager,
+        database,
+        registered,
+        Query {
+            families: &[Family::Name(family)],
+            weight: fontdb::Weight(weight.0),
+            style: match style {
+                FontStyle::Normal => fontdb::Style::Normal,
+                FontStyle::Italic => fontdb::Style::Italic,
+            },
+            ..Query::default()
+        },
+        family,
+        class,
+        weight,
+        style,
         report,
     );
 }
@@ -119,6 +241,8 @@ fn register_query(
     query: fontdb::Query<'_>,
     alias: &str,
     class: FontClass,
+    weight: FontWeight,
+    style: FontStyle,
     report: &mut FontRegistrationReport,
 ) {
     let Some(database_id) = database.query(&query) else {
@@ -131,7 +255,7 @@ fn register_query(
         return;
     }
     let registration = database.with_face_data(database_id, |bytes, face_index| {
-        manager.register_system_face(alias, bytes, face_index)
+        manager.register_system_face(alias, bytes, face_index, weight, style)
     });
     match registration {
         Some(Ok(id)) => {

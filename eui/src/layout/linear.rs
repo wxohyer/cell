@@ -178,6 +178,10 @@ impl LinearPanel {
             Orientation::Vertical => (max_size.x - self.padding.x * 2.0).max(0.0),
             Orientation::Horizontal => (max_size.y - self.padding.y * 2.0).max(0.0),
         };
+        let content_max = Vec2::new(
+            (max_size.x - self.padding.x * 2.0).max(0.0),
+            (max_size.y - self.padding.y * 2.0).max(0.0),
+        );
 
         for child in self.children.iter_mut() {
             if !child.visibility().participates_in_layout() {
@@ -187,7 +191,10 @@ impl LinearPanel {
                 child.arrange(Rect::from_min_max(origin, origin + max_size));
                 continue;
             }
-            let pref = child.measure(LayoutConstraints::loose(max_size));
+            // Match the constraints used by `measure`: padding is not part of
+            // the child's available width. Using the full panel width here can
+            // under-measure wrapped text, then arrange it into a narrower rect.
+            let pref = child.measure(LayoutConstraints::loose(content_max));
             let child_origin;
             let child_max;
             match self.orientation {

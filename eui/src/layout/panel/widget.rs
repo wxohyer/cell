@@ -265,6 +265,39 @@ impl Panel {
         }
     }
 
+    fn measure_flow_children(&self, viewport_width: f32) -> (f32, f32, Vec<(WidgetId, Vec2)>) {
+        let mut content_height = 0.0;
+        let mut max_child_width: f32 = 0.0;
+        let mut flow_count = 0usize;
+        let mut sizes = Vec::new();
+
+        for child in &self.children {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+
+            // Keep the intrinsic width for genuinely wide content, then
+            // remeasure height at the width that arrange will actually use.
+            // Wrapped text and other width-sensitive children cannot reuse the
+            // height returned by an unconstrained preferred-size query.
+            let intrinsic = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
+            let width = intrinsic.x.max(viewport_width);
+            let measured = child.measure(LayoutConstraints::loose(Vec2::new(width, f32::INFINITY)));
+            let size = Vec2::new(width, measured.y);
+            if flow_count > 0 {
+                content_height += self.spacing;
+            }
+            content_height += size.y;
+            max_child_width = max_child_width.max(size.x);
+            flow_count += 1;
+            sizes.push((child.id(), size));
+        }
+
+        (content_height, max_child_width, sizes)
+    }
+
     fn sync_scrollbar_thumb(&mut self, axis: ScrollAxis) {
         let (track, viewport_extent, content_extent, metrics) = match axis {
             ScrollAxis::Horizontal => (
@@ -545,26 +578,6 @@ impl Widget for Panel {
         }
         self.in_layout = true;
         self.style.normalize_layout_metrics();
-        let mut content_height = 0.0;
-        let mut max_child_width: f32 = 0.0;
-        let mut non_modal_count: usize = 0;
-        let mut flow_preferred_sizes = Vec::new();
-        for child in self.children.iter() {
-            if !child.visibility().participates_in_layout()
-                || child.layout_participation() == LayoutParticipation::Overlay
-            {
-                continue;
-            }
-            let preferred = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
-            if non_modal_count > 0 {
-                content_height += self.spacing;
-            }
-            content_height += preferred.y;
-            max_child_width = max_child_width.max(preferred.x);
-            non_modal_count += 1;
-            flow_preferred_sizes.push((child.id(), preferred));
-        }
-
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
         let reserved_scrollbar_space = if self.style.scrollbar.overlay {
             0.0
@@ -575,7 +588,8 @@ impl Widget for Panel {
         let mut inner_width = (max_size.x - self.padding * 2.0).max(0.0);
         let mut inner_height = (max_size.y - self.padding * 2.0).max(0.0);
 
-        for _ in 0..2 {
+        for _ in 0..4 {
+            let (content_height, max_child_width, _) = self.measure_flow_children(inner_width);
             let needs_vertical = content_height > inner_height + f32::EPSILON;
             let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
 
@@ -607,6 +621,9 @@ impl Widget for Panel {
             inner_width = new_inner_width;
             inner_height = new_inner_height;
         }
+
+        let (content_height, max_child_width, flow_preferred_sizes) =
+            self.measure_flow_children(inner_width);
 
         let needs_vertical = content_height > inner_height + f32::EPSILON;
         let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
@@ -647,10 +664,7 @@ impl Widget for Panel {
             self.dirty = true;
         }
 
-        self.flow_layout_sizes = flow_preferred_sizes
-            .into_iter()
-            .map(|(id, preferred)| (id, Vec2::new(preferred.x.max(viewport_width), preferred.y)))
-            .collect();
+        self.flow_layout_sizes = flow_preferred_sizes;
         for child in self.children.iter_mut() {
             let child_widget = child.as_mut();
             if !child_widget.visibility().participates_in_layout() {

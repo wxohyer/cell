@@ -4,7 +4,7 @@ use math::{Color32, CornerRadii, Stroke, Vec2};
 use thiserror::Error;
 
 use crate::{
-    font::FontRole,
+    font::{FontRole, FontWeight},
     frame::{Margin, Shadow},
     motion::MotionTheme,
 };
@@ -47,13 +47,25 @@ pub struct ThemeMetrics {
 }
 
 /// Semantic font roles used by theme-managed widgets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypographyToken {
+    pub font_role: FontRole,
+    pub font_size: f32,
+    /// Unitless multiplier applied to the font size.
+    pub line_height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeTypography {
     pub ui: FontRole,
     pub body: FontRole,
     pub title: FontRole,
     pub code: FontRole,
     pub monospace: FontRole,
+    pub text: TypographyToken,
+    pub paragraph: TypographyToken,
+    pub titles: [TypographyToken; 5],
+    pub strong_weight: FontWeight,
 }
 
 impl Default for ThemeTypography {
@@ -64,7 +76,51 @@ impl Default for ThemeTypography {
             title: FontRole::Title,
             code: FontRole::Code,
             monospace: FontRole::Monospace,
+            text: TypographyToken {
+                font_role: FontRole::Body,
+                font_size: 14.0,
+                line_height: 1.571_428_5,
+            },
+            paragraph: TypographyToken {
+                font_role: FontRole::Body,
+                font_size: 14.0,
+                line_height: 1.571_428_5,
+            },
+            titles: [
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 38.0,
+                    line_height: 1.210_526_3,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 30.0,
+                    line_height: 1.266_666_7,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 24.0,
+                    line_height: 1.333_333_4,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 20.0,
+                    line_height: 1.4,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 16.0,
+                    line_height: 1.5,
+                },
+            ],
+            strong_weight: FontWeight::SEMIBOLD,
         }
+    }
+}
+
+impl ThemeTypography {
+    pub fn title(self, level: u8) -> TypographyToken {
+        self.titles[usize::from(level.clamp(1, 5) - 1)]
     }
 }
 
@@ -188,6 +244,70 @@ impl Theme {
                     name,
                     value,
                     requirement: "non-negative",
+                });
+            }
+        }
+
+        for (name, value) in [
+            ("typography.text.font_size", self.typography.text.font_size),
+            (
+                "typography.text.line_height",
+                self.typography.text.line_height,
+            ),
+            (
+                "typography.paragraph.font_size",
+                self.typography.paragraph.font_size,
+            ),
+            (
+                "typography.paragraph.line_height",
+                self.typography.paragraph.line_height,
+            ),
+            (
+                "typography.title1.font_size",
+                self.typography.titles[0].font_size,
+            ),
+            (
+                "typography.title1.line_height",
+                self.typography.titles[0].line_height,
+            ),
+            (
+                "typography.title2.font_size",
+                self.typography.titles[1].font_size,
+            ),
+            (
+                "typography.title2.line_height",
+                self.typography.titles[1].line_height,
+            ),
+            (
+                "typography.title3.font_size",
+                self.typography.titles[2].font_size,
+            ),
+            (
+                "typography.title3.line_height",
+                self.typography.titles[2].line_height,
+            ),
+            (
+                "typography.title4.font_size",
+                self.typography.titles[3].font_size,
+            ),
+            (
+                "typography.title4.line_height",
+                self.typography.titles[3].line_height,
+            ),
+            (
+                "typography.title5.font_size",
+                self.typography.titles[4].font_size,
+            ),
+            (
+                "typography.title5.line_height",
+                self.typography.titles[4].line_height,
+            ),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "greater than zero",
                 });
             }
         }
@@ -451,6 +571,16 @@ mod tests {
         assert!(matches!(
             theme.validate(),
             Err(ThemeValidationError::InsufficientContrast { .. })
+        ));
+
+        let mut theme = Theme::dark();
+        theme.typography.titles[0].line_height = 0.0;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InvalidMetric {
+                name: "typography.title1.line_height",
+                ..
+            })
         ));
     }
 }

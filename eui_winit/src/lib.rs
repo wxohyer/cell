@@ -495,7 +495,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.write_clipboard(text);
         }
         let output = self.app.process_frame(frame, self.logical_size);
-        self.animations_active = animations_active || self.app.needs_continuous_redraw();
+        // `process_frame` may mutate widgets after `frame.animations_active`
+        // was sampled (for example, a command opening a Drawer). Re-read the
+        // retained scene before putting a dirty-only host to sleep.
+        self.animations_active = animations_active
+            || self.app.runtime().needs_frame()
+            || self.app.needs_continuous_redraw();
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
         self.renderer.begin_frame();
 

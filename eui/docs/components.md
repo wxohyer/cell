@@ -248,6 +248,11 @@ top 与 bottom。它以 Modal 层 Portal 绘制，不参与父容器的普通布
 退出动效结束后恢复之前的焦点。`mask="false"` 时仅面板自身阻断指针，底层其余区域可继续
 命中。
 
+进入与退出只在状态边界执行一次布局；中间动画帧复用已安排的内容矩形，通过 Portal
+平移面板网格，不重复 measure/arrange 子树。应用在处理上一帧 Action 后调用
+`set_open` 时，宿主会重新检查 Scene 的待处理动画目标，保证 dirty-frame 模式不会在首个
+过渡帧前休眠。
+
 当前稳定范围包括四方向、默认 / large / 自定义尺寸、遮罩、Esc、关闭按钮、任意内容、
 焦点作用域和可逆进入 / 退出动效。多级 push、拖拽 resize、loading 骨架以及完整 CSS
 semantic region 定制尚未进入本阶段公共契约，后续可在不改变现有 Drawer 内容与 Overlay

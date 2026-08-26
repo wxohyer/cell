@@ -132,6 +132,7 @@ pub struct Drawer {
     motion: OverlayMotion,
     theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Drawer {
@@ -168,6 +169,7 @@ impl Drawer {
             motion: OverlayMotion::default(),
             theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -180,6 +182,7 @@ impl Drawer {
         if self.title != title {
             self.title = title;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -189,12 +192,14 @@ impl Drawer {
 
     pub fn content_mut(&mut self) -> &mut WidgetRef {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.content
     }
 
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn style(&self) -> &DrawerStyle {
@@ -204,6 +209,7 @@ impl Drawer {
     pub fn style_mut(&mut self) -> &mut DrawerStyle {
         self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -215,6 +221,7 @@ impl Drawer {
         if self.placement != placement {
             self.placement = placement;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -227,6 +234,7 @@ impl Drawer {
         if (self.style.size - size).abs() > f32::EPSILON {
             self.style.size = size;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -238,10 +246,15 @@ impl Drawer {
         if self.open == open {
             return None;
         }
+        let was_visible = self.visible_for_layout();
         self.open = open;
         self.close_pressed = false;
         self.mask_pressed = false;
         self.dirty = true;
+        // A fully collapsed Drawer is absent from the active widget index and
+        // has no prepared viewport. Opening it needs exactly one layout pass;
+        // reversing an active transition does not.
+        self.layout_dirty |= open && !was_visible;
         Some(if open {
             DrawerEvent::Opened
         } else {
@@ -282,6 +295,7 @@ impl Drawer {
             self.close_hovered = false;
             self.close_pressed = false;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -290,11 +304,11 @@ impl Drawer {
     }
 
     pub fn panel_bounds(&self) -> Rect {
-        self.panel_bounds
+        translated_rect(self.panel_bounds, self.motion_offset())
     }
 
     pub fn content_bounds(&self) -> Rect {
-        self.content_bounds
+        translated_rect(self.content_bounds, self.motion_offset())
     }
 
     fn visible_for_layout(&self) -> bool {
@@ -331,39 +345,34 @@ impl Drawer {
 
     fn update_geometry(&mut self) {
         let viewport = self.viewport_bounds;
-        let progress = self.motion.value().clamp(0.0, 1.0);
         let requested = finite_extent(self.style.size).max(self.style.min_size.max(0.0));
         self.panel_bounds = match self.placement {
             DrawerPlacement::Left => {
                 let width = requested.min(viewport.width());
-                let max_x = viewport.min.x + width * progress;
                 Rect::from_min_max(
-                    Vec2::new(max_x - width, viewport.min.y),
-                    Vec2::new(max_x, viewport.max.y),
+                    viewport.min,
+                    Vec2::new(viewport.min.x + width, viewport.max.y),
                 )
             }
             DrawerPlacement::Right => {
                 let width = requested.min(viewport.width());
-                let min_x = viewport.max.x - width * progress;
                 Rect::from_min_max(
-                    Vec2::new(min_x, viewport.min.y),
-                    Vec2::new(min_x + width, viewport.max.y),
+                    Vec2::new(viewport.max.x - width, viewport.min.y),
+                    viewport.max,
                 )
             }
             DrawerPlacement::Top => {
                 let height = requested.min(viewport.height());
-                let max_y = viewport.min.y + height * progress;
                 Rect::from_min_max(
-                    Vec2::new(viewport.min.x, max_y - height),
-                    Vec2::new(viewport.max.x, max_y),
+                    viewport.min,
+                    Vec2::new(viewport.max.x, viewport.min.y + height),
                 )
             }
             DrawerPlacement::Bottom => {
                 let height = requested.min(viewport.height());
-                let min_y = viewport.max.y - height * progress;
                 Rect::from_min_max(
-                    Vec2::new(viewport.min.x, min_y),
-                    Vec2::new(viewport.max.x, min_y + height),
+                    Vec2::new(viewport.min.x, viewport.max.y - height),
+                    viewport.max,
                 )
             }
         };
@@ -390,6 +399,20 @@ impl Drawer {
         } else {
             zero_rect()
         };
+    }
+
+    fn motion_offset(&self) -> Vec2 {
+        let hidden = 1.0 - self.motion.value().clamp(0.0, 1.0);
+        match self.placement {
+            DrawerPlacement::Left => Vec2::new(-self.panel_bounds.width() * hidden, 0.0),
+            DrawerPlacement::Right => Vec2::new(self.panel_bounds.width() * hidden, 0.0),
+            DrawerPlacement::Top => Vec2::new(0.0, -self.panel_bounds.height() * hidden),
+            DrawerPlacement::Bottom => Vec2::new(0.0, self.panel_bounds.height() * hidden),
+        }
+    }
+
+    fn animated_close_bounds(&self) -> Rect {
+        translated_rect(self.close_bounds, self.motion_offset())
     }
 
     fn render_close(&self, renderer: &mut Renderer) {
@@ -484,7 +507,7 @@ impl Widget for Drawer {
         if self.mask {
             self.viewport_bounds
         } else {
-            self.panel_bounds
+            self.panel_bounds()
         }
     }
 
@@ -504,57 +527,70 @@ impl Widget for Drawer {
                 None,
             );
         }
-        let border = (self.style.border_width > 0.0).then_some(StrokeStyle::new(
-            self.style.border_color,
-            self.style.border_width,
-        ));
-        renderer.draw_rounded_rect_with_shadow(
-            self.panel_bounds,
-            self.style.corner_radii,
-            Some(self.style.background),
-            border,
-            self.placement_shadow(),
-        );
-
-        let header_height = self.header_height();
-        if header_height > 0.0 {
-            let header = Rect::from_min_max(
-                self.panel_bounds.min,
-                Vec2::new(
-                    self.panel_bounds.max.x,
-                    self.panel_bounds.min.y + header_height,
-                ),
-            );
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(
-                        header.min.x,
-                        header.max.y - self.style.border_width.max(1.0),
-                    ),
-                    header.max,
-                ),
-                Some(self.style.border_color),
-                None,
-            );
-            if !self.title.is_empty() {
-                let text_size = estimate_text_size(&self.title, self.style.title_font_size);
-                renderer.draw_text(
-                    Vec2::new(
-                        header.min.x + self.style.content_padding.x,
-                        header.min.y + (header.height() - text_size.y).max(0.0) * 0.5,
-                    ),
-                    &self.title,
-                    self.style.title_color,
-                    self.style.title_font_size,
-                    None,
-                );
-            }
-            self.render_close(renderer);
+        if progress <= f32::EPSILON {
+            return;
         }
 
-        renderer.push_clip(self.content_bounds);
-        renderer.render_widget(self.content.as_ref());
-        renderer.pop_clip();
+        // The content is arranged once at its settled edge position. Animation
+        // only translates the emitted panel mesh, avoiding a full root layout
+        // and child reflow on every transition frame.
+        renderer.render_translated_clipped(
+            self.viewport_bounds,
+            self.motion_offset(),
+            |renderer| {
+                let border = (self.style.border_width > 0.0).then_some(StrokeStyle::new(
+                    self.style.border_color,
+                    self.style.border_width,
+                ));
+                renderer.draw_rounded_rect_with_shadow(
+                    self.panel_bounds,
+                    self.style.corner_radii,
+                    Some(self.style.background),
+                    border,
+                    self.placement_shadow(),
+                );
+
+                let header_height = self.header_height();
+                if header_height > 0.0 {
+                    let header = Rect::from_min_max(
+                        self.panel_bounds.min,
+                        Vec2::new(
+                            self.panel_bounds.max.x,
+                            self.panel_bounds.min.y + header_height,
+                        ),
+                    );
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(
+                                header.min.x,
+                                header.max.y - self.style.border_width.max(1.0),
+                            ),
+                            header.max,
+                        ),
+                        Some(self.style.border_color),
+                        None,
+                    );
+                    if !self.title.is_empty() {
+                        let text_size = estimate_text_size(&self.title, self.style.title_font_size);
+                        renderer.draw_text(
+                            Vec2::new(
+                                header.min.x + self.style.content_padding.x,
+                                header.min.y + (header.height() - text_size.y).max(0.0) * 0.5,
+                            ),
+                            &self.title,
+                            self.style.title_color,
+                            self.style.title_font_size,
+                            None,
+                        );
+                    }
+                    self.render_close(renderer);
+                }
+
+                renderer.push_clip(self.content_bounds);
+                renderer.render_widget(self.content.as_ref());
+                renderer.pop_clip();
+            },
+        );
     }
 
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
@@ -602,9 +638,10 @@ impl Widget for Drawer {
     }
 
     fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        if self.dirty || self.motion.is_active() {
+        let content_invalidation = self.content.invalidation();
+        if self.layout_dirty || content_invalidation.needs_layout() {
             super::widget::WidgetInvalidation::Layout
-        } else if self.content.is_dirty() {
+        } else if self.dirty || self.motion.is_active() || content_invalidation.needs_paint() {
             super::widget::WidgetInvalidation::Paint
         } else {
             super::widget::WidgetInvalidation::Clean
@@ -613,20 +650,25 @@ impl Widget for Drawer {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.content.mark_clean();
     }
 
     fn needs_frame(&self) -> bool {
-        self.motion.is_active()
+        self.motion.needs_update(self.open)
     }
 
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        let was_visible = self.visible_for_layout();
         let changed = self.motion.update(self.open, delta_seconds, motion_theme);
         if changed {
             self.dirty = true;
         }
         WidgetUpdate {
-            layout_requested: changed,
+            // Translation is paint-only. A closing transition requests layout
+            // once, when it becomes fully collapsed, so overlay/focus indexes
+            // drop the Drawer without relaying out every animation sample.
+            layout_requested: was_visible != self.visible_for_layout(),
             ..WidgetUpdate::default()
         }
     }
@@ -636,11 +678,16 @@ impl Widget for Drawer {
     }
 
     fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.content_bounds)
+        Some(self.content_bounds())
+    }
+
+    fn children_translation(&self) -> Vec2 {
+        self.motion_offset()
     }
 
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        rect_contains(self.close_bounds, position) || !rect_contains(self.panel_bounds, position)
+        rect_contains(self.animated_close_bounds(), position)
+            || !rect_contains(self.panel_bounds(), position)
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -671,6 +718,7 @@ impl Widget for Drawer {
             self.style.size = size;
             self.style.min_size = min_size;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -684,8 +732,9 @@ impl Widget for Drawer {
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
-        let in_close = self.closable && rect_contains(self.close_bounds, pointer.position);
-        let in_panel = rect_contains(self.panel_bounds, pointer.position);
+        let in_close =
+            self.closable && rect_contains(self.animated_close_bounds(), pointer.position);
+        let in_panel = rect_contains(self.panel_bounds(), pointer.position);
         let hovered_changed = self.close_hovered != in_close;
         if hovered_changed {
             self.close_hovered = in_close;
@@ -750,6 +799,10 @@ fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
 }
 
+fn translated_rect(rect: Rect, delta: Vec2) -> Rect {
+    Rect::from_min_max(rect.min + delta, rect.max + delta)
+}
+
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
@@ -799,6 +852,83 @@ mod tests {
                 assert_eq!(panel.height(), Drawer::DEFAULT_SIZE);
             }
         }
+    }
+
+    #[test]
+    fn externally_opened_drawer_requests_a_frame_and_animates_without_relayout() {
+        let mut drawer = Drawer::new(Box::new(Button::new("Content")));
+        drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+        drawer.mark_clean();
+        let settled_content = drawer.content().bounds();
+
+        assert!(drawer.set_open(true).is_some());
+        assert!(drawer.needs_frame());
+        assert_eq!(
+            drawer.invalidation(),
+            super::super::widget::WidgetInvalidation::Layout
+        );
+
+        drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+        drawer.mark_clean();
+        let start = drawer.panel_bounds().min.x;
+        let first = drawer.update_frame(1.0 / 60.0, MotionTheme::default());
+        let entered = drawer.panel_bounds().min.x;
+
+        assert!(!first.layout_requested);
+        assert!(entered < start);
+        assert!(entered > 1000.0 - Drawer::DEFAULT_SIZE);
+        assert_eq!(drawer.content().bounds(), settled_content);
+        assert_eq!(
+            drawer.invalidation(),
+            super::super::widget::WidgetInvalidation::Paint
+        );
+    }
+
+    #[test]
+    fn closing_drawer_requests_layout_only_when_it_becomes_collapsed() {
+        let mut drawer = opened_drawer(DrawerPlacement::Right);
+        drawer.mark_clean();
+        assert!(drawer.set_open(false).is_some());
+        assert!(drawer.needs_frame());
+
+        let first = drawer.update_frame(1.0 / 60.0, MotionTheme::default());
+        assert!(!first.layout_requested);
+        assert_eq!(drawer.visibility(), WidgetVisibility::Visible);
+
+        let finished = drawer.update_frame(1.0, MotionTheme::default());
+        assert!(finished.layout_requested);
+        assert_eq!(drawer.visibility(), WidgetVisibility::Collapsed);
+        assert!(!drawer.needs_frame());
+    }
+
+    #[test]
+    fn scene_exposes_drawer_target_changed_after_the_previous_frame() {
+        let drawer = Drawer::new(Box::new(Button::new("Content")));
+        let drawer_id = drawer.id();
+        let mut root = Panel::new();
+        root.push(drawer);
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(640.0, 360.0);
+        scene.update(size, UiInput::default());
+        assert!(!scene.needs_frame());
+
+        scene.with_widget_mut(drawer_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Drawer>()
+                .unwrap()
+                .set_open(true);
+        });
+        assert!(scene.needs_frame());
+
+        let frame = scene.update(
+            size,
+            UiInput {
+                delta_seconds: 1.0 / 60.0,
+                ..UiInput::default()
+            },
+        );
+        assert!(frame.animations_active);
     }
 
     #[test]

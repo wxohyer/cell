@@ -1502,6 +1502,51 @@ mod tests {
     }
 
     #[test]
+    fn drawer_command_wakes_dirty_mode_and_animation_is_paint_only_after_entry_layout() {
+        let mut showcase = UiShowcase::build();
+        let mut settled = showcase.benchmark_frame(0.0);
+        for _ in 0..120 {
+            if !settled.animations_active {
+                break;
+            }
+            settled = showcase.benchmark_frame(1.0 / 60.0);
+        }
+        assert!(!settled.animations_active);
+
+        assert!(showcase.execute("drawer-right"));
+        assert!(showcase.declarative.runtime().needs_frame());
+
+        let mut previous_x = f32::INFINITY;
+        let mut finished = false;
+        for index in 0..20 {
+            let frame = showcase.benchmark_frame(1.0 / 60.0);
+            if index == 0 {
+                assert_eq!(frame.timings.layout_passes, 1);
+            } else {
+                assert_eq!(frame.timings.layout_passes, 0);
+            }
+            let (open, panel_x) = showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(showcase.ids.showcase_drawer, |widget| {
+                    let drawer = widget.as_any().downcast_ref::<Drawer>().unwrap();
+                    (drawer.is_open(), drawer.panel_bounds().min.x)
+                })
+                .unwrap();
+            assert!(open, "the opening transition must not flash closed");
+            assert!(panel_x <= previous_x + 0.01);
+            previous_x = panel_x;
+            if !frame.animations_active {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished);
+        assert!(!showcase.declarative.runtime().needs_frame());
+    }
+
+    #[test]
     fn console_toggles_and_executes_standard_frame_commands() {
         let mut showcase = UiShowcase::build();
         assert!(!showcase.console_open());

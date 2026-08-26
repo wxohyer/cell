@@ -371,6 +371,12 @@ impl UiScene {
         self.window_focused
     }
 
+    /// Returns whether a widget transition is active or has an externally
+    /// changed target that the next scene update still needs to observe.
+    pub fn needs_frame(&self) -> bool {
+        self.animations_active || summarize_tree(self.root()).needs_frame
+    }
+
     /// Returns the authoritative back-to-front overlay stack for the last frame.
     pub fn overlay_manager(&self) -> &OverlayManager {
         &self.overlays

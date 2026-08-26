@@ -120,6 +120,13 @@ impl UiRuntime {
         }
     }
 
+    /// Whether the retained scene still needs a paced host frame to observe or
+    /// finish a transition. This includes targets changed by application code
+    /// after the previous [`UiFrame`](crate::UiFrame) was produced.
+    pub fn needs_frame(&self) -> bool {
+        self.scene.needs_frame()
+    }
+
     /// 请求触发激活事件（通常对应 Space/Enter）。
     pub fn activate(&mut self) {
         self.activate_requested = true;

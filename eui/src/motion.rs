@@ -114,6 +114,15 @@ impl OverlayMotion {
         self.value.is_active()
     }
 
+    /// Returns whether the channel still needs a frame to observe or reach
+    /// the requested visibility. External application mutations can change a
+    /// widget target after the scene has already produced its frame summary;
+    /// the target mismatch keeps the host awake until the next scene update
+    /// retargets the transition.
+    pub fn needs_update(&self, visible: bool) -> bool {
+        self.is_active() || self.value.target() != progress_target(visible)
+    }
+
     pub fn update(&mut self, visible: bool, delta_seconds: f32, theme: MotionTheme) -> bool {
         let before = self.value();
         let spec = theme.spec(visible, theme.overlay, theme.overlay);
@@ -261,6 +270,18 @@ mod tests {
         assert_eq!(motion.press(), 1.0);
         assert_eq!(motion.focus(), 1.0);
         assert!(!motion.is_active());
+    }
+
+    #[test]
+    fn overlay_reports_an_external_target_change_before_first_advance() {
+        let mut motion = OverlayMotion::default();
+        assert!(!motion.needs_update(false));
+        assert!(motion.needs_update(true));
+
+        motion.update(true, 0.0, MotionTheme::default());
+        assert!(motion.needs_update(true));
+        motion.update(true, 1.0, MotionTheme::default());
+        assert!(!motion.needs_update(true));
     }
 
     #[test]

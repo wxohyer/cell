@@ -27,6 +27,9 @@ Widget 只通过 `WidgetInvalidation` 报告三种状态：
 Arc，不复制 vertex、index、glyph 或诊断 range。普通子树变化时重建最终 mesh；Portal
 浮层动画则把静态场景保存为 checkpoint，每帧截断上一次浮层尾部并只追加新的浮层 mesh。
 Portal owner 集合变化会强制重建静态部分，避免层级、命中、焦点和绘制生命周期分离。
+Drawer 在进入边界安排一次最终内容矩形，动画阶段仅平移 Portal mesh 并更新遮罩透明度；
+退出到完全折叠时再请求一次布局以同步 Overlay 与焦点索引。应用处理 Action 后改变动画
+目标时，宿主还会读取 `UiRuntime::needs_frame()`，避免使用改变前的 `UiFrame` 状态错误休眠。
 
 `RetainerPanel` 仍用于显式隔离昂贵业务子树；它不是修复普通 Widget 性能的必需包装器。
 所有常规缓存都必须在无 Retainer 时成立。

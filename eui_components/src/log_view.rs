@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use eui::widgets::widget::{
     EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, estimate_text_size,
 };
@@ -81,15 +83,171 @@ impl Default for LogViewStyle {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TextPosition {
-    row: usize,
+    sequence: u64,
     byte: usize,
+}
+
+#[derive(Default)]
+struct LogStore {
+    rows: Vec<LogEntry>,
+    display_text: Vec<String>,
+    search_text: Vec<String>,
+    visible_indices: Vec<usize>,
+    visible_rank: HashMap<u64, usize>,
+    sequence_index: HashMap<u64, usize>,
+    query_folded: String,
+    kinds: Vec<LogKind>,
+}
+
+impl LogStore {
+    fn set_rows(&mut self, rows: Vec<LogEntry>) -> bool {
+        if self.rows == rows {
+            return false;
+        }
+        self.rows = rows;
+        self.rebuild_all();
+        true
+    }
+
+    fn append(&mut self, row: LogEntry) -> bool {
+        if self.sequence_index.contains_key(&row.sequence) {
+            return false;
+        }
+        let index = self.rows.len();
+        let display = compact_text(&row.text);
+        let search = display.to_lowercase();
+        let visible = self.matches_cached(row.kind, &search);
+        self.sequence_index.insert(row.sequence, index);
+        self.rows.push(row);
+        self.display_text.push(display);
+        self.search_text.push(search);
+        if visible {
+            let rank = self.visible_indices.len();
+            self.visible_indices.push(index);
+            self.visible_rank.insert(self.rows[index].sequence, rank);
+        }
+        true
+    }
+
+    fn upsert(&mut self, row: LogEntry) -> bool {
+        let Some(index) = self.sequence_index.get(&row.sequence).copied() else {
+            self.append(row);
+            return false;
+        };
+        if self.rows[index] == row {
+            return false;
+        }
+        self.rows[index] = row;
+        self.display_text[index] = compact_text(&self.rows[index].text);
+        self.search_text[index] = self.display_text[index].to_lowercase();
+        self.rebuild_visible();
+        true
+    }
+
+    fn truncate(&mut self, max_rows: usize) -> bool {
+        if self.rows.len() <= max_rows {
+            return false;
+        }
+        let remove = self.rows.len() - max_rows;
+        self.rows.drain(..remove);
+        self.display_text.drain(..remove);
+        self.search_text.drain(..remove);
+        self.rebuild_indices();
+        self.rebuild_visible();
+        true
+    }
+
+    fn clear(&mut self) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        self.rows.clear();
+        self.display_text.clear();
+        self.search_text.clear();
+        self.visible_indices.clear();
+        self.visible_rank.clear();
+        self.sequence_index.clear();
+        true
+    }
+
+    fn set_filter(&mut self, query: String, kinds: Vec<LogKind>) -> bool {
+        let query_folded = query.to_lowercase();
+        if self.query_folded == query_folded && self.kinds == kinds {
+            return false;
+        }
+        self.query_folded = query_folded;
+        self.kinds = kinds;
+        self.rebuild_visible();
+        true
+    }
+
+    fn row(&self, visible_index: usize) -> Option<&LogEntry> {
+        self.visible_indices
+            .get(visible_index)
+            .and_then(|index| self.rows.get(*index))
+    }
+
+    fn display(&self, visible_index: usize) -> Option<&str> {
+        self.visible_indices
+            .get(visible_index)
+            .and_then(|index| self.display_text.get(*index))
+            .map(String::as_str)
+    }
+
+    fn visible_position(&self, sequence: u64) -> Option<usize> {
+        self.visible_rank.get(&sequence).copied()
+    }
+
+    fn contains_visible_sequence(&self, sequence: u64) -> bool {
+        self.visible_rank.contains_key(&sequence)
+    }
+
+    fn matches_cached(&self, kind: LogKind, search_text: &str) -> bool {
+        (self.kinds.is_empty() || self.kinds.contains(&kind))
+            && (self.query_folded.is_empty() || search_text.contains(&self.query_folded))
+    }
+
+    fn rebuild_all(&mut self) {
+        self.display_text = self
+            .rows
+            .iter()
+            .map(|row| compact_text(&row.text))
+            .collect();
+        self.search_text = self
+            .display_text
+            .iter()
+            .map(|text| text.to_lowercase())
+            .collect();
+        self.rebuild_indices();
+        self.rebuild_visible();
+    }
+
+    fn rebuild_indices(&mut self) {
+        self.sequence_index.clear();
+        self.sequence_index.extend(
+            self.rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.sequence, index)),
+        );
+    }
+
+    fn rebuild_visible(&mut self) {
+        self.visible_indices.clear();
+        self.visible_rank.clear();
+        for (index, row) in self.rows.iter().enumerate() {
+            if self.matches_cached(row.kind, &self.search_text[index]) {
+                let rank = self.visible_indices.len();
+                self.visible_indices.push(index);
+                self.visible_rank.insert(row.sequence, rank);
+            }
+        }
+    }
 }
 
 pub struct LogView {
     id: WidgetId,
-    rows: Vec<LogEntry>,
-    query: String,
-    kinds: Vec<LogKind>,
+    store: LogStore,
     style: LogViewStyle,
     bounds: Rect,
     viewport: Rect,
@@ -97,6 +255,7 @@ pub struct LogView {
     selection_head: Option<TextPosition>,
     pointer_selecting: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl LogView {
@@ -107,9 +266,7 @@ impl LogView {
     pub fn with_style(style: LogViewStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
-            rows: Vec::new(),
-            query: String::new(),
-            kinds: Vec::new(),
+            store: LogStore::default(),
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::new(1600.0, 1200.0)),
@@ -117,6 +274,7 @@ impl LogView {
             selection_head: None,
             pointer_selecting: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -126,34 +284,86 @@ impl LogView {
 
     pub fn style_mut(&mut self) -> &mut LogViewStyle {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
     pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
         let rows = rows.into_iter().collect::<Vec<_>>();
-        if self.rows != rows {
-            self.rows = rows;
-            if self
-                .selection_head
-                .is_some_and(|position| position.row >= self.filtered_count())
-            {
-                self.clear_selection();
-            }
+        if self.store.set_rows(rows) {
+            self.validate_selection();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
     pub fn rows(&self) -> &[LogEntry] {
-        &self.rows
+        &self.store.rows
+    }
+
+    /// Appends one uniquely sequenced row without rebuilding existing caches.
+    /// Returns false when the sequence already exists.
+    pub fn append(&mut self, row: LogEntry) -> bool {
+        let changed = self.store.append(row);
+        if changed {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
+    }
+
+    /// Appends every row whose sequence is not already present.
+    pub fn extend(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> usize {
+        let mut appended = 0;
+        for row in rows {
+            appended += usize::from(self.store.append(row));
+        }
+        if appended > 0 {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        appended
+    }
+
+    /// Updates a matching sequence or appends it when absent. Returns true when
+    /// an existing row was replaced.
+    pub fn upsert(&mut self, row: LogEntry) -> bool {
+        let existed = self.store.sequence_index.contains_key(&row.sequence);
+        let changed = self.store.upsert(row);
+        if changed || !existed {
+            self.validate_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        existed && changed
+    }
+
+    /// Retains at most the newest `max_rows` entries.
+    pub fn truncate(&mut self, max_rows: usize) -> bool {
+        let changed = self.store.truncate(max_rows);
+        if changed {
+            self.validate_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let changed = self.store.clear();
+        if changed {
+            self.clear_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
     }
 
     pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        let query = query.into();
-        if self.query != query || self.kinds != kinds {
-            self.query = query;
-            self.kinds = kinds;
-            self.clear_selection();
+        if self.store.set_filter(query.into(), kinds) {
+            self.validate_selection();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -165,7 +375,7 @@ impl LogView {
     }
 
     pub fn filtered_count(&self) -> usize {
-        self.rows.iter().filter(|row| self.matches(row)).count()
+        self.store.visible_indices.len()
     }
 
     pub fn select_all(&mut self) {
@@ -175,11 +385,22 @@ impl LogView {
         };
         let end = self
             .filtered_row(last)
-            .map(|row| Self::single_line_text(&row.text).len())
+            .and_then(|row| {
+                self.store
+                    .sequence_index
+                    .get(&row.sequence)
+                    .and_then(|index| self.store.display_text.get(*index))
+            })
+            .map(String::len)
             .unwrap_or(0);
-        self.selection_anchor = Some(TextPosition { row: 0, byte: 0 });
+        let first_sequence = self.filtered_row(0).map(|row| row.sequence).unwrap_or(0);
+        let last_sequence = self.filtered_row(last).map(|row| row.sequence).unwrap_or(0);
+        self.selection_anchor = Some(TextPosition {
+            sequence: first_sequence,
+            byte: 0,
+        });
         self.selection_head = Some(TextPosition {
-            row: last,
+            sequence: last_sequence,
             byte: end,
         });
         self.dirty = true;
@@ -187,35 +408,26 @@ impl LogView {
 
     pub fn selected_text(&self) -> Option<String> {
         let (start, end) = self.ordered_selection()?;
-        let lines = self
-            .rows
-            .iter()
-            .filter(|row| self.matches(row))
-            .enumerate()
-            .filter(|(index, _)| *index >= start.row && *index <= end.row)
-            .filter_map(|(index, row)| {
-                let text = Self::single_line_text(&row.text);
-                let (start_byte, end_byte) = self.selection_span(index, &text)?;
+        let start_rank = self.store.visible_position(start.sequence)?;
+        let end_rank = self.store.visible_position(end.sequence)?;
+        let lines = (start_rank..=end_rank)
+            .filter_map(|rank| {
+                let text = self.store.display(rank)?;
+                let (start_byte, end_byte) = self.selection_span(rank, text)?;
                 Some(text[start_byte..end_byte].to_owned())
             })
             .collect::<Vec<_>>();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    fn matches(&self, row: &LogEntry) -> bool {
-        let kind_matches = self.kinds.is_empty() || self.kinds.contains(&row.kind);
-        let query_matches =
-            self.query.is_empty() || row.text.to_lowercase().contains(&self.query.to_lowercase());
-        kind_matches && query_matches
-    }
-
     fn visible_rows(&self) -> impl Iterator<Item = (usize, &LogEntry)> {
         let viewport = self.viewport;
         let origin_y = self.bounds.min.y + self.style.content_padding;
         let row_height = self.style.row_height;
-        self.rows
+        self.store
+            .visible_indices
             .iter()
-            .filter(|row| self.matches(row))
+            .filter_map(|index| self.store.rows.get(*index))
             .enumerate()
             .filter(move |(index, _)| {
                 let y = origin_y + *index as f32 * row_height;
@@ -224,7 +436,7 @@ impl LogView {
     }
 
     fn filtered_row(&self, index: usize) -> Option<&LogEntry> {
-        self.rows.iter().filter(|row| self.matches(row)).nth(index)
+        self.store.row(index)
     }
 
     fn position_from_pointer(&self, position: Vec2) -> Option<TextPosition> {
@@ -239,11 +451,12 @@ impl LogView {
             (relative_y / self.style.row_height).floor() as usize
         }
         .min(count - 1);
-        let text = Self::single_line_text(&self.filtered_row(row)?.text);
+        let row_entry = self.filtered_row(row)?;
+        let text = self.store.display(row)?;
         let text_x = self.bounds.min.x + 2.0 + self.style.message_offset;
         Some(TextPosition {
-            row,
-            byte: self.byte_at_x(&text, (position.x - text_x).max(0.0)),
+            sequence: row_entry.sequence,
+            byte: self.byte_at_x(text, (position.x - text_x).max(0.0)),
         })
     }
 
@@ -268,22 +481,27 @@ impl LogView {
     fn ordered_selection(&self) -> Option<(TextPosition, TextPosition)> {
         let anchor = self.selection_anchor?;
         let head = self.selection_head?;
-        (anchor != head).then(|| {
-            if anchor <= head {
-                (anchor, head)
-            } else {
-                (head, anchor)
-            }
+        if anchor == head {
+            return None;
+        }
+        let anchor_rank = self.store.visible_position(anchor.sequence)?;
+        let head_rank = self.store.visible_position(head.sequence)?;
+        Some(if (anchor_rank, anchor.byte) <= (head_rank, head.byte) {
+            (anchor, head)
+        } else {
+            (head, anchor)
         })
     }
 
     fn selection_span(&self, row: usize, text: &str) -> Option<(usize, usize)> {
         let (start, end) = self.ordered_selection()?;
-        if row < start.row || row > end.row {
+        let start_row = self.store.visible_position(start.sequence)?;
+        let end_row = self.store.visible_position(end.sequence)?;
+        if row < start_row || row > end_row {
             return None;
         }
-        let start_byte = Self::clamp_byte(text, if row == start.row { start.byte } else { 0 });
-        let end_byte = Self::clamp_byte(text, if row == end.row { end.byte } else { text.len() });
+        let start_byte = Self::clamp_byte(text, if row == start_row { start.byte } else { 0 });
+        let end_byte = Self::clamp_byte(text, if row == end_row { end.byte } else { text.len() });
         (start_byte < end_byte).then_some((start_byte, end_byte))
     }
 
@@ -301,6 +519,19 @@ impl LogView {
         self.pointer_selecting = false;
     }
 
+    fn validate_selection(&mut self) {
+        let valid = self
+            .selection_anchor
+            .zip(self.selection_head)
+            .is_none_or(|(anchor, head)| {
+                self.store.contains_visible_sequence(anchor.sequence)
+                    && self.store.contains_visible_sequence(head.sequence)
+            });
+        if !valid {
+            self.clear_selection();
+        }
+    }
+
     fn palette(kind: LogKind) -> (Color32, Option<Color32>, &'static str) {
         match kind {
             LogKind::Command => (srgb(22, 139, 210), None, "CMD"),
@@ -310,14 +541,14 @@ impl LogView {
             LogKind::Info => (srgb(141, 141, 141), None, "INFO"),
         }
     }
+}
 
-    fn single_line_text(text: &str) -> String {
-        text.lines()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("  ·  ")
-    }
+fn compact_text(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ")
 }
 
 impl Default for LogView {
@@ -357,7 +588,7 @@ impl Widget for LogView {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.rows.is_empty() {
+        if self.store.rows.is_empty() {
             renderer.draw_text(
                 self.bounds.min + Vec2::new(10.0, 10.0),
                 "LogView 已就绪。",
@@ -394,7 +625,7 @@ impl Widget for LogView {
                 self.style.kind_font_size,
                 None,
             );
-            let text = Self::single_line_text(&row.text);
+            let text = self.store.display(visible_index).unwrap_or_default();
             let text_origin = Vec2::new(rect.min.x + self.style.message_offset, rect.min.y + 3.0);
             if let Some((start, end)) = self.selection_span(visible_index, &text) {
                 let start_x = estimate_text_size(&text[..start], self.style.message_font_size).x;
@@ -410,7 +641,7 @@ impl Widget for LogView {
             }
             renderer.draw_text(
                 text_origin,
-                &text,
+                text,
                 if row.kind == LogKind::Info {
                     self.style.muted_message_text
                 } else {
@@ -458,8 +689,10 @@ impl Widget for LogView {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
         }
@@ -467,6 +700,7 @@ impl Widget for LogView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -553,9 +787,12 @@ mod tests {
     fn selection_copies_unicode_text_across_filtered_rows() {
         let mut view = LogView::new();
         view.set_rows([row(1), LogEntry::new(2, LogKind::Info, "渲染 完成")]);
-        view.selection_anchor = Some(TextPosition { row: 0, byte: 4 });
+        view.selection_anchor = Some(TextPosition {
+            sequence: 1,
+            byte: 4,
+        });
         view.selection_head = Some(TextPosition {
-            row: 1,
+            sequence: 2,
             byte: "渲染".len(),
         });
 
@@ -577,8 +814,14 @@ mod tests {
         let mut view = LogView::new();
         view.set_rows([row(1)]);
         view.pointer_selecting = true;
-        view.selection_anchor = Some(TextPosition { row: 0, byte: 0 });
-        view.selection_head = Some(TextPosition { row: 0, byte: 2 });
+        view.selection_anchor = Some(TextPosition {
+            sequence: 1,
+            byte: 0,
+        });
+        view.selection_head = Some(TextPosition {
+            sequence: 1,
+            byte: 2,
+        });
         let view_id = view.id();
         let path = [view_id];
         let cancel = UiEvent {
@@ -597,5 +840,41 @@ mod tests {
         assert!(!view.pointer_selecting);
         assert!(view.selection_anchor.is_some());
         assert!(view.selection_head.is_some());
+    }
+
+    #[test]
+    fn incremental_rows_update_cached_filter_without_replacing_the_store() {
+        let mut view = LogView::new();
+        view.set_filter("build", vec![LogKind::Success]);
+
+        assert!(view.append(LogEntry::new(1, LogKind::Success, "Build completed")));
+        assert!(view.append(LogEntry::new(2, LogKind::Info, "build skipped")));
+        assert!(!view.append(LogEntry::new(1, LogKind::Success, "duplicate")));
+        assert_eq!(view.filtered_count(), 1);
+
+        assert!(view.upsert(LogEntry::new(1, LogKind::Error, "build failed")));
+        assert_eq!(view.filtered_count(), 0);
+    }
+
+    #[test]
+    fn append_and_filter_preserve_selection_by_sequence() {
+        let mut view = LogView::new();
+        view.set_rows([row(10), row(20)]);
+        view.selection_anchor = Some(TextPosition {
+            sequence: 10,
+            byte: 0,
+        });
+        view.selection_head = Some(TextPosition {
+            sequence: 20,
+            byte: 3,
+        });
+
+        assert!(view.append(row(30)));
+        assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
+
+        view.set_filter("row", Vec::new());
+        assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
+        assert!(view.truncate(2));
+        assert!(view.selected_text().is_none());
     }
 }

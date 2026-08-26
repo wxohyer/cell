@@ -30,7 +30,7 @@ Portal，也不能因为一个 Widget 使用 Portal 就让它参与父容器普�
 | 顺序 | 层级 | 当前值 | 典型控件 | 职责与约束 |
 | --- | --- | ---: | --- | --- |
 | 0 | Base / Flow | 不属于 `OverlayLayer` | Panel、Button、Text、布局容器 | 正常 Widget Tree；受父容器布局和裁剪约束，永远位于系统浮层之下。 |
-| 1 | `Popup` | 10 | Dropdown、Select、ColorPicker、TimePicker、DatePicker | 与触发器相关的选择面板；通常受最近活动内容 viewport 约束，支持外部点击和 Esc 关闭，不默认建立焦点作用域。 |
+| 1 | `Popup` | 10 | Dropdown、Select、AutoComplete、ColorPicker、TimePicker、DatePicker | 与触发器相关的选择面板；通常受最近活动内容 viewport 约束，支持外部点击和 Esc 关闭，不默认建立焦点作用域。 |
 | 2 | `Window` | 20 | Window、`CustomWindow` | 可移动或独立工作的浮动表面；通常使用 Portal，并建立新的堆叠上下文，使其内部 Popup 位于本窗口之上。 |
 | 3 | `Transient` | 30 | Popover、Popconfirm、ContextMenu | 短生命周期的上下文信息或操作表面；高于普通 Popup 和 Window 内容，但低于 Modal。 |
 | 4 | `Modal` | 40 | Modal、Drawer、`CustomModal` | 中断底层任务的模态表面；使用 Scene viewport、阻断背景输入、建立焦点作用域和堆叠上下文。 |

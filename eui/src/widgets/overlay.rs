@@ -18,6 +18,7 @@ pub enum OverlayLayer {
 pub enum OverlayKind {
     Dropdown,
     Select,
+    AutoComplete,
     ColorPicker,
     TimePicker,
     DatePicker,
@@ -40,6 +41,7 @@ impl OverlayKind {
         match self {
             Self::Dropdown
             | Self::Select
+            | Self::AutoComplete
             | Self::ColorPicker
             | Self::TimePicker
             | Self::DatePicker

@@ -34,7 +34,7 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
-`SegmentedControl`、`Slider`、`Switch`、`TextInput`、`InputNumber`、`Label`、`Divider`、
+`SegmentedControl`、`Slider`、`Switch`、`TextInput`、`AutoComplete`、`InputNumber`、`Label`、`Divider`、
 `ProgressBar`、`Badge`、`Collapse`、`ColorPicker`、`Select`、`ListView` 与 `TreeView`
 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。

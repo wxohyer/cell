@@ -18,18 +18,18 @@ use crate::{
         VBox,
     },
     widgets::{
-        Badge, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
-        BadgeStyle, Button, ButtonStyle, ButtonVisual, Collapse, CollapseIconMode, CollapseItem,
-        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, DatePicker, DateValue, Drawer,
-        DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer,
-        Icon, InputNumber, Inspector, InspectorStyle, Label, LabelStyle, ListItem, ListView,
-        ListViewStyle, Menu, MenuEntry, MenuMode, Message, MessageConfig, MessageKind,
-        NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, RetainerPanel,
-        SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
-        TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography,
-        TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
-        TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId,
-        WidgetRef,
+        AutoComplete, AutoCompleteOption, Badge, BadgeRibbon, BadgeRibbonPlacement,
+        BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button, ButtonStyle, ButtonVisual,
+        Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ColorFormat,
+        ColorPicker, DatePicker, DateValue, Drawer, DrawerPlacement, Dropdown, DropdownPlacement,
+        DropdownTrigger, FrameClip, FrameContainer, Icon, InputNumber, Inspector, InspectorStyle,
+        Label, LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry, MenuMode, Message,
+        MessageConfig, MessageKind, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu,
+        RetainerPanel, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
+        TabPage, TabView, TextInput, TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle,
+        Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
+        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
+        Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -646,6 +646,23 @@ impl WidgetFactoryRegistry {
             NoChildren
         );
         builtin!(
+            "AutoComplete",
+            Some(Text),
+            Some(auto_complete_binding()),
+            build_auto_complete,
+            &[
+                "text",
+                "placeholder",
+                "disabled",
+                "open",
+                "loading",
+                "select-on-enter",
+                "bind"
+            ],
+            &[Opened, Closed, ValueChanged, SelectionChanged, Submitted],
+            KeyedMultiple
+        );
+        builtin!(
             "TimePicker",
             Some(Text),
             Some(time_picker_binding()),
@@ -1160,6 +1177,25 @@ fn apply_text_input_binding(
     true
 }
 
+fn apply_auto_complete_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<AutoComplete>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
 fn apply_time_picker_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -1361,6 +1397,13 @@ fn button_binding() -> WidgetBindingAdapter {
 
 fn text_input_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_text_input_binding, standard_binding_value_from_action)
+}
+
+fn auto_complete_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_auto_complete_binding,
+        standard_binding_value_from_action,
+    )
 }
 
 fn time_picker_binding() -> WidgetBindingAdapter {
@@ -2747,6 +2790,127 @@ impl Builder<'_> {
             }
             if let Some(value) = number(element, style, "corner-radius")? {
                 target.corner_radii = CornerRadii::same(value);
+            }
+        }
+        Ok(input)
+    }
+
+    fn build_auto_complete(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<AutoComplete, DeclarativeError> {
+        let mut values = HashSet::new();
+        let mut options = Vec::with_capacity(element.children.len());
+        for child in &element.children {
+            if child.tag != "Option" {
+                return Err(build_error(
+                    child,
+                    "AutoComplete children must use <Option>",
+                ));
+            }
+            let value = child
+                .attribute("value")
+                .ok_or_else(|| build_error(child, "Option requires a value"))?;
+            if !values.insert(value.to_owned()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate AutoComplete option value '{value}'"),
+                ));
+            }
+            let label = child
+                .attribute("label")
+                .or_else(|| (!child.text.trim().is_empty()).then_some(child.text.trim()))
+                .unwrap_or(value);
+            let mut option = AutoCompleteOption::new(value, label)
+                .with_disabled(bool_attribute(child, "disabled")?.unwrap_or(false));
+            if let Some(secondary) = child.attribute("secondary") {
+                option = option.with_secondary(secondary);
+            }
+            options.push(option);
+        }
+
+        let mut input = AutoComplete::new();
+        input.set_text(element.attribute("text").unwrap_or_default());
+        if let Some(placeholder) = property(element, style, "placeholder") {
+            input.set_placeholder(placeholder);
+        }
+        input
+            .set_select_on_enter(bool_property(element, style, "select-on-enter")?.unwrap_or(true));
+        input.set_loading(bool_property(element, style, "loading")?.unwrap_or(false));
+        input.set_options(options);
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        input.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "color",
+                "placeholder-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "option-height",
+                "hover-background",
+                "max-visible-options",
+            ],
+        ) {
+            let target = input.style_mut();
+            if let Some(size) = size(element, style)? {
+                target.input.min_size = size;
+            }
+            if let Some(value) = color(element, style, "background")?.flatten() {
+                target.input.background = value;
+                target.input.background_hover = value;
+                target.input.background_focus = value;
+            }
+            if let Some(value) = color(element, style, "color")?.flatten() {
+                target.input.text_color = value;
+                target.text_color = value;
+            }
+            if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+                target.input.placeholder_color = value;
+            }
+            if let Some(value) = color(element, style, "border-color")?.flatten() {
+                target.input.border_color = value;
+            }
+            if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+                target.input.border_focus = value;
+            }
+            if let Some(value) = number(element, style, "font-size")? {
+                target.input.font_size = value.max(1.0);
+                target.font_size = value.max(1.0);
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.input.padding = value;
+            }
+            if let Some(value) = number(element, style, "corner-radius")? {
+                target.input.corner_radii = CornerRadii::same(value.max(0.0));
+            }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+                target.popup_border = value;
+            }
+            if let Some(value) = number(element, style, "option-height")? {
+                target.option_height = value.max(20.0);
+            }
+            if let Some(value) = color(element, style, "hover-background")?.flatten() {
+                target.hover_background = value;
+            }
+            if let Some(value) = u64_property(element, style, "max-visible-options")? {
+                target.max_visible_options = value.clamp(1, 32) as usize;
             }
         }
         Ok(input)
@@ -4842,7 +5006,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 37);
+        assert_eq!(descriptors.len(), 38);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(
@@ -4869,6 +5033,13 @@ mod tests {
                 .any(|property| property == "line-height")
         );
         assert_eq!(button.actions, vec![UiActionKind::Activated]);
+        let auto_complete = registry.descriptor("AutoComplete").unwrap();
+        assert_eq!(auto_complete.default_binding, Some(BindingProperty::Text));
+        assert!(
+            auto_complete
+                .actions
+                .contains(&UiActionKind::SelectionChanged)
+        );
         assert_eq!(button.child_policy, WidgetChildPolicy::None);
 
         assert_eq!(
@@ -5505,6 +5676,36 @@ mod tests {
         assert!(input.is_read_only());
         assert!(input.is_enabled());
         assert_eq!(input.error(), Some("名称已存在"));
+    }
+
+    #[test]
+    fn builds_auto_complete_with_free_text_and_options() {
+        let mut output = build(
+            r#"
+            <AutoComplete id="command" text="render." placeholder="输入命令"
+                          select-on-enter="false" bind="console.command">
+              <Option value="render.fov" label="render.fov" secondary="Number"/>
+              <Option value="render.vsync" label="render.vsync" secondary="Boolean"/>
+            </AutoComplete>
+            "#,
+        );
+        let id = output.id("command").unwrap();
+        let mut scene = scene_from(&mut output);
+        let input = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<AutoComplete>())
+            .unwrap();
+        assert_eq!(input.text(), "render.");
+        assert_eq!(input.options().len(), 2);
+        assert!(!input.select_on_enter());
+
+        let values = BTreeMap::from([("console.command".into(), UiValue::Text("ui.frame".into()))]);
+        assert!(output.apply_bindings(&mut scene, &values));
+        let input = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<AutoComplete>())
+            .unwrap();
+        assert_eq!(input.text(), "ui.frame");
     }
 
     #[test]

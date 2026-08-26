@@ -61,6 +61,25 @@ fallback 链回退，不通过重复描边伪造粗体。
 </Select>
 ```
 
+## AutoComplete
+
+`AutoComplete` 是自由文本输入的扩展，不是必须从列表中选值的 `Select`。应用根据当前文本
+提供受控候选项；输入框保留用户键入的任意文本，候选为空时不显示空白弹层。中文 IME 的
+预编辑文本由内部 `TextInput` 持有，只有提交后的文字才通过父控件的 `ValueChanged`
+Action 交给应用刷新候选。
+
+方向键移动高亮，Enter 默认选择候选，Esc 关闭弹层。`select-on-enter="false"` 可将 Enter
+保留为 `Submitted`，供命令输入等组合控件使用。选择完成后输出稳定 value 的
+`SelectionChanged`；声明式 `bind` 读写当前自由文本。
+
+```xml
+<AutoComplete bind="search.component" placeholder="输入组件名">
+  <Option value="TextInput" label="TextInput" secondary="Data Entry"/>
+  <Option value="TreeView" label="TreeView" secondary="Data Display"/>
+  <Option value="Drawer" label="Drawer" secondary="Feedback"/>
+</AutoComplete>
+```
+
 ## ColorPicker
 
 `ColorPicker` 是单色选择器，提供触发器、二维色板、Hue、可选 Alpha、HEX/RGB/HSB 展示、

@@ -30,8 +30,9 @@
 - winit 事件循环、系统剪贴板、窗口生命周期、GPU surface 或帧提交；
 - 持久化、网络、认证以及 `app/*` 的组合根职责。
 
-`ConsoleDrawer` 使用全局 Overlay Manager 的 `CustomWindow` 层：它高于普通下拉菜单，
-低于 Modal 和 Message，指针只在抽屉矩形内被阻断。应用负责把
+`ConsoleDrawer` 直接组合 EUI 正式 `Drawer` 的 Bottom placement：进入边界只布局一次，
+动画阶段复用 Portal mesh 平移，并通过 viewport bottom inset 保留 22 px 状态栏。它不显示
+遮罩，指针只在抽屉矩形内被阻断。应用负责把
 `cell_console::ConsoleLine` 转换成 `LogEntry`，并在打开时把焦点交给命令输入框。
 
 依赖方向固定为：
@@ -85,9 +86,33 @@ log.set_rows([
     LogEntry::new(2, LogKind::Success, "build completed"),
 ]);
 log.set_filter("build", Vec::new());
+log.append(LogEntry::new(3, LogKind::Info, "incremental row"));
 ```
 
-系统剪贴板仍由宿主负责：组件只通过 `selected_text()` 返回已经选择的文本。
+`LogView` 内部组合正式的 EUI `ScrollView` 与私有固定行高 `LogBody`。过滤结果、规范化搜索
+文本、序号标签和稳定 sequence 索引只在数据变化时更新；绘制阶段根据 Renderer 当前裁剪
+直接计算可见范围，不再扫描全部日志。`set_rows` 保留兼容，实时输出优先使用 `append`、
+`extend`、`upsert`、`truncate` 和 `clear`。
+
+默认启用智能追尾：用户仍在底部时，新日志自动保持到底部；用户向上滚动后不会抢回视口。
+可通过 `set_follow_tail`、`scroll_to_end`、`is_at_tail` 和 `scroll_by` 控制。选择以
+`sequence + UTF-8 byte` 表示，追加后仍稳定；过滤隐藏选区端点时才清除。
+
+获得焦点后，`Command+A` 与 `Command+C` 由组件直接通过 EUI Command/clipboard 输出处理；
+应用无需再次读取 `selected_text()` 写剪贴板。`selected_text()` 继续保留给自定义宿主。
+
+声明式应用注册 `register_declarative_factories` 后可创建空的、由应用填充数据的 LogView：
+
+```xml
+<LogView id="output" follow-tail="true"
+         row-height="22" message-font-size="11"/>
+```
+
+性能基准：
+
+```bash
+cargo bench -p eui_components --bench log_view
+```
 
 ## 验证
 

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     Theme,
-    frame::Shadow,
+    frame::{Margin, Shadow},
     motion::{MotionTheme, OverlayMotion},
     renderer::{Renderer, StrokeStyle},
 };
@@ -118,6 +118,7 @@ pub struct Drawer {
     style: DrawerStyle,
     placement: DrawerPlacement,
     viewport_bounds: Rect,
+    viewport_insets: Margin,
     panel_bounds: Rect,
     content_bounds: Rect,
     close_bounds: Rect,
@@ -155,6 +156,7 @@ impl Drawer {
             style,
             placement: DrawerPlacement::Right,
             viewport_bounds: zero_rect(),
+            viewport_insets: Margin::ZERO,
             panel_bounds: zero_rect(),
             content_bounds: zero_rect(),
             close_bounds: zero_rect(),
@@ -309,6 +311,20 @@ impl Drawer {
 
     pub fn content_bounds(&self) -> Rect {
         translated_rect(self.content_bounds, self.motion_offset())
+    }
+
+    /// Insets the scene viewport before attaching the Drawer to its placement
+    /// edge. Application shells use this to preserve status bars or safe areas.
+    pub fn set_viewport_insets(&mut self, insets: Margin) {
+        if self.viewport_insets != insets {
+            self.viewport_insets = insets;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn viewport_insets(&self) -> Margin {
+        self.viewport_insets
     }
 
     fn visible_for_layout(&self) -> bool {
@@ -499,7 +515,9 @@ impl Widget for Drawer {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let extent = Vec2::new(max_size.x.max(0.0), max_size.y.max(0.0));
-        self.viewport_bounds = Rect::from_min_max(origin, origin + extent);
+        self.viewport_bounds = self
+            .viewport_insets
+            .shrink_rect_clamped(Rect::from_min_max(origin, origin + extent));
         self.update_geometry();
     }
 
@@ -702,6 +720,14 @@ impl Widget for Drawer {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -852,6 +878,16 @@ mod tests {
                 assert_eq!(panel.height(), Drawer::DEFAULT_SIZE);
             }
         }
+    }
+
+    #[test]
+    fn viewport_insets_preserve_application_chrome() {
+        let mut drawer = opened_drawer(DrawerPlacement::Bottom);
+        drawer.set_viewport_insets(Margin::new(0.0, 0.0, 0.0, 22.0));
+        drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+
+        assert_eq!(drawer.panel_bounds().max.y, 678.0);
+        assert_eq!(drawer.bounds().max.y, 678.0);
     }
 
     #[test]

@@ -346,7 +346,24 @@ impl LogBody {
 
     pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
         let rows = rows.into_iter().collect::<Vec<_>>();
-        if self.store.set_rows(rows) {
+        let append_from = self.store.rows.len();
+        let append_only = rows.len() >= append_from
+            && self
+                .store
+                .rows
+                .iter()
+                .zip(&rows)
+                .all(|(current, next)| current == next);
+        let changed = if append_only {
+            rows.into_iter()
+                .skip(append_from)
+                .map(|row| usize::from(self.store.append(row)))
+                .sum::<usize>()
+                > 0
+        } else {
+            self.store.set_rows(rows)
+        };
+        if changed {
             self.validate_selection();
             self.dirty = true;
             self.layout_dirty = true;
@@ -825,15 +842,18 @@ impl LogView {
         self.scroll.set_scroll_offset(offset);
     }
 
+    pub fn scroll_by(&mut self, delta: Vec2) -> bool {
+        self.pending_follow_tail = false;
+        self.scroll.scroll_by(delta)
+    }
+
     pub fn vertical_scroll_range(&self) -> f32 {
         self.scroll.vertical_scroll_range()
     }
 
     pub fn set_follow_tail(&mut self, follow: bool) {
         self.follow_tail = follow;
-        if follow {
-            self.pending_follow_tail = true;
-        }
+        self.pending_follow_tail = follow;
     }
 
     pub fn follows_tail(&self) -> bool {
@@ -1077,7 +1097,7 @@ impl Widget for LogBody {
             );
             let text = self.store.display(visible_index).unwrap_or_default();
             let text_origin = Vec2::new(rect.min.x + self.style.message_offset, rect.min.y + 3.5);
-            if let Some((start, end)) = self.selection_span(visible_index, &text) {
+            if let Some((start, end)) = self.selection_span(visible_index, text) {
                 let start_x = estimate_text_size_with_font(
                     &text[..start],
                     self.style.message_font_size,
@@ -1249,7 +1269,7 @@ impl Widget for LogBody {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{PointerEvent, TextEditState, UiInput, UiScene};
+    use eui::{FontAtlas, PointerEvent, TextEditState, UiInput, UiScene};
 
     fn row(sequence: u64) -> LogEntry {
         LogEntry::new(sequence, LogKind::Info, format!("row {sequence}"))
@@ -1392,6 +1412,17 @@ mod tests {
     }
 
     #[test]
+    fn disabling_follow_tail_cancels_the_initial_pending_jump() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..100).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+
+        assert_eq!(view.scroll_offset().y, 0.0);
+        assert!(!view.is_at_tail());
+    }
+
+    #[test]
     fn scene_routes_select_all_and_copy_to_the_focused_log_view() {
         let mut view = LogView::new();
         view.set_rows([
@@ -1433,5 +1464,28 @@ mod tests {
         });
         custom.apply_theme(&Theme::light());
         assert_eq!(custom.style().message_text, custom_color);
+    }
+
+    #[test]
+    fn fifty_thousand_rows_emit_only_viewport_geometry() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..50_000).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(900.0, 320.0));
+        view.set_scroll_offset(Vec2::new(0.0, 400_000.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.push_clip(view.bounds());
+        view.render(&mut renderer);
+        renderer.pop_clip();
+        let mesh = renderer.into_mesh();
+
+        assert!(mesh.glyphs.len() < 1_000, "glyphs={}", mesh.glyphs.len());
+        assert!(
+            mesh.vertices.len() < 2_000,
+            "vertices={}",
+            mesh.vertices.len()
+        );
     }
 }

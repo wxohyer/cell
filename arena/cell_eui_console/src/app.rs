@@ -10,11 +10,11 @@ use cell_core::control::{
     Permission, Persistence, Principal, ValueConstraints, ValueKind, ValueSource, VariableSnapshot,
     VariableSpec, split_args,
 };
-use eui::widgets::ScrollView;
+use eui::widgets::UiPropertyValue;
 use eui::{
-    ButtonEvent, Inspector, InspectorCategory, InspectorEvent, InspectorProperty, InspectorValue,
-    ListItem, ListView, Modal, ModalEvent, Panel, SizeBox, TextInput, TreeNode, TreeNodeId,
-    TreeView, UiFrame, UiMeshSnapshot, UiRuntime, UiScene, Widget, WidgetId,
+    Inspector, InspectorCategory, InspectorProperty, InspectorValue, ListItem, ListView, Modal,
+    Panel, SizeBox, TextInput, TreeNode, TreeNodeId, TreeView, UiActionKind, UiActionValue,
+    UiFrame, UiMeshSnapshot, UiRuntime, UiScene, UiSelectionKey, Widget, WidgetId,
 };
 use eui_components::{LogEntry, LogKind, LogView, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats, UiDebugMode};
@@ -53,7 +53,6 @@ pub struct CellEuiConsole {
     filter_query: String,
     tasks: Vec<TaskAnimation>,
     stable_command_text: String,
-    pending_clipboard_text: Option<String>,
     pending_ui_mesh_export: Option<UiMeshExportRequest>,
     pending_ui_gltf_export: Option<UiMeshExportRequest>,
     stats: StatController,
@@ -100,16 +99,15 @@ impl CellEuiConsole {
             filter_query: String::new(),
             tasks: Vec::new(),
             stable_command_text: String::new(),
-            pending_clipboard_text: None,
             pending_ui_mesh_export: None,
             pending_ui_gltf_export: None,
             stats: StatController::default(),
         };
 
-        if let Some((node, _)) = initial_selection
-            && let Some(tree) = app.widget_mut::<TreeView>(app.ids.namespace_tree)
-        {
-            tree.set_selected(Some(node));
+        if let Some((node, _)) = initial_selection {
+            app.with_widget_mut::<TreeView, _>(app.ids.namespace_tree, |tree| {
+                tree.set_selected(Some(node));
+            });
         }
         app.session
             .push_event("Cell Console 已连接 · cell_app (local)");
@@ -122,42 +120,51 @@ impl CellEuiConsole {
         Ok(app)
     }
 
-    fn widget_mut<T: Widget + 'static>(&mut self, id: WidgetId) -> Option<&mut T> {
+    fn with_widget_mut<T: Widget + 'static, R>(
+        &mut self,
+        id: WidgetId,
+        visitor: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
         self.runtime
             .scene_mut()
-            .widget_mut(id)?
-            .as_any_mut()
-            .downcast_mut::<T>()
+            .with_widget_mut(id, |widget| {
+                widget.as_any_mut().downcast_mut::<T>().map(visitor)
+            })
+            .flatten()
     }
 
-    fn widget<T: Widget + 'static>(&self, id: WidgetId) -> Option<&T> {
+    fn with_widget<T: Widget + 'static, R>(
+        &self,
+        id: WidgetId,
+        visitor: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
         self.runtime
             .scene()
-            .widget(id)?
-            .as_any()
-            .downcast_ref::<T>()
+            .with_widget(id, |widget| {
+                widget.as_any().downcast_ref::<T>().map(visitor)
+            })
+            .flatten()
     }
 
     fn command_text(&self) -> String {
-        self.widget::<TextInput>(self.active_command_id())
-            .map(|input| input.text().to_owned())
+        self.with_widget::<TextInput, _>(self.active_command_id(), |input| input.text().to_owned())
             .unwrap_or_default()
     }
 
     fn set_command_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         for id in [self.ids.command, self.ids.popup_command] {
-            if let Some(input) = self.widget_mut::<TextInput>(id) {
+            self.with_widget_mut::<TextInput, _>(id, |input| {
                 input.set_text(text.clone());
                 input.clear_error();
-            }
+            });
         }
         self.stable_command_text = text;
     }
 
     fn popup_open(&self) -> bool {
-        self.widget::<Modal>(self.ids.popup)
-            .is_some_and(Modal::is_visible)
+        self.with_widget::<Modal, _>(self.ids.popup, Modal::is_visible)
+            .unwrap_or(false)
     }
 
     fn active_command_id(&self) -> WidgetId {
@@ -170,13 +177,19 @@ impl CellEuiConsole {
 
     fn set_popup_open(&mut self, open: bool) -> bool {
         let text = self.command_text();
-        let Some(popup) = self.widget_mut::<Modal>(self.ids.popup) else {
-            return false;
-        };
-        if popup.is_visible() == open {
+        let changed = self
+            .with_widget_mut::<Modal, _>(self.ids.popup, |popup| {
+                if popup.is_visible() == open {
+                    false
+                } else {
+                    popup.set_visible(open);
+                    true
+                }
+            })
+            .unwrap_or(false);
+        if !changed {
             return false;
         }
-        popup.set_visible(open);
         self.set_command_text(text);
         self.refresh_suggestions();
         self.runtime.focus_widget(self.active_command_id());
@@ -289,12 +302,10 @@ impl CellEuiConsole {
     fn sync_stat_overlay(&mut self) -> bool {
         let active = self.stats.active();
         let snapshot = self.stats.snapshot();
-        if let Some(overlay) = self.widget_mut::<StatOverlay>(self.ids.stat_overlay) {
+        self.with_widget_mut::<StatOverlay, _>(self.ids.stat_overlay, |overlay| {
             overlay.set_stats(active, snapshot);
-            true
-        } else {
-            false
-        }
+        })
+        .is_some()
     }
 
     fn publish_runtime_stats(&mut self, snapshot: StatSnapshot) {
@@ -365,7 +376,7 @@ impl CellEuiConsole {
 
         let selected_index = self.selected_suggestion;
         for list_id in [self.ids.suggestions, self.ids.popup_suggestions] {
-            if let Some(list) = self.widget_mut::<ListView>(list_id) {
+            self.with_widget_mut::<ListView, _>(list_id, |list| {
                 list.clear_items();
                 let mut selected = None;
                 for (index, (name, secondary)) in suggestions.iter().enumerate() {
@@ -376,7 +387,7 @@ impl CellEuiConsole {
                     }
                 }
                 list.set_selected(selected);
-            }
+            });
         }
         true
     }
@@ -431,25 +442,11 @@ impl CellEuiConsole {
             })
             .collect::<Vec<_>>();
         let query = self.filter_query.clone();
-        if let Some(output) = self.widget_mut::<LogView>(self.ids.output_view) {
+        self.with_widget_mut::<LogView, _>(self.ids.output_view, |output| {
             output.set_rows(rows);
             output.set_filter(query, Vec::new());
-        }
+        });
         true
-    }
-
-    fn sync_output_viewport(&mut self) -> bool {
-        let viewport = self
-            .widget::<ScrollView>(self.ids.output_scroll)
-            .map(ScrollView::viewport_rect);
-        if let (Some(viewport), Some(output)) =
-            (viewport, self.widget_mut::<LogView>(self.ids.output_view))
-        {
-            output.set_viewport(viewport);
-            true
-        } else {
-            false
-        }
     }
 
     fn select_entry(&mut self, name: String) -> bool {
@@ -458,14 +455,14 @@ impl CellEuiConsole {
         };
         self.selected_entry = Some(name);
         let next = inspector_categories(&snapshot);
-        if let Some(inspector) = self.widget_mut::<Inspector>(self.ids.inspector) {
+        self.with_widget_mut::<Inspector, _>(self.ids.inspector, |inspector| {
             inspector.set_subtitle(snapshot.spec.description.clone());
             inspector.set_categories(next);
-        }
+        });
         true
     }
 
-    fn apply_inspector_value(&mut self, key: &str, value: &InspectorValue) -> bool {
+    fn apply_inspector_value(&mut self, key: &str, value: &UiPropertyValue) -> bool {
         if key != "value" {
             return false;
         }
@@ -479,17 +476,17 @@ impl CellEuiConsole {
             return false;
         }
         let raw = match value {
-            InspectorValue::Text(value) => value.clone(),
-            InspectorValue::Number(value) => value.to_string(),
-            InspectorValue::Boolean(value) => value.to_string(),
-            InspectorValue::Choice { selected, options } => options
+            UiPropertyValue::Text(value) => value.clone(),
+            UiPropertyValue::Number(value) => value.to_string(),
+            UiPropertyValue::Boolean(value) => value.to_string(),
+            UiPropertyValue::Choice { selected, options } => options
                 .get(*selected)
                 .cloned()
                 .or_else(|| snapshot.spec.constraints.choices.get(*selected).cloned())
                 .unwrap_or_default(),
-            InspectorValue::ReadOnly(_)
-            | InspectorValue::Vector2(_)
-            | InspectorValue::Vector3(_) => return false,
+            UiPropertyValue::ReadOnly(_)
+            | UiPropertyValue::Vector2(_)
+            | UiPropertyValue::Vector3(_) => return false,
         };
         let response = self.control.request(
             self.principal.clone(),
@@ -577,18 +574,6 @@ impl EuiApplication for CellEuiConsole {
         }
         let command_focused =
             self.runtime.scene().focused_widget() == Some(self.active_command_id());
-        let output_focused = self.runtime.scene().focused_widget() == Some(self.ids.output_view);
-        if output_focused
-            && input.ui().select_all_requested()
-            && let Some(output) = self.widget_mut::<LogView>(self.ids.output_view)
-        {
-            output.select_all();
-        }
-        if output_focused && input.ui().copy_requested() {
-            self.pending_clipboard_text = self
-                .widget::<LogView>(self.ids.output_view)
-                .and_then(LogView::selected_text);
-        }
         if command_focused && input.just_triggered("history-previous") {
             self.move_suggestion(-1);
         }
@@ -619,115 +604,84 @@ impl EuiApplication for CellEuiConsole {
         }
     }
 
-    fn take_clipboard_text(&mut self) -> Option<String> {
-        self.pending_clipboard_text.take()
-    }
-
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        if let Some(root) = self.widget_mut::<SizeBox>(self.root_size) {
+        self.with_widget_mut::<SizeBox, _>(self.root_size, |root| {
             root.set_width(Some(size.x));
             root.set_height(Some(size.y));
-        }
+        });
         self.runtime.update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = false;
-        let command_events = frame
-            .text_input_events
-            .iter()
-            .filter(|(id, _)| [self.ids.command, self.ids.popup_command].contains(id))
-            .map(|(_, event)| event.clone())
-            .collect::<Vec<_>>();
-        for event in command_events {
-            if event.changed {
-                let text = self.command_text();
-                self.set_command_text(text);
-                changed |= self.refresh_suggestions();
-            }
-            if event.submitted {
-                changed |= self.submit(self.command_text());
-            }
-        }
-
-        if frame
-            .text_input_events
-            .iter()
-            .any(|(id, event)| *id == self.ids.filter && event.changed)
-        {
-            self.filter_query = self
-                .widget::<TextInput>(self.ids.filter)
-                .map(|input| input.text().to_owned())
-                .unwrap_or_default();
-            changed |= self.sync_output();
-        }
-
-        for (id, event) in &frame.button_events {
-            if !matches!(event, ButtonEvent::Clicked) {
-                continue;
-            }
-            if [self.ids.execute, self.ids.popup_execute].contains(id) {
-                changed |= self.submit(self.command_text());
-            } else if *id == self.ids.clear {
-                self.session.clear_output();
-                changed |= self.sync_output();
-            }
-        }
-
-        for (id, event) in &frame.list_events {
-            if [self.ids.suggestions, self.ids.popup_suggestions].contains(id)
-                && event.selection_changed
-                && let Some(selected) = event.selected
-                && let Some((index, item)) = self
-                    .widget::<ListView>(*id)
-                    .and_then(|list| {
-                        list.items()
-                            .iter()
-                            .enumerate()
-                            .find(|(_, item)| item.id == selected)
-                    })
-                    .map(|(index, item)| (index, item.key.clone()))
-            {
-                self.selected_suggestion = index;
-                self.set_command_text(item);
-                changed |= self.refresh_suggestions();
-            }
-        }
-
-        if frame
-            .modal_events
-            .iter()
-            .any(|(id, event)| *id == self.ids.popup && *event == ModalEvent::Dismissed)
-        {
-            self.runtime.focus_widget(self.ids.command);
-            changed = true;
-        }
-
-        for (id, event) in &frame.tree_events {
-            if *id == self.ids.namespace_tree
-                && event.selection_changed
-                && let Some(selected) = event.selected
-                && let Some(name) = self.tree_entries.get(&selected).cloned()
-            {
-                changed |= self.select_entry(name);
+        for action in frame.actions.clone() {
+            match (action.source, action.kind, action.value) {
+                (source, UiActionKind::ValueChanged, UiActionValue::Text(text))
+                    if [self.ids.command, self.ids.popup_command].contains(&source) =>
+                {
+                    self.set_command_text(text);
+                    changed |= self.refresh_suggestions();
+                }
+                (source, UiActionKind::Submitted, UiActionValue::Text(text))
+                    if [self.ids.command, self.ids.popup_command].contains(&source) =>
+                {
+                    changed |= self.submit(text);
+                }
+                (source, UiActionKind::ValueChanged, UiActionValue::Text(text))
+                    if source == self.ids.filter =>
+                {
+                    self.filter_query = text;
+                    changed |= self.sync_output();
+                }
+                (source, UiActionKind::Activated, _)
+                    if [self.ids.execute, self.ids.popup_execute].contains(&source) =>
+                {
+                    changed |= self.submit(self.command_text());
+                }
+                (source, UiActionKind::Activated, _) if source == self.ids.clear => {
+                    self.session.clear_output();
+                    changed |= self.sync_output();
+                }
+                (
+                    source,
+                    UiActionKind::SelectionChanged,
+                    UiActionValue::Item {
+                        index,
+                        key: Some(key),
+                        ..
+                    },
+                ) if [self.ids.suggestions, self.ids.popup_suggestions].contains(&source) => {
+                    self.selected_suggestion = index;
+                    self.set_command_text(key);
+                    changed |= self.refresh_suggestions();
+                }
+                (source, UiActionKind::Dismissed, _) if source == self.ids.popup => {
+                    self.runtime.focus_widget(self.ids.command);
+                    changed = true;
+                }
+                (
+                    source,
+                    UiActionKind::SelectionChanged,
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::StableId(selected)),
+                        ..
+                    },
+                ) if source == self.ids.namespace_tree => {
+                    if let Some(name) = self.tree_entries.get(&selected).cloned() {
+                        changed |= self.select_entry(name);
+                    }
+                }
+                (source, UiActionKind::ValueChanged, UiActionValue::Property { key, value })
+                    if source == self.ids.inspector =>
+                {
+                    changed |= self.apply_inspector_value(&key, &value);
+                }
+                _ => {}
             }
         }
 
-        let inspector_events = frame
-            .inspector_events
-            .iter()
-            .filter(|(id, _)| *id == self.ids.inspector)
-            .flat_map(|(_, response)| response.events.clone())
-            .collect::<Vec<_>>();
-        for event in inspector_events {
-            if let InspectorEvent::ValueChanged { key, value } = event {
-                changed |= self.apply_inspector_value(&key, &value);
-            }
-        }
-
-        changed |= self.sync_output_viewport();
         let mut mesh_changed = changed || frame.mesh_changed;
-        let mut mesh: UiMesh = if changed {
+        let mut mesh = if changed {
             self.runtime.render(size)
         } else {
             frame.mesh
@@ -1143,12 +1097,16 @@ mod tests {
         assert_eq!(app.command_text(), "render.fo");
         assert!(app.session.output().count() >= 7);
         assert!(
-            app.widget::<LogView>(app.ids.output_view)
-                .is_some_and(|output| output.filtered_count() >= 7)
+            app.with_widget::<LogView, _>(app.ids.output_view, |output| {
+                output.filtered_count() >= 7
+            })
+            .unwrap_or(false)
         );
         assert!(
-            app.widget::<ListView>(app.ids.suggestions)
-                .is_some_and(|suggestions| !suggestions.items().is_empty())
+            app.with_widget::<ListView, _>(app.ids.suggestions, |suggestions| {
+                !suggestions.items().is_empty()
+            })
+            .unwrap_or(false)
         );
     }
 
@@ -1318,13 +1276,15 @@ mod tests {
             Some(app.ids.popup_command)
         );
         assert!(
-            app.widget::<ListView>(app.ids.popup_suggestions)
-                .is_some_and(|suggestions| !suggestions.items().is_empty())
+            app.with_widget::<ListView, _>(app.ids.popup_suggestions, |suggestions| {
+                !suggestions.items().is_empty()
+            })
+            .unwrap_or(false)
         );
 
-        app.widget_mut::<TextInput>(app.ids.popup_command)
-            .unwrap()
-            .set_text("render.fo§");
+        app.with_widget_mut::<TextInput, _>(app.ids.popup_command, |input| {
+            input.set_text("render.fo§");
+        });
         app.restore_command_before_shortcut();
         assert_eq!(app.command_text(), "render.fo");
 
@@ -1343,21 +1303,23 @@ mod tests {
         app.sync_output();
         app.update(&eui::UiInputFrame::default(), Vec2::new(1440.0, 900.0));
 
-        let scroll = app
-            .widget::<ScrollView>(app.ids.output_scroll)
-            .expect("workspace output scroll view");
-        assert!(scroll.vertical_scroll_range() > 0.0);
-        assert_eq!(scroll.scroll_offset().y, 0.0);
+        let (range, at_tail) = app
+            .with_widget::<LogView, _>(app.ids.output_view, |output| {
+                (output.vertical_scroll_range(), output.is_at_tail())
+            })
+            .expect("workspace output log view");
+        assert!(range > 0.0);
+        assert!(at_tail);
 
-        app.widget_mut::<ScrollView>(app.ids.output_scroll)
-            .unwrap()
-            .scroll_by(Vec2::new(0.0, 96.0));
+        app.with_widget_mut::<LogView, _>(app.ids.output_view, |output| {
+            output.set_scroll_offset(Vec2::ZERO);
+            output.scroll_by(Vec2::new(0.0, 96.0));
+        });
         assert!(
-            app.widget::<ScrollView>(app.ids.output_scroll)
-                .unwrap()
-                .scroll_offset()
-                .y
-                > 0.0
+            app.with_widget::<LogView, _>(app.ids.output_view, |output| {
+                output.scroll_offset().y > 0.0
+            })
+            .unwrap_or(false)
         );
     }
 }

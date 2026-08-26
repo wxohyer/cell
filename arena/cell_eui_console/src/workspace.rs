@@ -1,4 +1,3 @@
-use eui::widgets::ScrollView;
 use eui::{
     Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal, ModalStyle, Renderer,
     StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId, WidgetInvalidation,
@@ -12,7 +11,6 @@ use crate::theme::SrgbColor as Color32;
 #[derive(Clone, Copy)]
 pub struct WorkspaceIds {
     pub namespace_tree: WidgetId,
-    pub output_scroll: WidgetId,
     pub output_view: WidgetId,
     pub filter: WidgetId,
     pub suggestions: WidgetId,
@@ -50,13 +48,10 @@ pub fn build_workspace(
     let namespace_tree_id = namespace_tree.id();
     let left = ConsoleLeftPane::new(session_list, namespace_tree, namespace_filter);
 
-    let output = LogView::new();
+    let mut output = LogView::new();
     let output_view = output.id();
-    let mut output_scroll = ScrollView::with_content(Box::new(output));
-    output_scroll.set_padding(Vec2::ZERO);
-    output_scroll.set_allow_horizontal_scroll(false);
     {
-        let style = output_scroll.style_mut();
+        let style = output.scroll_style_mut();
         style.background = Some(Color32::from_rgb(20, 20, 20));
         style.border_color = Some(Color32::from_rgb(52, 52, 52));
         style.border_width = 1.0;
@@ -71,7 +66,6 @@ pub fn build_workspace(
         style.scrollbar.track_corner_radii = CornerRadii::same(2.0);
         style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
     }
-    let output_scroll_id = output_scroll.id();
 
     let mut suggestion_style = compact_list_style();
     suggestion_style.min_width = 620.0;
@@ -85,7 +79,7 @@ pub fn build_workspace(
     let command_id = command.id();
     let execute = Button::new("执行").with_style(primary_button_style());
     let execute_id = execute.id();
-    let center = ConsoleCenterPane::new(output_scroll, suggestions, command, execute);
+    let center = ConsoleCenterPane::new(output, suggestions, command, execute);
 
     let mut filter = TextInput::with_style(input_style(Vec2::new(238.0, 22.0)));
     filter.set_placeholder("过滤输出日志");
@@ -103,6 +97,7 @@ pub fn build_workspace(
             overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 176),
             content_padding: Vec2::new(48.0, 48.0),
             dismiss_on_background: true,
+            dismiss_on_escape: true,
         },
     );
     popup.set_visible(false);
@@ -132,7 +127,6 @@ pub fn build_workspace(
         shell,
         WorkspaceIds {
             namespace_tree: namespace_tree_id,
-            output_scroll: output_scroll_id,
             output_view,
             filter: filter_id,
             suggestions: suggestions_id,
@@ -263,7 +257,7 @@ impl Widget for ConsoleLeftPane {
 struct ConsoleCenterPane {
     id: WidgetId,
     bounds: Rect,
-    output_scroll: ScrollView,
+    output: LogView,
     suggestions: ListView,
     command: TextInput,
     execute: Button,
@@ -271,16 +265,11 @@ struct ConsoleCenterPane {
 }
 
 impl ConsoleCenterPane {
-    fn new(
-        output_scroll: ScrollView,
-        suggestions: ListView,
-        command: TextInput,
-        execute: Button,
-    ) -> Self {
+    fn new(output: LogView, suggestions: ListView, command: TextInput, execute: Button) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            output_scroll,
+            output,
             suggestions,
             command,
             execute,
@@ -304,7 +293,7 @@ impl Widget for ConsoleCenterPane {
             self.dirty = true;
         }
         let output_bottom = origin.y + max_size.y - 100.0;
-        self.output_scroll.layout(
+        self.output.layout(
             origin,
             Vec2::new(max_size.x, (output_bottom - origin.y).max(160.0)),
         );
@@ -335,7 +324,7 @@ impl Widget for ConsoleCenterPane {
             Some(Color32::from_rgb(27, 27, 27)),
             Some(StrokeStyle::new(Color32::from_rgb(52, 52, 52), 1.0)),
         );
-        renderer.render_widget(&self.output_scroll);
+        renderer.render_widget(&self.output);
         renderer.render_widget(&self.suggestions);
         renderer.render_widget(&self.command);
         renderer.render_widget(&self.execute);
@@ -343,7 +332,7 @@ impl Widget for ConsoleCenterPane {
 
     fn is_dirty(&self) -> bool {
         self.dirty
-            || self.output_scroll.is_dirty()
+            || self.output.is_dirty()
             || self.suggestions.is_dirty()
             || self.command.is_dirty()
             || self.execute.is_dirty()
@@ -357,19 +346,19 @@ impl Widget for ConsoleCenterPane {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.output_scroll.mark_clean();
+        self.output.mark_clean();
         self.suggestions.mark_clean();
         self.command.mark_clean();
         self.execute.mark_clean();
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.output_scroll);
+        visitor(&self.output);
         visitor(&self.suggestions);
         visitor(&self.command);
         visitor(&self.execute);
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.output_scroll);
+        visitor(&mut self.output);
         visitor(&mut self.suggestions);
         visitor(&mut self.command);
         visitor(&mut self.execute);

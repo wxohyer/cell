@@ -3,7 +3,9 @@ use eui::{
     WidgetFactoryRegistry,
 };
 
-use crate::{ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, SideBarHost};
+use crate::{
+    ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, LogView, SideBarHost,
+};
 
 pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
@@ -152,6 +154,58 @@ pub fn register_declarative_factories(
         )?);
         Ok(Box::new(host))
     })?;
+
+    let mut log_descriptor = WidgetDescriptor::custom("LogView");
+    log_descriptor.properties = ["follow-tail"].into_iter().map(str::to_owned).collect();
+    log_descriptor.style_properties = [
+        "row-height",
+        "message-offset",
+        "sequence-font-size",
+        "kind-font-size",
+        "message-font-size",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    log_descriptor.child_policy = WidgetChildPolicy::None;
+    registry.register_composite_descriptor(log_descriptor, |_context, element, style| {
+        let mut log = LogView::new();
+        log.set_follow_tail(boolean(
+            element.attribute("follow-tail"),
+            true,
+            element,
+            "follow-tail",
+        )?);
+        let properties = [
+            "row-height",
+            "message-offset",
+            "sequence-font-size",
+            "kind-font-size",
+            "message-font-size",
+        ];
+        if properties
+            .iter()
+            .any(|name| property(element, style, name).is_some())
+        {
+            let target = log.style_mut();
+            if let Some(value) = property(element, style, "row-height") {
+                target.row_height = number(value, element, "row-height")?.max(1.0);
+            }
+            if let Some(value) = property(element, style, "message-offset") {
+                target.message_offset = number(value, element, "message-offset")?.max(0.0);
+            }
+            if let Some(value) = property(element, style, "sequence-font-size") {
+                target.sequence_font_size = number(value, element, "sequence-font-size")?.max(1.0);
+            }
+            if let Some(value) = property(element, style, "kind-font-size") {
+                target.kind_font_size = number(value, element, "kind-font-size")?.max(1.0);
+            }
+            if let Some(value) = property(element, style, "message-font-size") {
+                target.message_font_size = number(value, element, "message-font-size")?.max(1.0);
+            }
+        }
+        Ok(Box::new(log))
+    })?;
     Ok(())
 }
 
@@ -238,5 +292,22 @@ mod tests {
         let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
         let root = output.take_root();
         assert!(root.as_any().downcast_ref::<eui::DockPanel>().is_some());
+    }
+
+    #[test]
+    fn registered_factory_builds_a_configurable_log_view() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"<LogView id="output" follow-tail="false" row-height="24" message-font-size="12"/>"#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        assert!(output.id("output").is_some());
+        let root = output.take_root();
+        let log = root.as_any().downcast_ref::<LogView>().unwrap();
+        assert!(!log.follows_tail());
+        assert_eq!(log.style().row_height, 24.0);
+        assert_eq!(log.style().message_font_size, 12.0);
     }
 }

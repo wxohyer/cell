@@ -1,9 +1,9 @@
-use eui::widgets::ScrollView;
+//! Reusable runtime console composed on top of EUI's production Drawer.
+
 use eui::{
-    LayoutParticipation, MotionTheme, OverlayDescriptor, OverlayDismissPolicy,
-    OverlayDismissReason, OverlayKind, OverlayMotion, OverlayPointerPolicy, Renderer,
-    SemanticsRole, StrokeStyle, TextInput, TextInputStyle, Widget, WidgetId, WidgetInvalidation,
-    WidgetSemantics, WidgetUpdate, WidgetVisibility,
+    Drawer, DrawerPlacement, DrawerStyle, LayoutParticipation, Margin, Renderer, SemanticsRole,
+    StrokeStyle, TextInput, TextInputStyle, Theme, Widget, WidgetId, WidgetInvalidation,
+    WidgetSemantics, WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -60,35 +60,21 @@ impl Default for ConsoleDrawerStyle {
     }
 }
 
-/// Reusable UE-style console surface that portals above application content.
-///
-/// The component owns presentation and child widgets only. Applications keep
-/// the `ConsoleSession`, command service, permissions, and frame policy state.
-pub struct ConsoleDrawer {
+struct ConsoleDrawerContent {
     id: WidgetId,
-    drawer_bounds: Rect,
+    bounds: Rect,
     style: ConsoleDrawerStyle,
-    open: bool,
-    motion: OverlayMotion,
     search: TextInput,
-    output: ScrollView,
+    output: LogView,
     command: TextInput,
-    output_id: WidgetId,
     target_label: String,
     policy_label: String,
-    follow_tail: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
-impl Default for ConsoleDrawer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ConsoleDrawer {
-    pub fn new() -> Self {
-        let style = ConsoleDrawerStyle::default();
+impl ConsoleDrawerContent {
+    fn new(style: ConsoleDrawerStyle) -> Self {
         let mut search = TextInput::with_style(console_input_style(
             Vec2::new(300.0, 28.0),
             style.toolbar_background,
@@ -96,18 +82,13 @@ impl ConsoleDrawer {
         ));
         search.set_placeholder("搜索输出日志");
 
-        let output_view = LogView::new();
-        let output_id = output_view.id();
-        let mut output = ScrollView::with_content(Box::new(output_view));
-        output.set_padding(Vec2::ZERO);
-        output.set_allow_horizontal_scroll(false);
-        output.set_allow_vertical_scroll(true);
+        let mut output = LogView::new();
         {
-            let output_style = output.style_mut();
+            let output_style = output.scroll_style_mut();
             output_style.background = Some(style.background);
             output_style.border_color = None;
             output_style.border_width = 0.0;
-            output_style.corner_radii = CornerRadii::same(0.0);
+            output_style.corner_radii = CornerRadii::ZERO;
             output_style.shadow = None;
             output_style.scrollbar.thickness = 9.0;
             output_style.scrollbar.padding = 2.0;
@@ -128,113 +109,46 @@ impl ConsoleDrawer {
 
         Self {
             id: Uuid::new_v4(),
-            drawer_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            bounds: zero_rect(),
             style,
-            open: false,
-            motion: OverlayMotion::default(),
             search,
             output,
             command,
-            output_id,
             target_label: "local".to_owned(),
             policy_label: "Fixed 60 FPS".to_owned(),
-            follow_tail: true,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
-    pub fn ids(&self) -> ConsoleDrawerIds {
+    fn ids(&self, drawer: WidgetId) -> ConsoleDrawerIds {
         ConsoleDrawerIds {
-            drawer: self.id,
+            drawer,
             search: self.search.id(),
-            output: self.output_id,
+            output: self.output.id(),
             command: self.command.id(),
         }
     }
 
-    pub fn style(&self) -> &ConsoleDrawerStyle {
-        &self.style
-    }
-
-    pub fn style_mut(&mut self) -> &mut ConsoleDrawerStyle {
+    fn apply_style(&mut self, style: ConsoleDrawerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        *self.search.style_mut() =
+            console_input_style(Vec2::new(300.0, 28.0), style.toolbar_background, style);
+        *self.command.style_mut() =
+            console_input_style(Vec2::new(720.0, 28.0), style.command_background, style);
+        let output_style = self.output.scroll_style_mut();
+        output_style.background = Some(style.background);
+        output_style.scrollbar.thumb_pressed_color = style.accent;
         self.dirty = true;
-        &mut self.style
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn set_open(&mut self, open: bool) {
-        if self.open != open {
-            self.open = open;
-            self.dirty = true;
-        }
-    }
-
-    pub fn toggle(&mut self) -> bool {
-        let open = !self.open;
-        self.set_open(open);
-        open
-    }
-
-    pub fn command_text(&self) -> &str {
-        self.command.text()
-    }
-
-    pub fn set_command_text(&mut self, text: impl Into<String>) {
-        self.command.set_text(text);
-    }
-
-    pub fn search_text(&self) -> &str {
-        self.search.text()
-    }
-
-    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
-        if let Some(view) = self.log_view_mut() {
-            view.set_rows(rows);
-            self.follow_tail = true;
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        if let Some(view) = self.log_view_mut() {
-            view.set_filter(query, kinds);
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_target_label(&mut self, label: impl Into<String>) {
-        let label = label.into();
-        if self.target_label != label {
-            self.target_label = label;
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_policy_label(&mut self, label: impl Into<String>) {
-        let label = label.into();
-        if self.policy_label != label {
-            self.policy_label = label;
-            self.dirty = true;
-        }
-    }
-
-    fn log_view_mut(&mut self) -> Option<&mut LogView> {
-        self.output
-            .content_mut()?
-            .as_any_mut()
-            .downcast_mut::<LogView>()
-    }
-
-    fn visible_for_layout(&self) -> bool {
-        self.open || self.motion.value() > 0.0 || self.motion.is_active()
+        self.layout_dirty = true;
     }
 
     fn arrange_children(&mut self) {
-        let width = self.drawer_bounds.width().max(0.0);
-        let height = self.drawer_bounds.height().max(0.0);
+        let width = self.bounds.width().max(0.0);
+        let height = self.bounds.height().max(0.0);
         if width <= 0.0 || height <= 0.0 {
             return;
         }
@@ -247,48 +161,315 @@ impl ConsoleDrawer {
         let search_width = 300.0_f32.min((width - 260.0).max(160.0));
 
         self.search.layout(
-            self.drawer_bounds.min + Vec2::new(10.0, 6.0),
+            self.bounds.min + Vec2::new(10.0, 6.0),
             Vec2::new(search_width, (toolbar_height - 12.0).max(0.0)),
         );
         self.output.layout(
-            Vec2::new(
-                self.drawer_bounds.min.x,
-                self.drawer_bounds.min.y + toolbar_height,
-            ),
+            Vec2::new(self.bounds.min.x, self.bounds.min.y + toolbar_height),
             Vec2::new(width, output_height),
         );
-        if self.follow_tail {
-            self.output
-                .set_scroll_offset(Vec2::new(0.0, self.output.vertical_scroll_range()));
-            self.output.layout(
-                Vec2::new(
-                    self.drawer_bounds.min.x,
-                    self.drawer_bounds.min.y + toolbar_height,
-                ),
-                Vec2::new(width, output_height),
-            );
-            self.follow_tail = false;
-        }
         self.command.layout(
             Vec2::new(
-                self.drawer_bounds.min.x + 114.0,
-                self.drawer_bounds.max.y - command_height + 5.0,
+                self.bounds.min.x + 114.0,
+                self.bounds.max.y - command_height + 5.0,
             ),
             Vec2::new((width - 124.0).max(0.0), (command_height - 10.0).max(0.0)),
         );
-        let log_viewport = Rect::from_min_max(
-            Vec2::new(
-                self.drawer_bounds.min.x,
-                self.drawer_bounds.min.y + toolbar_height,
-            ),
-            Vec2::new(
-                self.drawer_bounds.max.x,
-                self.drawer_bounds.max.y - command_height,
-            ),
-        );
-        if let Some(view) = self.log_view_mut() {
-            view.set_viewport(log_viewport);
+    }
+}
+
+impl Widget for ConsoleDrawerContent {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(1200.0, self.style.preferred_height)
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console content")
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
         }
+        self.arrange_children();
+        self.layout_dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(
+            Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(
+                    self.bounds.max.x,
+                    self.bounds.min.y + self.style.toolbar_height,
+                ),
+            ),
+            Some(self.style.toolbar_background),
+            Some(StrokeStyle::new(self.style.border, 1.0)),
+        );
+        renderer.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(
+                    self.bounds.min.x,
+                    self.bounds.max.y - self.style.command_height,
+                ),
+                self.bounds.max,
+            ),
+            Some(self.style.command_background),
+            Some(StrokeStyle::new(self.style.border, 1.0)),
+        );
+        renderer.draw_rect(
+            Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(self.bounds.max.x, self.bounds.min.y + 2.0),
+            ),
+            Some(self.style.accent),
+            None,
+        );
+        renderer.render_widget(&self.search);
+        renderer.draw_text(
+            Vec2::new(self.bounds.min.x + 326.0, self.bounds.min.y + 14.0),
+            "OUTPUT LOG",
+            self.style.text,
+            10.5,
+            None,
+        );
+        renderer.draw_text(
+            Vec2::new(self.bounds.max.x - 250.0, self.bounds.min.y + 14.0),
+            &format!("{}  ·  {}", self.target_label, self.policy_label),
+            self.style.muted_text,
+            9.5,
+            None,
+        );
+        renderer.render_widget(&self.output);
+        renderer.draw_text(
+            Vec2::new(self.bounds.min.x + 14.0, self.bounds.max.y - 25.0),
+            ">_  Cmd",
+            self.style.text,
+            11.0,
+            None,
+        );
+        renderer.draw_text(
+            Vec2::new(self.bounds.min.x + 76.0, self.bounds.max.y - 25.0),
+            "⌄",
+            self.style.muted_text,
+            11.0,
+            None,
+        );
+        renderer.render_widget(&self.command);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.search.is_dirty() || self.output.is_dirty() || self.command.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        let child = self
+            .search
+            .invalidation()
+            .max(self.output.invalidation())
+            .max(self.command.invalidation());
+        if self.layout_dirty || child.needs_layout() {
+            WidgetInvalidation::Layout
+        } else if self.dirty || child.needs_paint() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+        self.search.mark_clean();
+        self.output.mark_clean();
+        self.command.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.search);
+        visitor(&self.output);
+        visitor(&self.command);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.search);
+        visitor(&mut self.output);
+        visitor(&mut self.command);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// UE-style console surface that delegates overlay lifecycle and motion to
+/// EUI's production [`Drawer`].
+pub struct ConsoleDrawer {
+    id: WidgetId,
+    style: ConsoleDrawerStyle,
+    drawer: Drawer,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for ConsoleDrawer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConsoleDrawer {
+    pub fn new() -> Self {
+        let style = ConsoleDrawerStyle::default();
+        let content = ConsoleDrawerContent::new(style);
+        let mut drawer = Drawer::with_style(
+            Box::new(content),
+            DrawerStyle {
+                size: style.preferred_height,
+                min_size: style.min_height,
+                header_height: 0.0,
+                content_padding: Vec2::ZERO,
+                background: style.background,
+                border_color: style.border,
+                border_width: 1.0,
+                corner_radii: CornerRadii::ZERO,
+                shadow: None,
+                ..DrawerStyle::default()
+            },
+        );
+        drawer.set_placement(DrawerPlacement::Bottom);
+        drawer.set_mask(false);
+        drawer.set_mask_closable(false);
+        drawer.set_closable(false);
+        drawer.set_viewport_insets(Margin::new(0.0, 0.0, 0.0, style.status_bar_height));
+        Self {
+            id: Uuid::new_v4(),
+            style,
+            drawer,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    fn content(&self) -> &ConsoleDrawerContent {
+        self.drawer
+            .content()
+            .as_any()
+            .downcast_ref::<ConsoleDrawerContent>()
+            .expect("ConsoleDrawer must retain its content")
+    }
+
+    fn content_mut(&mut self) -> &mut ConsoleDrawerContent {
+        self.drawer
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<ConsoleDrawerContent>()
+            .expect("ConsoleDrawer must retain its content")
+    }
+
+    pub fn ids(&self) -> ConsoleDrawerIds {
+        self.content().ids(self.id)
+    }
+
+    pub fn style(&self) -> &ConsoleDrawerStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut ConsoleDrawerStyle {
+        self.dirty = true;
+        self.layout_dirty = true;
+        &mut self.style
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.drawer.is_open()
+    }
+
+    pub fn set_open(&mut self, open: bool) {
+        if self.drawer.set_open(open).is_some() {
+            self.dirty = true;
+            if open {
+                self.layout_dirty = true;
+            }
+        }
+    }
+
+    pub fn toggle(&mut self) -> bool {
+        let open = !self.is_open();
+        self.set_open(open);
+        open
+    }
+
+    pub fn command_text(&self) -> &str {
+        self.content().command.text()
+    }
+
+    pub fn set_command_text(&mut self, text: impl Into<String>) {
+        self.content_mut().command.set_text(text);
+    }
+
+    pub fn search_text(&self) -> &str {
+        self.content().search.text()
+    }
+
+    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
+        self.content_mut().output.set_rows(rows);
+    }
+
+    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
+        self.content_mut().output.set_filter(query, kinds);
+    }
+
+    pub fn set_target_label(&mut self, label: impl Into<String>) {
+        let label = label.into();
+        let content = self.content_mut();
+        if content.target_label != label {
+            content.target_label = label;
+            content.dirty = true;
+        }
+    }
+
+    pub fn set_policy_label(&mut self, label: impl Into<String>) {
+        let label = label.into();
+        let content = self.content_mut();
+        if content.policy_label != label {
+            content.policy_label = label;
+            content.dirty = true;
+        }
+    }
+
+    fn sync_style(&mut self) {
+        if !self.layout_dirty {
+            return;
+        }
+        let style = self.style;
+        self.content_mut().apply_style(style);
+        let target = self.drawer.style_mut();
+        target.min_size = style.min_height;
+        target.background = style.background;
+        target.border_color = style.border;
+        target.border_width = 1.0;
+        target.content_padding = Vec2::ZERO;
+        target.header_height = 0.0;
+        target.corner_radii = CornerRadii::ZERO;
+        target.shadow = None;
+        self.drawer
+            .set_viewport_insets(Margin::new(0.0, 0.0, 0.0, style.status_bar_height));
     }
 }
 
@@ -306,201 +487,73 @@ impl Widget for ConsoleDrawer {
     }
 
     fn visibility(&self) -> WidgetVisibility {
-        if self.visible_for_layout() {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
+        self.drawer.visibility()
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Dialog).with_label("Cell runtime console")
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Cell runtime console")
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.sync_style();
         let available_height = (max_size.y - self.style.status_bar_height).max(0.0);
         let requested_height = (max_size.y * self.style.viewport_fraction)
             .max(self.style.min_height)
             .min(self.style.preferred_height)
             .min(available_height);
-        let visible_height = requested_height * self.motion.value().clamp(0.0, 1.0);
-        let bottom = origin.y + max_size.y - self.style.status_bar_height;
-        self.drawer_bounds = Rect::from_min_max(
-            Vec2::new(origin.x, bottom - visible_height),
-            Vec2::new(origin.x + max_size.x, bottom),
-        );
-        self.arrange_children();
+        self.drawer.set_size(requested_height);
+        self.drawer.layout(origin, max_size);
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
-        self.drawer_bounds
+        self.drawer.bounds()
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        self.render_overlay(renderer);
-    }
-
-    fn render_overlay(&self, renderer: &mut Renderer) {
-        if self.drawer_bounds.height() <= 0.0 {
-            return;
-        }
-        renderer.push_clip(self.drawer_bounds);
-        renderer.draw_rect(self.drawer_bounds, Some(self.style.background), None);
-        renderer.draw_rect(
-            Rect::from_min_max(
-                self.drawer_bounds.min,
-                Vec2::new(
-                    self.drawer_bounds.max.x,
-                    self.drawer_bounds.min.y + self.style.toolbar_height,
-                ),
-            ),
-            Some(self.style.toolbar_background),
-            Some(StrokeStyle::new(self.style.border, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(
-                    self.drawer_bounds.min.x,
-                    self.drawer_bounds.max.y - self.style.command_height,
-                ),
-                self.drawer_bounds.max,
-            ),
-            Some(self.style.command_background),
-            Some(StrokeStyle::new(self.style.border, 1.0)),
-        );
-        renderer.draw_rect(
-            Rect::from_min_max(
-                self.drawer_bounds.min,
-                Vec2::new(self.drawer_bounds.max.x, self.drawer_bounds.min.y + 2.0),
-            ),
-            Some(self.style.accent),
-            None,
-        );
-        renderer.render_widget(&self.search);
-        renderer.draw_text(
-            Vec2::new(
-                self.drawer_bounds.min.x + 326.0,
-                self.drawer_bounds.min.y + 14.0,
-            ),
-            "OUTPUT LOG",
-            self.style.text,
-            10.5,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(
-                self.drawer_bounds.max.x - 250.0,
-                self.drawer_bounds.min.y + 14.0,
-            ),
-            &format!("{}  ·  {}", self.target_label, self.policy_label),
-            self.style.muted_text,
-            9.5,
-            None,
-        );
-        renderer.render_widget(&self.output);
-        renderer.draw_text(
-            Vec2::new(
-                self.drawer_bounds.min.x + 14.0,
-                self.drawer_bounds.max.y - 25.0,
-            ),
-            ">_  Cmd",
-            self.style.text,
-            11.0,
-            None,
-        );
-        renderer.draw_text(
-            Vec2::new(
-                self.drawer_bounds.min.x + 76.0,
-                self.drawer_bounds.max.y - 25.0,
-            ),
-            "⌄",
-            self.style.muted_text,
-            11.0,
-            None,
-        );
-        renderer.render_widget(&self.command);
-        renderer.pop_clip();
-    }
-
-    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        (self.visible_for_layout() && self.drawer_bounds.height() > 0.0).then_some(
-            OverlayDescriptor {
-                kind: OverlayKind::CustomWindow,
-                bounds: self.drawer_bounds,
-                pointer_policy: OverlayPointerPolicy::BlockWithin,
-                dismiss_policy: OverlayDismissPolicy {
-                    escape: true,
-                    ..OverlayDismissPolicy::MANUAL
-                },
-                focus_scope: false,
-                portal: true,
-                creates_stacking_context: true,
-            },
-        )
-    }
-
-    fn dismiss_overlay(&mut self, reason: OverlayDismissReason) -> Option<WidgetUpdate> {
-        if reason == OverlayDismissReason::Escape && self.open {
-            self.set_open(false);
-            Some(WidgetUpdate {
-                layout_requested: true,
-                ..WidgetUpdate::default()
-            })
-        } else {
-            None
-        }
+        renderer.render_widget(&self.drawer);
     }
 
     fn is_dirty(&self) -> bool {
-        self.dirty || self.search.is_dirty() || self.output.is_dirty() || self.command.is_dirty()
+        self.dirty || self.drawer.is_dirty()
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty || self.motion.is_active() {
+        if self.layout_dirty {
             WidgetInvalidation::Layout
-        } else if self.search.is_dirty() || self.output.is_dirty() || self.command.is_dirty() {
-            WidgetInvalidation::Paint
         } else {
-            WidgetInvalidation::Clean
+            self.drawer.invalidation()
         }
     }
 
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.search.mark_clean();
-        self.output.mark_clean();
-        self.command.mark_clean();
+        self.layout_dirty = false;
+        self.drawer.mark_clean();
     }
 
     fn needs_frame(&self) -> bool {
-        self.motion.is_active()
-    }
-
-    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
-        let changed = self.motion.update(self.open, delta_seconds, motion_theme);
-        if changed {
-            self.dirty = true;
-        }
-        WidgetUpdate {
-            layout_requested: changed,
-            ..WidgetUpdate::default()
-        }
-    }
-
-    fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.drawer_bounds)
+        self.drawer.needs_frame()
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.search);
-        visitor(&self.output);
-        visitor(&self.command);
+        visitor(&self.drawer);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.search);
-        visitor(&mut self.output);
-        visitor(&mut self.command);
+        visitor(&mut self.drawer);
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.drawer);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.drawer);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.drawer.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -547,65 +600,68 @@ fn console_input_style(
     }
 }
 
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
 #[cfg(test)]
 mod tests {
-    use eui::{Panel, UiScene};
+    use eui::{Panel, UiInput, UiScene};
 
     use super::*;
 
     #[test]
-    fn drawer_is_a_portalled_window_above_popup_layers() {
-        let mut drawer = ConsoleDrawer::new();
-        drawer.set_open(true);
-        drawer.motion.snap_to(true);
-        drawer.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        let overlay = drawer.overlay_descriptor().unwrap();
-        assert_eq!(overlay.kind, OverlayKind::CustomWindow);
+    fn console_uses_the_production_bottom_drawer_portal() {
+        let mut console = ConsoleDrawer::new();
+        console.set_open(true);
+        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        console
+            .drawer
+            .update_frame(0.0, eui::MotionTheme::disabled());
+
+        let overlay = console.drawer.overlay_descriptor().unwrap();
+        assert_eq!(overlay.kind, eui::OverlayKind::Drawer);
         assert!(overlay.portal);
-        assert_eq!(overlay.pointer_policy, OverlayPointerPolicy::BlockWithin);
-        assert_eq!(drawer.bounds().max.y, 778.0);
+        assert_eq!(console.drawer.placement(), DrawerPlacement::Bottom);
+        assert!(!console.drawer.is_masked());
+        assert_eq!(console.bounds().max.y, 778.0);
     }
 
     #[test]
-    fn drawer_animates_from_the_status_bar_and_collapses_when_closed() {
-        let mut drawer = ConsoleDrawer::new();
-        assert_eq!(drawer.visibility(), WidgetVisibility::Collapsed);
-        drawer.set_open(true);
-        let update = drawer.update_frame(0.09, MotionTheme::default());
-        assert!(update.layout_requested);
-        drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
-        assert!(drawer.bounds().height() > 0.0);
-        assert!(drawer.bounds().max.y <= 678.0);
+    fn console_animation_is_paint_only_after_the_entry_layout() {
+        let mut console = ConsoleDrawer::new();
+        console.set_open(true);
+        console.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        console.mark_clean();
 
-        drawer.set_open(false);
-        drawer.update_frame(0.18, MotionTheme::default());
-        assert_eq!(drawer.visibility(), WidgetVisibility::Collapsed);
-        assert!(drawer.overlay_descriptor().is_none());
+        let update = console
+            .drawer
+            .update_frame(1.0 / 60.0, eui::MotionTheme::default());
+        assert!(!update.layout_requested);
+        assert_eq!(console.drawer.invalidation(), WidgetInvalidation::Paint);
     }
 
     #[test]
-    fn drawer_exposes_stable_child_ids_and_log_rows() {
-        let mut drawer = ConsoleDrawer::new();
-        let ids = drawer.ids();
-        drawer.set_rows([LogEntry::new(1, LogKind::Success, "ready")]);
-        assert_ne!(ids.command, ids.search);
-        assert_eq!(drawer.log_view_mut().unwrap().rows().len(), 1);
+    fn console_exposes_stable_child_ids_and_log_rows() {
+        let mut console = ConsoleDrawer::new();
+        let ids = console.ids();
+        console.set_rows([LogEntry::new(1, LogKind::Success, "ready")]);
+        assert_ne!(ids.output, ids.command);
+        assert_eq!(console.content().output.rows().len(), 1);
     }
 
     #[test]
-    fn portalled_drawer_contributes_overlay_geometry() {
-        let mut drawer = ConsoleDrawer::new();
-        drawer.set_open(true);
-        drawer.motion.snap_to(true);
+    fn portalled_console_contributes_overlay_geometry() {
+        let mut console = ConsoleDrawer::new();
+        console.set_open(true);
+        console
+            .drawer
+            .update_frame(0.0, eui::MotionTheme::disabled());
         let mut root = Panel::new();
-        root.set_padding(0.0);
-        root.style_mut().background = None;
-        root.style_mut().border_color = None;
-        root.style_mut().shadow = None;
-        root.push(drawer);
+        root.push(console);
         let mut scene = UiScene::new(root);
-        let mesh = scene.render(Vec2::new(1000.0, 700.0));
-        assert_eq!(scene.overlay_manager().entries().len(), 1);
-        assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+        let frame = scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
+        assert!(!frame.mesh.vertices.is_empty());
+        assert!(!frame.mesh.glyphs.is_empty());
     }
 }

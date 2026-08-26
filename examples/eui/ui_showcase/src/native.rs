@@ -542,12 +542,30 @@ impl Widget for FloatingWindowStage {
 
 fn build_log_view() -> WidgetRef {
     let mut log = LogView::new();
+    log.set_follow_tail(false);
     log.set_rows([
         LogEntry::new(1, LogKind::Command, "cargo test -p ui_showcase"),
         LogEntry::new(2, LogKind::Success, "declarative document built"),
         LogEntry::new(3, LogKind::Pending, "desktop visual review waiting"),
         LogEntry::new(4, LogKind::Info, "Web acceptance is tracked separately"),
         LogEntry::new(5, LogKind::Error, "example error row for palette review"),
+        LogEntry::new(
+            6,
+            LogKind::Info,
+            "virtual range reads the active renderer clip",
+        ),
+        LogEntry::new(7, LogKind::Success, "incremental append keeps cached rows"),
+        LogEntry::new(
+            8,
+            LogKind::Pending,
+            "follow-tail pauses after manual scrolling",
+        ),
+        LogEntry::new(
+            9,
+            LogKind::Info,
+            "Command+A and Command+C are routed by EUI",
+        ),
+        LogEntry::new(10, LogKind::Success, "50,000 row benchmark available"),
     ]);
     Box::new(log)
 }

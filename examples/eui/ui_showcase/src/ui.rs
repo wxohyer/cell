@@ -1638,7 +1638,11 @@ mod tests {
         let refreshed = showcase.benchmark_frame(1.0 / 60.0);
 
         assert!(refreshed.mesh_changed);
-        assert!(refreshed.timings.base_mesh_reused);
+        assert!(
+            refreshed.timings.base_mesh_reused,
+            "timings={:?}",
+            refreshed.timings
+        );
         assert_eq!(refreshed.timings.layout_passes, 0);
     }
 

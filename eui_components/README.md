@@ -35,6 +35,9 @@
 遮罩，指针只在抽屉矩形内被阻断。应用负责把
 `cell_console::ConsoleLine` 转换成 `LogEntry`，并在打开时把焦点交给命令输入框。
 
+`StatOverlay` 激活后使用 `PassThrough` Portal，不参与指针阻断；高频统计刷新只更新浮层
+mesh，保留基础场景 checkpoint。
+
 依赖方向固定为：
 
 ```text

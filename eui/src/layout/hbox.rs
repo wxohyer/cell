@@ -123,7 +123,7 @@ impl Widget for HBox {
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for child in self.inner.children_mut() {
+        for child in self.inner.children_mut_untracked() {
             visitor(child.as_mut());
         }
     }

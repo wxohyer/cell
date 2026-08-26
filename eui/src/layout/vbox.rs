@@ -123,7 +123,7 @@ impl Widget for VBox {
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        for child in self.inner.children_mut() {
+        for child in self.inner.children_mut_untracked() {
             visitor(child.as_mut());
         }
     }
@@ -134,5 +134,23 @@ impl Widget for VBox {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, WidgetInvalidation};
+
+    #[test]
+    fn scene_style_mutable_traversal_does_not_invalidate_layout() {
+        let mut box_layout = VBox::new();
+        box_layout.push(Label::new("child"));
+        box_layout.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        box_layout.mark_clean();
+
+        box_layout.visit_children_mut(&mut |_child| {});
+
+        assert_eq!(box_layout.invalidation(), WidgetInvalidation::Clean);
     }
 }

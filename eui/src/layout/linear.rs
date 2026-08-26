@@ -68,6 +68,13 @@ impl LinearPanel {
         &mut self.children
     }
 
+    /// Traversal-only mutable access used by the Scene router. Unlike the
+    /// public container mutation API, walking an existing child path must not
+    /// imply that spacing, order, or child structure changed.
+    pub(crate) fn children_mut_untracked(&mut self) -> &mut [WidgetRef] {
+        &mut self.children
+    }
+
     pub(crate) fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
         self.dirty = true;
         self.children

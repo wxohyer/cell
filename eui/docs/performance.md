@@ -16,6 +16,9 @@ Widget 只通过 `WidgetInvalidation` 报告三种状态：
 `visit_children` 是 Scene 完整遍历子树的唯一入口。尺寸、结构、浮层集合或焦点作用域
 变化必须在同一事务中提交相应失效，不能依靠下一次指针事件偶然修正。
 
+`visit_children_mut` 只用于沿既有路径路由和遍历，不能调用会标记结构变化的公开
+`children_mut` API。否则一次叶节点 Paint 会把 VBox/HBox 祖先错误升级成 Layout。
+
 已知不改变 Widget ID 或子树结构的高频状态更新可以使用
 `UiScene::with_widget_mut_preserving_structure`。该路径保留稳定路径索引，由目标 Widget
 报告 Paint/Layout invalidation；增删子节点、替换 ID 或改变结构时仍必须使用普通
@@ -27,6 +30,8 @@ Widget 只通过 `WidgetInvalidation` 报告三种状态：
 Arc，不复制 vertex、index、glyph 或诊断 range。普通子树变化时重建最终 mesh；Portal
 浮层动画则把静态场景保存为 checkpoint，每帧截断上一次浮层尾部并只追加新的浮层 mesh。
 Portal owner 集合变化会强制重建静态部分，避免层级、命中、焦点和绘制生命周期分离。
+高频诊断面板使用 `PassThrough` Portal：指标刷新只截断并追加浮层尾部，不能通过普通
+Label binding 每隔固定时间重建完整基础场景。
 Drawer 在进入边界安排一次最终内容矩形，动画阶段仅平移 Portal mesh 并更新遮罩透明度；
 退出到完全折叠时再请求一次布局以同步 Overlay 与焦点索引。应用处理 Action 后改变动画
 目标时，宿主还会读取 `UiRuntime::needs_frame()`，避免使用改变前的 `UiFrame` 状态错误休眠。

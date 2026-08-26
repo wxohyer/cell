@@ -1,11 +1,70 @@
 use super::Panel;
+use crate::font::FontAtlas;
 use crate::widgets::widget::Widget;
 use crate::widgets::{
     Label, Modal,
     button::Button,
     text::{Text, TextStyle},
 };
-use math::Vec2;
+use math::{Color32, Vec2};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use uuid::Uuid;
+
+use crate::renderer::Renderer;
+use crate::widgets::widget::{LayoutConstraints, WidgetId};
+use crate::widgets::{PointerState, UiInput, UiScene};
+
+struct LayoutProbe {
+    id: WidgetId,
+    bounds: math::Rect,
+    preferred_calls: Rc<Cell<usize>>,
+    layouts: Rc<RefCell<Vec<math::Rect>>>,
+}
+
+impl Widget for LayoutProbe {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.preferred_calls.set(self.preferred_calls.get() + 1);
+        Vec2::new(300.0, 500.0)
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.preferred_size())
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = math::Rect::from_min_max(origin, origin + max_size);
+        self.layouts.borrow_mut().push(self.bounds);
+    }
+
+    fn bounds(&self) -> math::Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(Color32::from_rgb(241, 17, 91)), None);
+    }
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn mark_clean(&mut self) {}
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
 
 #[test]
 fn panel_preferred_size_empty_and_with_children() {
@@ -83,4 +142,154 @@ fn overflowing_panel_keeps_a_stable_overlay_viewport() {
 
     assert!(panel.vertical_scroll_range() > 0.0);
     assert_eq!(panel.viewport_rect().size(), Vec2::new(300.0, 120.0));
+}
+
+#[test]
+fn scrolling_panel_does_not_measure_or_layout_children() {
+    let preferred_calls = Rc::new(Cell::new(0));
+    let layouts = Rc::new(RefCell::new(Vec::new()));
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.push(LayoutProbe {
+        id: Uuid::new_v4(),
+        bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        preferred_calls: preferred_calls.clone(),
+        layouts: layouts.clone(),
+    });
+    panel.layout(Vec2::new(10.0, 20.0), Vec2::new(120.0, 100.0));
+    let initial_bounds = *layouts.borrow().last().unwrap();
+    preferred_calls.set(0);
+    layouts.borrow_mut().clear();
+
+    panel.set_vertical_scroll_offset(60.0);
+
+    assert_eq!(preferred_calls.get(), 0, "scrolling must not remeasure");
+    let layouts = layouts.borrow();
+    assert!(layouts.is_empty(), "scrolling must not arrange or layout");
+    assert_eq!(panel.children()[0].bounds(), initial_bounds);
+    assert_eq!(panel.children_translation(), Vec2::new(0.0, -60.0));
+
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    panel.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+    let translated_min_y = mesh
+        .vertices
+        .iter()
+        .filter(|vertex| vertex.color == Color32::from_rgb(241, 17, 91))
+        .map(|vertex| vertex.pos.y)
+        .fold(f32::INFINITY, f32::min);
+    assert_eq!(translated_min_y, initial_bounds.min.y - 60.0);
+}
+
+#[test]
+fn scene_routes_visible_scrollbar_drag_to_panel_chrome() {
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    for index in 0..32 {
+        panel.push(Label::new(format!("row {index}")));
+    }
+    let mut scene = UiScene::new(panel);
+    let size = Vec2::new(300.0, 120.0);
+    let thumb_position = Vec2::new(293.0, 12.0);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: thumb_position,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: thumb_position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(293.0, 90.0),
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    let panel = scene.root().as_any().downcast_ref::<Panel>().unwrap();
+    assert!(panel.vertical_scroll_offset() > 0.0);
+}
+
+#[test]
+fn scrolled_child_hit_testing_uses_inverse_translation_without_layout() {
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    for index in 0..12 {
+        panel.push(Label::new(format!("row {index}")));
+    }
+    let button_id = panel.push(Button::new("translated target"));
+    let mut scene = UiScene::new(panel);
+    let size = Vec2::new(300.0, 120.0);
+    scene.update(size, UiInput::default());
+    let button_bounds = scene.widget(button_id).unwrap().bounds();
+    let offset = button_bounds.min.y - 20.0;
+    let actual_offset = {
+        let panel = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<Panel>()
+            .unwrap();
+        panel.set_vertical_scroll_offset(offset);
+        panel.vertical_scroll_offset()
+    };
+
+    let pointer = Vec2::new(
+        button_bounds.min.x + 12.0,
+        button_bounds.min.y - actual_offset + 8.0,
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: pointer,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: pointer,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(
+        released
+            .actions
+            .iter()
+            .any(|action| action.source == button_id)
+    );
+    assert_eq!(scene.widget(button_id).unwrap().bounds(), button_bounds);
 }

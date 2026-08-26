@@ -22,6 +22,7 @@ pub struct ScrollView {
     bounds: Rect,
     viewport: Rect,
     content_size: Vec2,
+    content_layout_size: Vec2,
     horizontal: ScrollMetrics,
     vertical: ScrollMetrics,
     vertical_scrollbar: ScrollbarState,
@@ -59,6 +60,7 @@ impl ScrollView {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_size: Vec2::ZERO,
+            content_layout_size: Vec2::ZERO,
             horizontal: ScrollMetrics::default(),
             vertical: ScrollMetrics::default(),
             vertical_scrollbar: ScrollbarState::new(),
@@ -210,12 +212,49 @@ impl ScrollView {
         if metrics.set_offset(value) {
             self.dirty = true;
             if !self.in_layout {
-                let size = self.bounds.size();
-                if size.x > 0.0 && size.y > 0.0 {
-                    self.layout(self.bounds.min, size);
-                }
+                self.sync_scrollbar_thumb(axis);
             }
         }
+    }
+
+    fn arrange_content(&mut self) {
+        let Some(content) = self.content.as_mut() else {
+            return;
+        };
+        content.arrange(Rect::from_min_max(
+            self.viewport.min,
+            self.viewport.min + self.content_layout_size,
+        ));
+    }
+
+    fn sync_scrollbar_thumb(&mut self, axis: ScrollAxis) {
+        let (track, viewport_extent, content_extent, metrics) = match axis {
+            ScrollAxis::Horizontal => (
+                self.horizontal_scrollbar.track,
+                self.viewport.width(),
+                self.content_size.x,
+                self.horizontal,
+            ),
+            ScrollAxis::Vertical => (
+                self.vertical_scrollbar.track,
+                self.viewport.height(),
+                self.content_size.y,
+                self.vertical,
+            ),
+        };
+        let Some(track) = track else { return };
+        let scrollbar = match axis {
+            ScrollAxis::Horizontal => &mut self.horizontal_scrollbar,
+            ScrollAxis::Vertical => &mut self.vertical_scrollbar,
+        };
+        scrollbar.layout(
+            axis,
+            track,
+            viewport_extent,
+            content_extent,
+            metrics,
+            self.style.scrollbar.min_thumb_size,
+        );
     }
 
     fn set_scroll_fraction(&mut self, axis: ScrollAxis, fraction: f32) {
@@ -600,11 +639,9 @@ impl Widget for ScrollView {
                         viewport_height
                     },
                 );
-                let child_origin = Vec2::new(
-                    viewport_min.x - self.horizontal.offset,
-                    viewport_min.y - self.vertical.offset,
-                );
-                content.arrange(Rect::from_min_max(child_origin, child_origin + layout_size));
+                // Measure at the unscrolled origin. Translated bounds must never
+                // change the content extent or the following layout pass.
+                content.arrange(Rect::from_min_max(viewport_min, viewport_min + layout_size));
                 let bounds = content.bounds();
                 actual_size = Vec2::new(bounds.width().max(0.0), bounds.height().max(0.0));
             } else {
@@ -676,25 +713,19 @@ impl Widget for ScrollView {
             self.dirty = true;
         }
 
-        if let Some(content) = self.content.as_mut() {
-            let layout_size = Vec2::new(
-                if self.allow_hscroll {
-                    self.content_size.x.max(viewport_width)
-                } else {
-                    viewport_width
-                },
-                if self.allow_vscroll {
-                    self.content_size.y.max(viewport_height)
-                } else {
-                    viewport_height
-                },
-            );
-            let child_origin = Vec2::new(
-                viewport_min.x - self.horizontal.offset,
-                viewport_min.y - self.vertical.offset,
-            );
-            content.arrange(Rect::from_min_max(child_origin, child_origin + layout_size));
-        }
+        self.content_layout_size = Vec2::new(
+            if self.allow_hscroll {
+                self.content_size.x.max(viewport_width)
+            } else {
+                viewport_width
+            },
+            if self.allow_vscroll {
+                self.content_size.y.max(viewport_height)
+            } else {
+                viewport_height
+            },
+        );
+        self.arrange_content();
 
         let needs_vertical = self.allow_vscroll && self.vertical.max_scroll > f32::EPSILON;
         let needs_horizontal = self.allow_hscroll && self.horizontal.max_scroll > f32::EPSILON;
@@ -818,7 +849,12 @@ impl Widget for ScrollView {
             let height = self.viewport.height();
             if width > 0.0 && height > 0.0 {
                 renderer.push_clip(self.viewport);
+                let content_capture = renderer.begin_capture();
                 renderer.render_widget(content.as_ref());
+                renderer.translate_since(
+                    content_capture,
+                    Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+                );
                 renderer.pop_clip();
             } else {
                 renderer.render_widget(content.as_ref());
@@ -873,6 +909,15 @@ impl Widget for ScrollView {
         Some(self.viewport_rect())
     }
 
+    fn children_translation(&self) -> Vec2 {
+        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.vertical_scrollbar.captures_pointer_at(position)
+            || self.horizontal_scrollbar.captures_pointer_at(position)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -885,10 +930,13 @@ impl Widget for ScrollView {
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
+        // Boundary events are routed through ancestors too. Moving from one
+        // descendant to another therefore emits Leave/Enter on this view even
+        // though the pointer never left the scroll container. Position-based
+        // hover state avoids the resulting scrollbar flicker.
         let container_hover_changed = match pointer.kind {
-            PointerEventKind::Enter => self.set_scrollbar_container_hovered(true),
-            PointerEventKind::Leave => self.set_scrollbar_container_hovered(false),
-            _ => false,
+            PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
+            _ => self.set_scrollbar_container_hovered(rect_contains(self.bounds, pointer.position)),
         };
         if container_hover_changed {
             self.dirty = true;
@@ -898,5 +946,113 @@ impl Widget for ScrollView {
             return;
         }
         self.handle_pointer_event(ctx, *pointer);
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+
+    struct LayoutProbe {
+        id: WidgetId,
+        bounds: Rect,
+        layouts: Rc<RefCell<Vec<Rect>>>,
+    }
+
+    impl LayoutProbe {
+        fn new(layouts: Rc<RefCell<Vec<Rect>>>) -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                layouts,
+            }
+        }
+    }
+
+    impl Widget for LayoutProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(240.0, 480.0)
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + max_size);
+            self.layouts.borrow_mut().push(self.bounds);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+
+        fn render(&self, _renderer: &mut Renderer) {}
+
+        fn is_dirty(&self) -> bool {
+            false
+        }
+
+        fn mark_clean(&mut self) {}
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn scrolling_translates_content_without_measure_or_layout() {
+        let layouts = Rc::new(RefCell::new(Vec::new()));
+        let mut view = ScrollView::with_content(Box::new(LayoutProbe::new(layouts.clone())));
+        view.set_padding(Vec2::ZERO);
+        view.layout(Vec2::new(10.0, 20.0), Vec2::new(120.0, 100.0));
+        let initial_bounds = view.content().unwrap().bounds();
+        let initial_horizontal_thumb = view.horizontal_scrollbar.thumb.unwrap();
+        let initial_vertical_thumb = view.vertical_scrollbar.thumb.unwrap();
+        layouts.borrow_mut().clear();
+
+        view.set_scroll_offset(Vec2::new(40.0, 60.0));
+
+        let layouts = layouts.borrow();
+        assert!(layouts.is_empty(), "scrolling must not arrange or layout");
+        assert_eq!(view.content().unwrap().bounds(), initial_bounds);
+        assert_eq!(view.content_size, Vec2::new(240.0, 480.0));
+        assert_eq!(view.children_translation(), Vec2::new(-40.0, -60.0));
+        assert!(view.horizontal_scrollbar.thumb.unwrap().min.x > initial_horizontal_thumb.min.x);
+        assert!(view.vertical_scrollbar.thumb.unwrap().min.y > initial_vertical_thumb.min.y);
+    }
+
+    #[test]
+    fn descendant_leave_inside_the_container_keeps_scrollbars_visible() {
+        let mut view = ScrollView::new();
+        view.layout(Vec2::ZERO, Vec2::new(120.0, 100.0));
+        view.set_scrollbar_container_hovered(true);
+        let child_id = Uuid::new_v4();
+        let path = [view.id, child_id];
+        let event = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Leave,
+                button: Default::default(),
+                position: Vec2::new(40.0, 40.0),
+                pressed: false,
+            }),
+            target: child_id,
+        };
+        let mut ctx = EventContext::new(UiEventPhase::Bubble, child_id, view.id, &path);
+
+        view.handle_event(&mut ctx, &event);
+
+        assert!(view.vertical_scrollbar.container_hovered);
+        assert!(view.horizontal_scrollbar.container_hovered);
     }
 }

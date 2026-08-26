@@ -144,7 +144,9 @@ impl ScrollbarState {
             || self.thumb_hovered
             || self.thumb_pressed
             || self.thumb_drag_anchor.abs() > f32::EPSILON;
+        let container_hovered = self.container_hovered;
         self.reset();
+        self.container_hovered = container_hovered;
         changed
     }
 
@@ -169,6 +171,16 @@ impl ScrollbarState {
 
     pub fn is_visible(&self) -> bool {
         self.track.is_some() && (self.container_hovered || self.thumb_pressed)
+    }
+
+    /// Returns whether visible scrollbar chrome should win hit testing over
+    /// scrollable descendants painted underneath it.
+    pub fn captures_pointer_at(&self, position: Vec2) -> bool {
+        self.is_visible()
+            && self
+                .track
+                .map(|track| rect_contains(track, position))
+                .unwrap_or(false)
     }
 
     /// Begins a thumb drag or returns the normalized destination of a track press.
@@ -318,6 +330,61 @@ mod tests {
         assert!(state.is_visible());
         state.pointer_up(Vec2::new(40.0, 40.0));
         assert!(!state.is_visible());
+    }
+
+    #[test]
+    fn hiding_geometry_preserves_container_hover_for_the_next_layout() {
+        let mut state = ScrollbarState::new();
+        state.set_container_hovered(true);
+        state.layout(
+            ScrollAxis::Vertical,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 100.0)),
+            25.0,
+            100.0,
+            ScrollMetrics {
+                max_scroll: 75.0,
+                offset: 0.0,
+            },
+            8.0,
+        );
+
+        assert!(state.hide());
+        assert!(state.container_hovered);
+        assert!(!state.is_visible());
+
+        state.layout(
+            ScrollAxis::Vertical,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 100.0)),
+            25.0,
+            100.0,
+            ScrollMetrics {
+                max_scroll: 75.0,
+                offset: 0.0,
+            },
+            8.0,
+        );
+        assert!(state.is_visible());
+    }
+
+    #[test]
+    fn visible_track_captures_pointer_before_scrollable_content() {
+        let mut state = ScrollbarState::new();
+        let track = Rect::from_min_max(Vec2::new(92.0, 0.0), Vec2::new(100.0, 100.0));
+        state.layout(
+            ScrollAxis::Vertical,
+            track,
+            25.0,
+            100.0,
+            ScrollMetrics {
+                max_scroll: 75.0,
+                offset: 0.0,
+            },
+            8.0,
+        );
+        assert!(!state.captures_pointer_at(Vec2::new(96.0, 20.0)));
+        state.set_container_hovered(true);
+        assert!(state.captures_pointer_at(Vec2::new(96.0, 20.0)));
+        assert!(!state.captures_pointer_at(Vec2::new(80.0, 20.0)));
     }
 
     #[test]

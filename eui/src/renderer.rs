@@ -176,6 +176,17 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// Applies a paint-only translation to everything emitted after `capture`.
+    /// The active clip remains fixed while descendant clips follow the subtree.
+    pub fn translate_since(&mut self, capture: RenderCapture, delta: Vec2) {
+        self.builder.translate_since(
+            capture.vertex_start,
+            capture.glyph_start,
+            delta,
+            self.current_clip(),
+        );
+    }
+
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
         self.builder.append_mesh(mesh);
     }

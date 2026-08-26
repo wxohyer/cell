@@ -16,6 +16,7 @@ pub struct WrapBox {
     padding: Vec2,
     spacing: Vec2,
     bounds: Rect,
+    clip_bounds: Rect,
     dirty: bool,
 }
 
@@ -27,6 +28,7 @@ impl WrapBox {
             padding: Vec2::splat(12.0),
             spacing: Vec2::new(8.0, 8.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            clip_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
         }
     }
@@ -181,8 +183,10 @@ impl Widget for WrapBox {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let max_size = metrics::size(max_size);
+        self.clip_bounds = Rect::from_min_max(origin, origin + max_size);
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
         let max_line_width = (max_size.x - self.padding.x * 2.0).max(0.0);
+        let content_max_y = (origin.y + max_size.y - self.padding.y).max(content_origin.y);
         let mut cursor = content_origin;
         let mut line_height: f32 = 0.0;
         let mut max_x = content_origin.x;
@@ -212,14 +216,14 @@ impl Widget for WrapBox {
             }
 
             let child_width = pref.x.min(line_limit);
-            let child_height = pref.y;
+            let child_height = pref.y.min((content_max_y - cursor.y).max(0.0));
             let child_size = Vec2::new(child_width, child_height);
-            child.arrange(Rect::from_min_max(cursor, cursor + child_size));
-            let bounds = child.bounds();
-            cursor.x = bounds.max.x + self.spacing.x;
-            line_height = line_height.max(bounds.height());
-            max_x = max_x.max(bounds.max.x);
-            max_y = max_y.max(bounds.max.y);
+            let arranged_bounds = Rect::from_min_max(cursor, cursor + child_size);
+            child.arrange(arranged_bounds);
+            cursor.x = arranged_bounds.max.x + self.spacing.x;
+            line_height = line_height.max(arranged_bounds.height());
+            max_x = max_x.max(arranged_bounds.max.x);
+            max_y = max_y.max(arranged_bounds.max.y);
         }
 
         let width = (max_x - content_origin.x + self.padding.x).clamp(0.0, max_size.x);
@@ -233,12 +237,14 @@ impl Widget for WrapBox {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        renderer.push_clip(self.clip_bounds);
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
                 && child.layout_participation() == LayoutParticipation::Flow
         }) {
             renderer.render_widget(child.as_ref());
         }
+        renderer.pop_clip();
         for child in self.children.iter().filter(|child| {
             child.visibility().is_visible()
                 && child.layout_participation() == LayoutParticipation::Overlay
@@ -281,6 +287,10 @@ impl Widget for WrapBox {
         }
     }
 
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.clip_bounds)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -294,6 +304,65 @@ impl Widget for WrapBox {
 mod tests {
     use super::*;
     use crate::widgets::{Label, WidgetInvalidation};
+    use crate::{font::FontAtlas, renderer::Renderer};
+    use math::Color32;
+
+    struct OverflowPainter {
+        id: WidgetId,
+        bounds: Rect,
+    }
+
+    impl OverflowPainter {
+        fn new() -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            }
+        }
+    }
+
+    impl Widget for OverflowPainter {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(300.0, 300.0)
+        }
+
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + max_size);
+        }
+
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+
+        fn render(&self, renderer: &mut Renderer) {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    self.bounds.min - Vec2::splat(100.0),
+                    self.bounds.max + Vec2::splat(100.0),
+                ),
+                Some(Color32::from_rgb(255, 255, 255)),
+                None,
+            );
+        }
+
+        fn is_dirty(&self) -> bool {
+            false
+        }
+
+        fn mark_clean(&mut self) {}
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
 
     #[test]
     fn pop_and_clear_invalidate_dynamic_children() {
@@ -324,5 +393,27 @@ mod tests {
         let narrow = wrap.measure(LayoutConstraints::loose(Vec2::new(90.0, 400.0)));
         assert!(narrow.y > wide.y);
         assert!(narrow.x <= 90.0);
+    }
+
+    #[test]
+    fn children_are_sized_and_painted_inside_the_allocated_parent() {
+        let mut wrap = WrapBox::new();
+        wrap.set_padding(Vec2::ZERO);
+        wrap.push(OverflowPainter::new());
+        wrap.layout(Vec2::new(10.0, 20.0), Vec2::new(100.0, 60.0));
+
+        let child_bounds = wrap.children()[0].bounds();
+        assert!(child_bounds.max.x <= 110.0);
+        assert!(child_bounds.max.y <= 80.0);
+        assert_eq!(wrap.hit_test_children_clip(), Some(wrap.clip_bounds));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        wrap.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.vertices.is_empty());
+        assert!(mesh.vertices.iter().all(|vertex| {
+            vertex.clip_min == wrap.clip_bounds.min && vertex.clip_max == wrap.clip_bounds.max
+        }));
     }
 }

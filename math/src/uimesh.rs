@@ -601,6 +601,39 @@ impl UiMeshBuilder {
         self.mesh.glyphs.len()
     }
 
+    /// Translates geometry appended after the supplied checkpoints without
+    /// rebuilding or re-tessellating it. `fixed_clip` remains in viewport
+    /// coordinates; narrower descendant clips move with the translated subtree.
+    pub fn translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        fixed_clip: Option<Rect>,
+    ) {
+        debug_assert!(vertex_start <= self.mesh.vertices.len());
+        debug_assert!(glyph_start <= self.mesh.glyphs.len());
+        if delta.length_squared() <= f32::EPSILON {
+            return;
+        }
+
+        for vertex in &mut self.mesh.vertices[vertex_start..] {
+            vertex.pos += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(vertex.clip_min, vertex.clip_max, delta, fixed_clip);
+            vertex.clip_min = clip_min;
+            vertex.clip_max = clip_max;
+        }
+        for glyph in &mut self.mesh.glyphs[glyph_start..] {
+            glyph.min += delta;
+            glyph.max += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(glyph.clip_min, glyph.clip_max, delta, fixed_clip);
+            glyph.clip_min = clip_min;
+            glyph.clip_max = clip_max;
+        }
+    }
+
     pub fn split_since(
         &mut self,
         vertex_start: usize,
@@ -1640,6 +1673,31 @@ impl UiMeshBuilder {
     }
 }
 
+fn translate_subtree_clip(
+    min: Vec2,
+    max: Vec2,
+    delta: Vec2,
+    fixed_clip: Option<Rect>,
+) -> (Vec2, Vec2) {
+    let original = Rect::from_min_max(min, max);
+    if fixed_clip == Some(original) {
+        return (min, max);
+    }
+    let translated = Rect::from_min_max(min + delta, max + delta);
+    let Some(fixed) = fixed_clip else {
+        return (translated.min, translated.max);
+    };
+    let clipped_min = Vec2::new(
+        translated.min.x.max(fixed.min.x),
+        translated.min.y.max(fixed.min.y),
+    );
+    let clipped_max = Vec2::new(
+        translated.max.x.min(fixed.max.x).max(clipped_min.x),
+        translated.max.y.min(fixed.max.y).max(clipped_min.y),
+    );
+    (clipped_min, clipped_max)
+}
+
 fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
     debug_assert!(points.len() >= 2);
     if index == 0 {
@@ -1681,6 +1739,34 @@ mod tests {
         mesh.write_obj(path).expect("write rect obj");
         assert_eq!(mesh.vertices.len(), 4);
         assert_eq!(mesh.indices.len(), 6);
+    }
+
+    #[test]
+    fn subtree_translation_moves_geometry_but_keeps_viewport_clip_fixed() {
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 80.0));
+        let mut builder = UiMeshBuilder::new();
+        let vertex_start = builder.vertex_count();
+        let glyph_start = builder.glyph_count();
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(50.0, 40.0)),
+            Some(Color32::white()),
+            None,
+            Some(viewport),
+        );
+
+        builder.translate_since(
+            vertex_start,
+            glyph_start,
+            Vec2::new(-6.0, -12.0),
+            Some(viewport),
+        );
+        let mesh = builder.finish();
+        assert_eq!(mesh.vertices[0].pos, Vec2::new(4.0, 8.0));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|vertex| vertex.clip_min == viewport.min && vertex.clip_max == viewport.max)
+        );
     }
 
     #[test]

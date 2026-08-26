@@ -1899,13 +1899,13 @@ fn dispatch_event_along_path(
     }
 
     // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
-    if dispatch_capture_phase(root, path, 0, event, frame) {
+    if dispatch_capture_phase(root, path, 0, event, frame, Vec2::ZERO) {
         return true;
     }
-    if dispatch_target_phase(root, path, 0, event, frame) {
+    if dispatch_target_phase(root, path, 0, event, frame, Vec2::ZERO) {
         return true;
     }
-    dispatch_bubble_phase(root, path, 0, event, frame)
+    dispatch_bubble_phase(root, path, 0, event, frame, Vec2::ZERO)
 }
 
 fn dispatch_capture_phase(
@@ -1914,6 +1914,7 @@ fn dispatch_capture_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    translation: Vec2,
 ) -> bool {
     if depth + 1 >= path.len() {
         return false;
@@ -1923,6 +1924,7 @@ fn dispatch_capture_phase(
         return false;
     }
 
+    let local_event = event_with_translation(event, translation);
     let mut ctx = EventContext::new_for_scene(
         UiEventPhase::Capture,
         event.target,
@@ -1932,21 +1934,22 @@ fn dispatch_capture_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
-    widget.handle_event(&mut ctx, event);
+    widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
-        event: event.clone(),
+        event: local_event,
         propagation_stopped,
     });
     if propagation_stopped {
         return true;
     }
 
+    let child_translation = translation + widget.children_translation();
     if let Some(stopped) = with_child_mut(widget, path[depth + 1], |child| {
-        dispatch_capture_phase(child, path, depth + 1, event, frame)
+        dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation)
     }) {
         return stopped;
     }
@@ -1960,14 +1963,16 @@ fn dispatch_target_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    translation: Vec2,
 ) -> bool {
     if widget.id() != path[depth] {
         return false;
     }
 
     if depth + 1 < path.len() {
+        let child_translation = translation + widget.children_translation();
         if let Some(halted) = with_child_mut(widget, path[depth + 1], |child| {
-            dispatch_target_phase(child, path, depth + 1, event, frame)
+            dispatch_target_phase(child, path, depth + 1, event, frame, child_translation)
         }) && halted
         {
             return true;
@@ -1975,6 +1980,7 @@ fn dispatch_target_phase(
         return false;
     }
 
+    let local_event = event_with_translation(event, translation);
     let mut ctx = EventContext::new_for_scene(
         UiEventPhase::Target,
         event.target,
@@ -1984,13 +1990,13 @@ fn dispatch_target_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
-    widget.handle_event(&mut ctx, event);
+    widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
-        event: event.clone(),
+        event: local_event,
         propagation_stopped,
     });
     propagation_stopped
@@ -2002,6 +2008,7 @@ fn dispatch_bubble_phase(
     depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
+    translation: Vec2,
 ) -> bool {
     if widget.id() != path[depth] {
         return false;
@@ -2009,8 +2016,9 @@ fn dispatch_bubble_phase(
 
     let mut halted = false;
     if depth + 1 < path.len() {
+        let child_translation = translation + widget.children_translation();
         halted = with_child_mut(widget, path[depth + 1], |child| {
-            dispatch_bubble_phase(child, path, depth + 1, event, frame)
+            dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation)
         })
         .unwrap_or(false);
     }
@@ -2019,6 +2027,7 @@ fn dispatch_bubble_phase(
         return halted;
     }
 
+    let local_event = event_with_translation(event, translation);
     let mut ctx = EventContext::new_for_scene(
         UiEventPhase::Bubble,
         event.target,
@@ -2028,16 +2037,33 @@ fn dispatch_bubble_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
-    widget.handle_event(&mut ctx, event);
+    widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
     merge_event_output(frame, output);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
-        event: event.clone(),
+        event: local_event,
         propagation_stopped,
     });
     propagation_stopped
+}
+
+fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEvent {
+    if translation.length_squared() <= f32::EPSILON {
+        return event.clone();
+    }
+    let mut local = event.clone();
+    match &mut local.kind {
+        UiEventKind::Pointer(pointer) => pointer.position -= translation,
+        UiEventKind::Wheel(wheel) => wheel.position -= translation,
+        UiEventKind::Key(_)
+        | UiEventKind::Text(_)
+        | UiEventKind::Ime(_)
+        | UiEventKind::Focus(_)
+        | UiEventKind::Command(_) => {}
+    }
+    local
 }
 
 fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
@@ -2162,21 +2188,33 @@ where
 }
 
 fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
+    hit_test_path_with_translation(widget, position, Vec2::ZERO)
+}
+
+fn hit_test_path_with_translation(
+    widget: &dyn Widget,
+    position: Vec2,
+    translation: Vec2,
+) -> Option<Vec<WidgetId>> {
     let state = widget.widget_state();
-    if !state.accepts_pointer() || !rect_contains(state.bounds, position) {
+    let local_position = position - translation;
+    if !state.accepts_pointer() || !rect_contains(state.bounds, local_position) {
         return None;
     }
-    if widget.captures_pointer_before_children(position) {
+    if widget.captures_pointer_before_children(local_position) {
         return Some(vec![widget.id()]);
     }
 
     let mut child_path = None;
     if widget
         .hit_test_children_clip()
-        .is_none_or(|clip| rect_contains(clip, position))
+        .is_none_or(|clip| rect_contains(clip, local_position))
     {
+        let child_translation = translation + widget.children_translation();
         widget.visit_children(&mut |child| {
-            if let Some(mut path) = hit_test_path(child, position) {
+            if let Some(mut path) =
+                hit_test_path_with_translation(child, position, child_translation)
+            {
                 path.insert(0, widget.id());
                 // Children are visited in paint order, so the last hit is topmost.
                 child_path = Some(path);

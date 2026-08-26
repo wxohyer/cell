@@ -24,6 +24,7 @@ pub struct Panel {
     spacing: f32,
     bounds: Rect,
     content_size: Vec2,
+    flow_layout_sizes: Vec<(WidgetId, Vec2)>,
     horizontal: ScrollMetrics,
     vertical: ScrollMetrics,
     viewport: Rect,
@@ -54,6 +55,7 @@ impl Panel {
             spacing: 8.0,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             content_size: Vec2::ZERO,
+            flow_layout_sizes: Vec::new(),
             horizontal: ScrollMetrics::default(),
             vertical: ScrollMetrics::default(),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -228,12 +230,64 @@ impl Panel {
             metrics.offset = clamped;
             self.dirty = true;
             if !self.in_layout {
-                let size = self.bounds.size();
-                if size.x > 0.0 && size.y > 0.0 {
-                    self.layout(self.bounds.min, size);
-                }
+                self.sync_scrollbar_thumb(axis);
             }
         }
+    }
+
+    fn arrange_flow_children(&mut self) {
+        let mut cursor_y = self.viewport.min.y;
+        let mut layout_index = 0;
+        let flow_count = self.flow_layout_sizes.len();
+        for child in &mut self.children {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let Some((expected_id, size)) = self.flow_layout_sizes.get(layout_index).copied()
+            else {
+                break;
+            };
+            debug_assert_eq!(child.id(), expected_id);
+            let child_origin = Vec2::new(self.viewport.min.x, cursor_y);
+            child.arrange(Rect::from_min_max(child_origin, child_origin + size));
+            cursor_y += size.y;
+            layout_index += 1;
+            if layout_index < flow_count {
+                cursor_y += self.spacing;
+            }
+        }
+    }
+
+    fn sync_scrollbar_thumb(&mut self, axis: ScrollAxis) {
+        let (track, viewport_extent, content_extent, metrics) = match axis {
+            ScrollAxis::Horizontal => (
+                self.horizontal_scrollbar.track,
+                self.viewport.width(),
+                self.content_size.x,
+                self.horizontal,
+            ),
+            ScrollAxis::Vertical => (
+                self.vertical_scrollbar.track,
+                self.viewport.height(),
+                self.content_size.y,
+                self.vertical,
+            ),
+        };
+        let Some(track) = track else { return };
+        let scrollbar = match axis {
+            ScrollAxis::Horizontal => &mut self.horizontal_scrollbar,
+            ScrollAxis::Vertical => &mut self.vertical_scrollbar,
+        };
+        scrollbar.layout(
+            axis,
+            track,
+            viewport_extent,
+            content_extent,
+            metrics,
+            self.style.scrollbar.min_thumb_size,
+        );
     }
 
     fn set_scroll_fraction(&mut self, axis: ScrollAxis, fraction: f32) {
@@ -489,6 +543,7 @@ impl Widget for Panel {
         let mut content_height = 0.0;
         let mut max_child_width: f32 = 0.0;
         let mut non_modal_count: usize = 0;
+        let mut flow_preferred_sizes = Vec::new();
         for child in self.children.iter() {
             if !child.visibility().participates_in_layout()
                 || child.layout_participation() == LayoutParticipation::Overlay
@@ -502,6 +557,7 @@ impl Widget for Panel {
             content_height += preferred.y;
             max_child_width = max_child_width.max(preferred.x);
             non_modal_count += 1;
+            flow_preferred_sizes.push((child.id(), preferred));
         }
 
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
@@ -586,8 +642,10 @@ impl Widget for Panel {
             self.dirty = true;
         }
 
-        let mut cursor_y = origin.y + self.padding - self.vertical.offset;
-        let mut laid_out_non_modal = 0;
+        self.flow_layout_sizes = flow_preferred_sizes
+            .into_iter()
+            .map(|(id, preferred)| (id, Vec2::new(preferred.x.max(viewport_width), preferred.y)))
+            .collect();
         for child in self.children.iter_mut() {
             let child_widget = child.as_mut();
             if !child_widget.visibility().participates_in_layout() {
@@ -595,23 +653,6 @@ impl Widget for Panel {
             }
             if child_widget.layout_participation() == LayoutParticipation::Overlay {
                 child_widget.arrange(Rect::from_min_max(origin, origin + max_size));
-                continue;
-            }
-
-            let preferred =
-                child_widget.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
-            let child_width = preferred.x.max(viewport_width);
-            let child_origin =
-                Vec2::new(origin.x + self.padding - self.horizontal.offset, cursor_y);
-            child_widget.arrange(Rect::from_min_max(
-                child_origin,
-                child_origin + Vec2::new(child_width, preferred.y),
-            ));
-            let bounds = child_widget.bounds();
-            cursor_y = bounds.max.y;
-            laid_out_non_modal += 1;
-            if laid_out_non_modal < non_modal_count {
-                cursor_y += self.spacing;
             }
         }
 
@@ -634,6 +675,7 @@ impl Widget for Panel {
             self.viewport = new_viewport;
             self.dirty = true;
         }
+        self.arrange_flow_children();
 
         if needs_vertical && viewport_height > f32::EPSILON {
             let (track_min, track_max) = if self.style.scrollbar.overlay {
@@ -754,6 +796,7 @@ impl Widget for Panel {
         if use_clip {
             renderer.push_clip(self.viewport);
         }
+        let content_capture = renderer.begin_capture();
         for child in &self.children {
             if !child.visibility().is_visible()
                 || child.layout_participation() == LayoutParticipation::Overlay
@@ -762,6 +805,10 @@ impl Widget for Panel {
             }
             renderer.render_widget(child.as_ref());
         }
+        renderer.translate_since(
+            content_capture,
+            Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+        );
         if use_clip {
             renderer.pop_clip();
         }
@@ -818,6 +865,15 @@ impl Widget for Panel {
         Some(self.viewport_rect())
     }
 
+    fn children_translation(&self) -> Vec2 {
+        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.vertical_scrollbar.captures_pointer_at(position)
+            || self.horizontal_scrollbar.captures_pointer_at(position)
+    }
+
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
     }
@@ -835,9 +891,8 @@ impl Widget for Panel {
             return;
         };
         let container_hover_changed = match pointer.kind {
-            PointerEventKind::Enter => self.set_scrollbar_container_hovered(true),
-            PointerEventKind::Leave => self.set_scrollbar_container_hovered(false),
-            _ => false,
+            PointerEventKind::Cancel => self.set_scrollbar_container_hovered(false),
+            _ => self.set_scrollbar_container_hovered(rect_contains(self.bounds, pointer.position)),
         };
         if container_hover_changed {
             self.dirty = true;
@@ -848,4 +903,8 @@ impl Widget for Panel {
         }
         self.handle_pointer_event(ctx, *pointer);
     }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }

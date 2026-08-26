@@ -244,6 +244,12 @@ pub trait Widget: Any {
     fn hit_test_children_clip(&self) -> Option<Rect> {
         None
     }
+    /// Paint-space translation applied to descendants without changing their
+    /// retained layout geometry. Scroll containers use this to move a subtree
+    /// without re-running child measure or layout.
+    fn children_translation(&self) -> Vec2 {
+        Vec2::ZERO
+    }
     /// Lets node-owned chrome (splitters, tab bars) win before child traversal.
     fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
         false

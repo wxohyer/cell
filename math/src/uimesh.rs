@@ -602,14 +602,14 @@ impl UiMeshBuilder {
     }
 
     /// Translates geometry appended after the supplied checkpoints without
-    /// rebuilding or re-tessellating it. `fixed_clip` remains in viewport
-    /// coordinates; narrower descendant clips move with the translated subtree.
+    /// rebuilding or re-tessellating it. Source clips move with the subtree and
+    /// are intersected with `destination_clip` in final paint coordinates.
     pub fn translate_since(
         &mut self,
         vertex_start: usize,
         glyph_start: usize,
         delta: Vec2,
-        fixed_clip: Option<Rect>,
+        destination_clip: Option<Rect>,
     ) {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(glyph_start <= self.mesh.glyphs.len());
@@ -620,7 +620,7 @@ impl UiMeshBuilder {
         for vertex in &mut self.mesh.vertices[vertex_start..] {
             vertex.pos += delta;
             let (clip_min, clip_max) =
-                translate_subtree_clip(vertex.clip_min, vertex.clip_max, delta, fixed_clip);
+                translate_subtree_clip(vertex.clip_min, vertex.clip_max, delta, destination_clip);
             vertex.clip_min = clip_min;
             vertex.clip_max = clip_max;
         }
@@ -628,7 +628,7 @@ impl UiMeshBuilder {
             glyph.min += delta;
             glyph.max += delta;
             let (clip_min, clip_max) =
-                translate_subtree_clip(glyph.clip_min, glyph.clip_max, delta, fixed_clip);
+                translate_subtree_clip(glyph.clip_min, glyph.clip_max, delta, destination_clip);
             glyph.clip_min = clip_min;
             glyph.clip_max = clip_max;
         }
@@ -1677,23 +1677,19 @@ fn translate_subtree_clip(
     min: Vec2,
     max: Vec2,
     delta: Vec2,
-    fixed_clip: Option<Rect>,
+    destination_clip: Option<Rect>,
 ) -> (Vec2, Vec2) {
-    let original = Rect::from_min_max(min, max);
-    if fixed_clip == Some(original) {
-        return (min, max);
-    }
     let translated = Rect::from_min_max(min + delta, max + delta);
-    let Some(fixed) = fixed_clip else {
+    let Some(destination) = destination_clip else {
         return (translated.min, translated.max);
     };
     let clipped_min = Vec2::new(
-        translated.min.x.max(fixed.min.x),
-        translated.min.y.max(fixed.min.y),
+        translated.min.x.max(destination.min.x),
+        translated.min.y.max(destination.min.y),
     );
     let clipped_max = Vec2::new(
-        translated.max.x.min(fixed.max.x).max(clipped_min.x),
-        translated.max.y.min(fixed.max.y).max(clipped_min.y),
+        translated.max.x.min(destination.max.x).max(clipped_min.x),
+        translated.max.y.min(destination.max.y).max(clipped_min.y),
     );
     (clipped_min, clipped_max)
 }
@@ -1744,6 +1740,8 @@ mod tests {
     #[test]
     fn subtree_translation_moves_geometry_but_keeps_viewport_clip_fixed() {
         let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 80.0));
+        let delta = Vec2::new(-6.0, -12.0);
+        let source_clip = Rect::from_min_max(viewport.min - delta, viewport.max - delta);
         let mut builder = UiMeshBuilder::new();
         let vertex_start = builder.vertex_count();
         let glyph_start = builder.glyph_count();
@@ -1751,15 +1749,10 @@ mod tests {
             Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(50.0, 40.0)),
             Some(Color32::white()),
             None,
-            Some(viewport),
+            Some(source_clip),
         );
 
-        builder.translate_since(
-            vertex_start,
-            glyph_start,
-            Vec2::new(-6.0, -12.0),
-            Some(viewport),
-        );
+        builder.translate_since(vertex_start, glyph_start, delta, Some(viewport));
         let mesh = builder.finish();
         assert_eq!(mesh.vertices[0].pos, Vec2::new(4.0, 8.0));
         assert!(

@@ -798,24 +798,24 @@ impl Widget for Panel {
         let viewport_width = self.viewport.max.x - self.viewport.min.x;
         let viewport_height = self.viewport.max.y - self.viewport.min.y;
         let use_clip = viewport_width > 0.0 && viewport_height > 0.0;
-        if use_clip {
-            renderer.push_clip(self.viewport);
-        }
-        let content_capture = renderer.begin_capture();
-        for child in &self.children {
-            if !child.visibility().is_visible()
-                || child.layout_participation() == LayoutParticipation::Overlay
-            {
-                continue;
+        let paint_flow_children = |renderer: &mut Renderer| {
+            for child in &self.children {
+                if !child.visibility().is_visible()
+                    || child.layout_participation() == LayoutParticipation::Overlay
+                {
+                    continue;
+                }
+                renderer.render_widget(child.as_ref());
             }
-            renderer.render_widget(child.as_ref());
-        }
-        renderer.translate_since(
-            content_capture,
-            Vec2::new(-self.horizontal.offset, -self.vertical.offset),
-        );
+        };
         if use_clip {
-            renderer.pop_clip();
+            renderer.render_translated_clipped(
+                self.viewport,
+                Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+                paint_flow_children,
+            );
+        } else {
+            paint_flow_children(renderer);
         }
         for child in &self.children {
             if child.visibility().is_visible()

@@ -176,15 +176,31 @@ impl<'a> Renderer<'a> {
         )
     }
 
-    /// Applies a paint-only translation to everything emitted after `capture`.
-    /// The active clip remains fixed while descendant clips follow the subtree.
-    pub fn translate_since(&mut self, capture: RenderCapture, delta: Vec2) {
+    /// Renders retained geometry in source coordinates, then translates it into
+    /// `viewport`. The inverse-shifted source clip prevents offscreen culling
+    /// from discarding content that becomes visible after scrolling.
+    pub fn render_translated_clipped(
+        &mut self,
+        viewport: Rect,
+        delta: Vec2,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, viewport))
+            .unwrap_or(viewport);
+        let source_clip =
+            Rect::from_min_max(destination_clip.min - delta, destination_clip.max - delta);
+        self.clip_stack.push(source_clip);
+        let capture = self.begin_capture();
+        paint(self);
         self.builder.translate_since(
             capture.vertex_start,
             capture.glyph_start,
             delta,
-            self.current_clip(),
+            Some(destination_clip),
         );
+        self.clip_stack.pop();
     }
 
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {

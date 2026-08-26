@@ -23,6 +23,7 @@ struct LayoutProbe {
     bounds: math::Rect,
     preferred_calls: Rc<Cell<usize>>,
     layouts: Rc<RefCell<Vec<math::Rect>>>,
+    color: Color32,
 }
 
 impl Widget for LayoutProbe {
@@ -49,7 +50,9 @@ impl Widget for LayoutProbe {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_rect(self.bounds, Some(Color32::from_rgb(241, 17, 91)), None);
+        if renderer.is_rect_visible(self.bounds) {
+            renderer.draw_rect(self.bounds, Some(self.color), None);
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -156,6 +159,7 @@ fn scrolling_panel_does_not_measure_or_layout_children() {
         bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
         preferred_calls: preferred_calls.clone(),
         layouts: layouts.clone(),
+        color: Color32::from_rgb(241, 17, 91),
     });
     panel.layout(Vec2::new(10.0, 20.0), Vec2::new(120.0, 100.0));
     let initial_bounds = *layouts.borrow().last().unwrap();
@@ -181,6 +185,39 @@ fn scrolling_panel_does_not_measure_or_layout_children() {
         .map(|vertex| vertex.pos.y)
         .fold(f32::INFINITY, f32::min);
     assert_eq!(translated_min_y, initial_bounds.min.y - 60.0);
+}
+
+#[test]
+fn scrolling_renders_children_that_enter_from_below_the_viewport() {
+    let mut panel = Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    for color in [
+        Color32::from_rgb(20, 30, 40),
+        Color32::from_rgb(17, 231, 129),
+    ] {
+        panel.push(LayoutProbe {
+            id: Uuid::new_v4(),
+            bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            preferred_calls: Rc::new(Cell::new(0)),
+            layouts: Rc::new(RefCell::new(Vec::new())),
+            color,
+        });
+    }
+    panel.layout(Vec2::ZERO, Vec2::new(120.0, 100.0));
+    panel.set_vertical_scroll_offset(500.0);
+
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    panel.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+
+    assert!(
+        mesh.vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::from_rgb(17, 231, 129)),
+        "the source clip must include content translated up from below"
+    );
 }
 
 #[test]

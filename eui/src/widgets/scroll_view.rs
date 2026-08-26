@@ -848,14 +848,11 @@ impl Widget for ScrollView {
             let width = self.viewport.width();
             let height = self.viewport.height();
             if width > 0.0 && height > 0.0 {
-                renderer.push_clip(self.viewport);
-                let content_capture = renderer.begin_capture();
-                renderer.render_widget(content.as_ref());
-                renderer.translate_since(
-                    content_capture,
+                renderer.render_translated_clipped(
+                    self.viewport,
                     Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+                    |renderer| renderer.render_widget(content.as_ref()),
                 );
-                renderer.pop_clip();
             } else {
                 renderer.render_widget(content.as_ref());
             }

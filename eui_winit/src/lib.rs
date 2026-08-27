@@ -602,22 +602,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 }
 
 fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
-    matches!(
-        event,
+    match event {
         WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Focused(_)
-            | WindowEvent::KeyboardInput { .. }
-            | WindowEvent::ModifiersChanged(_)
-            | WindowEvent::Ime(_)
-            | WindowEvent::CursorMoved { .. }
-            | WindowEvent::CursorLeft { .. }
-            | WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::PinchGesture { .. }
-            | WindowEvent::RotationGesture { .. }
-            | WindowEvent::PanGesture { .. }
-    )
+        | WindowEvent::ScaleFactorChanged { .. }
+        | WindowEvent::Focused(_)
+        | WindowEvent::KeyboardInput { .. }
+        | WindowEvent::ModifiersChanged(_)
+        | WindowEvent::Ime(_)
+        | WindowEvent::CursorMoved { .. }
+        | WindowEvent::CursorLeft { .. }
+        | WindowEvent::MouseInput { .. }
+        | WindowEvent::MouseWheel { .. }
+        | WindowEvent::PinchGesture { .. }
+        | WindowEvent::RotationGesture { .. }
+        | WindowEvent::PanGesture { .. } => true,
+        _ => false,
+    }
 }
 
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {

@@ -295,8 +295,11 @@ panel.push(ProgressBar::new(0.0, 100.0));
 调用 `info`、`success`、`warning`、`error`、`loading` 或 `open(MessageConfig)`：
 
 ```rust
-let messages = scene.widget_mut(message_id)
-    .and_then(|widget| widget.as_any_mut().downcast_mut::<Message>())
+let mut messages = scene
+    .with_widget_mut(message_id, |widget| {
+        widget.as_any_mut().downcast_mut::<Message>()
+    })
+    .flatten()
     .unwrap();
 messages.error("蓝图编译失败");
 messages.open(

@@ -603,7 +603,6 @@ impl Widget for ConsoleDrawer {
             self.layout_dirty = true;
             self.dirty = true;
         }
-        self.drawer.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -843,9 +843,6 @@ impl Widget for TabView {
             self.style = TabStyle::from_theme(theme);
             self.dirty = true;
         }
-        for page in &mut self.pages {
-            page.content_mut().apply_theme(theme);
-        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -64,6 +64,12 @@ Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_
 规则不会再把整个控件冻结在默认深色样式。`with_style` 仍表示调用方有意提供完整 typed
 style；需要保留主题继承时应使用字段 setter/patch，而不是先复制整份默认 style。
 
+Theme 传播由 `UiScene` 对 retained tree 执行一次 `visit_all_children_mut` 深度遍历。这里的
+“all”包括不可见 Modal、折叠的 Collapse 内容、关闭的 Window 和非活动 Tab；它们在再次
+显示时不应短暂保留旧主题。组合组件只更新自己拥有的样式，不再递归调用普通子节点的
+`apply_theme`。Inspector 等内部编辑器必须原地刷新 style，禁止通过重建编辑器来换肤，因而
+光标、IME、焦点、选择、Widget ID 和未提交值都会保留。
+
 `FrameContainer::themed` 使用 `FrameRole` 解析 Theme 中的 Frame、palette 和 metrics；
 Theme 切换会刷新角色基线，同时保留通过 setter 或声明式 CSS 写入的 Margin、fill、stroke、
 rounding 与 shadow override。`FrameContainer::new` 仍是完全自定义路径，不受主题覆盖。

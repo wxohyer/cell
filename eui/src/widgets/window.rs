@@ -1132,6 +1132,14 @@ impl Widget for Window {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.content);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.content);
+    }
+
     fn hit_test_visible(&self) -> bool {
         self.is_open()
     }
@@ -1145,7 +1153,6 @@ impl Widget for Window {
             self.style = WindowStyle::from_theme(theme);
             self.dirty = true;
         }
-        self.content.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

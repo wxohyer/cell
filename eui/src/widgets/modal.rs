@@ -275,6 +275,14 @@ impl Widget for Modal {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+    }
+
     fn hit_test_visible(&self) -> bool {
         self.is_visible()
     }
@@ -288,7 +296,6 @@ impl Widget for Modal {
             self.style = ModalStyle::from_theme(theme);
             self.dirty = true;
         }
-        self.content.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -768,7 +768,6 @@ impl Widget for EditorWorkspaceShell {
             self.style = EditorWorkspaceShellStyle::from_theme(theme);
             self.dirty = true;
         }
-        self.children_mut(&mut |child| child.apply_theme(theme));
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

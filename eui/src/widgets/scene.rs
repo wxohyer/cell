@@ -1341,7 +1341,7 @@ fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
 
 fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
     widget.apply_theme(theme);
-    widget.visit_children_mut(&mut |child| apply_theme_to_tree(child, theme));
+    widget.visit_all_children_mut(&mut |child| apply_theme_to_tree(child, theme));
 }
 
 fn build_semantics_tree(widget: &dyn Widget, focused: Option<WidgetId>) -> Option<SemanticsNode> {
@@ -3120,6 +3120,36 @@ mod tests {
         );
         assert_eq!(scene.theme().mode, ThemeMode::Light);
         assert!(scene.motion_theme().reduced_motion);
+    }
+
+    #[test]
+    fn runtime_theme_switch_reaches_hidden_and_inactive_descendants_once() {
+        let hidden_button = Button::new("Hidden");
+        let hidden_button_id = hidden_button.id();
+        let mut modal = Modal::new(Box::new(hidden_button));
+        modal.set_visible(false);
+
+        let active_button = Button::new("Active");
+        let inactive_button = Button::new("Inactive");
+        let inactive_button_id = inactive_button.id();
+        let mut tabs = TabView::new();
+        tabs.push_page(TabPage::with_widget("Active", Box::new(active_button)));
+        tabs.push_page(TabPage::with_widget("Inactive", Box::new(inactive_button)));
+
+        let mut root = Panel::new();
+        root.add_child(Box::new(modal));
+        root.add_child(Box::new(tabs));
+        let mut scene = UiScene::new(root);
+        let light = Theme::light();
+        scene.set_theme(light).unwrap();
+
+        for id in [hidden_button_id, inactive_button_id] {
+            let button = scene
+                .widget(id)
+                .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+                .expect("all retained descendants stay indexed and themed");
+            assert_eq!(button.style().normal.background, light.palette.surface);
+        }
     }
 
     #[test]

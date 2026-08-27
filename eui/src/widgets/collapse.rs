@@ -960,6 +960,18 @@ impl Widget for Collapse {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for item in &self.items {
+            visitor(item.content.as_ref());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for item in &mut self.items {
+            visitor(item.content.as_mut());
+        }
+    }
+
     fn needs_frame(&self) -> bool {
         self.items.iter().any(|item| item.motion.is_active())
     }

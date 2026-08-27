@@ -663,7 +663,7 @@ impl Widget for Inspector {
         self.style = InspectorStyle::from_theme(theme);
         for category in &mut self.categories {
             for row in &mut category.rows {
-                row.editor = editor_for(&row.property, &self.style);
+                apply_editor_style(&mut row.editor, &self.style);
             }
         }
         self.dirty = true;
@@ -793,6 +793,26 @@ fn editor_for(property: &InspectorProperty, style: &InspectorStyle) -> PropertyE
             dirty: true,
         },
         InspectorValue::ReadOnly(_) => PropertyEditor::ReadOnly,
+    }
+}
+
+fn apply_editor_style(editor: &mut PropertyEditor, style: &InspectorStyle) {
+    match editor {
+        PropertyEditor::Text(editor) => *editor.style_mut() = text_style(style),
+        PropertyEditor::Number(editor) => *editor.style_mut() = number_style(style),
+        PropertyEditor::Boolean(editor) => *editor.style_mut() = switch_style(style),
+        PropertyEditor::Vector2(editors) => {
+            for editor in editors {
+                *editor.style_mut() = number_style(style);
+            }
+        }
+        PropertyEditor::Vector3(editors) => {
+            for editor in editors {
+                *editor.style_mut() = number_style(style);
+            }
+        }
+        PropertyEditor::Choice { dirty, .. } => *dirty = true,
+        PropertyEditor::ReadOnly => {}
     }
 }
 
@@ -1207,6 +1227,43 @@ mod tests {
         inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
         assert_eq!(inspector.categories_len(), 1);
         assert!(inspector.categories[0].rows[0].bounds.height() > 0.0);
+    }
+
+    #[test]
+    fn theme_switch_preserves_editor_identity_value_and_focus() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
+            InspectorProperty::new(
+                "node.title",
+                "标题",
+                InspectorValue::Text("Original".into()),
+            ),
+        )]);
+        let focus = EditorFocus {
+            category: 0,
+            property: 0,
+            component: 0,
+        };
+        inspector.active_editor = Some(focus);
+        let original_id = match &mut inspector.categories[0].rows[0].editor {
+            PropertyEditor::Text(editor) => {
+                editor.set_text("正在编辑");
+                editor.id()
+            }
+            _ => unreachable!(),
+        };
+
+        inspector.apply_theme(&Theme::light());
+
+        assert_eq!(inspector.active_editor, Some(focus));
+        match &inspector.categories[0].rows[0].editor {
+            PropertyEditor::Text(editor) => {
+                assert_eq!(editor.id(), original_id);
+                assert_eq!(editor.text(), "正在编辑");
+                assert_eq!(editor.style().text_color, Theme::light().palette.text);
+            }
+            _ => unreachable!(),
+        }
     }
 
     #[test]

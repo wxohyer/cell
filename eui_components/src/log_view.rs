@@ -970,7 +970,6 @@ impl Widget for LogView {
 
     fn apply_theme(&mut self, theme: &Theme) {
         apply_scroll_theme(&mut self.scroll, theme);
-        self.body_mut().apply_theme(theme);
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -1503,18 +1502,38 @@ mod tests {
 
     #[test]
     fn managed_log_style_tracks_theme_but_explicit_style_does_not() {
-        let mut managed = LogView::new();
-        managed.apply_theme(&Theme::light());
-        assert_eq!(managed.style().message_text, Theme::light().palette.text);
-        assert_eq!(managed.style().error_color, Theme::light().palette.danger);
+        let managed = LogView::new();
+        let managed_id = managed.id();
+        let mut managed_scene = UiScene::new(managed);
+        managed_scene.set_theme(Theme::light()).unwrap();
+        let managed_colors = managed_scene
+            .with_widget(managed_id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                (view.style().message_text, view.style().error_color)
+            })
+            .unwrap();
+        assert_eq!(managed_colors.0, Theme::light().palette.text);
+        assert_eq!(managed_colors.1, Theme::light().palette.danger);
 
         let custom_color = Color32::from_rgb(1, 2, 3);
-        let mut custom = LogView::with_style(LogViewStyle {
+        let custom = LogView::with_style(LogViewStyle {
             message_text: custom_color,
             ..LogViewStyle::default()
         });
-        custom.apply_theme(&Theme::light());
-        assert_eq!(custom.style().message_text, custom_color);
+        let custom_id = custom.id();
+        let mut custom_scene = UiScene::new(custom);
+        custom_scene.set_theme(Theme::light()).unwrap();
+        let custom_message = custom_scene
+            .with_widget(custom_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .style()
+                    .message_text
+            })
+            .unwrap();
+        assert_eq!(custom_message, custom_color);
     }
 
     #[test]

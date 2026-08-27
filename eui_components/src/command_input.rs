@@ -242,24 +242,22 @@ impl Widget for CommandInput {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.auto_complete.visit_children(visitor);
+        visitor(&self.auto_complete);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.auto_complete.visit_children_mut(visitor);
+        visitor(&mut self.auto_complete);
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        self.auto_complete.visit_all_children(visitor);
+        visitor(&self.auto_complete);
     }
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        self.auto_complete.visit_all_children_mut(visitor);
+        visitor(&mut self.auto_complete);
     }
 
-    fn apply_theme(&mut self, theme: &Theme) {
-        self.auto_complete.apply_theme(theme);
-    }
+    fn apply_theme(&mut self, _theme: &Theme) {}
 
     fn as_any(&self) -> &dyn std::any::Any {
         self

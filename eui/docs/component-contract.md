@@ -13,6 +13,8 @@
 - 默认构造使用 Theme；显式 Rust/CSS 覆盖只拥有被覆盖字段。
 - 稀疏覆盖用 `StyleOverride<T>` 区分继承、显式值与显式 `none`；不得因无匹配属性的
   `style_mut` 调用把整个组件降级成自定义样式。
+- Theme 只由 Scene 沿 `visit_all_children_mut` 传播一次；隐藏、折叠和非活动子树必须包含在
+  retained 遍历中，组合控件不得再次递归普通子节点。
 - 声明式 Descriptor 只能公开构建器实际消费的属性、绑定、Action 和 child policy。
 - 视觉状态只请求 Paint；尺寸、字体、子树或内容流变化才请求 Layout。
 

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "id",
+    "semantics",
     "permission",
     "storage",
     "perf",
@@ -35,6 +36,7 @@ resolver = "3"
 
 [workspace.dependencies]
 cell_id = { path = "id" }
+cell_semantics = { path = "semantics" }
 cell_permission = { path = "permission" }
 cell_storage = { path = "storage" }
 cell_core = { path = "core" }

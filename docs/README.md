@@ -48,6 +48,7 @@
 ## 模块文档
 
 - [Cell ID](../id/README.md)
+- [Cell Semantics](../semantics/README.md)
 - [Cell Permission](../permission/README.md)
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)

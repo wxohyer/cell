@@ -10,6 +10,7 @@
 | crate | 直接内部依赖 |
 | --- | --- |
 | `cell_id` | 无 |
+| `cell_semantics` | `cell_id` |
 | `cell_permission` | `cell_id` |
 | `cell_storage` | 无 |
 | `cell_core` | `cell_id`、`cell_permission` |
@@ -36,6 +37,8 @@ cargo metadata --no-deps --format-version 1
 
 - `cell_id` 是不依赖其它 Cell crate 的最低层 ID 基础节点；需要持久身份的领域模块
   按迁移阶段直接依赖它。
+- `cell_semantics` 只依赖 `cell_id`，不得反向依赖领域、UI、存储、权限或应用 crate；
+  领域模块通过 Provider 适配公共协议。
 - `cell_permission` 只允许依赖 `cell_id`。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
 - `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。

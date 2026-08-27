@@ -31,6 +31,7 @@ cargo test --workspace --all-targets
 | 区域 | 职责 |
 | --- | --- |
 | `id/` | 全工作区共享的类型化持久 ID、生成器与序列化 |
+| `semantics/` | 跨领域语义快照、类型化 Action、Diff 与 Provider 协议 |
 | `permission/` | 全工作区共享的能力、作用域、策略与权限判定 |
 | `storage/` | 虚拟路径、跨平台字节存储、原子替换与范围读取 |
 | `core/` | 全工作区共享的 ECS、运行时变量、命令与控制事件 |

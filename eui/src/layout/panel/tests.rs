@@ -15,6 +15,7 @@ use std::{
 use uuid::Uuid;
 
 use crate::renderer::Renderer;
+use crate::style::Theme;
 use crate::widgets::widget::{LayoutConstraints, WidgetId};
 use crate::widgets::{PointerState, UiInput, UiScene};
 
@@ -403,4 +404,23 @@ fn dock_splitter_hover_hides_neighbor_panel_scrollbar() {
             .has_visible_scrollbar(),
         "splitter chrome must replace neighboring scrollbar chrome"
     );
+}
+
+#[test]
+fn managed_panel_follows_theme_while_complete_custom_style_is_preserved() {
+    let light = Theme::light();
+    let mut managed = Panel::new();
+    managed.apply_theme(&light);
+    assert_eq!(managed.style().background, Some(light.palette.surface));
+    assert_eq!(
+        managed.style().scrollbar.thumb_pressed_color,
+        light.palette.accent
+    );
+
+    let custom_background = Color32::from_rgb(1, 2, 3);
+    let mut style = super::PanelStyle::default();
+    style.background = Some(custom_background);
+    let mut custom = Panel::with_style(style);
+    custom.apply_theme(&light);
+    assert_eq!(custom.style().background, Some(custom_background));
 }

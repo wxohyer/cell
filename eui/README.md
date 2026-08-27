@@ -46,7 +46,9 @@
 - Console、帧率命令和宿主调度策略不进入基础 Widget 层；复合表现位于
   `eui_components`，Control 适配位于 `eui_control`。
 
-声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。它统一负责
+声明式应用使用 `DeclarativeUi` 组合 `UiRuntime`、构建索引和 ViewModel。新应用优先使用
+`new_with_theme` 或 `with_shared_resources_and_theme`，让 CSS `token(...)`、组件默认值和根
+Canvas 从首帧起共享同一个 Theme。它统一负责
 XML/CSS 构建与绑定同步；文档根可以是任意 Widget，`UiScene` 会直接按当前视口安排根节点，
 不要求业务 XML 提供指定 ID 或 `SizeBox`，也不通过 downcast 处理窗口缩放。需要保留构建性能数据的应用
 可通过 profiled 构造函数观察 `xml_parse`、`css_parse`、`widget_build`、`root_setup`、

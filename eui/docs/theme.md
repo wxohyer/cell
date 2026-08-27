@@ -48,6 +48,34 @@ GPU 时统一把 RGB 转为线性浮点值，alpha 保持线性；sRGB swapchain
 Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_rgba` 表达作者颜色，
 不得在组件主题文件内手工 gamma/linear 转换。颜色选择和十六进制序列化始终返回作者 sRGB。
 
+## 基础容器
+
+`ContainerStyle`、`PanelStyle`、`ScrollbarStyle` 和 `DockPanelStyle` 都提供 `from_theme`；
+`Panel::new`、`ScrollView::new`、`DockPanel::new` 默认跟随运行时主题，`with_style` 表示完整
+自定义。Scrollbar 使用 `muted` 的透明度层级和 `accent` 的按压态；Dock splitter 使用同一
+accent，因此基础布局不会再残留独立硬编码的深色配色。
+
+## 声明式 Token 与初始主题
+
+CSS 值可使用 `token(...)` 引用语义角色，例如：
+
+```css
+.card {
+  background: token(color.surface);
+  border-color: token(color.border);
+  color: token(color.text);
+  corner-radius: token(metric.corner-radius);
+  font-size: token(typography.text-size);
+}
+```
+
+支持 `color.canvas/surface/elevated/field/border/text/muted/accent/success/warning/danger`、
+共享 `metric.*` 以及正文、段落、Title 1–5 的字号 Token。未知 Token 会在构建阶段作为 CSS
+错误返回，避免静默降级。`UiDocument::build_with_theme` 和
+`DeclarativeUi::new_with_theme`/`with_shared_resources_and_theme` 会用同一个 Theme 解析 CSS、
+构建组件并设置 Canvas；首帧不再依赖一份分离的背景色参数。旧构造器保留给需要显式背景
+色的嵌入场景。
+
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、

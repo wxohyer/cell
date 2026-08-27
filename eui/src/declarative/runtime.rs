@@ -78,6 +78,28 @@ impl DeclarativeUi {
         Self::new_profiled(xml, css, factories, view_model, background, font, |_, _| {})
     }
 
+    /// Builds a declarative tree against the selected theme before the first
+    /// rendered frame. The root canvas and CSS `token(...)` values use the same
+    /// theme, so callers do not need a separate background color argument.
+    pub fn new_with_theme(
+        xml: &str,
+        css: &str,
+        factories: &WidgetFactoryRegistry,
+        view_model: BTreeMap<String, UiValue>,
+        theme: Theme,
+        font: FontAtlas,
+    ) -> Result<Self, DeclarativeError> {
+        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let mut scene = UiScene::with_font(root, font);
+        scene.set_theme(theme).map_err(theme_error)?;
+        Ok(Self::finish_build(
+            scene,
+            output,
+            view_model,
+            &mut |_, _| {},
+        ))
+    }
+
     pub fn new_profiled(
         xml: &str,
         css: &str,
@@ -115,6 +137,25 @@ impl DeclarativeUi {
             resources,
             |_, _| {},
         )
+    }
+
+    pub fn with_shared_resources_and_theme(
+        xml: &str,
+        css: &str,
+        factories: &WidgetFactoryRegistry,
+        view_model: BTreeMap<String, UiValue>,
+        theme: Theme,
+        resources: DeclarativeUiResources,
+    ) -> Result<Self, DeclarativeError> {
+        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let mut scene = UiScene::with_shared_resources(root, resources.font, resources.images);
+        scene.set_theme(theme).map_err(theme_error)?;
+        Ok(Self::finish_build(
+            scene,
+            output,
+            view_model,
+            &mut |_, _| {},
+        ))
     }
 
     pub fn with_shared_resources_profiled(
@@ -226,6 +267,27 @@ fn build_root_profiled(
     Ok((root, output))
 }
 
+fn build_root_with_theme(
+    xml: &str,
+    css: &str,
+    factories: &WidgetFactoryRegistry,
+    theme: Theme,
+) -> Result<(FrameContainer, BuildOutput), DeclarativeError> {
+    theme.validate().map_err(theme_error)?;
+    let document = UiDocument::parse(xml)?;
+    let styles = StyleSheet::parse(css)?;
+    let mut output = document.build_with_theme(&styles, factories, &theme)?;
+    let root = FrameContainer::themed(crate::FrameRole::Canvas, output.take_root());
+    Ok((root, output))
+}
+
+fn theme_error(error: crate::style::ThemeValidationError) -> DeclarativeError {
+    DeclarativeError::Build {
+        tag: "Theme".into(),
+        message: error.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +313,37 @@ mod tests {
         ui.view_model_mut()
             .insert("message".into(), UiValue::Text("updated".into()));
         assert!(ui.apply_bindings());
+    }
+
+    #[test]
+    fn themed_build_resolves_tokens_and_canvas_before_first_frame() {
+        let light = Theme::light();
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<Label id="label">Light</Label>"#,
+            "Label { color: token(color.text); }",
+            &WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            light,
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let label_id = ui.output().id("label").unwrap();
+        let color = ui
+            .runtime()
+            .scene()
+            .with_widget(label_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::Label>()
+                    .unwrap()
+                    .style()
+                    .text_color
+            })
+            .unwrap();
+        assert_eq!(color, light.palette.text);
+        ui.runtime_mut()
+            .scene_mut()
+            .render(math::Vec2::new(320.0, 180.0));
+        assert_eq!(ui.theme().mode, crate::ThemeMode::Light);
     }
 }

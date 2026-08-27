@@ -12,7 +12,7 @@ use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
     FontFamilyList, Frame, FrameBrush, FrameRole, ImageHandle, Margin, NineSlice, NineSliceBrush,
-    SdfBrush, SdfGlow, Shadow,
+    SdfBrush, SdfGlow, Shadow, Theme,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox, WrapBox,
@@ -1705,9 +1705,19 @@ impl UiDocument {
         styles: &StyleSheet,
         factories: &WidgetFactoryRegistry,
     ) -> Result<BuildOutput, DeclarativeError> {
+        self.build_with_theme(styles, factories, &Theme::default())
+    }
+
+    pub fn build_with_theme(
+        &self,
+        styles: &StyleSheet,
+        factories: &WidgetFactoryRegistry,
+        theme: &Theme,
+    ) -> Result<BuildOutput, DeclarativeError> {
         let mut builder = Builder {
             styles,
             factories,
+            theme,
             ids: HashMap::new(),
             bindings: Vec::new(),
             binding_adapters: HashMap::new(),
@@ -1727,6 +1737,7 @@ impl UiDocument {
 struct Builder<'a> {
     styles: &'a StyleSheet,
     factories: &'a WidgetFactoryRegistry,
+    theme: &'a Theme,
     ids: HashMap<String, WidgetId>,
     bindings: Vec<UiBinding>,
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
@@ -1742,7 +1753,7 @@ impl WidgetBuildContext for Builder<'_> {
 impl Builder<'_> {
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
-        let style = self.styles.resolve(element)?;
+        let style = self.styles.resolve_with_theme(element, self.theme)?;
         let registration = self
             .factories
             .registration(&element.tag)

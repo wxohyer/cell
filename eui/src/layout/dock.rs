@@ -10,6 +10,7 @@ use crate::{
     layout::metrics,
     motion::MotionTheme,
     renderer::Renderer,
+    style::Theme,
     widgets::{
         CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
         widget::{EventState, LayoutConstraints, Widget, WidgetId, WidgetRef, WidgetUpdate},
@@ -62,22 +63,26 @@ pub struct DockPanelStyle {
 
 impl Default for DockPanelStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl DockPanelStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            container: ContainerStyle::default(),
-            padding: Vec2::splat(12.0),
+            container: ContainerStyle::from_theme(theme),
+            padding: Vec2::splat(theme.metrics.spacing * 1.5),
             // VS Code-style sash: a four-pixel resting gutter that turns into
             // the hover/drag highlight, plus a larger invisible hit target.
             splitter_size: 4.0,
             splitter_highlight_size: 4.0,
             splitter_hit_extend: 3.0,
-            splitter_color: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-            splitter_hover_color: Color32::from_rgb(0, 122, 204),
-            splitter_active_color: Color32::from_rgb(0, 122, 204),
+            splitter_color: with_alpha(theme.palette.border, 80),
+            splitter_hover_color: theme.palette.accent,
+            splitter_active_color: theme.palette.accent,
         }
     }
-}
 
-impl DockPanelStyle {
     fn normalize_layout_metrics(&mut self) {
         self.padding = metrics::size(self.padding);
         self.splitter_size = metrics::extent(self.splitter_size);
@@ -237,11 +242,14 @@ pub struct DockPanel {
     dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
+    theme_managed: bool,
 }
 
 impl DockPanel {
     pub fn new() -> Self {
-        Self::with_style(DockPanelStyle::default())
+        let mut panel = Self::with_style(DockPanelStyle::from_theme(&Theme::default()));
+        panel.theme_managed = true;
+        panel
     }
 
     pub fn with_style(mut style: DockPanelStyle) -> Self {
@@ -263,6 +271,7 @@ impl DockPanel {
             dirty: true,
             layout_dirty: true,
             in_layout: false,
+            theme_managed: false,
         }
     }
 
@@ -275,6 +284,7 @@ impl DockPanel {
     }
 
     pub fn style_mut(&mut self) -> &mut DockPanelStyle {
+        self.theme_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -1130,6 +1140,14 @@ impl Widget for DockPanel {
         self.hit_test_splitter(position)
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = DockPanelStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1188,6 +1206,11 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    let [red, green, blue, _] = color.to_rgba();
+    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1195,6 +1218,20 @@ mod tests {
         Label, UiDockRegion,
         widget::{PointerState, WidgetInvalidation},
     };
+
+    #[test]
+    fn managed_dock_uses_theme_surface_and_accent_splitter() {
+        let light = Theme::light();
+        let mut panel = DockPanel::new();
+        panel.apply_theme(&light);
+
+        assert_eq!(
+            panel.style().container.background,
+            Some(light.palette.surface)
+        );
+        assert_eq!(panel.style().splitter_hover_color, light.palette.accent);
+        assert_eq!(panel.style().splitter_active_color, light.palette.accent);
+    }
 
     #[test]
     fn runtime_resize_action_reports_region_and_clamped_size() {

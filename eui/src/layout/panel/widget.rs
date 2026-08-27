@@ -4,6 +4,7 @@ use uuid::Uuid;
 use crate::{
     layout::metrics,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
     widgets::widget::{
         EventContext, LayoutConstraints, LayoutParticipation, PointerEvent, PointerEventKind,
         UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId, WidgetRef,
@@ -33,6 +34,7 @@ pub struct Panel {
     dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
+    theme_managed: bool,
 }
 
 impl Default for Panel {
@@ -43,7 +45,9 @@ impl Default for Panel {
 
 impl Panel {
     pub fn new() -> Self {
-        Self::with_style(PanelStyle::default())
+        let mut panel = Self::with_style(PanelStyle::from_theme(&Theme::default()));
+        panel.theme_managed = true;
+        panel
     }
 
     pub fn with_style(style: PanelStyle) -> Self {
@@ -64,6 +68,7 @@ impl Panel {
             dirty: true,
             layout_dirty: true,
             in_layout: false,
+            theme_managed: false,
         }
     }
 
@@ -182,6 +187,7 @@ impl Panel {
     }
 
     pub fn style_mut(&mut self) -> &mut PanelStyle {
+        self.theme_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -895,6 +901,14 @@ impl Widget for Panel {
 
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = PanelStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

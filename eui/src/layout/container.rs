@@ -5,6 +5,7 @@ use math::{Color32, CornerRadii, Rect};
 use crate::{
     frame::Shadow,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 /// Shared styling options for layout containers that need to draw a
@@ -20,11 +21,17 @@ pub struct ContainerStyle {
 
 impl Default for ContainerStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ContainerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            background: Some(Color32::from_rgb(36, 36, 40)),
-            border_color: Some(Color32::from_rgba_unmultiplied(0, 0, 0, 160)),
+            background: Some(theme.palette.surface),
+            border_color: Some(theme.palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
+            corner_radii: CornerRadii::same(theme.metrics.corner_radius),
             shadow: None,
         }
     }

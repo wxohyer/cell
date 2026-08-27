@@ -7,6 +7,7 @@ use crate::{
     layout::metrics,
     layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
     widgets::widget::{
         EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
         UiEventPhase, Widget, WidgetId, WidgetRef,
@@ -32,6 +33,7 @@ pub struct ScrollView {
     dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
+    theme_managed: bool,
 }
 
 impl Default for ScrollView {
@@ -45,9 +47,11 @@ impl ScrollView {
     pub fn new() -> Self {
         let style = PanelStyle {
             shadow: None,
-            ..PanelStyle::default()
+            ..PanelStyle::from_theme(&Theme::default())
         };
-        Self::with_style(style)
+        let mut view = Self::with_style(style);
+        view.theme_managed = true;
+        view
     }
 
     /// 使用自定义样式创建一个空的滚动视图。
@@ -70,6 +74,7 @@ impl ScrollView {
             dirty: true,
             layout_dirty: true,
             in_layout: false,
+            theme_managed: false,
         }
     }
 
@@ -157,6 +162,7 @@ impl ScrollView {
 
     /// 获取滚动视图样式的可变引用。
     pub fn style_mut(&mut self) -> &mut PanelStyle {
+        self.theme_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -938,6 +944,17 @@ impl Widget for ScrollView {
             || self.horizontal_scrollbar.captures_pointer_at(position)
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = PanelStyle {
+                shadow: None,
+                ..PanelStyle::from_theme(theme)
+            };
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -981,6 +998,20 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use super::*;
+
+    #[test]
+    fn managed_scroll_view_follows_theme_without_adding_a_shadow() {
+        let light = Theme::light();
+        let mut view = ScrollView::new();
+        view.apply_theme(&light);
+
+        assert_eq!(view.style().background, Some(light.palette.surface));
+        assert_eq!(
+            view.style().scrollbar.thumb_pressed_color,
+            light.palette.accent
+        );
+        assert!(view.style().shadow.is_none());
+    }
 
     struct LayoutProbe {
         id: WidgetId,

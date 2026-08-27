@@ -31,6 +31,7 @@
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)
+- [Cell 语义系统](architecture/semantic-system.md)
 
 ## 开发
 

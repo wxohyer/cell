@@ -124,6 +124,6 @@ flowchart TD
 
 详见[统一 ID 系统](id-system.md)、[统一权限系统](permission-system.md)、
 [跨平台存储系统](storage-system.md)、[文档与资源管理系统](document-resource-system.md)、
-[Cell Console 系统](console-system.md)、
+[Cell Console 系统](console-system.md)、[Cell 语义系统](semantic-system.md)、
 [ADR-0005](../adr/0005-shared-permission-foundation.md)和
 [ADR-0006](../adr/0006-document-resource-storage.md)。

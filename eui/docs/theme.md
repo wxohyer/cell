@@ -58,6 +58,12 @@ Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_
 已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
 
+局部样式覆盖使用 `StyleOverride<T>` 表达：`Inherited` 继续读取当前 Theme，`Override(T)`
+只拥有该字段。对于 `Option<T>` 样式，`StyleOverride<Option<T>>` 能区分“继续继承”和“显式
+清除为 none”。声明式构建器只有检测到对应属性时才进入显式样式路径；读取一个空的 CSS
+规则不会再把整个控件冻结在默认深色样式。`with_style` 仍表示调用方有意提供完整 typed
+style；需要保留主题继承时应使用字段 setter/patch，而不是先复制整份默认 style。
+
 `FrameContainer::themed` 使用 `FrameRole` 解析 Theme 中的 Frame、palette 和 metrics；
 Theme 切换会刷新角色基线，同时保留通过 setter 或声明式 CSS 写入的 Margin、fill、stroke、
 rounding 与 shadow override。`FrameContainer::new` 仍是完全自定义路径，不受主题覆盖。

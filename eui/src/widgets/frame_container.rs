@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
-    style::Theme,
+    style::{StyleOverride, Theme},
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
 
@@ -20,36 +20,36 @@ pub enum FrameClip {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct FrameOverrides {
-    inner_margin: Option<Margin>,
-    outer_margin: Option<Margin>,
-    fill: Option<Option<Color32>>,
-    brush: Option<FrameBrush>,
-    stroke: Option<Option<Stroke>>,
-    rounding: Option<CornerRadii>,
-    shadow: Option<Shadow>,
+    inner_margin: StyleOverride<Margin>,
+    outer_margin: StyleOverride<Margin>,
+    fill: StyleOverride<Option<Color32>>,
+    brush: StyleOverride<FrameBrush>,
+    stroke: StyleOverride<Option<Stroke>>,
+    rounding: StyleOverride<CornerRadii>,
+    shadow: StyleOverride<Shadow>,
 }
 
 impl FrameOverrides {
     fn apply(self, mut frame: Frame) -> Frame {
-        if let Some(value) = self.inner_margin {
+        if let StyleOverride::Override(value) = self.inner_margin {
             frame = frame.with_inner_margin(value);
         }
-        if let Some(value) = self.outer_margin {
+        if let StyleOverride::Override(value) = self.outer_margin {
             frame = frame.with_outer_margin(value);
         }
-        if let Some(value) = self.fill {
+        if let StyleOverride::Override(value) = self.fill {
             frame = frame.with_fill(value);
         }
-        if let Some(value) = self.brush {
+        if let StyleOverride::Override(value) = self.brush {
             frame = frame.with_brush(value);
         }
-        if let Some(value) = self.stroke {
+        if let StyleOverride::Override(value) = self.stroke {
             frame = frame.with_stroke(value);
         }
-        if let Some(value) = self.rounding {
+        if let StyleOverride::Override(value) = self.rounding {
             frame = frame.with_rounding(value);
         }
-        if let Some(value) = self.shadow {
+        if let StyleOverride::Override(value) = self.shadow {
             frame = frame.with_shadow(value);
         }
         frame
@@ -164,51 +164,51 @@ impl FrameContainer {
 
     pub fn set_inner_margin(&mut self, margin: Margin) {
         if self.role.is_some() {
-            self.overrides.inner_margin = Some(margin);
+            self.overrides.inner_margin = StyleOverride::explicit(margin);
         }
         self.apply_frame(self.frame.with_inner_margin(margin));
     }
 
     pub fn set_outer_margin(&mut self, margin: Margin) {
         if self.role.is_some() {
-            self.overrides.outer_margin = Some(margin);
+            self.overrides.outer_margin = StyleOverride::explicit(margin);
         }
         self.apply_frame(self.frame.with_outer_margin(margin));
     }
 
     pub fn set_fill(&mut self, fill: Option<Color32>) {
         if self.role.is_some() {
-            self.overrides.fill = Some(fill);
-            self.overrides.brush = None;
+            self.overrides.fill = StyleOverride::explicit(fill);
+            self.overrides.brush = StyleOverride::Inherited;
         }
         self.apply_frame(self.frame.with_fill(fill));
     }
 
     pub fn set_brush(&mut self, brush: FrameBrush) {
         if self.role.is_some() {
-            self.overrides.brush = Some(brush);
-            self.overrides.fill = None;
+            self.overrides.brush = StyleOverride::explicit(brush);
+            self.overrides.fill = StyleOverride::Inherited;
         }
         self.apply_frame(self.frame.with_brush(brush));
     }
 
     pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
         if self.role.is_some() {
-            self.overrides.stroke = Some(stroke);
+            self.overrides.stroke = StyleOverride::explicit(stroke);
         }
         self.apply_frame(self.frame.with_stroke(stroke));
     }
 
     pub fn set_rounding(&mut self, rounding: CornerRadii) {
         if self.role.is_some() {
-            self.overrides.rounding = Some(rounding);
+            self.overrides.rounding = StyleOverride::explicit(rounding);
         }
         self.apply_frame(self.frame.with_rounding(rounding));
     }
 
     pub fn set_shadow(&mut self, shadow: Shadow) {
         if self.role.is_some() {
-            self.overrides.shadow = Some(shadow);
+            self.overrides.shadow = StyleOverride::explicit(shadow);
         }
         self.apply_frame(self.frame.with_shadow(shadow));
     }

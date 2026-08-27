@@ -31,6 +31,9 @@ pub fn register_declarative_factories(
     activity_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
     registry.register_composite_descriptor(activity_descriptor, |_context, element, style| {
         let mut bar = ActivityBar::new();
+        if ["width", "item-height", "icon-size"]
+            .iter()
+            .any(|name| property(element, style, name).is_some())
         {
             let target = bar.style_mut();
             if let Some(value) = property(element, style, "width") {

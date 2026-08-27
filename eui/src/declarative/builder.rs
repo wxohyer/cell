@@ -1828,7 +1828,16 @@ impl Builder<'_> {
         let mut panel = Panel::new();
         panel.set_padding(number(element, style, "padding")?.unwrap_or(12.0));
         panel.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
             let target = panel.style_mut();
             if let Some(value) = color(element, style, "background")? {
                 target.background = value;
@@ -1881,9 +1890,27 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<DockPanel, DeclarativeError> {
         let mut dock = DockPanel::new();
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "padding",
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "splitter-size",
+                "splitter-highlight-size",
+                "splitter-hit-extend",
+                "splitter-color",
+                "splitter-hover-color",
+                "splitter-active-color",
+            ],
+        ) {
             let target = dock.style_mut();
-            target.padding = vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0));
+            if let Some(value) = vector(element, style, "padding")? {
+                target.padding = value;
+            }
             if let Some(value) = color(element, style, "background")? {
                 target.container.background = value;
             }
@@ -4330,7 +4357,30 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<TabView, DeclarativeError> {
         let mut tabs = TabView::new();
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "outer-padding",
+                "tab-padding",
+                "tab-spacing",
+                "bar-background",
+                "bar-content-gap",
+                "font-size",
+                "tab-min-width",
+                "tab-bar-height",
+                "active-tab-color",
+                "inactive-tab-color",
+                "hover-tab-color",
+                "active-text-color",
+                "inactive-text-color",
+                "hover-text-color",
+                "content-padding",
+                "background",
+                "border-color",
+                "border-width",
+            ],
+        ) {
             let target = tabs.style_mut();
             if let Some(value) = vector(element, style, "outer-padding")? {
                 target.outer_padding = value;
@@ -4991,7 +5041,20 @@ impl Builder<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut control = SegmentedControl::new(labels);
-        {
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "segment-size",
+                "background",
+                "border-color",
+                "color",
+                "selected-background",
+                "selected-color",
+            ],
+        ) {
             let target = control.style_mut();
             if let Some(value) = size(element, style)? {
                 target.min_size = value;
@@ -6365,6 +6428,33 @@ mod tests {
                 .style()
                 .background,
             Some(Theme::light().palette.field)
+        );
+
+        let mut segmented_output =
+            build(r#"<SegmentedControl><Item text="One"/><Item text="Two"/></SegmentedControl>"#);
+        let mut segmented = segmented_output.take_root();
+        segmented.apply_theme(&Theme::light());
+        assert_eq!(
+            segmented
+                .as_any()
+                .downcast_ref::<SegmentedControl>()
+                .unwrap()
+                .style()
+                .background,
+            Theme::light().palette.field
+        );
+
+        let mut tabs_output =
+            build(r#"<TabView><Tab key="one" title="One"><Label>Body</Label></Tab></TabView>"#);
+        let mut tabs = tabs_output.take_root();
+        tabs.apply_theme(&Theme::light());
+        assert_eq!(
+            tabs.as_any()
+                .downcast_ref::<TabView>()
+                .unwrap()
+                .style()
+                .active_tab_color,
+            Theme::light().palette.elevated
         );
     }
 

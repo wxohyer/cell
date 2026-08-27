@@ -16,6 +16,39 @@ pub enum ThemeMode {
     Light,
 }
 
+/// One field in a sparse component style patch.
+///
+/// `Inherited` follows the active theme while `Override` retains the explicit
+/// Rust or declarative value across theme switches. Wrapping `Option<T>` as the
+/// payload also distinguishes "inherit" from an explicit `none` value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StyleOverride<T> {
+    #[default]
+    Inherited,
+    Override(T),
+}
+
+impl<T> StyleOverride<T> {
+    pub const fn inherited() -> Self {
+        Self::Inherited
+    }
+
+    pub const fn explicit(value: T) -> Self {
+        Self::Override(value)
+    }
+
+    pub const fn is_inherited(&self) -> bool {
+        matches!(self, Self::Inherited)
+    }
+
+    pub fn resolve(self, inherited: T) -> T {
+        match self {
+            Self::Inherited => inherited,
+            Self::Override(value) => value,
+        }
+    }
+}
+
 /// Author-authored sRGB color. Conversion to linear happens at the GPU upload boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SrgbColor([u8; 4]);
@@ -671,6 +704,16 @@ mod tests {
             theme.frame().visuals.group.fill,
             Some(theme.palette.surface)
         );
+    }
+
+    #[test]
+    fn sparse_style_override_distinguishes_inherit_from_explicit_none() {
+        let inherited = StyleOverride::<Option<Color32>>::Inherited;
+        let cleared = StyleOverride::explicit(None);
+        let white = Color32::from_rgb(255, 255, 255);
+
+        assert_eq!(inherited.resolve(Some(white)), Some(white));
+        assert_eq!(cleared.resolve(Some(white)), None);
     }
 
     #[test]

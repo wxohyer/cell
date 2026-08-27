@@ -5,8 +5,9 @@ use cell_core::control::{ControlService, Permission, Principal};
 use eui::{
     BuildOutput, Collapse, DeclarativeError, DeclarativeImageResource, DeclarativeUi,
     DeclarativeUiResources, Drawer, DrawerPlacement, Dropdown, FontAtlas, FontRequest, Message,
-    MessageConfig, MessageKind, TabView, UiActionKind, UiActionValue, UiFrame, UiRuntime,
-    UiTextureAtlas, UiValue, WidgetFactoryRegistry, WidgetId, WrapBox,
+    MessageConfig, MessageKind, SegmentedControl, TabView, ThemeDefinition, ThemeDensity,
+    ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiTextureAtlas, UiValue,
+    WidgetFactoryRegistry, WidgetId, WrapBox,
 };
 use eui_components::{
     ActiveStatGroups, CommandSuggestion, ConsoleDrawer, ConsoleDrawerIds, LogEntry, LogKind,
@@ -15,7 +16,7 @@ use eui_components::{
 use eui_control::{FramePolicy, UiFrameControl};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats};
 use input::{InputConfig, InputFrame};
-use math::{Color32, Vec2};
+use math::Vec2;
 
 use crate::native::{FeedbackOverlayStage, FloatingWindowStage, dynamic_chip, register_factories};
 
@@ -44,6 +45,8 @@ const WEB_RUNTIME_CAPTION: &str = "RUNNING · served browser interaction";
 struct ShowcaseIds {
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
+    theme_selector: WidgetId,
+    density_dropdown: WidgetId,
     platform_dropdown: WidgetId,
     sidebar_navigation: WidgetId,
     page_tabs: WidgetId,
@@ -74,6 +77,8 @@ pub struct UiShowcase {
     console_ids: ConsoleDrawerIds,
     console_restore_focus: Option<WidgetId>,
     frame_control: UiFrameControl,
+    theme_mode: ThemeMode,
+    density: ThemeDensity,
 }
 
 impl UiShowcase {
@@ -107,6 +112,10 @@ impl UiShowcase {
     }
 
     fn build() -> Self {
+        Self::build_with_appearance(ThemeMode::Dark, ThemeDensity::Compact)
+    }
+
+    fn build_with_appearance(theme_mode: ThemeMode, density: ThemeDensity) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_factories(&mut factories).expect("showcase factories must have unique valid tags");
         let images = Rc::new(RefCell::new(UiTextureAtlas::default()));
@@ -134,12 +143,19 @@ impl UiShowcase {
         );
         let resources =
             DeclarativeUiResources::new(Rc::new(RefCell::new(FontAtlas::default())), images);
-        let mut declarative = DeclarativeUi::with_shared_resources(
+        let theme = match theme_mode {
+            ThemeMode::Dark => ThemeDefinition::dark(),
+            ThemeMode::Light => ThemeDefinition::light(),
+        }
+        .with_density(density)
+        .resolve()
+        .expect("showcase theme must remain valid");
+        let mut declarative = DeclarativeUi::with_shared_resources_and_theme(
             SHOWCASE_XML,
             SHOWCASE_CSS,
             &factories,
             default_view_model(),
-            Color32::from_rgb(15, 19, 24),
+            theme,
             resources,
         )
         .expect("failed to build Cell EUI Showcase");
@@ -208,7 +224,10 @@ impl UiShowcase {
             console_ids,
             console_restore_focus: None,
             frame_control,
+            theme_mode,
+            density,
         };
+        showcase.sync_appearance_controls();
         showcase
             .declarative
             .runtime_mut()
@@ -224,6 +243,49 @@ impl UiShowcase {
         showcase.sync_console_output();
         showcase.refresh_console_suggestions();
         showcase
+    }
+
+    fn appearance_label(&self) -> String {
+        format!("{:?} / {:?}", self.theme_mode, self.density)
+    }
+
+    fn sync_appearance_controls(&mut self) {
+        let selected = usize::from(self.theme_mode == ThemeMode::Light);
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.theme_selector,
+            |widget| {
+                let control = widget
+                    .as_any_mut()
+                    .downcast_mut::<SegmentedControl>()
+                    .expect("theme-selector must remain a SegmentedControl");
+                if let Some(segment) = control.segments().get(selected) {
+                    control.set_selected(segment.id);
+                }
+            },
+        );
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.density_dropdown,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Dropdown>()
+                    .expect("density-dropdown must remain a Dropdown")
+                    .set_label(match self.density {
+                        ThemeDensity::Compact => "Compact",
+                        ThemeDensity::Comfortable => "Comfortable",
+                    });
+            },
+        );
+        self.set_model_text("runtime.appearance", self.appearance_label());
+    }
+
+    fn set_appearance(&mut self, mode: ThemeMode, density: ThemeDensity) -> bool {
+        if self.theme_mode == mode && self.density == density {
+            return false;
+        }
+        *self = Self::build_with_appearance(mode, density);
+        self.set_status(format!("Theme::Changed · {}", self.appearance_label()));
+        true
     }
 
     fn set_model_text(&mut self, path: &str, value: impl Into<String>) {
@@ -496,7 +558,8 @@ impl UiShowcase {
             },
         );
         self.set_status(format!(
-            "已打开 {label} · {PLATFORM_LABEL} / Dark / Compact"
+            "已打开 {label} · {PLATFORM_LABEL} / {}",
+            self.appearance_label()
         ));
         true
     }
@@ -981,6 +1044,49 @@ impl EuiApplication for UiShowcase {
                 format!("{} × {}", viewport.0, viewport.1),
             );
         }
+        let requested_appearance = frame.actions.iter().find_map(|action| {
+            if action.source == self.ids.theme_selector
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                return Some((
+                    if index == 0 {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    },
+                    self.density,
+                ));
+            }
+            if action.source == self.ids.density_dropdown
+                && action.kind == UiActionKind::Activated
+                && let UiActionValue::Text(key) = &action.value
+            {
+                let density = match key.as_str() {
+                    "compact" => ThemeDensity::Compact,
+                    "comfortable" => ThemeDensity::Comfortable,
+                    _ => return None,
+                };
+                return Some((self.theme_mode, density));
+            }
+            None
+        });
+        if let Some((mode, density)) = requested_appearance
+            && self.set_appearance(mode, density)
+        {
+            self.last_layout_size = Some(size);
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.ids.root, |widget| {
+                    if let Some(root) = widget.as_any_mut().downcast_mut::<eui::SizeBox>() {
+                        root.set_width(Some(size.x));
+                        root.set_height(Some(size.y));
+                    }
+                });
+            self.declarative.apply_bindings();
+            return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
+        }
         let bindings_changed = self.declarative.capture_bindings(&frame);
         let mut changed = bindings_changed || self.pending_model_sync;
         self.pending_model_sync = false;
@@ -1229,6 +1335,10 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.progress".into(), UiValue::Number(62.0)),
         ("layout.item-count".into(), UiValue::Text("6 items".into())),
         (
+            "runtime.appearance".into(),
+            UiValue::Text("Dark / Compact".into()),
+        ),
+        (
             "runtime.platform".into(),
             UiValue::Text(PLATFORM_LABEL.into()),
         ),
@@ -1276,6 +1386,8 @@ impl ShowcaseIds {
         };
         Ok(Self {
             root: id("showcase-root")?,
+            theme_selector: id("theme-selector")?,
+            density_dropdown: id("density-dropdown")?,
             platform_dropdown: id("platform-dropdown")?,
             sidebar_navigation: id("sidebar-navigation")?,
             page_tabs: id("page-tabs")?,
@@ -1730,6 +1842,30 @@ mod tests {
                 })
                 .flatten(),
             Some("Redraw Hz".to_owned())
+        );
+    }
+
+    #[test]
+    fn showcase_rebuilds_semantic_css_for_light_comfortable_appearance() {
+        let mut showcase = UiShowcase::build();
+        assert!(showcase.set_appearance(ThemeMode::Light, ThemeDensity::Comfortable));
+
+        let theme = showcase.declarative.theme();
+        assert_eq!(theme.mode, ThemeMode::Light);
+        assert_eq!(theme.density, ThemeDensity::Comfortable);
+        assert_eq!(theme.metrics.control_height, 36.0);
+        let canvas = showcase
+            .declarative
+            .runtime()
+            .scene()
+            .root()
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .and_then(|root| root.frame().fill());
+        assert_eq!(canvas, Some(theme.palette.canvas));
+        assert_eq!(
+            showcase.declarative.view_model().get("runtime.appearance"),
+            Some(&UiValue::Text("Light / Comfortable".into()))
         );
     }
 

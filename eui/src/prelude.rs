@@ -22,7 +22,7 @@ pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{
     FrameTheme, FrameVisuals, Spacing as FrameSpacing, SrgbColor, StyleOverride, Theme,
-    ThemeDefinition, ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition,
+    ThemeDefinition, ThemeDensity, ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition,
     ThemeTypography, TypographyToken, color_from_srgb, color_from_srgb_rgba,
 };
 

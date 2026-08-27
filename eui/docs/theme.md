@@ -76,6 +76,11 @@ CSS 值可使用 `token(...)` 引用语义角色，例如：
 构建组件并设置 Canvas；首帧不再依赖一份分离的背景色参数。旧构造器保留给需要显式背景
 色的嵌入场景。
 
+Density 是 Theme 的正交轴：`ThemeDensity::Compact` 使用 28/32/40 px 控件高度与 8 px
+基础间距，`Comfortable` 使用 32/36/44 px 与 10 px。通过
+`ThemeDefinition::with_density` 生成密度变体，组件继续只消费共享 metrics，不各自维护
+“紧凑模式”布尔值。
+
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、

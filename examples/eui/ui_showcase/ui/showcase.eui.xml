@@ -12,10 +12,10 @@
           <SizeBox width="140" height="1"/>
           <TextInput id="global-search" class="global-search" bind="filters.query" placeholder="搜索组件、属性或事件"/>
           <SizeBox width="24" height="1"/>
-          <SegmentedControl class="theme-segment" selected="0">
+          <SegmentedControl id="theme-selector" class="theme-segment" selected="0">
             <Item text="Dark"/><Item text="Light"/>
           </SegmentedControl>
-          <Dropdown class="toolbar-dropdown" label="Compact" trigger="click">
+          <Dropdown id="density-dropdown" class="toolbar-dropdown" label="Compact" trigger="click">
             <MenuItem key="compact" label="Compact"/><MenuItem key="comfortable" label="Comfortable"/>
           </Dropdown>
           <Dropdown class="toolbar-dropdown narrow" label="100%" trigger="click">
@@ -38,7 +38,7 @@
           <Button class="status-console" text=">_ Console [`]" on-click="toggle-console"/>
           <Label class="status-policy" bind="runtime.frame-policy"/>
           <Label class="status-text" bind="runtime.platform"/>
-          <Label class="status-text">Dark / Compact</Label>
+          <Label class="status-text" bind="runtime.appearance"/>
           <Label class="status-text" bind="runtime.viewport"/>
         </HBox>
       </Frame>

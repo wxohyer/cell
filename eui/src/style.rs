@@ -16,6 +16,13 @@ pub enum ThemeMode {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ThemeDensity {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
 /// One field in a sparse component style patch.
 ///
 /// `Inherited` follows the active theme while `Override` retains the explicit
@@ -222,6 +229,7 @@ impl ThemeTypography {
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeDefinition {
     pub mode: ThemeMode,
+    pub density: ThemeDensity,
     pub palette: ThemePaletteDefinition,
     pub metrics: ThemeMetrics,
     pub typography: ThemeTypography,
@@ -232,6 +240,7 @@ impl ThemeDefinition {
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
+            density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
                 canvas: SrgbColor::rgb(0x0f, 0x13, 0x18),
                 surface: SrgbColor::rgb(0x1a, 0x1f, 0x27),
@@ -254,6 +263,7 @@ impl ThemeDefinition {
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
+            density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
                 canvas: SrgbColor::rgb(0xf4, 0xf7, 0xfa),
                 surface: SrgbColor::rgb(0xff, 0xff, 0xff),
@@ -278,10 +288,17 @@ impl ThemeDefinition {
         self
     }
 
+    pub fn with_density(mut self, density: ThemeDensity) -> Self {
+        self.density = density;
+        self.metrics = ThemeMetrics::for_density(density);
+        self
+    }
+
     pub fn resolve(self) -> Result<Theme, ThemeValidationError> {
         let palette = self.palette.resolve();
         let theme = Theme {
             mode: self.mode,
+            density: self.density,
             palette,
             metrics: self.metrics,
             typography: self.typography,
@@ -296,6 +313,7 @@ impl ThemeDefinition {
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub mode: ThemeMode,
+    pub density: ThemeDensity,
     pub palette: ThemePalette,
     pub metrics: ThemeMetrics,
     pub typography: ThemeTypography,
@@ -530,6 +548,21 @@ impl Default for ThemeMetrics {
     }
 }
 
+impl ThemeMetrics {
+    pub fn for_density(density: ThemeDensity) -> Self {
+        match density {
+            ThemeDensity::Compact => Self::default(),
+            ThemeDensity::Comfortable => Self {
+                control_height_compact: 32.0,
+                control_height: 36.0,
+                control_height_emphasized: 44.0,
+                spacing: 10.0,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 /// 用于构建统一视觉框架的共享样式信息。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct FrameTheme {
@@ -693,6 +726,23 @@ mod tests {
         dark.validate().unwrap();
         light.validate().unwrap();
         assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
+    }
+
+    #[test]
+    fn density_is_a_theme_axis_with_shared_control_metrics() {
+        let compact = ThemeDefinition::dark()
+            .with_density(ThemeDensity::Compact)
+            .resolve()
+            .unwrap();
+        let comfortable = ThemeDefinition::dark()
+            .with_density(ThemeDensity::Comfortable)
+            .resolve()
+            .unwrap();
+
+        assert_eq!(compact.density, ThemeDensity::Compact);
+        assert_eq!(comfortable.density, ThemeDensity::Comfortable);
+        assert!(comfortable.metrics.control_height > compact.metrics.control_height);
+        assert!(comfortable.metrics.spacing > compact.metrics.spacing);
     }
 
     #[test]

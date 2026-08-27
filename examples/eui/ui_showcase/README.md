@@ -51,7 +51,7 @@ Mesh 重建。`dirty` 模式显示 `Redraw Hz`：它是事件驱动重绘频率�
 ## 分层
 
 - `ui/showcase.eui.xml`：产品壳、导航、分类页和当前声明式控件示例；
-- `ui/showcase.eui.css`：Cell 深色紧凑主题；
+- `ui/showcase.eui.css`：使用 EUI 语义 `token(...)` 的 Showcase 外观层；
 - `src/native.rs`：只通过 Rust API 提供的 EUI 控件，以及 `eui_components` 预览；
 - `src/ui.rs`：路由、绑定、事件处理和真实宿主渲染指标。
 
@@ -62,6 +62,10 @@ Layout 页面包含使用共享命名 image atlas 的 NineSlice Frame Brush，�
 中心拉伸，并显示 16 shared vertices 的性能契约。
 同页 SDF Frame 使用 atlas distance metadata 与运行时 shader 解码，独立展示 fill、stroke、
 glow 和缩放边缘；它用于视觉验收，不代表普通 Frame 默认切换为纹理路径。
+
+顶部 `Dark / Light` 与 `Compact / Comfortable` 是可交互验收入口。Showcase 在切换时按新的
+Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合控件和状态栏使用同一外观；
+该重建只属于组件实验室的样式矩阵切换，正式应用的普通 `set_theme` 仍原地保留 Widget 状态。
 
 Frame CPU mesh 对比使用 `cargo bench -p eui --bench frame_render`，分别覆盖 1000 个
 analytic、NineSlice 和 SDF fill/stroke/glow Frame。

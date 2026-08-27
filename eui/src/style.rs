@@ -16,6 +16,66 @@ pub enum ThemeMode {
     Light,
 }
 
+/// Author-authored sRGB color. Conversion to linear happens at the GPU upload boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SrgbColor([u8; 4]);
+
+impl SrgbColor {
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self([red, green, blue, u8::MAX])
+    }
+
+    pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
+        Self([red, green, blue, alpha])
+    }
+
+    pub fn resolve(self) -> Color32 {
+        Color32::from_rgba_unmultiplied(self.0[0], self.0[1], self.0[2], self.0[3])
+    }
+}
+
+/// Creates a semantic UI color from authored sRGB bytes.
+pub fn color_from_srgb(red: u8, green: u8, blue: u8) -> Color32 {
+    color_from_srgb_rgba(red, green, blue, u8::MAX)
+}
+
+pub fn color_from_srgb_rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ThemePaletteDefinition {
+    pub canvas: SrgbColor,
+    pub surface: SrgbColor,
+    pub elevated: SrgbColor,
+    pub field: SrgbColor,
+    pub border: SrgbColor,
+    pub text: SrgbColor,
+    pub muted: SrgbColor,
+    pub accent: SrgbColor,
+    pub success: SrgbColor,
+    pub warning: SrgbColor,
+    pub danger: SrgbColor,
+}
+
+impl ThemePaletteDefinition {
+    pub fn resolve(self) -> ThemePalette {
+        ThemePalette {
+            canvas: self.canvas.resolve(),
+            surface: self.surface.resolve(),
+            elevated: self.elevated.resolve(),
+            field: self.field.resolve(),
+            border: self.border.resolve(),
+            text: self.text.resolve(),
+            muted: self.muted.resolve(),
+            accent: self.accent.resolve(),
+            success: self.success.resolve(),
+            warning: self.warning.resolve(),
+            danger: self.danger.resolve(),
+        }
+    }
+}
+
 /// Semantic colors shared by widgets. Widgets consume roles instead of
 /// embedding product-specific color constants.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +184,81 @@ impl ThemeTypography {
     }
 }
 
+/// Authoring-time theme data. Semantic colors are resolved from authored sRGB
+/// values here; conversion to linear color happens only at the renderer boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeDefinition {
+    pub mode: ThemeMode,
+    pub palette: ThemePaletteDefinition,
+    pub metrics: ThemeMetrics,
+    pub typography: ThemeTypography,
+    pub motion: MotionTheme,
+}
+
+impl ThemeDefinition {
+    pub fn dark() -> Self {
+        Self {
+            mode: ThemeMode::Dark,
+            palette: ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0x0f, 0x13, 0x18),
+                surface: SrgbColor::rgb(0x1a, 0x1f, 0x27),
+                elevated: SrgbColor::rgb(0x22, 0x2a, 0x34),
+                field: SrgbColor::rgb(0x11, 0x16, 0x1d),
+                border: SrgbColor::rgb(0x3a, 0x45, 0x53),
+                text: SrgbColor::rgb(0xe7, 0xed, 0xf5),
+                muted: SrgbColor::rgb(0x93, 0xa0, 0xb2),
+                accent: SrgbColor::rgb(0x3f, 0xb2, 0xff),
+                success: SrgbColor::rgb(0x58, 0xd8, 0x8b),
+                warning: SrgbColor::rgb(0xf2, 0xb8, 0x4b),
+                danger: SrgbColor::rgb(0xeb, 0x5d, 0x64),
+            },
+            metrics: ThemeMetrics::default(),
+            typography: ThemeTypography::default(),
+            motion: MotionTheme::default(),
+        }
+    }
+
+    pub fn light() -> Self {
+        Self {
+            mode: ThemeMode::Light,
+            palette: ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0xf4, 0xf7, 0xfa),
+                surface: SrgbColor::rgb(0xff, 0xff, 0xff),
+                elevated: SrgbColor::rgb(0xf0, 0xf4, 0xf8),
+                field: SrgbColor::rgb(0xf8, 0xfa, 0xfc),
+                border: SrgbColor::rgb(0xc5, 0xcf, 0xda),
+                text: SrgbColor::rgb(0x1b, 0x24, 0x2e),
+                muted: SrgbColor::rgb(0x62, 0x70, 0x80),
+                accent: SrgbColor::rgb(0x00, 0x78, 0xd4),
+                success: SrgbColor::rgb(0x1f, 0x91, 0x55),
+                warning: SrgbColor::rgb(0xb7, 0x6e, 0x00),
+                danger: SrgbColor::rgb(0xc4, 0x2b, 0x34),
+            },
+            metrics: ThemeMetrics::default(),
+            typography: ThemeTypography::default(),
+            motion: MotionTheme::default(),
+        }
+    }
+
+    pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
+        self.motion = self.motion.with_reduced_motion(reduced_motion);
+        self
+    }
+
+    pub fn resolve(self) -> Result<Theme, ThemeValidationError> {
+        let palette = self.palette.resolve();
+        let theme = Theme {
+            mode: self.mode,
+            palette,
+            metrics: self.metrics,
+            typography: self.typography,
+            motion: self.motion,
+        };
+        theme.validate()?;
+        Ok(theme)
+    }
+}
+
 /// Complete runtime-selectable EUI theme.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
@@ -131,7 +266,6 @@ pub struct Theme {
     pub palette: ThemePalette,
     pub metrics: ThemeMetrics,
     pub typography: ThemeTypography,
-    pub frames: Style,
     pub motion: MotionTheme,
 }
 
@@ -156,58 +290,29 @@ pub enum ThemeValidationError {
 impl Theme {
     /// Approved dark editor palette from the EUI widget-system design.
     pub fn dark() -> Self {
-        let palette = ThemePalette {
-            canvas: Color32::from_rgb(0x0f, 0x13, 0x18),
-            surface: Color32::from_rgb(0x1a, 0x1f, 0x27),
-            elevated: Color32::from_rgb(0x22, 0x2a, 0x34),
-            field: Color32::from_rgb(0x11, 0x16, 0x1d),
-            border: Color32::from_rgb(0x3a, 0x45, 0x53),
-            text: Color32::from_rgb(0xe7, 0xed, 0xf5),
-            muted: Color32::from_rgb(0x93, 0xa0, 0xb2),
-            accent: Color32::from_rgb(0x3f, 0xb2, 0xff),
-            success: Color32::from_rgb(0x58, 0xd8, 0x8b),
-            warning: Color32::from_rgb(0xf2, 0xb8, 0x4b),
-            danger: Color32::from_rgb(0xeb, 0x5d, 0x64),
-        };
-        Self {
-            mode: ThemeMode::Dark,
-            palette,
-            metrics: ThemeMetrics::default(),
-            typography: ThemeTypography::default(),
-            frames: Style::from_theme(ThemeMode::Dark, palette),
-            motion: MotionTheme::default(),
-        }
+        ThemeDefinition::dark()
+            .resolve()
+            .expect("built-in dark theme")
     }
 
     /// Neutral light counterpart. The dark palette remains the design source
     /// of truth; these roles keep contrast and semantic meaning equivalent.
     pub fn light() -> Self {
-        let palette = ThemePalette {
-            canvas: Color32::from_rgb(0xf4, 0xf7, 0xfa),
-            surface: Color32::from_rgb(0xff, 0xff, 0xff),
-            elevated: Color32::from_rgb(0xf0, 0xf4, 0xf8),
-            field: Color32::from_rgb(0xf8, 0xfa, 0xfc),
-            border: Color32::from_rgb(0xc5, 0xcf, 0xda),
-            text: Color32::from_rgb(0x1b, 0x24, 0x2e),
-            muted: Color32::from_rgb(0x62, 0x70, 0x80),
-            accent: Color32::from_rgb(0x00, 0x78, 0xd4),
-            success: Color32::from_rgb(0x1f, 0x91, 0x55),
-            warning: Color32::from_rgb(0xb7, 0x6e, 0x00),
-            danger: Color32::from_rgb(0xc4, 0x2b, 0x34),
-        };
-        Self {
-            mode: ThemeMode::Light,
-            palette,
-            metrics: ThemeMetrics::default(),
-            typography: ThemeTypography::default(),
-            frames: Style::from_theme(ThemeMode::Light, palette),
-            motion: MotionTheme::default(),
-        }
+        ThemeDefinition::light()
+            .resolve()
+            .expect("built-in light theme")
     }
 
     pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
         self
+    }
+
+    /// Resolves frame presets from the current semantic palette. The presets
+    /// are intentionally derived on demand so public palette edits cannot
+    /// leave a stale, second copy of the same colors behind.
+    pub fn frame(&self) -> FrameTheme {
+        FrameTheme::from_theme(self.mode, self.palette)
     }
 
     /// Validates invariants required by every runtime theme.
@@ -353,7 +458,7 @@ impl Theme {
     }
 }
 
-/// WCAG relative-luminance contrast ratio for opaque sRGB colors.
+/// WCAG relative-luminance contrast ratio for semantic sRGB colors.
 pub fn contrast_ratio(left: Color32, right: Color32) -> f32 {
     fn luminance(color: Color32) -> f32 {
         fn linear(channel: u8) -> f32 {
@@ -394,12 +499,12 @@ impl Default for ThemeMetrics {
 
 /// 用于构建统一视觉框架的共享样式信息。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Style {
+pub struct FrameTheme {
     pub spacing: Spacing,
     pub visuals: Visuals,
 }
 
-impl Style {
+impl FrameTheme {
     pub fn from_theme(mode: ThemeMode, palette: ThemePalette) -> Self {
         let shadow = if mode == ThemeMode::Dark {
             Shadow {
@@ -537,7 +642,7 @@ mod tests {
 
     #[test]
     fn style_defaults_are_reasonable() {
-        let style = Style::default();
+        let style = FrameTheme::default();
         assert!(style.spacing.group_inner_margin.horizontal() > 0.0);
         assert!(style.visuals.window.shadow.blur > 0.0);
         assert!(style.visuals.canvas.rounding.top_left >= 0.0);
@@ -548,13 +653,24 @@ mod tests {
         let dark = Theme::dark();
         let light = Theme::light().with_reduced_motion(true);
 
-        assert_eq!(dark.palette.canvas, Color32::from_rgb(0x0f, 0x13, 0x18));
+        assert_eq!(dark.palette.canvas, color_from_srgb(0x0f, 0x13, 0x18));
         assert_ne!(dark.palette.text, light.palette.text);
         assert_eq!(dark.metrics.control_height, 32.0);
         assert!(light.motion.reduced_motion);
         dark.validate().unwrap();
         light.validate().unwrap();
         assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
+    }
+
+    #[test]
+    fn frame_presets_are_derived_from_the_current_palette() {
+        let mut theme = Theme::dark();
+        theme.palette.surface = color_from_srgb(12, 34, 56);
+
+        assert_eq!(
+            theme.frame().visuals.group.fill,
+            Some(theme.palette.surface)
+        );
     }
 
     #[test]

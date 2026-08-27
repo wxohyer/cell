@@ -5,7 +5,7 @@
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
 use crate::image::{ImageHandle, NineSlice};
-use crate::style::{FrameVisuals, Style, Theme};
+use crate::style::{FrameTheme, FrameVisuals, Theme};
 
 /// Theme-managed frame presets shared by Rust and declarative construction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -107,7 +107,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for grouped content.
-    pub fn group(style: &Style) -> Self {
+    pub fn group(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.group_inner_margin,
             style.spacing.group_outer_margin,
@@ -116,7 +116,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for floating windows.
-    pub fn window(style: &Style) -> Self {
+    pub fn window(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.window_inner_margin,
             style.spacing.window_outer_margin,
@@ -125,7 +125,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for a free drawing canvas.
-    pub fn canvas(style: &Style) -> Self {
+    pub fn canvas(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.canvas_margin,
             Margin::ZERO,
@@ -136,9 +136,9 @@ impl Frame {
     pub fn from_role(role: FrameRole, theme: &Theme) -> Self {
         match role {
             FrameRole::None => Self::none(),
-            FrameRole::Group => Self::group(&theme.frames),
-            FrameRole::Window => Self::window(&theme.frames),
-            FrameRole::Canvas => Self::canvas(&theme.frames),
+            FrameRole::Group => Self::group(&theme.frame()),
+            FrameRole::Window => Self::window(&theme.frame()),
+            FrameRole::Canvas => Self::canvas(&theme.frame()),
             FrameRole::Surface => Self::none()
                 .with_fill(theme.palette.surface)
                 .with_rounding(theme.metrics.corner_radius),
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn rectangles_follow_expected_expansion() {
-        let style = Style::default();
+        let style = FrameTheme::default();
         let frame = Frame::group(&style)
             .with_inner_margin(Margin::symmetric(4.0, 2.0))
             .with_outer_margin(Margin::same(3.0))

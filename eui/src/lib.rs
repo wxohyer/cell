@@ -70,8 +70,9 @@ pub use renderer::{Renderer, StrokeStyle};
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
 pub use style::{
-    FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
-    ThemeTypography, ThemeValidationError, TypographyToken, contrast_ratio,
+    FrameTheme, FrameVisuals, Spacing as FrameSpacing, SrgbColor, Theme, ThemeDefinition,
+    ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition, ThemeTypography,
+    ThemeValidationError, TypographyToken, color_from_srgb, color_from_srgb_rgba, contrast_ratio,
 };
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widget_api::*;

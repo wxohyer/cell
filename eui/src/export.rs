@@ -6,7 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use image::{ImageBuffer, ImageFormat, Rgba};
-use math::{Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex};
+use math::{
+    Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex, gamma_u8_from_linear_f32,
+    linear_f32_from_gamma_u8,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -580,7 +583,12 @@ fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
             } else {
                 [0.0; 3]
             };
-            [to_u8(rgb[0]), to_u8(rgb[1]), to_u8(rgb[2]), to_u8(alpha)]
+            [
+                gamma_u8_from_linear_f32(rgb[0]),
+                gamma_u8_from_linear_f32(rgb[1]),
+                gamma_u8_from_linear_f32(rgb[2]),
+                to_u8(alpha),
+            ]
         })
         .collect::<Vec<_>>();
     ImageBuffer::from_raw(width, height, bytes).expect("baked image dimensions match")
@@ -777,9 +785,9 @@ fn interpolate_color(values: [Color32; 3], weights: [f32; 3]) -> [f32; 4] {
 fn color_f32(color: Color32) -> [f32; 4] {
     let [r, g, b, a] = color.to_rgba();
     [
-        r as f32 / 255.0,
-        g as f32 / 255.0,
-        b as f32 / 255.0,
+        linear_f32_from_gamma_u8(r),
+        linear_f32_from_gamma_u8(g),
+        linear_f32_from_gamma_u8(b),
         a as f32 / 255.0,
     ]
 }

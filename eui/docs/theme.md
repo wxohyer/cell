@@ -1,7 +1,8 @@
 # EUI Theme
 
-`Theme` 是 EUI 运行时视觉令牌的单一入口，由语义色、共享尺寸、Frame 视觉、
-`ThemeTypography` 和 `MotionTheme` 组成。Typography 提供 `font.ui`、`font.body`、
+`ThemeDefinition` 是主题作者入口，保存配色方案、语义色、共享尺寸、排版与动效配置；
+`resolve` 会验证并生成运行时 `Theme`。Frame 视觉从当前 `Theme` 的语义色即时派生，不再
+保存一份可能与 Palette 漂移的副本。Typography 提供 `font.ui`、`font.body`、
 `font.title`、`font.code` 与 `font.monospace` 语义角色。深色主题采用控件视觉规范中的
 已批准令牌；浅色主题是保持同等
 语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
@@ -14,7 +15,13 @@ Typography Token 负责字号、行高和 `strong_weight`，两者不可混为�
 接触字体路径。详见[字体系统](fonts.md)。
 
 ```rust
-use eui::{Theme, UiRuntime};
+use eui::{Theme, ThemeDefinition, UiRuntime};
+
+fn build_application_theme() -> Theme {
+    ThemeDefinition::dark()
+        .resolve()
+        .expect("valid application theme")
+}
 
 fn use_light_theme(runtime: &mut UiRuntime) {
     runtime.set_theme(Theme::light()).expect("valid theme");
@@ -30,6 +37,16 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 `Theme::validate` 是主题进入运行时前的统一门槛：尺寸令牌必须为有限有效值，语义色必须
 不透明，正文与次要正文在 Surface/Canvas 上至少达到 4.5:1 对比度。`UiScene`、`UiRuntime`
 和 `DeclarativeUi` 的 `set_theme` 返回 `Result`；失败时保留原主题与当前控件状态。
+
+## 颜色空间
+
+Theme、CSS、ColorPicker 和 `Color32` 都使用作者可读的未预乘 sRGB 字节。例如
+`#D2D2D2` 在内存中仍是 `210, 210, 210`，不会在组件层提前转成另一组字节。UI mesh 上传
+GPU 时统一把 RGB 转为线性浮点值，alpha 保持线性；sRGB swapchain 再完成显示编码。
+诊断用的 CPU 烘焙路径遵循相同流程，避免运行画面与导出画面出现亮度差异。
+
+Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_rgba` 表达作者颜色，
+不得在组件主题文件内手工 gamma/linear 转换。颜色选择和十六进制序列化始终返回作者 sRGB。
 
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有

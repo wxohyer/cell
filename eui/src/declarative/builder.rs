@@ -5652,12 +5652,12 @@ fn parse_color(
             .map_err(|_| build_error(element, format!("invalid color '{value}'")))
     };
     match hex.len() {
-        6 => Ok(Some(Color32::from_rgb(
+        6 => Ok(Some(crate::style::color_from_srgb(
             parse(0..2)?,
             parse(2..4)?,
             parse(4..6)?,
         ))),
-        8 => Ok(Some(Color32::from_rgba_unmultiplied(
+        8 => Ok(Some(crate::style::color_from_srgb_rgba(
             parse(0..2)?,
             parse(2..4)?,
             parse(4..6)?,
@@ -6400,7 +6400,7 @@ mod tests {
         assert_eq!(typography.style().margin_bottom, 12.0);
         assert_eq!(
             typography.style().color,
-            Color32::from_rgb(0x52, 0xc4, 0x1a)
+            crate::color_from_srgb(0x52, 0xc4, 0x1a)
         );
     }
 
@@ -6932,6 +6932,6 @@ mod tests {
             .widget(id)
             .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
             .unwrap();
-        assert_eq!(picker.color(), Color32::from_rgb(0xeb, 0x5d, 0x64));
+        assert_eq!(picker.color(), crate::color_from_srgb(0xeb, 0x5d, 0x64));
     }
 }

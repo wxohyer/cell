@@ -107,7 +107,8 @@ OptionalSingle 等 child policy。
 `DockPanel` 的 splitter 使用 4 px 默认 sash 槽和独立扩展命中区，hover/active 采用编辑器
 强调色；视觉宽度不再等于可拖拽宽度。
 
-`Theme` 聚合语义色、共享尺寸、Frame 视觉和 `MotionTheme`。运行时主题切换沿统一
+`ThemeDefinition` 聚合作者 sRGB 语义色、共享尺寸、排版和 `MotionTheme`，经验证后解析为
+运行时 `Theme`；Frame 视觉由当前 Theme 即时派生，GPU 上传边界统一线性化颜色。运行时主题切换沿统一
 Widget 遍历调用 `apply_theme`；显式 typed style 和声明式 CSS 高于主题默认值，不应在
 切换时被静默覆盖。主题进入 Scene 前验证有限尺寸、不透明语义色和正文对比度，失败不会
 替换当前主题。详见 [Theme](theme.md)。

@@ -1,6 +1,9 @@
 use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion};
-use math::{Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex};
+use math::{
+    Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex,
+    linear_f32_from_gamma_u8,
+};
 use std::ops::Range;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
@@ -70,15 +73,9 @@ impl GpuVertex {
     }
 
     fn from_geometry(vertex: Vertex) -> Self {
-        let [r, g, b, a] = vertex.color.to_rgba();
         Self {
             position: [vertex.pos.x, vertex.pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
+            color: linear_gpu_color(vertex.color),
             uv: [vertex.uv.x, vertex.uv.y],
             mode: vertex.mode,
             clip_min: [vertex.clip_min.x, vertex.clip_min.y],
@@ -88,15 +85,9 @@ impl GpuVertex {
     }
 
     fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
-        let [r, g, b, a] = color.to_rgba();
         Self {
             position: [pos.x, pos.y],
-            color: [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                a as f32 / 255.0,
-            ],
+            color: linear_gpu_color(color),
             uv: [uv.x, uv.y],
             mode: 1.0,
             clip_min: [clip_min.x, clip_min.y],
@@ -104,6 +95,20 @@ impl GpuVertex {
             data: [0.0; 4],
         }
     }
+}
+
+/// `Color32` is the authored/UI semantic representation and stores sRGB bytes.
+/// The swapchain is sRGB, so shaders must receive linear RGB while alpha stays
+/// linear. Keeping this conversion here also makes CSS, themes, and pickers use
+/// one consistent color convention.
+fn linear_gpu_color(color: Color32) -> [f32; 4] {
+    let [red, green, blue, alpha] = color.to_rgba();
+    [
+        linear_f32_from_gamma_u8(red),
+        linear_f32_from_gamma_u8(green),
+        linear_f32_from_gamma_u8(blue),
+        f32::from(alpha) / 255.0,
+    ]
 }
 
 #[repr(C)]
@@ -1383,10 +1388,23 @@ fn buffer_capacity(required: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats, buffer_capacity,
-        compile_ui_mesh, ui_render_stats,
+        GpuVertex, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats,
+        buffer_capacity, compile_ui_mesh, ui_render_stats,
     };
-    use math::{Color32, GlyphQuad, Rect, UiMeshBuilder, Vec2};
+    use math::{Color32, GlyphQuad, Rect, UiMeshBuilder, Vec2, Vertex, linear_f32_from_gamma_u8};
+
+    #[test]
+    fn authored_srgb_vertex_colors_are_linearized_once_for_the_gpu() {
+        let vertex = GpuVertex::from_geometry(Vertex::new(
+            Vec2::ZERO,
+            Color32::from_rgba_unmultiplied(128, 64, 32, 128),
+        ));
+
+        assert_eq!(vertex.color[0], linear_f32_from_gamma_u8(128));
+        assert_eq!(vertex.color[1], linear_f32_from_gamma_u8(64));
+        assert_eq!(vertex.color[2], linear_f32_from_gamma_u8(32));
+        assert_eq!(vertex.color[3], 128.0 / 255.0);
+    }
 
     #[test]
     fn dynamic_buffer_capacity_grows_geometrically() {

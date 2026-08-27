@@ -1023,7 +1023,7 @@ impl ColorPickerStyle {
             popup_background: theme.palette.elevated,
             popup_border: theme.palette.border,
             popup_corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
-            popup_shadow: theme.frames.visuals.window.shadow,
+            popup_shadow: theme.frame().visuals.window.shadow,
             palette_height: 156.0,
             section_gap: 12.0,
             bar_gap: 8.0,

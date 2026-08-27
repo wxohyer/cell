@@ -860,7 +860,7 @@ impl SelectStyle {
             popup_background: theme.palette.elevated,
             popup_border: theme.palette.border,
             popup_corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
-            popup_shadow: theme.frames.visuals.window.shadow,
+            popup_shadow: theme.frame().visuals.window.shadow,
             option_height: 32.0,
             option_padding: Vec2::new(8.0, 0.0),
             option_corner_radii: CornerRadii::same(5.0),

@@ -338,15 +338,14 @@ impl CellUiEditorApplication for UiEditor {
     fn image_atlas(&self) -> eui::SharedImageAtlas {
         self.declarative.runtime().image_atlas()
     }
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(self.declarative.runtime_mut());
-    }
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         if (size - self.size).length_squared() > f32::EPSILON {
             self.size = size;
             self.declarative.resize(size);
         }
-        self.declarative.runtime_mut().update(size)
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
     }
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> ProcessedUiFrame {
         let mut rebuild = false;
@@ -555,38 +554,39 @@ fn build_runtime_profiled(
     ]);
     record_stage(&mut stages, "view_model", started.elapsed());
 
-    let mut observe = |stage: eui::DeclarativeBuildStage, duration: Duration| {
-        record_stage(&mut stages, stage.as_str(), duration);
+    let mut declarative = {
+        let mut observe = |stage: eui::DeclarativeBuildStage, duration: Duration| {
+            record_stage(&mut stages, stage.as_str(), duration);
+        };
+        if let Some((font, images)) = resources {
+            DeclarativeUi::with_shared_resources_profiled(
+                &xml,
+                &combined_css,
+                &WidgetFactoryRegistry::new(),
+                model,
+                "root-shell",
+                "CellUiEditor",
+                size,
+                Color32::from_rgb(17, 23, 34),
+                font,
+                images,
+                &mut observe,
+            )?
+        } else {
+            DeclarativeUi::new_profiled(
+                &xml,
+                &combined_css,
+                &WidgetFactoryRegistry::new(),
+                model,
+                "root-shell",
+                "CellUiEditor",
+                size,
+                Color32::from_rgb(17, 23, 34),
+                eui::FontAtlas::default(),
+                &mut observe,
+            )?
+        }
     };
-    let mut declarative = if let Some((font, images)) = resources {
-        DeclarativeUi::with_shared_resources_profiled(
-            &xml,
-            &combined_css,
-            &WidgetFactoryRegistry::new(),
-            model,
-            "root-shell",
-            "CellUiEditor",
-            size,
-            Color32::from_rgb(17, 23, 34),
-            font,
-            images,
-            &mut observe,
-        )?
-    } else {
-        DeclarativeUi::new_profiled(
-            &xml,
-            &combined_css,
-            &WidgetFactoryRegistry::new(),
-            model,
-            "root-shell",
-            "CellUiEditor",
-            size,
-            Color32::from_rgb(17, 23, 34),
-            eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf")),
-            &mut observe,
-        )?
-    };
-    drop(observe);
     let ids = LayoutIds::from_output(declarative.output())?;
 
     let started = Instant::now();
@@ -831,10 +831,10 @@ mod tests {
 
         editor.declarative.runtime_mut().pointer_moved(pointer);
         editor.declarative.runtime_mut().pointer_pressed();
-        let pressed = editor.update(size);
+        let pressed = editor.declarative.runtime_mut().update(size);
         let _ = editor.process_frame(pressed, size);
         editor.declarative.runtime_mut().pointer_released();
-        let released = editor.update(size);
+        let released = editor.declarative.runtime_mut().update(size);
         assert!(
             released
                 .tree_events

@@ -6,10 +6,20 @@
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::menu::{Menu, MenuEntry, MenuError, MenuEvent};
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::frame::Shadow;
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiOpenSource,
+    menu::{Menu, MenuEntry, MenuError, MenuEvent},
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
+use crate::{
+    frame::Shadow,
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 下拉菜单的打开方式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -94,25 +104,29 @@ pub struct Dropdown {
     close_on_select: bool,
     auto_adjust_overflow: bool,
     arrow: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Dropdown {
     pub fn new(label: impl Into<String>) -> Self {
-        Self::with_style(label, DropdownStyle::default())
+        Self::themed(
+            label.into(),
+            DropdownStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(label: impl Into<String>, style: DropdownStyle) -> Self {
+        Self::themed(label.into(), style, false)
+    }
+
+    fn themed(label: String, style: DropdownStyle, theme_managed: bool) -> Self {
         let mut menu = Menu::new();
         menu.set_selectable(false);
-        {
-            let style = menu.style_mut();
-            style.corner_radii = CornerRadii::same(8.0);
-            style.border_color = Some(Color32::from_rgb(240, 240, 240));
-        }
         Self {
             id: Uuid::new_v4(),
-            label: label.into(),
+            label,
             menu,
             style,
             trigger: DropdownTrigger::Click,
@@ -132,6 +146,7 @@ impl Dropdown {
             close_on_select: true,
             auto_adjust_overflow: true,
             arrow: false,
+            theme_managed,
             dirty: true,
         }
     }
@@ -150,6 +165,15 @@ impl Dropdown {
 
     pub fn menu(&self) -> &Menu {
         &self.menu
+    }
+
+    /// Returns the display label associated with a leaf command key.
+    ///
+    /// `Dropdown` remains a command surface and does not change its trigger
+    /// label automatically. Applications that present selector-like examples
+    /// can use this lookup when handling `UiActionKind::Activated`.
+    pub fn item_label(&self, key: &str) -> Option<&str> {
+        self.menu.item_label(key)
     }
 
     pub fn menu_mut(&mut self) -> &mut Menu {
@@ -255,11 +279,12 @@ impl Dropdown {
     }
 
     pub fn style_mut(&mut self) -> &mut DropdownStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> DropdownEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> DropdownEvent {
         let mut event = DropdownEvent::default();
         if self.disabled {
             return event;
@@ -344,7 +369,7 @@ impl Dropdown {
 
         // 打开触发器的同一次 release 不应立刻落到菜单项上。
         if was_open && self.open {
-            let menu_event = self.menu.update_interaction(WidgetInteraction {
+            let menu_event = self.menu.update_interaction(EventState {
                 pointer,
                 focus: interaction.focus,
                 focus_visible: interaction.focus_visible,
@@ -408,24 +433,9 @@ impl Dropdown {
                 (self.available_bounds.max.y - popup_size.y).max(self.available_bounds.min.y),
             );
         }
-        self.menu.layout(origin, popup_size);
+        self.menu
+            .arrange(Rect::from_min_max(origin, origin + popup_size));
         self.popup_bounds = self.menu.bounds();
-    }
-
-    fn combined_bounds(&self) -> Rect {
-        if !self.open {
-            return self.trigger_bounds;
-        }
-        Rect::from_min_max(
-            Vec2::new(
-                self.trigger_bounds.min.x.min(self.popup_bounds.min.x),
-                self.trigger_bounds.min.y.min(self.popup_bounds.min.y),
-            ),
-            Vec2::new(
-                self.trigger_bounds.max.x.max(self.popup_bounds.max.x),
-                self.trigger_bounds.max.y.max(self.popup_bounds.max.y),
-            ),
-        )
     }
 
     /// 在普通控件树完成后绘制弹出层，避免被后续兄弟节点和滚动容器覆盖。
@@ -464,8 +474,77 @@ impl Widget for Dropdown {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Button,
+            label: Some(self.label.clone()),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Dropdown::update_interaction(self, interaction);
+        let mut output = WidgetUpdate::default();
+        if let Some((open, source)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Opened
+                    } else {
+                        UiActionKind::Closed
+                    },
+                )
+                .with_value(UiActionValue::OpenSource(match source {
+                    DropdownOpenSource::Trigger => UiOpenSource::Trigger,
+                    DropdownOpenSource::Menu => UiOpenSource::Content,
+                    DropdownOpenSource::Outside => UiOpenSource::Outside,
+                    DropdownOpenSource::Programmatic => UiOpenSource::Programmatic,
+                })),
+            );
+        }
+        if let Some(key) = event.menu.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.menu.selection_changed
+            && let Some(key) = event.menu.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.menu.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
+    }
+
     fn is_focusable(&self) -> bool {
-        true
+        !self.disabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        !self.disabled
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -486,7 +565,11 @@ impl Widget for Dropdown {
     }
 
     fn bounds(&self) -> Rect {
-        self.combined_bounds()
+        // A popup is a detached scene overlay. Returning it as part of the
+        // retained widget bounds makes normal flow containers treat the menu
+        // as content and shifts later siblings. OverlayManager owns popup
+        // paint and pointer blocking through `overlay_descriptor` instead.
+        self.trigger_bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -527,6 +610,40 @@ impl Widget for Dropdown {
         draw_trigger_chevron(renderer, self.trigger_bounds, text_color, &self.style);
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Dropdown, bounds)
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.set_open_internal(false) {
+            return None;
+        }
+        let source = match reason {
+            super::overlay::OverlayDismissReason::OutsidePointer => UiOpenSource::Outside,
+            super::overlay::OverlayDismissReason::Escape => UiOpenSource::Escape,
+            _ => UiOpenSource::Programmatic,
+        };
+        Some(
+            WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::Closed)
+                    .with_value(UiActionValue::OpenSource(source)),
+            ),
+        )
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render_popup(renderer);
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty || self.menu.is_dirty()
     }
@@ -534,6 +651,14 @@ impl Widget for Dropdown {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.menu.mark_clean();
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = DropdownStyle::from_theme(theme);
+            self.dirty = true;
+        }
+        self.menu.apply_theme(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -568,21 +693,23 @@ pub struct DropdownStyle {
     pub chevron_size: f32,
 }
 
-impl Default for DropdownStyle {
-    fn default() -> Self {
+impl DropdownStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            size: Vec2::new(120.0, 36.0),
+            size: Vec2::new(120.0, metrics.control_height),
             padding: Vec2::new(12.0, 0.0),
-            font_size: 14.0,
-            text_color: Color32::from_rgb(31, 31, 31),
-            disabled_text_color: Color32::from_rgb(180, 180, 180),
-            background: Color32::from_rgb(255, 255, 255),
-            hover_background: Color32::from_rgb(245, 245, 245),
-            open_background: Color32::from_rgb(240, 240, 240),
-            disabled_background: Color32::from_rgb(250, 250, 250),
-            border_color: Some(Color32::from_rgb(217, 217, 217)),
+            font_size: theme.typography.text.font_size,
+            text_color: palette.text,
+            disabled_text_color: palette.muted,
+            background: palette.field,
+            hover_background: palette.elevated,
+            open_background: palette.surface,
+            disabled_background: palette.surface,
+            border_color: Some(palette.border),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(6.0),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
             popup_min_width: 160.0,
             popup_min_height: 40.0,
             popup_offset: 6.0,
@@ -590,11 +717,17 @@ impl Default for DropdownStyle {
                 offset: Vec2::new(0.0, 6.0),
                 spread: 0.0,
                 blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 28),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 40),
             }),
             arrow_size: 8.0,
             chevron_size: 6.0,
         }
+    }
+}
+
+impl Default for DropdownStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -709,7 +842,7 @@ mod tests {
     use crate::widgets::{NavigationSubMenu, PointerState};
 
     fn click(dropdown: &mut Dropdown, position: Vec2) -> DropdownEvent {
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: true,
@@ -717,7 +850,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: false,
@@ -778,7 +911,7 @@ mod tests {
         dropdown.set_placement(DropdownPlacement::RightTop);
         dropdown.set_arrow(true);
 
-        dropdown.update_interaction(WidgetInteraction {
+        dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(50.0, 50.0),
                 ..Default::default()
@@ -790,7 +923,7 @@ mod tests {
         assert!(popup.min.x > trigger.max.x);
 
         let gap = Vec2::new((trigger.max.x + popup.min.x) * 0.5, trigger.min.y + 10.0);
-        let event = dropdown.update_interaction(WidgetInteraction {
+        let event = dropdown.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: gap,
                 ..Default::default()
@@ -849,5 +982,15 @@ mod tests {
 
         assert_eq!(event.menu.open_changed, Some(("export".into(), true)));
         assert!(after.height() > before.height());
+    }
+
+    #[test]
+    fn managed_dropdown_follows_runtime_theme_and_disabled_state_contract() {
+        let mut dropdown = Dropdown::new("Theme");
+        dropdown.apply_theme(&Theme::light());
+        assert_eq!(dropdown.style().background, Theme::light().palette.field);
+        dropdown.set_disabled(true);
+        assert!(!dropdown.is_focusable());
+        assert!(!Widget::is_enabled(&dropdown));
     }
 }

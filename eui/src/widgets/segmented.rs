@@ -4,8 +4,12 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate, estimate_text_size,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
@@ -26,6 +30,14 @@ impl Default for SegmentId {
 impl SegmentId {
     pub fn new() -> Self {
         SegmentId(Uuid::new_v4())
+    }
+
+    pub fn as_uuid(self) -> Uuid {
+        self.0
+    }
+
+    pub fn from_uuid(value: Uuid) -> Self {
+        Self(value)
     }
 }
 
@@ -329,6 +341,47 @@ impl Widget for SegmentedControl {
         self.enabled && !self.segments.is_empty()
     }
 
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::TabList,
+            value: self
+                .selected
+                .and_then(|index| self.segments.get(index))
+                .map(|segment| segment.label.clone()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = SegmentedControl::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
+        match event {
+            SegmentedEvent::None => WidgetUpdate::default(),
+            SegmentedEvent::SelectionChanged { id, index } => WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id.as_uuid())),
+                    },
+                ),
+            ),
+        }
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.compute_preferred()
     }
@@ -527,7 +580,7 @@ impl Widget for SegmentedControl {
 }
 
 impl SegmentedControl {
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SegmentedEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> SegmentedEvent {
         if !self.enabled {
             if self.hovered.is_some()
                 || self.pressed.is_some()
@@ -740,7 +793,7 @@ mod tests {
 
         // Simulate pointer selecting the second segment.
         let bounds = control.segment_bounds[1];
-        let pointer = WidgetInteraction {
+        let pointer = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(
                     (bounds.min.x + bounds.max.x) * 0.5,
@@ -755,7 +808,7 @@ mod tests {
             text_edit: None,
         };
         let _ = control.update_interaction(pointer);
-        let released = WidgetInteraction {
+        let released = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(
                     (bounds.min.x + bounds.max.x) * 0.5,
@@ -804,25 +857,29 @@ mod tests {
         let mut renderer = Renderer::new(&mut font, None);
         control.render(&mut renderer);
         let mesh = renderer.into_mesh();
-        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color.a() == 0 || vertex.mode < 0.0)
+        );
     }
 
     #[test]
     fn segmented_focus_is_visible_only_for_keyboard_modality() {
         let mut control = SegmentedControl::new(["A", "B"]);
         control.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
-        control.update_interaction(WidgetInteraction {
+        control.update_interaction(EventState {
             focus: true,
             focus_visible: false,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         control.advance_motion(1.0, MotionTheme::default());
         assert_eq!(control.interaction_motion.focus(), 0.0);
 
-        control.update_interaction(WidgetInteraction {
+        control.update_interaction(EventState {
             focus: true,
             focus_visible: true,
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         control.advance_motion(0.06, MotionTheme::default());
         assert!(control.interaction_motion.focus() > 0.0);

@@ -4,8 +4,13 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiActionKind, UiActionValue,
+    pressable::{PressableResponse, PressableState},
     visual::{lerp_color, multiply_alpha},
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation, estimate_text_size},
+    widget::{
+        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size,
+    },
 };
 use crate::{
     frame::Shadow,
@@ -30,10 +35,7 @@ pub struct Checkbox {
     label: String,
     checked: bool,
     enabled: bool,
-    hovered: bool,
-    focused: bool,
-    focus_visible: bool,
-    pressed: bool,
+    interaction: PressableState,
     bounds: Rect,
     box_rect: Rect,
     text_origin: Vec2,
@@ -64,10 +66,7 @@ impl Checkbox {
             label,
             checked: false,
             enabled: true,
-            hovered: false,
-            focused: false,
-            focus_visible: false,
-            pressed: false,
+            interaction: PressableState::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             box_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
@@ -115,22 +114,7 @@ impl Checkbox {
             self.dirty = true;
         }
         if !enabled {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-            if self.focused {
-                self.focused = false;
-                self.dirty = true;
-            }
-            if self.focus_visible {
-                self.focus_visible = false;
-                self.dirty = true;
-            }
-            if self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-            }
+            self.dirty |= self.interaction.reset();
             self.interaction_motion.snap_to(false, false, false);
         }
     }
@@ -154,87 +138,37 @@ impl Checkbox {
         }
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> CheckboxEvent {
-        if !self.enabled {
-            let mut changed = false;
-            if self.hovered {
-                self.hovered = false;
-                changed = true;
-            }
-            if self.focused {
-                self.focused = false;
-                changed = true;
-            }
-            if self.focus_visible {
-                self.focus_visible = false;
-                changed = true;
-            }
-            if self.pressed {
-                self.pressed = false;
-                changed = true;
-            }
-            if changed {
-                self.dirty = true;
-            }
-            return CheckboxEvent::None;
-        }
-
-        let mut event = CheckboxEvent::None;
-        if self.focused != interaction.focus {
-            self.focused = interaction.focus;
-            self.dirty = true;
-        }
-        if self.focus_visible != interaction.focus_visible {
-            self.focus_visible = interaction.focus_visible;
-            self.dirty = true;
-        }
-
-        if let Some(pointer) = interaction.pointer {
-            let inside = rect_contains(self.bounds, pointer.position);
-            if self.hovered != inside {
-                self.hovered = inside;
-                self.dirty = true;
-            }
-
-            if pointer.pressed && inside && !self.pressed {
-                self.pressed = true;
-                self.dirty = true;
-            }
-
-            if pointer.released && self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-                if inside {
-                    self.checked = !self.checked;
-                    self.dirty = true;
-                    event = CheckboxEvent::Changed(self.checked);
-                }
-            }
-        } else {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-            if self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-            }
-        }
-
-        if interaction.activate && self.focused {
+    pub fn update_interaction(&mut self, interaction: EventState) -> CheckboxEvent {
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        let response = self
+            .interaction
+            .update_legacy(self.bounds, self.enabled, interaction);
+        let after = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        self.dirty |= before != after;
+        if response == PressableResponse::Activated {
             self.checked = !self.checked;
             self.dirty = true;
-            event = CheckboxEvent::Changed(self.checked);
+            CheckboxEvent::Changed(self.checked)
+        } else {
+            CheckboxEvent::None
         }
-
-        event
     }
 
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         let interaction_changed = self.interaction_motion.update(
-            self.enabled && self.hovered,
-            self.enabled && self.pressed,
-            self.enabled && self.focus_visible,
+            self.enabled && self.interaction.hovered(),
+            self.enabled && self.interaction.pressed(),
+            self.enabled && self.interaction.focus_visible(),
             delta_seconds,
             theme,
         );
@@ -254,6 +188,44 @@ impl Widget for Checkbox {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::CheckBox,
+            label: Some(self.label.clone()),
+            checked: Some(if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self
+            .interaction
+            .handle_event(self.bounds, self.enabled, ctx, event)
+            == PressableResponse::Activated
+        {
+            self.checked = !self.checked;
+            self.dirty = true;
+            ctx.request_paint();
+            ctx.emit_action_value(
+                UiActionKind::ValueChanged,
+                UiActionValue::Bool(self.checked),
+            );
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -550,10 +522,6 @@ impl Default for CheckboxStyle {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,7 +534,7 @@ mod tests {
         let bounds = checkbox.bounds();
         let pointer_pos = Vec2::new(bounds.min.x + 5.0, bounds.min.y + 5.0);
 
-        let press = WidgetInteraction {
+        let press = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: true,
@@ -580,7 +548,7 @@ mod tests {
         assert_eq!(checkbox.update_interaction(press), CheckboxEvent::None);
         assert!(checkbox.is_dirty());
 
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: pointer_pos,
                 pressed: false,

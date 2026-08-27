@@ -1,27 +1,111 @@
 # EUI Theme
 
-`Theme` 是 EUI 运行时视觉令牌的单一入口，由语义色、共享尺寸、Frame 视觉和
-`MotionTheme` 组成。深色主题采用控件视觉规范中的已批准令牌；浅色主题是保持同等
+`ThemeDefinition` 是主题作者入口，保存配色方案、语义色、共享尺寸、排版与动效配置；
+`resolve` 会验证并生成运行时 `Theme`。Frame 视觉从当前 `Theme` 的语义色即时派生，不再
+保存一份可能与 Palette 漂移的副本。Typography 提供 `font.ui`、`font.body`、
+`font.title`、`font.code` 与 `font.monospace` 语义角色。深色主题采用控件视觉规范中的
+已批准令牌；浅色主题是保持同等
 语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
 
+`ThemeTypography` 同时提供 Ant Design 归一化的排版 Token：正文 14 px / 1.5714，
+Title 1–5 为 38/30/24/20/16 px，并分别使用对应行高。`FontRole` 只负责字体族与 fallback；
+Typography Token 负责字号、行高和 `strong_weight`，两者不可混为同一个概念。
+
+声明式 Label 可用 `font-family` 覆盖语义角色；字体族由 `FontManager` 解析，Widget 不
+接触字体路径。详见[字体系统](fonts.md)。
+
 ```rust
-use eui::{Theme, UiRuntime};
+use eui::{Theme, ThemeDefinition, UiRuntime};
+
+fn build_application_theme() -> Theme {
+    ThemeDefinition::dark()
+        .resolve()
+        .expect("valid application theme")
+}
 
 fn use_light_theme(runtime: &mut UiRuntime) {
-    runtime.set_theme(Theme::light());
+    runtime.set_theme(Theme::light()).expect("valid theme");
 }
 
 fn reduce_motion(runtime: &mut UiRuntime) {
-    runtime.set_theme(runtime.theme().with_reduced_motion(true));
+    runtime
+        .set_theme(runtime.theme().with_reduced_motion(true))
+        .expect("valid theme");
 }
 ```
+
+`Theme::validate` 是主题进入运行时前的统一门槛：尺寸令牌必须为有限有效值，语义色必须
+不透明，正文与次要正文在 Surface/Canvas 上至少达到 4.5:1 对比度。`UiScene`、`UiRuntime`
+和 `DeclarativeUi` 的 `set_theme` 返回 `Result`；失败时保留原主题与当前控件状态。
+
+## 颜色空间
+
+Theme、CSS、ColorPicker 和 `Color32` 都使用作者可读的未预乘 sRGB 字节。例如
+`#D2D2D2` 在内存中仍是 `210, 210, 210`，不会在组件层提前转成另一组字节。UI mesh 上传
+GPU 时统一把 RGB 转为线性浮点值，alpha 保持线性；sRGB swapchain 再完成显示编码。
+诊断用的 CPU 烘焙路径遵循相同流程，避免运行画面与导出画面出现亮度差异。
+
+Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_rgba` 表达作者颜色，
+不得在组件主题文件内手工 gamma/linear 转换。颜色选择和十六进制序列化始终返回作者 sRGB。
+
+## 基础容器
+
+`ContainerStyle`、`PanelStyle`、`ScrollbarStyle` 和 `DockPanelStyle` 都提供 `from_theme`；
+`Panel::new`、`ScrollView::new`、`DockPanel::new` 默认跟随运行时主题，`with_style` 表示完整
+自定义。Scrollbar 使用 `muted` 的透明度层级和 `accent` 的按压态；Dock splitter 使用同一
+accent，因此基础布局不会再残留独立硬编码的深色配色。
+
+## 声明式 Token 与初始主题
+
+CSS 值可使用 `token(...)` 引用语义角色，例如：
+
+```css
+.card {
+  background: token(color.surface);
+  border-color: token(color.border);
+  color: token(color.text);
+  corner-radius: token(metric.corner-radius);
+  font-size: token(typography.text-size);
+}
+```
+
+支持 `color.canvas/surface/elevated/field/border/text/muted/accent/success/warning/danger`、
+共享 `metric.*` 以及正文、段落、Title 1–5 的字号 Token。未知 Token 会在构建阶段作为 CSS
+错误返回，避免静默降级。`UiDocument::build_with_theme` 和
+`DeclarativeUi::new_with_theme`/`with_shared_resources_and_theme` 会用同一个 Theme 解析 CSS、
+构建组件并设置 Canvas；首帧不再依赖一份分离的背景色参数。旧构造器保留给需要显式背景
+色的嵌入场景。
+
+Density 是 Theme 的正交轴：`ThemeDensity::Compact` 使用 28/32/40 px 控件高度与 8 px
+基础间距，`Comfortable` 使用 32/36/44 px 与 10 px。通过
+`ThemeDefinition::with_density` 生成密度变体，组件继续只消费共享 metrics，不各自维护
+“紧凑模式”布尔值。
 
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
 默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
 更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
-`SegmentedControl`、`Slider`、`Switch`、`TextInput`、`InputNumber`、`ListView` 与
-`TreeView` 已接入这一协议，其他控件在迁移前
+`SegmentedControl`、`Slider`、`Switch`、`TextInput`、`AutoComplete`、`InputNumber`、`Label`、`Divider`、
+`ProgressBar`、`Badge`、`Collapse`、`ColorPicker`、`Select`、`TimePicker`、`DatePicker`、
+`Menu`、`ContextMenu`、`Dropdown`、`TabView`、`Popover`、`Popconfirm`、`Modal`、`Drawer`、
+`Window`、`Message`、`Text`、`Icon`、`Image`、`ListView` 与 `TreeView`
+已接入这一协议，其他控件在迁移前
 继续使用各自的 typed style。
+
+局部样式覆盖使用 `StyleOverride<T>` 表达：`Inherited` 继续读取当前 Theme，`Override(T)`
+只拥有该字段。对于 `Option<T>` 样式，`StyleOverride<Option<T>>` 能区分“继续继承”和“显式
+清除为 none”。声明式构建器只有检测到对应属性时才进入显式样式路径；读取一个空的 CSS
+规则不会再把整个控件冻结在默认深色样式。`with_style` 仍表示调用方有意提供完整 typed
+style；需要保留主题继承时应使用字段 setter/patch，而不是先复制整份默认 style。
+
+Theme 传播由 `UiScene` 对 retained tree 执行一次 `visit_all_children_mut` 深度遍历。这里的
+“all”包括不可见 Modal、折叠的 Collapse 内容、关闭的 Window 和非活动 Tab；它们在再次
+显示时不应短暂保留旧主题。组合组件只更新自己拥有的样式，不再递归调用普通子节点的
+`apply_theme`。Inspector 等内部编辑器必须原地刷新 style，禁止通过重建编辑器来换肤，因而
+光标、IME、焦点、选择、Widget ID 和未提交值都会保留。
+
+`FrameContainer::themed` 使用 `FrameRole` 解析 Theme 中的 Frame、palette 和 metrics；
+Theme 切换会刷新角色基线，同时保留通过 setter 或声明式 CSS 写入的 Margin、fill、stroke、
+rounding 与 shadow override。`FrameContainer::new` 仍是完全自定义路径，不受主题覆盖。
 
 `Switch` 采用规范中的 38 × 22 px 轨道和独立的 16 px 滑块，轨道和滑块都使用覆盖率
 抗锯齿网格。开关位置、

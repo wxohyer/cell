@@ -1,12 +1,21 @@
 //! 时间选择框：输入框与时分秒浮层面板。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
+use web_time::{SystemTime, UNIX_EPOCH};
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 无日期的时分秒值。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -129,6 +138,7 @@ pub struct TimePicker {
     id: WidgetId,
     bounds: Rect,
     popup_bounds: Rect,
+    available_bounds: Option<Rect>,
     field_bounds: Rect,
     clear_bounds: Rect,
     confirm_bounds: Rect,
@@ -148,7 +158,9 @@ pub struct TimePicker {
     open: bool,
     hovered: Option<TimeItem>,
     pointer_down: bool,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for TimePicker {
@@ -159,14 +171,19 @@ impl Default for TimePicker {
 
 impl TimePicker {
     pub fn new() -> Self {
-        Self::with_style(TimePickerStyle::default())
+        Self::themed(TimePickerStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: TimePickerStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: TimePickerStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             popup_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            available_bounds: None,
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             clear_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             confirm_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -186,7 +203,9 @@ impl TimePicker {
             open: false,
             hovered: None,
             pointer_down: false,
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -345,12 +364,21 @@ impl TimePicker {
     }
 
     pub fn style_mut(&mut self) -> &mut TimePickerStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
+    }
+
+    pub fn set_available_bounds(&mut self, bounds: Rect) {
+        if self.available_bounds != Some(bounds) {
+            self.available_bounds = Some(bounds);
+            self.update_popup_bounds();
+        }
     }
 
     fn visible_columns(&self) -> Vec<TimeColumn> {
@@ -422,13 +450,19 @@ impl TimePicker {
         let height = self.style.popup_padding.y * 2.0
             + self.style.row_height * self.style.visible_rows as f32
             + footer;
-        self.popup_bounds = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x, self.bounds.max.y + self.style.popup_gap),
-            Vec2::new(
-                self.bounds.min.x + width.max(self.bounds.width()),
-                self.bounds.max.y + self.style.popup_gap + height,
-            ),
-        );
+        let width = width.max(self.bounds.width());
+        let mut min = Vec2::new(self.bounds.min.x, self.bounds.max.y + self.style.popup_gap);
+        if let Some(viewport) = self.available_bounds {
+            if min.y + height > viewport.max.y
+                && self.bounds.min.y - self.style.popup_gap - height >= viewport.min.y
+            {
+                min.y = self.bounds.min.y - self.style.popup_gap - height;
+            }
+            min.x = min
+                .x
+                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+        }
+        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         self.confirm_bounds = Rect::from_min_max(
             Vec2::new(
                 self.popup_bounds.max.x - self.style.confirm_width - self.style.popup_padding.x,
@@ -590,7 +624,7 @@ impl TimePicker {
         self.format_value(value)
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> TimePickerEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> TimePickerEvent {
         if !self.enabled {
             return TimePickerEvent::None;
         }
@@ -667,19 +701,17 @@ impl TimePicker {
 
         if self.open {
             self.hovered = self.hit_test_item(pointer.position);
-            if just_released {
-                if let Some(item) = self.hovered {
-                    self.set_draft_item(item);
-                    if !self.need_confirm {
-                        let event = self.commit_draft();
-                        self.open = false;
-                        self.update_popup_bounds();
-                        self.hovered = None;
-                        self.dirty = true;
-                        return event.unwrap_or(TimePickerEvent::Closed);
-                    }
-                    return TimePickerEvent::None;
+            if just_released && let Some(item) = self.hovered {
+                self.set_draft_item(item);
+                if !self.need_confirm {
+                    let event = self.commit_draft();
+                    self.open = false;
+                    self.update_popup_bounds();
+                    self.hovered = None;
+                    self.dirty = true;
+                    return event.unwrap_or(TimePickerEvent::Closed);
                 }
+                return TimePickerEvent::None;
             }
         }
         TimePickerEvent::None
@@ -704,8 +736,44 @@ impl Widget for TimePicker {
         self.id
     }
 
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = TimePicker::update_interaction(self, interaction);
+        let action = match event {
+            TimePickerEvent::None => return WidgetUpdate::default(),
+            TimePickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            TimePickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            TimePickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+            TimePickerEvent::Changed(value) => UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Time {
+                    hour: value.hour(),
+                    minute: value.minute(),
+                    second: value.second(),
+                }),
+        };
+        WidgetUpdate::default().with_action(action)
+    }
+
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            label: Some(self.placeholder.clone()),
+            value: self.value.map(|value| self.format_value(value)),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -728,14 +796,11 @@ impl Widget for TimePicker {
             self.field_bounds.max,
         );
         self.update_popup_bounds();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
-        if self.open {
-            Rect::from_min_max(self.field_bounds.min, self.popup_bounds.max)
-        } else {
-            self.field_bounds
-        }
+        self.bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -804,6 +869,34 @@ impl Widget for TimePicker {
         );
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::TimePicker,
+                bounds,
+            )
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_time_picker_popup(self, renderer);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -816,8 +909,27 @@ impl Widget for TimePicker {
         self.dirty
     }
 
+    fn invalidation(&self) -> super::widget::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            super::widget::WidgetInvalidation::Paint
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        }
+    }
+
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TimePickerStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -951,38 +1063,46 @@ pub struct TimePickerStyle {
     pub confirm_text_color: Color32,
 }
 
-impl Default for TimePickerStyle {
-    fn default() -> Self {
+impl TimePickerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            size: Vec2::new(190.0, 36.0),
+            size: Vec2::new(190.0, metrics.control_height),
             padding: Vec2::new(12.0, 0.0),
-            font_size: 14.0,
-            text_color: Color32::from_rgb(220, 224, 235),
-            placeholder_color: Color32::from_rgb(139, 146, 161),
-            background: Color32::from_rgb(36, 38, 48),
-            disabled_background: Color32::from_rgb(48, 50, 59),
-            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-            focus_border_color: Color32::from_rgb(64, 150, 255),
+            font_size: theme.typography.text.font_size,
+            text_color: palette.text,
+            placeholder_color: palette.muted,
+            background: palette.field,
+            disabled_background: palette.surface,
+            border_color: palette.border,
+            focus_border_color: palette.accent,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(7.0),
-            icon_color: Color32::from_rgb(164, 172, 190),
-            clear_color: Color32::from_rgb(164, 172, 190),
-            popup_background: Color32::from_rgb(40, 42, 52),
-            popup_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 35),
-            popup_corner_radii: CornerRadii::same(7.0),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            icon_color: palette.muted,
+            clear_color: palette.muted,
+            popup_background: palette.elevated,
+            popup_border_color: palette.border,
+            popup_corner_radii: CornerRadii::same(metrics.overlay_corner_radius),
             popup_padding: Vec2::new(8.0, 8.0),
             popup_gap: 6.0,
             column_width: 52.0,
             row_height: 28.0,
             visible_rows: 7,
-            item_hover_background: Color32::from_rgb(58, 60, 72),
-            item_selected_background: Color32::from_rgb(22, 119, 255),
+            item_hover_background: palette.surface,
+            item_selected_background: palette.accent,
             footer_height: 36.0,
             confirm_width: 48.0,
             footer_font_size: 13.0,
-            accent_color: Color32::from_rgb(64, 150, 255),
-            confirm_text_color: Color32::white(),
+            accent_color: palette.accent,
+            confirm_text_color: palette.surface,
         }
+    }
+}
+
+impl Default for TimePickerStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -993,7 +1113,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::widget::{EventState, PointerState};
     use crate::widgets::{Panel, UiInput, UiScene};
 
     #[test]
@@ -1017,7 +1137,7 @@ mod tests {
     fn selecting_a_minute_emits_changed_and_closes() {
         let mut picker = TimePicker::new();
         picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
-        let press = WidgetInteraction {
+        let press = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(10.0, 10.0),
                 pressed: true,
@@ -1029,7 +1149,7 @@ mod tests {
         let popup_minute_x = picker.popup_bounds.min.x + picker.style.popup_padding.x + 52.0 + 12.0;
         let popup_minute_y =
             picker.popup_bounds.min.y + picker.style.popup_padding.y + 3.0 * 28.0 + 12.0;
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: Vec2::new(popup_minute_x, popup_minute_y),
                 pressed: false,
@@ -1042,6 +1162,18 @@ mod tests {
             TimePickerEvent::Changed(_)
         ));
         assert!(!picker.is_open());
+    }
+
+    #[test]
+    fn popup_stays_inside_available_bounds_near_right_edge() {
+        let mut picker = TimePicker::new();
+        picker.layout(Vec2::new(760.0, 40.0), Vec2::new(190.0, 36.0));
+        picker.set_open(true);
+        picker.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(900.0, 600.0)));
+
+        let popup = picker.popup_bounds().unwrap();
+        assert!(popup.max.x <= 900.0);
+        assert!(popup.min.x < picker.field_bounds.min.x);
     }
 
     #[test]
@@ -1064,8 +1196,20 @@ mod tests {
             },
         );
         assert_eq!(
-            frame.time_picker_events,
-            vec![(picker_id, TimePickerEvent::Opened)]
+            frame.actions,
+            vec![UiAction::new(picker_id, UiActionKind::Opened)]
         );
+    }
+
+    #[test]
+    fn managed_time_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds() {
+        let mut picker = TimePicker::new();
+        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
+        picker.set_open(true);
+        assert_eq!(picker.bounds().height(), picker.style().size.y);
+
+        picker.apply_theme(&Theme::light());
+        assert_eq!(picker.style().background, Theme::light().palette.field);
+        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Layout);
     }
 }

@@ -41,6 +41,7 @@ cargo test --workspace --all-targets
 | `input/` | 平台事件到语义 Action 的转换 |
 | `eui/` | 保留式 UI、布局、控件和事件传播 |
 | `eui_components/` | 基于 EUI 的应用级组合控件、展示模型和工作区结构 |
+| `eui_control/` | Control 命令到 EUI 宿主策略的可复用适配器 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
 | `render/` | wgpu 渲染上下文、场景和绘制能力 |
 | `editor/` | 平台无关的蓝图编辑状态与图编译 |

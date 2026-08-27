@@ -25,4 +25,4 @@ pub use event::{InputEvent, ScrollUnit};
 pub use manager::{InputFrame, InputManager};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;
-pub use ui::{UiFocusNavigation, UiInputFrame};
+pub use ui::{UiFocusNavigation, UiImePreedit, UiInputFrame, UiModifiers};

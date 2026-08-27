@@ -298,12 +298,11 @@ impl<'a> AnimationApp<'a> {
     }
 
     fn update_ui(&mut self, dt: f32) {
-        self.ui.apply_input(self.last_input.ui());
         let size = Vec2::new(
             self.bootstrap.config.width as f32,
             self.bootstrap.config.height as f32,
         );
-        let frame = self.ui.run_frame(size);
+        let frame = self.ui.run_frame(self.last_input.ui(), size);
         let actions = self.ui.process_events(&frame);
 
         if let Some(index) = actions.selected_preset {
@@ -596,12 +595,8 @@ impl AnimationUi {
         self.runtime.image_atlas()
     }
 
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(&mut self.runtime);
-    }
-
-    fn run_frame(&mut self, size: Vec2) -> UiFrame {
-        self.runtime.update(size)
+    fn run_frame(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
+        self.runtime.update_with_input(size, input)
     }
 
     fn render(&mut self, size: Vec2) -> UiMesh {

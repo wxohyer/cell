@@ -12,9 +12,11 @@ use crate::{
 };
 
 use super::{
+    UiAction, UiActionKind, UiActionValue,
     visual::lerp_color,
     widget::{
-        Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, estimate_text_size,
+        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+        WidgetSemantics, WidgetUpdate, estimate_text_size,
     },
 };
 
@@ -489,7 +491,7 @@ impl Collapse {
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Option<CollapseEvent> {
+    pub fn update_interaction(&mut self, interaction: EventState) -> Option<CollapseEvent> {
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
             self.dirty = true;
@@ -635,6 +637,49 @@ impl Widget for Collapse {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Group,
+            expanded: Some(!self.active_keys().is_empty()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        WidgetUpdate {
+            layout_requested: self.advance_motion(delta_seconds, motion_theme),
+            ..WidgetUpdate::default()
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Collapse::update_interaction(self, interaction);
+        let layout_requested = self.advance_motion(delta_seconds, motion_theme);
+        let mut output = WidgetUpdate {
+            layout_requested,
+            ..WidgetUpdate::default()
+        };
+        if let Some(event) = event {
+            let kind = if event.expanded {
+                UiActionKind::Expanded
+            } else {
+                UiActionKind::Collapsed
+            };
+            output.actions.push(UiAction::new(self.id, kind).with_value(
+                UiActionValue::Expansion {
+                    key: event.key,
+                    active_keys: event.active_keys,
+                },
+            ));
+        }
+        output
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
     }
@@ -702,10 +747,11 @@ impl Widget for Collapse {
                     item.body_bounds.min.y + body_padding.y + content_height,
                 ),
             );
-            item.content.layout(
+            let content_size = Vec2::new(item.content_bounds.width().max(0.0), content_height);
+            item.content.arrange(Rect::from_min_max(
                 item.content_bounds.min,
-                Vec2::new(item.content_bounds.width().max(0.0), content_height),
-            );
+                item.content_bounds.min + content_size,
+            ));
             cursor_y += visible_body_height;
         }
 
@@ -727,8 +773,7 @@ impl Widget for Collapse {
                 self.bounds,
                 self.style.corner_radii,
                 Some(self.style.background),
-                self.bordered
-                    .then(|| StrokeStyle::new(self.style.border_color, self.style.border_width)),
+                None,
             );
         }
 
@@ -743,7 +788,17 @@ impl Widget for Collapse {
                     self.style.header_background
                 })
             };
-            renderer.draw_rect(item.header_bounds, header_color, None);
+            let header_radii = collapse_header_radii(
+                self.style.corner_radii,
+                index,
+                self.items.len(),
+                item.body_bounds.height() > f32::EPSILON,
+            );
+            if header_radii.is_zero() {
+                renderer.draw_rect(item.header_bounds, header_color, None);
+            } else {
+                renderer.draw_rounded_rect(item.header_bounds, header_radii, header_color, None);
+            }
 
             let mut label_x = item.header_bounds.min.x + self.style.header_padding.x;
             if item.show_arrow {
@@ -816,8 +871,9 @@ impl Widget for Collapse {
 
             if item.body_bounds.height() > f32::EPSILON {
                 if !self.ghost {
-                    renderer.draw_rect(
+                    renderer.draw_rounded_rect(
                         item.body_bounds,
+                        collapse_body_radii(self.style.corner_radii, index, self.items.len()),
                         Some(lerp_color(
                             self.style.header_background,
                             self.style.body_background,
@@ -842,6 +898,21 @@ impl Widget for Collapse {
                     false,
                 );
             }
+        }
+
+        // Header/body fills touch the outer edge, so paint the frame last. If
+        // the stroke is emitted with the background it is overdrawn by those
+        // per-item fills and appears partially missing.
+        if self.bordered && !self.ghost {
+            renderer.draw_rounded_rect(
+                self.bounds,
+                self.style.corner_radii,
+                None,
+                Some(StrokeStyle::new(
+                    self.style.border_color,
+                    self.style.border_width,
+                )),
+            );
         }
     }
 
@@ -886,6 +957,18 @@ impl Widget for Collapse {
             if item.motion.value() > 0.0 {
                 visitor(item.content.as_mut());
             }
+        }
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for item in &self.items {
+            visitor(item.content.as_ref());
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for item in &mut self.items {
+            visitor(item.content.as_mut());
         }
     }
 
@@ -940,10 +1023,46 @@ fn contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+fn collapse_header_radii(
+    outer: CornerRadii,
+    index: usize,
+    item_count: usize,
+    body_visible: bool,
+) -> CornerRadii {
+    let first = index == 0;
+    let last_exposed_surface = index + 1 == item_count && !body_visible;
+    CornerRadii::new(
+        if first { outer.top_left } else { 0.0 },
+        if first { outer.top_right } else { 0.0 },
+        if last_exposed_surface {
+            outer.bottom_right
+        } else {
+            0.0
+        },
+        if last_exposed_surface {
+            outer.bottom_left
+        } else {
+            0.0
+        },
+    )
+}
+
+fn collapse_body_radii(outer: CornerRadii, index: usize, item_count: usize) -> CornerRadii {
+    let last = index + 1 == item_count;
+    CornerRadii::new(
+        0.0,
+        0.0,
+        if last { outer.bottom_right } else { 0.0 },
+        if last { outer.bottom_left } else { 0.0 },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::widgets::{Label, Panel, PointerState, UiInput, UiScene};
+    use crate::{font::FontAtlas, renderer::Renderer};
+    use math::UiPrimitiveKind;
 
     fn item(key: &str, expanded: bool) -> CollapseItem {
         let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));
@@ -978,22 +1097,22 @@ mod tests {
         collapse.add_item(item("one", false)).unwrap();
         collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
         let pointer = Vec2::new(60.0, 20.0);
-        collapse.update_interaction(WidgetInteraction {
+        collapse.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: pointer,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         let event = collapse
-            .update_interaction(WidgetInteraction {
+            .update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: pointer,
                     pressed: false,
                     released: true,
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             })
             .unwrap();
         assert_eq!(event.key, "one");
@@ -1010,23 +1129,23 @@ mod tests {
         collapse.add_item(first).unwrap();
         collapse.layout(Vec2::ZERO, Vec2::new(400.0, 400.0));
         let pointer = Vec2::new(120.0, 20.0);
-        collapse.update_interaction(WidgetInteraction {
+        collapse.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: pointer,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert!(
             collapse
-                .update_interaction(WidgetInteraction {
+                .update_interaction(EventState {
                     pointer: Some(PointerState {
                         position: pointer,
                         pressed: false,
                         released: true,
                     }),
-                    ..WidgetInteraction::default()
+                    ..EventState::default()
                 })
                 .is_none()
         );
@@ -1066,10 +1185,16 @@ mod tests {
                 ..UiInput::default()
             },
         );
-        assert_eq!(frame.collapse_events.len(), 1);
-        assert_eq!(frame.collapse_events[0].0, collapse_id);
-        assert_eq!(frame.collapse_events[0].1.key, "one");
-        assert!(frame.collapse_events[0].1.expanded);
+        assert_eq!(frame.actions.len(), 1);
+        assert_eq!(frame.actions[0].source, collapse_id);
+        assert_eq!(frame.actions[0].kind, UiActionKind::Expanded);
+        assert_eq!(
+            frame.actions[0].value,
+            UiActionValue::Expansion {
+                key: "one".to_owned(),
+                active_keys: vec!["one".to_owned()],
+            }
+        );
         let collapse = scene
             .widget(collapse_id)
             .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
@@ -1105,5 +1230,53 @@ mod tests {
             .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
             .unwrap();
         assert!((collapse.bounds().height() - collapse.header_height()).abs() < 0.01);
+    }
+
+    #[test]
+    fn outer_border_is_the_last_geometry_painted() {
+        let border_color = Color32::from_rgb(255, 0, 0);
+        let mut collapse = Collapse::with_style(CollapseStyle {
+            background: Color32::from_rgb(0, 0, 80),
+            header_background: Color32::from_rgb(0, 80, 0),
+            border_color,
+            ..CollapseStyle::default()
+        });
+        collapse.add_item(item("one", false)).unwrap();
+        collapse.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        collapse.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        let last = mesh.primitive_ranges().last().expect("border geometry");
+        assert_eq!(last.kind, UiPrimitiveKind::Stroke);
+        let colors = mesh.indices
+            [last.index_start as usize..(last.index_start + last.index_count) as usize]
+            .iter()
+            .map(|index| mesh.vertices[*index as usize].color);
+        assert!(colors.into_iter().all(|color| color == border_color));
+    }
+
+    #[test]
+    fn header_and_body_follow_the_outer_corner_profile() {
+        let outer = CornerRadii::new(8.0, 9.0, 10.0, 11.0);
+        assert_eq!(
+            collapse_header_radii(outer, 0, 1, false),
+            outer,
+            "a single collapsed header owns all four outer corners"
+        );
+        assert_eq!(
+            collapse_header_radii(outer, 0, 2, false),
+            CornerRadii::new(8.0, 9.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            collapse_header_radii(outer, 1, 2, true),
+            CornerRadii::ZERO,
+            "an expanded last header leaves bottom corners to its body"
+        );
+        assert_eq!(
+            collapse_body_radii(outer, 1, 2),
+            CornerRadii::new(0.0, 0.0, 10.0, 11.0)
+        );
     }
 }

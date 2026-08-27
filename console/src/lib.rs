@@ -214,6 +214,22 @@ impl ConsoleSession {
             },
             _ => None,
         };
+        if let ControlPayload::Entries(entries) = &response.payload {
+            if let Some(summary) = response.message.lines().next()
+                && !summary.is_empty()
+            {
+                self.push_line(kind, summary.to_owned(), Some(response.request_id), None);
+            }
+            for entry in entries {
+                self.push_line(
+                    kind,
+                    catalog_entry_text(entry),
+                    Some(response.request_id),
+                    None,
+                );
+            }
+            return true;
+        }
         if !response.message.is_empty() {
             self.push_line(
                 kind,
@@ -346,6 +362,50 @@ impl ConsoleSession {
     }
 }
 
+fn catalog_entry_text(entry: &EntrySnapshot) -> String {
+    match entry {
+        EntrySnapshot::Variable(variable) => {
+            let description = if variable.spec.description.is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", variable.spec.description)
+            };
+            format!(
+                "{}  [variable · {}] = {}{}",
+                variable.spec.name,
+                variable.spec.kind(),
+                variable.value.display_text(),
+                description
+            )
+        }
+        EntrySnapshot::Command(command) => {
+            let arguments = command
+                .arguments
+                .iter()
+                .map(|argument| {
+                    let suffix = if argument.variadic { "..." } else { "" };
+                    if argument.required {
+                        format!("<{}:{}{}>", argument.name, argument.kind, suffix)
+                    } else {
+                        format!("[{}:{}{}]", argument.name, argument.kind, suffix)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let description = if command.description.is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", command.description)
+            };
+            if arguments.is_empty() {
+                format!("{}  [command]{}", command.name, description)
+            } else {
+                format!("{} {}  [command]{}", command.name, arguments, description)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use cell_core::control::{
@@ -450,5 +510,49 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].kind, ConsoleLineKind::Input);
         assert_eq!(lines[1].kind, ConsoleLineKind::Success);
+    }
+
+    #[test]
+    fn local_completion_includes_core_builtin_catalog_commands() {
+        let mut service = ControlService::default();
+        let mut session = ConsoleSession::default();
+
+        let entries = session.complete_local(&mut service, developer(), "li");
+
+        assert_eq!(
+            entries.iter().map(EntrySnapshot::name).collect::<Vec<_>>(),
+            ["list"]
+        );
+    }
+
+    #[test]
+    fn list_response_projects_each_catalog_entry_to_its_own_console_row() {
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("render.vsync", true)
+                    .with_description("Synchronize presentation"),
+            )
+            .unwrap();
+        let mut session = ConsoleSession::default();
+
+        session.submit_local(&mut service, developer(), "list");
+
+        let lines = session
+            .output()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>();
+        assert!(lines.contains(&"1 variables, 7 commands"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| { line.starts_with("render.vsync  [variable · bool] = true") })
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| { line.starts_with("list [prefix:text]  [command]") })
+        );
     }
 }

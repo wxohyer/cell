@@ -9,8 +9,10 @@ mod runtime;
 mod style_sheet;
 
 pub use builder::{
-    BindingProperty, BuildOutput, CommandMap, UiBinding, UiValue, WidgetFactoryRegistry,
+    BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource, UiBinding, UiValue,
+    WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry,
 };
 pub use document::{DeclarativeError, UiDocument, UiElement};
-pub use runtime::{DeclarativeBuildStage, DeclarativeUi};
+pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};
 pub use style_sheet::{ResolvedStyle, StyleSheet};

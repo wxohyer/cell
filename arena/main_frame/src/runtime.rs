@@ -21,8 +21,7 @@ pub trait MainFrameApplication {
 
     fn font_atlas(&self) -> eui::SharedFontAtlas;
     fn image_atlas(&self) -> eui::SharedImageAtlas;
-    fn apply_input(&mut self, input: &UiInputFrame);
-    fn update(&mut self, size: Vec2) -> eui::UiFrame;
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> eui::UiFrame;
     fn process_frame(&mut self, frame: eui::UiFrame, size: Vec2) -> UiMesh;
 
     fn set_scale_factor(&mut self, _scale_factor: f32) {}
@@ -170,8 +169,7 @@ impl<'a, U: MainFrameApplication> State<'a, U> {
     }
 
     fn update_ui(&mut self) {
-        self.ui.apply_input(self.last_input.ui());
-        let frame = self.ui.update(self.logical_size);
+        let frame = self.ui.update(self.last_input.ui(), self.logical_size);
         let cursor_icon = frame.cursor_icon;
         let ime_position = frame.ime_position;
         let mesh = self.ui.process_frame(frame, self.logical_size);

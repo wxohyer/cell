@@ -116,6 +116,27 @@
               </Dropdown>
               <Label id="dropdown-result" class="field-caption" bind="widgets.dropdown"/>
             </HBox>
+            <Label class="section-title compact-title">Select / ColorPicker</Label>
+            <HBox class="row">
+              <VBox class="field">
+                <Label class="field-label">单值 Select · 可搜索</Label>
+                <Select id="target-select" class="demo-select" bind="widgets.target"
+                        value="web" allow-clear="true" show-search="true">
+                  <Option value="desktop" label="Desktop"/>
+                  <Option value="web" label="Web"/>
+                  <Option value="all" label="All targets"/>
+                  <Option value="soon" label="Coming soon" disabled="true"/>
+                </Select>
+                <Label class="field-caption" bind="widgets.target"/>
+              </VBox>
+              <VBox class="field">
+                <Label class="field-label">单色 ColorPicker · Alpha</Label>
+                <ColorPicker id="accent-picker" class="demo-color-picker" bind="widgets.accent"
+                             value="#3FB2FF" allow-clear="true" show-text="true"
+                             presets="#3FB2FF,#58D88B,#F2B84B,#EB5D64"/>
+                <Label class="field-caption" bind="widgets.accent"/>
+              </VBox>
+            </HBox>
           </VBox>
         </Tab>
         <Tab title="菜单与树">

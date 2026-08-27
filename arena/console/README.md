@@ -14,6 +14,8 @@ cargo run -p console_demo
 
 ```text
 help
+list
+list render.
 describe console.show_target
 console.show_target
 console.show_target false

@@ -6,7 +6,7 @@ use math::{Rect, UiMesh, Vec2};
 use uuid::Uuid;
 
 use crate::renderer::Renderer;
-use crate::widgets::widget::{EventContext, UiEvent, Widget, WidgetId, WidgetRef};
+use crate::widgets::widget::{Widget, WidgetId, WidgetRef};
 
 /// Retainer 面板会将子控件绘制到离屏网格并重复使用，避免每帧重绘复杂内容。
 /// 灵感来自虚幻引擎 UMG 的 Retainer Panel，可配置刷新策略以按需更新。
@@ -166,7 +166,8 @@ impl Widget for RetainerPanel {
             self.dirty = true;
         }
         if bounds_changed || self.content.is_dirty() {
-            self.content.layout(origin, max_size);
+            self.content
+                .arrange(Rect::from_min_max(origin, origin + max_size));
         }
     }
 
@@ -246,10 +247,6 @@ impl Widget for RetainerPanel {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
-    }
-
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        self.content.handle_event(ctx, event);
     }
 }
 

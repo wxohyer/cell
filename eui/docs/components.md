@@ -2,6 +2,38 @@
 
 本页只记录复合控件的稳定语义；完整字段和类型以 Rustdoc 与源码为准。
 
+## Typography
+
+`Typography` 提供 Text、Paragraph 和 Title 1–5 三类语义排版，字号与行高采用
+Ant Design Typography 的全局 Token：正文 14 px / 1.5714，标题依次为
+38、30、24、20、16 px。`type` 支持 default、secondary、success、warning 与 danger，
+并支持 disabled、mark、code、keyboard、underline、delete、strong 和 italic。
+
+```xml
+<Typography variant="title" level="2">编辑器标题</Typography>
+<Typography variant="paragraph" type="secondary">
+  Paragraph 会在父容器约束宽度内换行。
+</Typography>
+<Typography code="true">cargo test -p eui</Typography>
+<Typography copyable="true">点击末尾动作复制</Typography>
+<Typography editable="true" edit-max-length="80">点击末尾动作编辑</Typography>
+<Typography variant="paragraph" ellipsis="true" ellipsis-rows="2"
+            expandable="true" collapsible="true" suffix=" [doc]">
+  长段落可按行省略，并由末尾动作展开或收起。
+</Typography>
+```
+
+Rust API 使用 `Typography::text`、`Typography::paragraph` 或
+`Typography::title(level, text)`。`TypographyCopyable` 可覆盖复制文本；复制通过
+`EventContext` 写入宿主剪贴板并发出 `Completed`。`TypographyEditable` 支持最大长度、文本/
+IME preedit、粘贴、Backspace、Enter 提交、Escape 取消与失焦提交；动作分别进入统一
+`UiAction` 流。`TypographyEllipsis` 提供 rows、suffix、expandable、collapsible 和自定义展开/
+收起文案。EUI 不复制 ReactNode、TooltipProps 或回调对象，而使用稳定数据配置与统一 Action。
+
+strong/italic 通过 `FontRequest` 的真实 weight/style face 选择实现。桌面系统字体自动注册
+Regular/Semibold 与 Normal/Italic 组合；WASM 使用应用注册的字体 variant，缺失时按既有
+fallback 链回退，不通过重复描边伪造粗体。
+
 ## Menu
 
 `Menu` 用于常驻导航，支持 horizontal、vertical 和 inline 模式。业务层通过稳定
@@ -10,7 +42,54 @@
 ## Dropdown
 
 `Dropdown` 把命令收纳到临时浮层，支持 click、hover 和 manual 触发。它复用菜单
-条目，但与用于选择值的 `Select` 保持不同语义。
+条目，但与用于选择值的 `Select` 保持不同语义。触发器始终是正常布局流中的唯一边界；
+打开后的菜单由 `OverlayManager` 独立负责绘制、命中阻断和关闭，因此不会裁剪、遮挡失序
+或推动触发器后的兄弟控件。菜单项激活后由触发器以 `UiActionKind::Activated` 和稳定 key
+向上报告。
+
+## Select
+
+`Select` 是精简的单值选择器。每个 `SelectOption` 使用稳定 `value` 和展示 `label`，并可
+单独禁用；核心支持搜索、清除、禁用状态和 Scene 浮层，不把多选、标签与虚拟列表塞进
+当前契约。声明式 `bind` 读写稳定 value，而不是容易随排序变化的下标。
+
+```xml
+<Select bind="build.target" value="web" allow-clear="true" show-search="true">
+  <Option value="desktop" label="Desktop"/>
+  <Option value="web" label="Web"/>
+  <Option value="soon" label="Coming soon" disabled="true"/>
+</Select>
+```
+
+## AutoComplete
+
+`AutoComplete` 是自由文本输入的扩展，不是必须从列表中选值的 `Select`。应用根据当前文本
+提供受控候选项；输入框保留用户键入的任意文本，候选为空时不显示空白弹层。中文 IME 的
+预编辑文本由内部 `TextInput` 持有，只有提交后的文字才通过父控件的 `ValueChanged`
+Action 交给应用刷新候选。
+
+方向键移动高亮，Enter 默认选择候选，Esc 关闭弹层。`select-on-enter="false"` 可将 Enter
+保留为 `Submitted`，供命令输入等组合控件使用。选择完成后输出稳定 value 的
+`SelectionChanged`；声明式 `bind` 读写当前自由文本。
+
+```xml
+<AutoComplete bind="search.component" placeholder="输入组件名">
+  <Option value="TextInput" label="TextInput" secondary="Data Entry"/>
+  <Option value="TreeView" label="TreeView" secondary="Data Display"/>
+  <Option value="Drawer" label="Drawer" secondary="Feedback"/>
+</AutoComplete>
+```
+
+## ColorPicker
+
+`ColorPicker` 是单色选择器，提供触发器、二维色板、Hue、可选 Alpha、HEX/RGB/HSB 展示、
+清除和预设色。值以 `Color32` 保存，声明式 `bind` 使用 `#RRGGBB` 或 `#RRGGBBAA`；渐变
+和自定义面板留给后续独立扩展。弹层由 Scene 在普通内容之后绘制，不受行容器裁剪。
+
+```xml
+<ColorPicker bind="theme.accent" value="#3FB2FF" allow-clear="true"
+             presets="#3FB2FF,#58D88B,#F2B84B,#EB5D64"/>
+```
 
 ## Badge
 
@@ -27,9 +106,9 @@ success、processing、default、error 与 warning。声明式 `bind` 默认把�
 
 `TimePicker` 是输入框加时分秒浮层面板的单值时间控件，使用 `TimeValue` 保存小时、分钟
 和秒。默认格式为 `HH:mm:ss`，支持 `format`、`hour-step`、`minute-step`、`second-step`、
-`use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从
-`UiFrame::time_picker_events` 返回 `TimePickerEvent::Changed` 或 `Cleared`；声明式 `bind`
-默认使用 `UiValue::Text`，值格式由 `format` 决定。
+`use-12-hours`、`show-now`、`need-confirm` 和 `allow-clear`。选择完成后从统一 `UiAction`
+流返回 `ValueChanged` 或 `Cleared`，时间负载使用 `UiActionValue::Time`；声明式 `bind` 默认
+使用 `UiValue::Text`，值格式由 `format` 决定。
 
 ```xml
 <TimePicker id="start-time" bind="schedule.start" value="09:30:00"
@@ -70,8 +149,8 @@ info、success、warning、error 与 loading，定时自动关闭、悬停暂停
 
 `collapsible` 支持 `header`、`icon` 和 `disabled`；`show-arrow` 控制箭头；`size` 支持
 small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。状态变化通过
-`UiFrame::collapse_events` 返回 `CollapseEvent`，其中包含本次 key、展开状态和完整
-`active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
+统一 `UiAction` 流返回 `Expanded`/`Collapsed`，`UiActionValue::Expansion` 包含本次 key 和
+完整 `active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
 `icon-mode` 支持 `fill` 或 `stroke`。
 
 ## Icon 与简单 SVG
@@ -96,13 +175,53 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 ## ListView
 
 `ListView` 用于稳定顺序的单选列表。每个 `ListItem` 提供稳定 key、主文字、可选辅助文字和
-disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从
-`UiFrame::list_events` 返回。
+disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，选择变化从统一 `UiAction`
+流返回 `SelectionChanged` 与稳定 selection key。
 
 ## TreeView
 
 `TreeView` 用于层级数据。节点内容按 20 px 缩进，但 hover、selection 与命中区域覆盖完整行；
 展开状态使用 Chevron 和连接线表达。指针选择不显示 Focus 外环，只有 Tab 导航显示。
+
+## TabView 页面宿主模式
+
+`TabView` 的 `Tab` 可声明稳定 `key`，通过 `selected-key` 选择页面。设置
+`tab-bar="hidden"` 后，页签栏不再绘制或参与命中，当前页面填满内容区域；这适合由
+Activity Bar、Navigation Rail 或业务路由驱动的保状态页面容器。没有 `key` 的旧用法仍保留
+随机 `TabId`，Selection Action 在存在 key 时输出 `UiSelectionKey::Text`。
+
+```xml
+<TabView tab-bar="hidden" selected-key="explorer">
+  <Tab key="explorer" title="Explorer"><Panel/></Tab>
+  <Tab key="search" title="Search"><Panel/></Tab>
+</TabView>
+```
+
+## Frame 与 FrameContainer
+
+`Frame` 是视觉和边距值对象，`FrameContainer` 负责用它包裹一个子 Widget。受限尺寸下，
+outer、widget、fill 和 content 四层矩形会逐层安全收缩；Margin 超过可用空间时对应轴折叠为
+零尺寸，不产生反向矩形。运行时修改优先使用 `set_fill`、`set_stroke`、`set_rounding`、
+`set_shadow` 和 Margin setter：颜色、圆角和阴影只请求 Paint，Margin 或 stroke width 变化
+才请求 Layout。兼容的 `frame_mut` 仍保守请求 Layout。
+
+`FrameContainer::themed(FrameRole, content)` 支持 none、group、window、canvas、surface 和
+elevated 主题角色；运行时切换 Theme 时会重新解析角色，同时保留显式 setter/CSS override。
+声明式 Frame 支持 `frame-role`、1/2/4 值 padding、`outer-margin`、shadow color/offset/blur/
+spread 和 `clip-content`。四值 Margin 使用 `top right bottom left` 顺序。当前 clip 是矩形
+fill rect 裁剪，不承诺圆角 stencil 裁剪。
+
+复杂美术皮肤使用 `FrameBrush::NineSlice`，普通卡片仍使用默认 analytic solid brush。
+`NineSlice` 位于公共 image 层，`ImageNineSlice` 保留为兼容别名。九宫格使用共享 4×4 网格：
+固定 16 个顶点、最多 54 个索引和一个 primitive range；声明式应用通过
+`WidgetFactoryRegistry::set_image_resource` 注册与共享 image atlas 对应的命名资源，再使用
+`background-image`、`nine-slice`、`image-tint` 和 `fill-center`。
+
+SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range；声明式资源也可
+提供 `sdf_distance_range`。存在有效 range 时，Frame 使用 `SdfNineSlice` shader mode，
+从纹理 alpha 解码有符号距离，并以 `fwidth` 生成屏幕空间 AA。`sdf-fill`、
+`sdf-stroke-color/width` 和 `sdf-glow-color/width` 分别生成可选 grid pass。该路径面向复杂
+单色皮肤；普通 Frame 仍优先使用无纹理 analytic SDF。
 
 ## Retainer
 
@@ -110,10 +229,53 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 必须包含且仅包含一个子控件；默认仅在自身或内容变脏时刷新，`clip-content` 控制是否
 把内容裁剪到 Retainer 边界。它适合不随外围状态一起变化的预览或静态面板。
 
+## DockPanel splitter
+
+`DockPanel` 将 splitter 的静态线宽、激活高亮和命中宽度分开：`splitter-size` 控制静态
+分隔线，`splitter-highlight-size` 控制 hover/active 时以原边界为中心覆盖的 sash 宽度，
+`splitter-hit-extend` 只向中心内容区扩展透明拖拽区域，不侵入相邻面板的滚动条与内容。
+默认值对应 VS Code 的 4 px 静态 sash 槽、同宽蓝色激活态和中间三个分离的圆点手柄；
+hover 与 active 颜色分别由对应 splitter 属性控制。`Panel` 与 `ScrollView` 的滚动条默认以 overlay 方式绘制，
+不改变 viewport 尺寸；仅在指针进入所属滚动容器或正在拖拽时显示。
+
 ## Modal、Popover 与 Popconfirm
 
 这些控件通过 overlay 显示，不要求布局容器识别具体控件类型。应用应根据控件事件
-决定业务动作，不在控件内部执行外部写入。
+决定业务动作，不在控件内部执行外部写入。案例页应以按钮或目标控件触发显示，避免把
+浮层长期作为普通布局内容展示；浮层打开时，场景会阻止指针和低层文字穿透。
+
+## Drawer
+
+`Drawer` 是从应用视口边缘滑入的单子树容器，默认从右侧打开，默认尺寸为 378 px；
+`Drawer::LARGE_SIZE` 为 736 px，也可设置任意正数尺寸。`DrawerPlacement` 支持 left、right、
+top 与 bottom。它以 Modal 层 Portal 绘制，不参与父容器的普通布局，也不会推动或缩放底层
+控件。
+
+```xml
+<Drawer id="details" title="Component details" placement="right"
+        size="default" open="false" mask="true"
+        mask-closable="true" keyboard="true" closable="true">
+  <VBox>
+    <TextInput placeholder="Name"/>
+    <Button text="Save"/>
+  </VBox>
+</Drawer>
+```
+
+遮罩、Esc 和标题栏关闭按钮统一发出 `UiActionKind::Closed`，关闭来源保存在
+`UiActionValue::OpenSource`。打开期间 Scene 建立焦点作用域，Tab 导航不会越过 Drawer；
+退出动效结束后恢复之前的焦点。`mask="false"` 时仅面板自身阻断指针，底层其余区域可继续
+命中。
+
+进入与退出只在状态边界执行一次布局；中间动画帧复用已安排的内容矩形，通过 Portal
+平移面板网格，不重复 measure/arrange 子树。应用在处理上一帧 Action 后调用
+`set_open` 时，宿主会重新检查 Scene 的待处理动画目标，保证 dirty-frame 模式不会在首个
+过渡帧前休眠。
+
+当前稳定范围包括四方向、默认 / large / 自定义尺寸、遮罩、Esc、关闭按钮、任意内容、
+焦点作用域和可逆进入 / 退出动效。多级 push、拖拽 resize、loading 骨架以及完整 CSS
+semantic region 定制尚未进入本阶段公共契约，后续可在不改变现有 Drawer 内容与 Overlay
+语义的前提下扩展。
 
 ## 验证入口
 

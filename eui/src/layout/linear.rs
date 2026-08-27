@@ -7,8 +7,9 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    layout::metrics,
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,15 +63,43 @@ impl LinearPanel {
         &self.children
     }
 
-    pub(crate) fn children_mut(&mut self) -> &mut Vec<WidgetRef> {
+    pub(crate) fn children_mut(&mut self) -> &mut [WidgetRef] {
+        self.dirty = true;
+        &mut self.children
+    }
+
+    /// Traversal-only mutable access used by the Scene router. Unlike the
+    /// public container mutation API, walking an existing child path must not
+    /// imply that spacing, order, or child structure changed.
+    pub(crate) fn children_mut_untracked(&mut self) -> &mut [WidgetRef] {
         &mut self.children
     }
 
     pub(crate) fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.dirty = true;
         self.children
             .iter_mut()
             .find(|child| child.id() == id)
             .map(|child| child.as_mut())
+    }
+
+    pub(crate) fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        let index = self.children.iter().position(|child| child.id() == id)?;
+        self.dirty = true;
+        Some(self.children.remove(index))
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<WidgetRef> {
+        let child = self.children.pop();
+        self.dirty |= child.is_some();
+        child
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if !self.children.is_empty() {
+            self.children.clear();
+            self.dirty = true;
+        }
     }
 
     pub(crate) fn padding(&self) -> Vec2 {
@@ -78,6 +107,7 @@ impl LinearPanel {
     }
 
     pub(crate) fn set_padding(&mut self, padding: Vec2) {
+        let padding = metrics::size(padding);
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
         {
@@ -91,19 +121,26 @@ impl LinearPanel {
     }
 
     pub(crate) fn set_spacing(&mut self, spacing: f32) {
+        let spacing = metrics::extent(spacing);
         if (self.spacing - spacing).abs() > f32::EPSILON {
             self.spacing = spacing;
             self.dirty = true;
         }
     }
 
-    pub(crate) fn preferred_size(&self) -> Vec2 {
+    pub(crate) fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        let content_constraints = constraints.deflate(self.padding);
         let mut main: f32 = 0.0;
         let mut cross: f32 = 0.0;
         let mut count = 0usize;
 
         for child in &self.children {
-            let pref = child.preferred_size();
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let pref = child.measure(LayoutConstraints::loose(content_constraints.max));
             match self.orientation {
                 Orientation::Vertical => {
                     main += pref.y;
@@ -121,17 +158,23 @@ impl LinearPanel {
             main += self.spacing * (count as f32 - 1.0);
         }
 
-        match self.orientation {
+        let desired = match self.orientation {
             Orientation::Vertical => {
                 Vec2::new(cross + self.padding.x * 2.0, main + self.padding.y * 2.0)
             }
             Orientation::Horizontal => {
                 Vec2::new(main + self.padding.x * 2.0, cross + self.padding.y * 2.0)
             }
-        }
+        };
+        constraints.constrain(desired)
+    }
+
+    pub(crate) fn preferred_size(&self) -> Vec2 {
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
     pub(crate) fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let max_size = metrics::size(max_size);
         // 先扣除内边距，再从内容起点沿主轴移动布局游标。
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
         let mut cursor = content_origin;
@@ -142,9 +185,23 @@ impl LinearPanel {
             Orientation::Vertical => (max_size.x - self.padding.x * 2.0).max(0.0),
             Orientation::Horizontal => (max_size.y - self.padding.y * 2.0).max(0.0),
         };
+        let content_max = Vec2::new(
+            (max_size.x - self.padding.x * 2.0).max(0.0),
+            (max_size.y - self.padding.y * 2.0).max(0.0),
+        );
 
         for child in self.children.iter_mut() {
-            let pref = child.preferred_size();
+            if !child.visibility().participates_in_layout() {
+                continue;
+            }
+            if child.layout_participation() == LayoutParticipation::Overlay {
+                child.arrange(Rect::from_min_max(origin, origin + max_size));
+                continue;
+            }
+            // Match the constraints used by `measure`: padding is not part of
+            // the child's available width. Using the full panel width here can
+            // under-measure wrapped text, then arrange it into a narrower rect.
+            let pref = child.measure(LayoutConstraints::loose(content_max));
             let child_origin;
             let child_max;
             match self.orientation {
@@ -158,7 +215,7 @@ impl LinearPanel {
                 }
             }
 
-            child.layout(child_origin, child_max);
+            child.arrange(Rect::from_min_max(child_origin, child_origin + child_max));
             let bounds = child.bounds();
             match self.orientation {
                 Orientation::Vertical => {
@@ -207,7 +264,16 @@ impl LinearPanel {
     }
 
     pub(crate) fn render(&self, renderer: &mut Renderer) {
-        for child in &self.children {
+        for child in self.children.iter().filter(|child| {
+            child.visibility().is_visible()
+                && child.layout_participation() == LayoutParticipation::Flow
+        }) {
+            renderer.render_widget(child.as_ref());
+        }
+        for child in self.children.iter().filter(|child| {
+            child.visibility().is_visible()
+                && child.layout_participation() == LayoutParticipation::Overlay
+        }) {
             renderer.render_widget(child.as_ref());
         }
     }

@@ -3,9 +3,28 @@ name = "ui_showcase"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "ui_showcase_lib"
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 anyhow = { workspace = true }
+cell_console = { workspace = true }
+cell_core = { workspace = true }
 eui = { path = "../../../eui" }
 eui_components = { path = "../../../eui_components" }
+eui_control = { workspace = true }
 eui_winit = { workspace = true }
+input = { path = "../../../input" }
 math = { path = "../../../math" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "showcase"
+harness = false

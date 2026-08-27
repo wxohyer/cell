@@ -1,4 +1,5 @@
-use math::{UiMesh, Vec2};
+use input::{UiFocusNavigation, UiInputFrame, UiModifiers};
+use math::Vec2;
 
 use crate::{
     style::Theme,
@@ -56,13 +57,21 @@ impl UiRuntime {
     }
 
     /// Applies a new theme without rebuilding the widget tree or losing state.
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.scene.set_theme(theme);
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
+        self.scene.set_theme(theme)
     }
 
     /// 返回共享字体图集，便于渲染后端同步纹理数据。
     pub fn font_atlas(&self) -> crate::SharedFontAtlas {
         self.scene.font_atlas()
+    }
+
+    /// Configures application fonts while preserving the runtime and widget tree.
+    pub fn configure_fonts<R>(
+        &mut self,
+        configure: impl FnOnce(&mut crate::FontManager) -> R,
+    ) -> R {
+        self.scene.configure_fonts(configure)
     }
 
     /// 设置显示器缩放倍率，让字体图集按真实设备像素生成。
@@ -109,6 +118,13 @@ impl UiRuntime {
         if delta_seconds.is_finite() && delta_seconds >= 0.0 {
             self.delta_seconds += delta_seconds;
         }
+    }
+
+    /// Whether the retained scene still needs a paced host frame to observe or
+    /// finish a transition. This includes targets changed by application code
+    /// after the previous [`UiFrame`](crate::UiFrame) was produced.
+    pub fn needs_frame(&self) -> bool {
+        self.scene.needs_frame()
     }
 
     /// 请求触发激活事件（通常对应 Space/Enter）。
@@ -190,6 +206,44 @@ impl UiRuntime {
         self.text_edit_pending = true;
     }
 
+    /// Drives one frame from the canonical, platform-independent input snapshot.
+    ///
+    /// This is the primary input boundary for EUI. Platform adapters produce a
+    /// single [`UiInputFrame`], and EUI converts it directly into scene input
+    /// without replaying the frame through imperative runtime methods.
+    pub fn update_with_input(&mut self, size: Vec2, input: &UiInputFrame) -> UiFrame {
+        for navigation in input.focus_navigation() {
+            match navigation {
+                UiFocusNavigation::Next => self.scene.request_focus_next(),
+                UiFocusNavigation::Previous => self.scene.request_focus_previous(),
+            }
+        }
+
+        let pointer = input.pointer_position().map(|position| PointerState {
+            position,
+            pressed: input.pointer_down(),
+            released: input.pointer_released(),
+        });
+        let text_edit = text_edit_from_input(input);
+
+        self.scene.update(
+            size,
+            UiInput {
+                pointer,
+                pointer_pressed: input.pointer_pressed(),
+                secondary_pointer_pressed: input.secondary_pointer_pressed(),
+                secondary_pointer_released: input.secondary_pointer_released(),
+                activate: input.activate_requested(),
+                cancel: input.cancel_requested(),
+                text_edit,
+                scroll_delta: input.scroll_delta(),
+                delta_seconds: input.delta_seconds(),
+                modifiers: input.modifiers(),
+                window_focused: input.window_focused(),
+            },
+        )
+    }
+
     /// 推进一帧，根据累积的输入驱动场景并返回渲染结果与控件事件。
     pub fn update(&mut self, size: Vec2) -> UiFrame {
         // 输入在这里集中消费一次，之后由场景统一命中测试和分发事件。
@@ -210,10 +264,15 @@ impl UiRuntime {
             UiInput {
                 pointer,
                 pointer_pressed: self.pointer_pressed_event,
+                secondary_pointer_pressed: false,
+                secondary_pointer_released: false,
                 activate: self.activate_requested,
+                cancel: false,
                 text_edit,
                 scroll_delta: self.scroll_delta,
                 delta_seconds: self.delta_seconds,
+                modifiers: UiModifiers::default(),
+                window_focused: None,
             },
         );
 
@@ -229,10 +288,53 @@ impl UiRuntime {
     }
 
     /// 仅执行布局与绘制，用于在外部修改控件后刷新网格数据。
-    pub fn render(&mut self, size: Vec2) -> UiMesh {
+    pub fn render(&mut self, size: Vec2) -> crate::SharedUiMesh {
         // 场景内部会复用缓存；只有脏标记或窗口尺寸变化时才重新生成网格。
         self.scene.render(size)
     }
+}
+
+fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
+    let mut inserted = input.inserted_text().to_owned();
+    if let Some(paste) = input.paste_text() {
+        inserted.push_str(paste);
+    }
+    let state = TextEditState {
+        insert: (!inserted.is_empty()).then_some(inserted),
+        backspace: input.backspace_count() as usize,
+        delete: input.delete_count() as usize,
+        move_left: input.move_left_count() as usize,
+        move_right: input.move_right_count() as usize,
+        move_up: input.move_up_count() as usize,
+        move_down: input.move_down_count() as usize,
+        move_to_start: input.move_to_start_requested(),
+        move_to_end: input.move_to_end_requested(),
+        select_all: input.select_all_requested(),
+        submit: input.text_submitted(),
+        preedit: input.ime_preedit().map(|preedit| preedit.text.clone()),
+        preedit_cursor: input.ime_preedit().and_then(|preedit| preedit.cursor),
+        copy: input.copy_requested(),
+        cut: input.cut_requested(),
+        paste: input
+            .paste_requested()
+            .then(|| input.paste_text().unwrap_or_default().to_owned()),
+    };
+    (state.insert.is_some()
+        || state.backspace != 0
+        || state.delete != 0
+        || state.move_left != 0
+        || state.move_right != 0
+        || state.move_up != 0
+        || state.move_down != 0
+        || state.move_to_start
+        || state.move_to_end
+        || state.select_all
+        || state.submit
+        || state.preedit.is_some()
+        || state.copy
+        || state.cut
+        || state.paste.is_some())
+    .then_some(state)
 }
 
 #[cfg(test)]
@@ -290,6 +392,7 @@ mod tests {
 
         let cached = runtime.update(Vec2::new(64.0, 64.0));
         assert!(!cached.mesh_changed);
+        assert!(std::sync::Arc::ptr_eq(&first, &cached.mesh));
 
         runtime.pointer_moved(Vec2::new(1.0, 1.0));
         runtime.pointer_pressed();

@@ -1,8 +1,15 @@
-use super::{pointer_state::PointerState, text_edit_state::TextEditState};
+use crate::widgets::focus::FocusOrigin;
 
-/// 控件更新交互时使用的统一结构。
+use super::{
+    pointer_event::{PointerButton, PointerEventKind},
+    pointer_state::PointerState,
+    text_edit_state::TextEditState,
+    ui_event::{UiCommand, UiEvent, UiEventKind, UiFocusEventKind, UiKey},
+};
+
+/// One-event normalized state shared by retained component state machines.
 #[derive(Clone, Debug, Default)]
-pub struct WidgetInteraction {
+pub struct EventState {
     pub pointer: Option<PointerState>,
     /// Logical keyboard focus, used for editing and activation.
     pub focus: bool,
@@ -10,4 +17,140 @@ pub struct WidgetInteraction {
     pub focus_visible: bool,
     pub activate: bool,
     pub text_edit: Option<TextEditState>,
+}
+
+impl EventState {
+    /// Converts a routed event into the common retained state representation.
+    pub fn from_event(event: &UiEvent, focused: bool, focus_visible: bool) -> Option<Self> {
+        let mut interaction = Self {
+            focus: focused,
+            focus_visible: focused && focus_visible,
+            ..Self::default()
+        };
+        match &event.kind {
+            UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Secondary => {
+                return None;
+            }
+            UiEventKind::Pointer(pointer) => match pointer.kind {
+                // Enter is a routed boundary notification, not a retained input
+                // transaction. The following Down/Move carries the same position.
+                PointerEventKind::Enter => return None,
+                PointerEventKind::Down | PointerEventKind::Move => {
+                    interaction.pointer = Some(PointerState {
+                        position: pointer.position,
+                        pressed: pointer.pressed || pointer.kind == PointerEventKind::Down,
+                        released: false,
+                    });
+                }
+                PointerEventKind::Up => {
+                    interaction.pointer = Some(PointerState {
+                        position: pointer.position,
+                        pressed: false,
+                        released: true,
+                    });
+                }
+                PointerEventKind::Leave | PointerEventKind::Cancel => {}
+            },
+            UiEventKind::Key(key) => match key.key {
+                // Cancellation is handled by the Overlay Manager or by a
+                // component's direct routed handler.
+                UiKey::Escape => return None,
+                UiKey::Enter => {
+                    interaction.text_edit = Some(TextEditState {
+                        submit: true,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::Space => interaction.activate = true,
+                UiKey::Backspace => {
+                    interaction.text_edit = Some(TextEditState {
+                        backspace: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::Delete => {
+                    interaction.text_edit = Some(TextEditState {
+                        delete: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowLeft => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_left: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowRight => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_right: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowUp => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_up: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::ArrowDown => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_down: key.repeat_count as usize,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::Home => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_to_start: true,
+                        ..TextEditState::default()
+                    });
+                }
+                UiKey::End => {
+                    interaction.text_edit = Some(TextEditState {
+                        move_to_end: true,
+                        ..TextEditState::default()
+                    });
+                }
+            },
+            UiEventKind::Text(text) => {
+                interaction.text_edit = Some(TextEditState {
+                    insert: Some(text.text.clone()),
+                    ..TextEditState::default()
+                });
+            }
+            UiEventKind::Ime(ime) => {
+                interaction.text_edit = Some(TextEditState {
+                    preedit: Some(ime.preedit.clone()),
+                    preedit_cursor: ime.cursor,
+                    ..TextEditState::default()
+                });
+            }
+            UiEventKind::Command(command) => {
+                interaction.text_edit = Some(match command.command {
+                    UiCommand::SelectAll => TextEditState {
+                        select_all: true,
+                        ..TextEditState::default()
+                    },
+                    UiCommand::Copy => TextEditState {
+                        copy: true,
+                        ..TextEditState::default()
+                    },
+                    UiCommand::Cut => TextEditState {
+                        cut: true,
+                        ..TextEditState::default()
+                    },
+                    UiCommand::Paste => TextEditState {
+                        paste: command.text.clone(),
+                        ..TextEditState::default()
+                    },
+                });
+            }
+            UiEventKind::Focus(focus) => {
+                interaction.focus = focus.kind == UiFocusEventKind::In;
+                interaction.focus_visible =
+                    interaction.focus && focus.origin == FocusOrigin::Keyboard;
+            }
+            UiEventKind::Wheel(_) => {}
+        }
+        Some(interaction)
+    }
 }

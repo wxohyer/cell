@@ -188,13 +188,9 @@ impl MainFrameApplication for MainFrameLayout {
         self.runtime.image_atlas()
     }
 
-    fn apply_input(&mut self, input: &UiInputFrame) {
-        input.apply(&mut self.runtime);
-    }
-
-    fn update(&mut self, size: Vec2) -> UiFrame {
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         self.sync_root_size(size);
-        self.runtime.update(size)
+        self.runtime.update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> UiMesh {
@@ -321,7 +317,7 @@ fn build_runtime(
     root.set_spacing(0.0);
     root.style_mut().background = Some(Color32::from_rgb(241, 243, 247));
     root.add_child(output.take_root());
-    let font = eui::FontAtlas::from_bytes(include_bytes!("../../../eui/assets/fonts/simsun.ttf"));
+    let font = eui::FontAtlas::default();
     let mut scene = UiScene::with_font(root, font);
     output.apply_bindings(&mut scene, &model);
 

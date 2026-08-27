@@ -2,6 +2,8 @@
 //!
 //! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
+pub mod action;
+pub mod auto_complete;
 pub mod badge;
 pub mod button;
 pub mod checkbox;
@@ -11,7 +13,9 @@ pub mod context_menu;
 pub mod cursor;
 pub mod date_picker;
 pub mod divider;
+pub mod drawer;
 pub mod dropdown;
+pub mod focus;
 pub mod frame_container;
 pub mod icon;
 pub mod image;
@@ -22,8 +26,10 @@ pub mod list;
 pub mod menu;
 pub mod message;
 pub mod modal;
+pub mod overlay;
 pub mod popconfirm;
 pub mod popover;
+mod pressable;
 pub mod progress_bar;
 pub mod radio_button;
 pub mod retainer;
@@ -38,6 +44,7 @@ pub mod text;
 pub mod text_input;
 pub mod time_picker;
 pub mod tree;
+pub mod typography;
 mod visual;
 pub mod widget;
 pub mod window;
@@ -46,6 +53,11 @@ pub use crate::layout::{
     Canvas, CanvasTransform, ContainerStyle, DockItem, DockPanel, DockPanelStyle, DockRegion,
     DockSize, GridPanel, HBox, Panel, PanelStyle, SizeBox, UniformGridPanel, VBox, WrapBox,
 };
+pub use action::{
+    UiAction, UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiDockRegion,
+    UiOpenSource, UiPropertyValue, UiSelectionKey,
+};
+pub use auto_complete::{AutoComplete, AutoCompleteOption, AutoCompleteStyle};
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,
@@ -56,15 +68,19 @@ pub use collapse::{
     Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,
     CollapseStyle, CollapseTrigger,
 };
-pub use color_picker::{ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle};
+pub use color_picker::{
+    ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle,
+};
 pub use context_menu::{ContextMenu, ContextMenuEvent, ContextMenuStyle, MenuItem, MenuItemId};
 pub use cursor::CursorIcon;
 pub use date_picker::{DatePicker, DatePickerEvent, DatePickerStyle, DateValue};
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };
-pub use frame_container::FrameContainer;
+pub use focus::{FocusManager, FocusOrigin};
+pub use frame_container::{FrameClip, FrameContainer};
 pub use icon::{Icon, IconStyle};
 pub use image::{
     HorizontalAlignment, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection,
@@ -85,28 +101,43 @@ pub use message::{
     Message, MessageCloseReason, MessageConfig, MessageEvent, MessageId, MessageItem, MessageKind,
     MessageStyle,
 };
-pub use modal::{Modal, ModalEvent, ModalStyle};
-pub use popconfirm::{Popconfirm, PopconfirmEvent, PopconfirmStyle};
-pub use popover::{Popover, PopoverEvent, PopoverStyle};
+pub use modal::{Modal, ModalStyle};
+pub use overlay::{
+    OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry, OverlayKind,
+    OverlayLayer, OverlayManager, OverlayPointerPolicy,
+};
+pub use popconfirm::{Popconfirm, PopconfirmStyle};
+pub use popover::{Popover, PopoverStyle};
 pub use progress_bar::{ProgressBar, ProgressBarStyle};
 pub use radio_button::{RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual};
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
-pub use scene::{UiEventRecord, UiFrame, UiInput, UiScene};
+pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
 pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedStyle,
 };
-pub use select::{Select, SelectEvent, SelectStyle};
+pub use select::{Select, SelectEvent, SelectOption, SelectStyle};
 pub use slider::{Slider, SliderResponse, SliderStyle};
 pub use switch::{Switch, SwitchEvent, SwitchStyle};
-pub use tab::{TabEvent, TabId, TabPage, TabStyle, TabView};
+pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
 pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
+pub use typography::{
+    Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
+    TypographyStyle, TypographyTone, TypographyVariant,
+};
 pub use widget::{
-    EventContext, PointerEvent, PointerEventKind, PointerState, TextEditState, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef,
+    CheckedState, FocusPolicy, SemanticsNode, SemanticsRole, WidgetSemantics, WidgetState,
+    WidgetVisibility,
+};
+pub use widget::{
+    EventContext, EventState, LayoutConstraints, LayoutParticipation, PointerButton,
+    PointerCaptureRequest, PointerEvent, PointerEventKind, PointerState, TextEditState, UiCommand,
+    UiCommandEvent, UiEvent, UiEventKind, UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent,
+    UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+    WidgetUpdate,
 };
 pub use window::{Window, WindowEvent, WindowStyle};

@@ -24,7 +24,14 @@
 5. 2D 编辑器网格通过 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、
    主次网格颜色与透明度、主网格间隔和坐标轴强度；不覆盖样式时保持默认主题。
 6. `UiMeshRenderer::current_frame_stats` 在一次成功提交后返回当前 Debug 模式真正执行的
-   UI Draw Call、Mesh 规模和提交三角形数；这是提交计数，不是 GPU 时间或可见性结果。
+   UI Draw Call、CPU paint range、GPU batch、Mesh/Atlas 上传字节、Mesh 规模和提交
+   三角形数；这是提交计数，不是 GPU 时间或可见性结果。
+
+常规 UI 上传会把 geometry 与 glyph 的 painter order 编译成单一索引流，一个 UI pass
+提交一个 draw call。vertex/index buffer 复用容量并只写变化区间，字体与图片 atlas 只
+上传脏矩形。Playground 叠层复用同一编译器，避免形成第二套排序与合批规则。
+UI shader 支持显式 SDF image mode：从 atlas alpha 解码 distance range，并用屏幕导数生成
+fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic quad。
 
 ## 示例
 

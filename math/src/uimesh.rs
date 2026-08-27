@@ -11,6 +11,22 @@ use crate::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
 
+struct AnalyticRoundedQuad {
+    rect: Rect,
+    radius: f32,
+    feather: f32,
+    stroke_width: f32,
+    color: Color32,
+    mode: f32,
+    kind: UiPrimitiveKind,
+    clip: Option<Rect>,
+}
+
+fn expand_rect(rect: Rect, amount: f32) -> Rect {
+    let padding = Vec2::new(amount, amount);
+    Rect::from_min_max(rect.min - padding, rect.max + padding)
+}
+
 mod geometry;
 
 use geometry::{
@@ -142,6 +158,26 @@ pub struct UiPrimitiveRange {
     pub index_count: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Identifies which retained UI buffer a paint operation references.
+pub enum UiDrawKind {
+    /// Triangle indices in [`UiMesh::indices`].
+    Geometry,
+    /// Glyph quads in [`UiMesh::glyphs`].
+    Glyph,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// One ordered paint operation in a [`UiMesh`].
+///
+/// `start` and `count` are triangle-index units for geometry and glyph-quad
+/// units for text. Renderers translate both forms into their GPU index buffer.
+pub struct UiDrawRange {
+    pub kind: UiDrawKind,
+    pub start: u32,
+    pub count: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
@@ -153,6 +189,18 @@ pub struct UiMesh {
     pub glyphs: Vec<GlyphQuad>,
     /// 将索引缓冲划分成不同语义的区段。
     pub primitives: Vec<UiPrimitiveRange>,
+    /// Preserves the original interleaving of geometry, images, and text.
+    pub draw_ranges: Vec<UiDrawRange>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct UiMeshCheckpoint {
+    vertices: usize,
+    indices: usize,
+    glyphs: usize,
+    primitives: usize,
+    draw_ranges: usize,
+    last_draw_range: Option<UiDrawRange>,
 }
 
 impl UiMesh {
@@ -163,6 +211,74 @@ impl UiMesh {
     /// 返回所有已记录的几何区段。
     pub fn primitive_ranges(&self) -> &[UiPrimitiveRange] {
         &self.primitives
+    }
+
+    /// Returns paint operations in back-to-front submission order.
+    pub fn draw_ranges(&self) -> &[UiDrawRange] {
+        &self.draw_ranges
+    }
+
+    pub fn checkpoint(&self) -> UiMeshCheckpoint {
+        UiMeshCheckpoint {
+            vertices: self.vertices.len(),
+            indices: self.indices.len(),
+            glyphs: self.glyphs.len(),
+            primitives: self.primitives.len(),
+            draw_ranges: self.draw_ranges.len(),
+            last_draw_range: self.draw_ranges.last().copied(),
+        }
+    }
+
+    pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
+        self.vertices.truncate(checkpoint.vertices);
+        self.indices.truncate(checkpoint.indices);
+        self.glyphs.truncate(checkpoint.glyphs);
+        self.primitives.truncate(checkpoint.primitives);
+        self.draw_ranges.truncate(checkpoint.draw_ranges);
+        if let (Some(last), Some(saved)) = (self.draw_ranges.last_mut(), checkpoint.last_draw_range)
+        {
+            *last = saved;
+        }
+    }
+
+    pub fn append(&mut self, mesh: &UiMesh) {
+        if mesh.is_empty() {
+            return;
+        }
+
+        let base = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(&mesh.vertices);
+        let index_offset = self.indices.len() as u32;
+        let glyph_offset = self.glyphs.len() as u32;
+        self.indices
+            .extend(mesh.indices.iter().map(|index| index + base));
+        self.glyphs.extend_from_slice(&mesh.glyphs);
+        self.primitives
+            .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {
+                kind: range.kind,
+                index_start: range.index_start + index_offset,
+                index_count: range.index_count,
+            }));
+        if mesh.draw_ranges.is_empty() {
+            self.record_draw_range(
+                UiDrawKind::Geometry,
+                index_offset as usize,
+                mesh.indices.len(),
+            );
+            self.record_draw_range(UiDrawKind::Glyph, glyph_offset as usize, mesh.glyphs.len());
+        } else {
+            for range in &mesh.draw_ranges {
+                let offset = match range.kind {
+                    UiDrawKind::Geometry => index_offset,
+                    UiDrawKind::Glyph => glyph_offset,
+                };
+                self.record_draw_range(
+                    range.kind,
+                    (range.start + offset) as usize,
+                    range.count as usize,
+                );
+            }
+        }
     }
 
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
@@ -185,6 +301,23 @@ impl UiMesh {
             index_start: start as u32,
             index_count: (end - start) as u32,
         });
+        self.record_draw_range(UiDrawKind::Geometry, start, end - start);
+    }
+
+    fn record_draw_range(&mut self, kind: UiDrawKind, start: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let start = start as u32;
+        let count = count as u32;
+        if let Some(previous) = self.draw_ranges.last_mut()
+            && previous.kind == kind
+            && previous.start + previous.count == start
+        {
+            previous.count += count;
+            return;
+        }
+        self.draw_ranges.push(UiDrawRange { kind, start, count });
     }
 }
 
@@ -406,6 +539,56 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds a 3x3 image grid with 16 shared vertices instead of nine duplicated quads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_nine_slice_grid(
+        &mut self,
+        cols: [f32; 4],
+        rows: [f32; 4],
+        u: [f32; 4],
+        v: [f32; 4],
+        color: Color32,
+        mode: f32,
+        data: [f32; 4],
+        fill_center: bool,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let base = self.mesh.vertices.len() as u32;
+        for row in 0..4 {
+            for col in 0..4 {
+                self.mesh.vertices.push(
+                    Vertex::new(Vec2::new(cols[col], rows[row]), color)
+                        .with_clip(clip)
+                        .with_uv(Vec2::new(u[col], v[row]))
+                        .with_mode(mode)
+                        .with_data(data),
+                );
+            }
+        }
+        let start = self.mesh.indices.len();
+        for row in 0..3 {
+            for col in 0..3 {
+                if row == 1 && col == 1 && !fill_center {
+                    continue;
+                }
+                let top_left = base + (row * 4 + col) as u32;
+                let top_right = top_left + 1;
+                let bottom_left = top_left + 4;
+                let bottom_right = bottom_left + 1;
+                self.mesh.indices.extend_from_slice(&[
+                    top_left,
+                    top_right,
+                    bottom_right,
+                    top_left,
+                    bottom_right,
+                    bottom_left,
+                ]);
+            }
+        }
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.mesh.vertices.len()
     }
@@ -416,6 +599,39 @@ impl UiMeshBuilder {
 
     pub fn glyph_count(&self) -> usize {
         self.mesh.glyphs.len()
+    }
+
+    /// Translates geometry appended after the supplied checkpoints without
+    /// rebuilding or re-tessellating it. Source clips move with the subtree and
+    /// are intersected with `destination_clip` in final paint coordinates.
+    pub fn translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        destination_clip: Option<Rect>,
+    ) {
+        debug_assert!(vertex_start <= self.mesh.vertices.len());
+        debug_assert!(glyph_start <= self.mesh.glyphs.len());
+        if delta.length_squared() <= f32::EPSILON {
+            return;
+        }
+
+        for vertex in &mut self.mesh.vertices[vertex_start..] {
+            vertex.pos += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(vertex.clip_min, vertex.clip_max, delta, destination_clip);
+            vertex.clip_min = clip_min;
+            vertex.clip_max = clip_max;
+        }
+        for glyph in &mut self.mesh.glyphs[glyph_start..] {
+            glyph.min += delta;
+            glyph.max += delta;
+            let (clip_min, clip_max) =
+                translate_subtree_clip(glyph.clip_min, glyph.clip_max, delta, destination_clip);
+            glyph.clip_min = clip_min;
+            glyph.clip_max = clip_max;
+        }
     }
 
     pub fn split_since(
@@ -453,33 +669,47 @@ impl UiMeshBuilder {
             range.index_start -= index_offset;
         }
 
+        let mut retained_draw_ranges = Vec::new();
+        let mut split_draw_ranges = Vec::new();
+        for range in self.mesh.draw_ranges.drain(..) {
+            let threshold = match range.kind {
+                UiDrawKind::Geometry => index_start as u32,
+                UiDrawKind::Glyph => glyph_start as u32,
+            };
+            let offset = threshold;
+            let end = range.start + range.count;
+            if end <= threshold {
+                retained_draw_ranges.push(range);
+            } else if range.start >= threshold {
+                split_draw_ranges.push(UiDrawRange {
+                    start: range.start - offset,
+                    ..range
+                });
+            } else {
+                retained_draw_ranges.push(UiDrawRange {
+                    count: threshold - range.start,
+                    ..range
+                });
+                split_draw_ranges.push(UiDrawRange {
+                    start: 0,
+                    count: end - threshold,
+                    kind: range.kind,
+                });
+            }
+        }
+        self.mesh.draw_ranges = retained_draw_ranges;
+
         UiMesh {
             vertices,
             indices,
             glyphs,
             primitives,
+            draw_ranges: split_draw_ranges,
         }
     }
 
     pub fn append_mesh(&mut self, mesh: &UiMesh) {
-        if mesh.is_empty() {
-            return;
-        }
-
-        let base = self.mesh.vertices.len() as u32;
-        self.mesh.vertices.extend_from_slice(&mesh.vertices);
-        let index_offset = self.mesh.indices.len() as u32;
-        self.mesh
-            .indices
-            .extend(mesh.indices.iter().map(|index| index + base));
-        self.mesh.glyphs.extend_from_slice(&mesh.glyphs);
-        self.mesh
-            .primitives
-            .extend(mesh.primitives.iter().map(|range| UiPrimitiveRange {
-                kind: range.kind,
-                index_start: range.index_start + index_offset,
-                index_count: range.index_count,
-            }));
+        self.mesh.append(mesh);
     }
 
     pub fn add_rounded_rect(
@@ -502,6 +732,147 @@ impl UiMeshBuilder {
     ) -> &mut Self {
         let points = rounded.to_path(segments_per_corner);
         self.add_polygon_with_clip(&points, fill, stroke, clip)
+    }
+
+    /// Adds a uniformly rounded rectangle as analytic shader quads.
+    ///
+    /// The common UI case no longer tessellates every corner into dozens of
+    /// CPU vertices. Mixed corner radii and arbitrary paths keep using the
+    /// general polygon path.
+    pub fn add_analytic_rounded_rect_with_clip(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        feather: f32,
+        fill: Option<Color32>,
+        stroke: Option<Stroke>,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        let size = rect.size();
+        if size.x <= f32::EPSILON || size.y <= f32::EPSILON {
+            return self;
+        }
+        let radius = radius.max(0.0).min(size.x.min(size.y) * 0.5);
+        if let Some(color) = fill.filter(|color| color.a() > 0) {
+            self.add_analytic_rounded_quad(AnalyticRoundedQuad {
+                rect,
+                radius,
+                feather,
+                stroke_width: 0.0,
+                color,
+                mode: -1.0,
+                kind: UiPrimitiveKind::Fill,
+                clip,
+            });
+        }
+        if let Some(stroke) = stroke.filter(|stroke| stroke.is_visible()) {
+            self.add_analytic_rounded_quad(AnalyticRoundedQuad {
+                rect,
+                radius,
+                feather,
+                stroke_width: stroke.width,
+                color: stroke.color,
+                mode: -2.0,
+                kind: UiPrimitiveKind::Stroke,
+                clip,
+            });
+        }
+        self
+    }
+
+    pub fn add_analytic_rounded_rect_shadow_with_clip(
+        &mut self,
+        rounded: RoundedRect,
+        offset: Vec2,
+        spread: f32,
+        blur: f32,
+        color: Color32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if color.a() == 0 {
+            return self;
+        }
+        let rect = rounded.rect;
+        let radius = rounded.normalized_radii().top_left;
+        let expanded = expand_rect(rect, spread);
+        let shadow_rect = Rect::from_min_max(expanded.min + offset, expanded.max + offset);
+        let size = shadow_rect.size();
+        if size.x <= f32::EPSILON || size.y <= f32::EPSILON {
+            return self;
+        }
+        let radius = (radius + spread).max(0.0).min(size.x.min(size.y) * 0.5);
+        let blur = blur.max(0.0);
+        let center = (shadow_rect.min + shadow_rect.max) * 0.5;
+        let half = size * 0.5;
+        let outer = expand_rect(shadow_rect, blur + 1.0);
+        let start = self.mesh.indices.len();
+        let base = self.mesh.vertices.len() as u32;
+        for position in [
+            outer.min,
+            Vec2::new(outer.max.x, outer.min.y),
+            outer.max,
+            Vec2::new(outer.min.x, outer.max.y),
+        ] {
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(position - center)
+                    .with_mode(-3.0)
+                    .with_clip(clip)
+                    .with_data([half.x, half.y, radius, blur]),
+            );
+        }
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.primitives.push(UiPrimitiveRange {
+            kind: UiPrimitiveKind::Fill,
+            index_start: start as u32,
+            index_count: 6,
+        });
+        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
+        self
+    }
+
+    fn add_analytic_rounded_quad(&mut self, quad: AnalyticRoundedQuad) {
+        let AnalyticRoundedQuad {
+            rect,
+            radius,
+            feather,
+            stroke_width,
+            color,
+            mode,
+            kind,
+            clip,
+        } = quad;
+        let center = (rect.min + rect.max) * 0.5;
+        let half = rect.size() * 0.5;
+        let outer = expand_rect(rect, feather.max(0.0) * 0.5 + stroke_width * 0.5);
+        let start = self.mesh.indices.len();
+        let base = self.mesh.vertices.len() as u32;
+        let positions = [
+            outer.min,
+            Vec2::new(outer.max.x, outer.min.y),
+            outer.max,
+            Vec2::new(outer.min.x, outer.max.y),
+        ];
+        for position in positions {
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(position - center)
+                    .with_mode(mode)
+                    .with_clip(clip)
+                    .with_data([half.x, half.y, radius, stroke_width]),
+            );
+        }
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.primitives.push(UiPrimitiveRange {
+            kind,
+            index_start: start as u32,
+            index_count: 6,
+        });
+        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
     }
 
     /// Adds a rounded rectangle whose fill fades across a narrow coverage fringe.
@@ -824,12 +1195,16 @@ impl UiMeshBuilder {
     }
 
     pub fn add_text_quad(&mut self, quad: GlyphQuad) -> &mut Self {
+        let start = self.mesh.glyphs.len();
         self.mesh.glyphs.push(quad);
+        self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
         self
     }
 
     pub fn add_glyph(&mut self, quad: GlyphQuad) -> &mut Self {
+        let start = self.mesh.glyphs.len();
         self.mesh.glyphs.push(quad);
+        self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
         self
     }
 
@@ -1298,6 +1673,27 @@ impl UiMeshBuilder {
     }
 }
 
+fn translate_subtree_clip(
+    min: Vec2,
+    max: Vec2,
+    delta: Vec2,
+    destination_clip: Option<Rect>,
+) -> (Vec2, Vec2) {
+    let translated = Rect::from_min_max(min + delta, max + delta);
+    let Some(destination) = destination_clip else {
+        return (translated.min, translated.max);
+    };
+    let clipped_min = Vec2::new(
+        translated.min.x.max(destination.min.x),
+        translated.min.y.max(destination.min.y),
+    );
+    let clipped_max = Vec2::new(
+        translated.max.x.min(destination.max.x).max(clipped_min.x),
+        translated.max.y.min(destination.max.y).max(clipped_min.y),
+    );
+    (clipped_min, clipped_max)
+}
+
 fn polyline_miter(points: &[Vec2], index: usize) -> Vec2 {
     debug_assert!(points.len() >= 2);
     if index == 0 {
@@ -1339,6 +1735,107 @@ mod tests {
         mesh.write_obj(path).expect("write rect obj");
         assert_eq!(mesh.vertices.len(), 4);
         assert_eq!(mesh.indices.len(), 6);
+    }
+
+    #[test]
+    fn subtree_translation_moves_geometry_but_keeps_viewport_clip_fixed() {
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 80.0));
+        let delta = Vec2::new(-6.0, -12.0);
+        let source_clip = Rect::from_min_max(viewport.min - delta, viewport.max - delta);
+        let mut builder = UiMeshBuilder::new();
+        let vertex_start = builder.vertex_count();
+        let glyph_start = builder.glyph_count();
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(50.0, 40.0)),
+            Some(Color32::white()),
+            None,
+            Some(source_clip),
+        );
+
+        builder.translate_since(vertex_start, glyph_start, delta, Some(viewport));
+        let mesh = builder.finish();
+        assert_eq!(mesh.vertices[0].pos, Vec2::new(4.0, 8.0));
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|vertex| vertex.clip_min == viewport.min && vertex.clip_max == viewport.max)
+        );
+    }
+
+    #[test]
+    fn draw_ranges_preserve_geometry_and_glyph_interleaving_through_split_and_append() {
+        let glyph = GlyphQuad {
+            min: Vec2::ZERO,
+            max: Vec2::splat(8.0),
+            uv_min: Vec2::ZERO,
+            uv_max: Vec2::splat(1.0),
+            color: Color32::white(),
+            clip_min: Vec2::splat(f32::NEG_INFINITY),
+            clip_max: Vec2::splat(f32::INFINITY),
+        };
+        let mut builder = UiMeshBuilder::new();
+        builder.add_text_quad(glyph);
+        let capture_vertex = builder.vertex_count();
+        let capture_index = builder.index_count();
+        let capture_glyph = builder.glyph_count();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(20.0)),
+            Some(Color32::black()),
+            None,
+        );
+        builder.add_text_quad(glyph);
+
+        let overlay = builder.split_since(capture_vertex, capture_index, capture_glyph);
+        let base = builder.finish();
+        assert_eq!(base.draw_ranges[0].kind, UiDrawKind::Glyph);
+        assert_eq!(
+            overlay
+                .draw_ranges
+                .iter()
+                .map(|range| range.kind)
+                .collect::<Vec<_>>(),
+            vec![UiDrawKind::Geometry, UiDrawKind::Glyph]
+        );
+
+        let mut compositor = UiMeshBuilder::new();
+        compositor.append_mesh(&base);
+        compositor.append_mesh(&overlay);
+        let composed = compositor.finish();
+        assert_eq!(
+            composed
+                .draw_ranges
+                .iter()
+                .map(|range| range.kind)
+                .collect::<Vec<_>>(),
+            vec![UiDrawKind::Glyph, UiDrawKind::Geometry, UiDrawKind::Glyph]
+        );
+    }
+
+    #[test]
+    fn checkpoint_truncates_a_transient_overlay_without_losing_base_ranges() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(12.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let mut mesh = builder.finish();
+        let checkpoint = mesh.checkpoint();
+        let base_indices = mesh.indices.clone();
+        let base_ranges = mesh.draw_ranges.clone();
+
+        let mut overlay = UiMeshBuilder::new();
+        overlay.add_rect(
+            Rect::from_min_max(Vec2::splat(2.0), Vec2::splat(8.0)),
+            Some(Color32::black()),
+            None,
+        );
+        mesh.append(&overlay.finish());
+        assert!(mesh.indices.len() > base_indices.len());
+
+        mesh.truncate(checkpoint);
+        assert_eq!(mesh.indices, base_indices);
+        assert_eq!(mesh.draw_ranges, base_ranges);
     }
 
     #[test]

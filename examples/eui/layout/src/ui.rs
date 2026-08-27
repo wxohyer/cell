@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, ButtonEvent, DeclarativeError, DeclarativeUi, FontAtlas, UiFrame, UiRuntime,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, UiActionKind, UiFrame, UiRuntime,
     UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_winit::{EuiApplication, FrameOutput};
@@ -40,17 +40,14 @@ impl LayoutDemo {
         Self::new_with_size(INITIAL_SIZE)
     }
 
-    fn new_with_size(size: Vec2) -> Self {
+    fn new_with_size(_size: Vec2) -> Self {
         let declarative = DeclarativeUi::new(
             LAYOUT_XML,
             LAYOUT_CSS,
             &WidgetFactoryRegistry::new(),
             default_view_model(),
-            "layout-root",
-            "LayoutExample",
-            size,
             Color32::from_rgb(16, 20, 27),
-            FontAtlas::from_bytes(include_bytes!("../../../../eui/assets/fonts/simsun.ttf")),
+            FontAtlas::default(),
         )
         .expect("failed to build declarative EUI layout example");
         let ids = LayoutIds::from_output(declarative.output())
@@ -97,17 +94,21 @@ impl EuiApplication for LayoutDemo {
         self.declarative.runtime_mut()
     }
 
-    fn update(&mut self, size: Vec2) -> UiFrame {
-        self.declarative.resize(size);
-        self.declarative.runtime_mut().update(size)
+    fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
 
-        for (widget, event) in &frame.button_events {
-            if matches!(event, ButtonEvent::Clicked)
-                && let Some(command) = self.declarative.command_for(*widget).map(str::to_owned)
+        for action in &frame.actions {
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
             {
                 changed |= self.execute(&command);
             }

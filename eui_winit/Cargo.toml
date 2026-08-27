@@ -8,7 +8,7 @@ cell_core = { workspace = true }
 anyhow = { workspace = true }
 env_logger = { workspace = true }
 eui = { path = "../eui" }
-input = { path = "../input", default-features = false, features = ["eui"] }
+input = { path = "../input", default-features = false }
 log = { workspace = true }
 math = { path = "../math" }
 pollster = { workspace = true }
@@ -17,7 +17,9 @@ wgpu = { workspace = true }
 winit = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+console_log = "1.1.0"
 getrandom = { workspace = true, features = ["wasm_js"] }
+wasm-bindgen-futures = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { workspace = true }

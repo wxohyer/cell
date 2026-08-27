@@ -12,7 +12,7 @@ pub mod ui;
 
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
-pub use frame_scheduler::{ActivityTransition, FrameScheduler, frame_time_seconds};
+pub use frame_scheduler::{ActivityTransition, FramePolicy, FrameScheduler, frame_time_seconds};
 pub use playground::{
     CameraUniformRaw, PlaygroundRenderer, RenderMode, SkyboxMode, SkyboxRenderer,
 };

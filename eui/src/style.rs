@@ -1,8 +1,10 @@
 //! 可复用的主题样式，集中描述间距、颜色、描边、圆角和阴影。
 
 use math::{Color32, CornerRadii, Stroke, Vec2};
+use thiserror::Error;
 
 use crate::{
+    font::{FontRole, FontWeight},
     frame::{Margin, Shadow},
     motion::MotionTheme,
 };
@@ -12,6 +14,106 @@ use crate::{
 pub enum ThemeMode {
     Dark,
     Light,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ThemeDensity {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+/// One field in a sparse component style patch.
+///
+/// `Inherited` follows the active theme while `Override` retains the explicit
+/// Rust or declarative value across theme switches. Wrapping `Option<T>` as the
+/// payload also distinguishes "inherit" from an explicit `none` value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StyleOverride<T> {
+    #[default]
+    Inherited,
+    Override(T),
+}
+
+impl<T> StyleOverride<T> {
+    pub const fn inherited() -> Self {
+        Self::Inherited
+    }
+
+    pub const fn explicit(value: T) -> Self {
+        Self::Override(value)
+    }
+
+    pub const fn is_inherited(&self) -> bool {
+        matches!(self, Self::Inherited)
+    }
+
+    pub fn resolve(self, inherited: T) -> T {
+        match self {
+            Self::Inherited => inherited,
+            Self::Override(value) => value,
+        }
+    }
+}
+
+/// Author-authored sRGB color. Conversion to linear happens at the GPU upload boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SrgbColor([u8; 4]);
+
+impl SrgbColor {
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self([red, green, blue, u8::MAX])
+    }
+
+    pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
+        Self([red, green, blue, alpha])
+    }
+
+    pub fn resolve(self) -> Color32 {
+        Color32::from_rgba_unmultiplied(self.0[0], self.0[1], self.0[2], self.0[3])
+    }
+}
+
+/// Creates a semantic UI color from authored sRGB bytes.
+pub fn color_from_srgb(red: u8, green: u8, blue: u8) -> Color32 {
+    color_from_srgb_rgba(red, green, blue, u8::MAX)
+}
+
+pub fn color_from_srgb_rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ThemePaletteDefinition {
+    pub canvas: SrgbColor,
+    pub surface: SrgbColor,
+    pub elevated: SrgbColor,
+    pub field: SrgbColor,
+    pub border: SrgbColor,
+    pub text: SrgbColor,
+    pub muted: SrgbColor,
+    pub accent: SrgbColor,
+    pub success: SrgbColor,
+    pub warning: SrgbColor,
+    pub danger: SrgbColor,
+}
+
+impl ThemePaletteDefinition {
+    pub fn resolve(self) -> ThemePalette {
+        ThemePalette {
+            canvas: self.canvas.resolve(),
+            surface: self.surface.resolve(),
+            elevated: self.elevated.resolve(),
+            field: self.field.resolve(),
+            border: self.border.resolve(),
+            text: self.text.resolve(),
+            muted: self.muted.resolve(),
+            accent: self.accent.resolve(),
+            success: self.success.resolve(),
+            warning: self.warning.resolve(),
+            danger: self.danger.resolve(),
+        }
+    }
 }
 
 /// Semantic colors shared by widgets. Widgets consume roles instead of
@@ -44,62 +146,139 @@ pub struct ThemeMetrics {
     pub spacing: f32,
 }
 
-/// Complete runtime-selectable EUI theme.
+/// Semantic font roles used by theme-managed widgets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypographyToken {
+    pub font_role: FontRole,
+    pub font_size: f32,
+    /// Unitless multiplier applied to the font size.
+    pub line_height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemeTypography {
+    pub ui: FontRole,
+    pub body: FontRole,
+    pub title: FontRole,
+    pub code: FontRole,
+    pub monospace: FontRole,
+    pub text: TypographyToken,
+    pub paragraph: TypographyToken,
+    pub titles: [TypographyToken; 5],
+    pub strong_weight: FontWeight,
+}
+
+impl Default for ThemeTypography {
+    fn default() -> Self {
+        Self {
+            ui: FontRole::Ui,
+            body: FontRole::Body,
+            title: FontRole::Title,
+            code: FontRole::Code,
+            monospace: FontRole::Monospace,
+            text: TypographyToken {
+                font_role: FontRole::Body,
+                font_size: 14.0,
+                line_height: 1.571_428_5,
+            },
+            paragraph: TypographyToken {
+                font_role: FontRole::Body,
+                font_size: 14.0,
+                line_height: 1.571_428_5,
+            },
+            titles: [
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 38.0,
+                    line_height: 1.210_526_3,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 30.0,
+                    line_height: 1.266_666_7,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 24.0,
+                    line_height: 1.333_333_4,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 20.0,
+                    line_height: 1.4,
+                },
+                TypographyToken {
+                    font_role: FontRole::Title,
+                    font_size: 16.0,
+                    line_height: 1.5,
+                },
+            ],
+            strong_weight: FontWeight::SEMIBOLD,
+        }
+    }
+}
+
+impl ThemeTypography {
+    pub fn title(self, level: u8) -> TypographyToken {
+        self.titles[usize::from(level.clamp(1, 5) - 1)]
+    }
+}
+
+/// Authoring-time theme data. Semantic colors are resolved from authored sRGB
+/// values here; conversion to linear color happens only at the renderer boundary.
 #[derive(Clone, Copy, Debug)]
-pub struct Theme {
+pub struct ThemeDefinition {
     pub mode: ThemeMode,
-    pub palette: ThemePalette,
+    pub density: ThemeDensity,
+    pub palette: ThemePaletteDefinition,
     pub metrics: ThemeMetrics,
-    pub frames: Style,
+    pub typography: ThemeTypography,
     pub motion: MotionTheme,
 }
 
-impl Theme {
-    /// Approved dark editor palette from the EUI widget-system design.
+impl ThemeDefinition {
     pub fn dark() -> Self {
-        let palette = ThemePalette {
-            canvas: Color32::from_rgb(0x0f, 0x13, 0x18),
-            surface: Color32::from_rgb(0x1a, 0x1f, 0x27),
-            elevated: Color32::from_rgb(0x22, 0x2a, 0x34),
-            field: Color32::from_rgb(0x11, 0x16, 0x1d),
-            border: Color32::from_rgb(0x3a, 0x45, 0x53),
-            text: Color32::from_rgb(0xe7, 0xed, 0xf5),
-            muted: Color32::from_rgb(0x93, 0xa0, 0xb2),
-            accent: Color32::from_rgb(0x3f, 0xb2, 0xff),
-            success: Color32::from_rgb(0x58, 0xd8, 0x8b),
-            warning: Color32::from_rgb(0xf2, 0xb8, 0x4b),
-            danger: Color32::from_rgb(0xeb, 0x5d, 0x64),
-        };
         Self {
             mode: ThemeMode::Dark,
-            palette,
+            density: ThemeDensity::Compact,
+            palette: ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0x0f, 0x13, 0x18),
+                surface: SrgbColor::rgb(0x1a, 0x1f, 0x27),
+                elevated: SrgbColor::rgb(0x22, 0x2a, 0x34),
+                field: SrgbColor::rgb(0x11, 0x16, 0x1d),
+                border: SrgbColor::rgb(0x3a, 0x45, 0x53),
+                text: SrgbColor::rgb(0xe7, 0xed, 0xf5),
+                muted: SrgbColor::rgb(0x93, 0xa0, 0xb2),
+                accent: SrgbColor::rgb(0x3f, 0xb2, 0xff),
+                success: SrgbColor::rgb(0x58, 0xd8, 0x8b),
+                warning: SrgbColor::rgb(0xf2, 0xb8, 0x4b),
+                danger: SrgbColor::rgb(0xeb, 0x5d, 0x64),
+            },
             metrics: ThemeMetrics::default(),
-            frames: Style::from_theme(ThemeMode::Dark, palette),
+            typography: ThemeTypography::default(),
             motion: MotionTheme::default(),
         }
     }
 
-    /// Neutral light counterpart. The dark palette remains the design source
-    /// of truth; these roles keep contrast and semantic meaning equivalent.
     pub fn light() -> Self {
-        let palette = ThemePalette {
-            canvas: Color32::from_rgb(0xf4, 0xf7, 0xfa),
-            surface: Color32::from_rgb(0xff, 0xff, 0xff),
-            elevated: Color32::from_rgb(0xf0, 0xf4, 0xf8),
-            field: Color32::from_rgb(0xf8, 0xfa, 0xfc),
-            border: Color32::from_rgb(0xc5, 0xcf, 0xda),
-            text: Color32::from_rgb(0x1b, 0x24, 0x2e),
-            muted: Color32::from_rgb(0x62, 0x70, 0x80),
-            accent: Color32::from_rgb(0x00, 0x78, 0xd4),
-            success: Color32::from_rgb(0x1f, 0x91, 0x55),
-            warning: Color32::from_rgb(0xb7, 0x6e, 0x00),
-            danger: Color32::from_rgb(0xc4, 0x2b, 0x34),
-        };
         Self {
             mode: ThemeMode::Light,
-            palette,
+            density: ThemeDensity::Compact,
+            palette: ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0xf4, 0xf7, 0xfa),
+                surface: SrgbColor::rgb(0xff, 0xff, 0xff),
+                elevated: SrgbColor::rgb(0xf0, 0xf4, 0xf8),
+                field: SrgbColor::rgb(0xf8, 0xfa, 0xfc),
+                border: SrgbColor::rgb(0xc5, 0xcf, 0xda),
+                text: SrgbColor::rgb(0x1b, 0x24, 0x2e),
+                muted: SrgbColor::rgb(0x62, 0x70, 0x80),
+                accent: SrgbColor::rgb(0x00, 0x78, 0xd4),
+                success: SrgbColor::rgb(0x1f, 0x91, 0x55),
+                warning: SrgbColor::rgb(0xb7, 0x6e, 0x00),
+                danger: SrgbColor::rgb(0xc4, 0x2b, 0x34),
+            },
             metrics: ThemeMetrics::default(),
-            frames: Style::from_theme(ThemeMode::Light, palette),
+            typography: ThemeTypography::default(),
             motion: MotionTheme::default(),
         }
     }
@@ -108,6 +287,244 @@ impl Theme {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
         self
     }
+
+    pub fn with_density(mut self, density: ThemeDensity) -> Self {
+        self.density = density;
+        self.metrics = ThemeMetrics::for_density(density);
+        self
+    }
+
+    pub fn resolve(self) -> Result<Theme, ThemeValidationError> {
+        let palette = self.palette.resolve();
+        let theme = Theme {
+            mode: self.mode,
+            density: self.density,
+            palette,
+            metrics: self.metrics,
+            typography: self.typography,
+            motion: self.motion,
+        };
+        theme.validate()?;
+        Ok(theme)
+    }
+}
+
+/// Complete runtime-selectable EUI theme.
+#[derive(Clone, Copy, Debug)]
+pub struct Theme {
+    pub mode: ThemeMode,
+    pub density: ThemeDensity,
+    pub palette: ThemePalette,
+    pub metrics: ThemeMetrics,
+    pub typography: ThemeTypography,
+    pub motion: MotionTheme,
+}
+
+#[derive(Clone, Copy, Debug, Error, PartialEq)]
+pub enum ThemeValidationError {
+    #[error("theme metric '{name}' must be finite and {requirement}, got {value}")]
+    InvalidMetric {
+        name: &'static str,
+        value: f32,
+        requirement: &'static str,
+    },
+    #[error("theme palette role '{role}' must be opaque")]
+    TranslucentPaletteRole { role: &'static str },
+    #[error("theme contrast for '{role}' is {actual:.2}, below required {required:.2}")]
+    InsufficientContrast {
+        role: &'static str,
+        actual: f32,
+        required: f32,
+    },
+}
+
+impl Theme {
+    /// Approved dark editor palette from the EUI widget-system design.
+    pub fn dark() -> Self {
+        ThemeDefinition::dark()
+            .resolve()
+            .expect("built-in dark theme")
+    }
+
+    /// Neutral light counterpart. The dark palette remains the design source
+    /// of truth; these roles keep contrast and semantic meaning equivalent.
+    pub fn light() -> Self {
+        ThemeDefinition::light()
+            .resolve()
+            .expect("built-in light theme")
+    }
+
+    pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
+        self.motion = self.motion.with_reduced_motion(reduced_motion);
+        self
+    }
+
+    /// Resolves frame presets from the current semantic palette. The presets
+    /// are intentionally derived on demand so public palette edits cannot
+    /// leave a stale, second copy of the same colors behind.
+    pub fn frame(&self) -> FrameTheme {
+        FrameTheme::from_theme(self.mode, self.palette)
+    }
+
+    /// Validates invariants required by every runtime theme.
+    pub fn validate(&self) -> Result<(), ThemeValidationError> {
+        let positive = [
+            (
+                "control_height_compact",
+                self.metrics.control_height_compact,
+            ),
+            ("control_height", self.metrics.control_height),
+            (
+                "control_height_emphasized",
+                self.metrics.control_height_emphasized,
+            ),
+            ("corner_radius", self.metrics.corner_radius),
+            ("overlay_corner_radius", self.metrics.overlay_corner_radius),
+            ("focus_ring_width", self.metrics.focus_ring_width),
+        ];
+        for (name, value) in positive {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "greater than zero",
+                });
+            }
+        }
+        for (name, value) in [
+            ("focus_ring_gap", self.metrics.focus_ring_gap),
+            ("spacing", self.metrics.spacing),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "non-negative",
+                });
+            }
+        }
+
+        for (name, value) in [
+            ("typography.text.font_size", self.typography.text.font_size),
+            (
+                "typography.text.line_height",
+                self.typography.text.line_height,
+            ),
+            (
+                "typography.paragraph.font_size",
+                self.typography.paragraph.font_size,
+            ),
+            (
+                "typography.paragraph.line_height",
+                self.typography.paragraph.line_height,
+            ),
+            (
+                "typography.title1.font_size",
+                self.typography.titles[0].font_size,
+            ),
+            (
+                "typography.title1.line_height",
+                self.typography.titles[0].line_height,
+            ),
+            (
+                "typography.title2.font_size",
+                self.typography.titles[1].font_size,
+            ),
+            (
+                "typography.title2.line_height",
+                self.typography.titles[1].line_height,
+            ),
+            (
+                "typography.title3.font_size",
+                self.typography.titles[2].font_size,
+            ),
+            (
+                "typography.title3.line_height",
+                self.typography.titles[2].line_height,
+            ),
+            (
+                "typography.title4.font_size",
+                self.typography.titles[3].font_size,
+            ),
+            (
+                "typography.title4.line_height",
+                self.typography.titles[3].line_height,
+            ),
+            (
+                "typography.title5.font_size",
+                self.typography.titles[4].font_size,
+            ),
+            (
+                "typography.title5.line_height",
+                self.typography.titles[4].line_height,
+            ),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(ThemeValidationError::InvalidMetric {
+                    name,
+                    value,
+                    requirement: "greater than zero",
+                });
+            }
+        }
+
+        for (role, color) in [
+            ("canvas", self.palette.canvas),
+            ("surface", self.palette.surface),
+            ("elevated", self.palette.elevated),
+            ("field", self.palette.field),
+            ("border", self.palette.border),
+            ("text", self.palette.text),
+            ("muted", self.palette.muted),
+            ("accent", self.palette.accent),
+            ("success", self.palette.success),
+            ("warning", self.palette.warning),
+            ("danger", self.palette.danger),
+        ] {
+            if color.a() != u8::MAX {
+                return Err(ThemeValidationError::TranslucentPaletteRole { role });
+            }
+        }
+
+        for (role, foreground, required) in [
+            ("text_on_surface", self.palette.text, 4.5),
+            ("muted_on_surface", self.palette.muted, 4.5),
+            ("text_on_canvas", self.palette.text, 4.5),
+        ] {
+            let background = if role == "text_on_canvas" {
+                self.palette.canvas
+            } else {
+                self.palette.surface
+            };
+            let actual = contrast_ratio(foreground, background);
+            if actual < required {
+                return Err(ThemeValidationError::InsufficientContrast {
+                    role,
+                    actual,
+                    required,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// WCAG relative-luminance contrast ratio for semantic sRGB colors.
+pub fn contrast_ratio(left: Color32, right: Color32) -> f32 {
+    fn luminance(color: Color32) -> f32 {
+        fn linear(channel: u8) -> f32 {
+            let value = channel as f32 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+    let left = luminance(left);
+    let right = luminance(right);
+    (left.max(right) + 0.05) / (left.min(right) + 0.05)
 }
 
 impl Default for Theme {
@@ -131,14 +548,29 @@ impl Default for ThemeMetrics {
     }
 }
 
+impl ThemeMetrics {
+    pub fn for_density(density: ThemeDensity) -> Self {
+        match density {
+            ThemeDensity::Compact => Self::default(),
+            ThemeDensity::Comfortable => Self {
+                control_height_compact: 32.0,
+                control_height: 36.0,
+                control_height_emphasized: 44.0,
+                spacing: 10.0,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 /// 用于构建统一视觉框架的共享样式信息。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Style {
+pub struct FrameTheme {
     pub spacing: Spacing,
     pub visuals: Visuals,
 }
 
-impl Style {
+impl FrameTheme {
     pub fn from_theme(mode: ThemeMode, palette: ThemePalette) -> Self {
         let shadow = if mode == ThemeMode::Dark {
             Shadow {
@@ -276,7 +708,7 @@ mod tests {
 
     #[test]
     fn style_defaults_are_reasonable() {
-        let style = Style::default();
+        let style = FrameTheme::default();
         assert!(style.spacing.group_inner_margin.horizontal() > 0.0);
         assert!(style.visuals.window.shadow.blur > 0.0);
         assert!(style.visuals.canvas.rounding.top_left >= 0.0);
@@ -287,9 +719,77 @@ mod tests {
         let dark = Theme::dark();
         let light = Theme::light().with_reduced_motion(true);
 
-        assert_eq!(dark.palette.canvas, Color32::from_rgb(0x0f, 0x13, 0x18));
+        assert_eq!(dark.palette.canvas, color_from_srgb(0x0f, 0x13, 0x18));
         assert_ne!(dark.palette.text, light.palette.text);
         assert_eq!(dark.metrics.control_height, 32.0);
         assert!(light.motion.reduced_motion);
+        dark.validate().unwrap();
+        light.validate().unwrap();
+        assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
+    }
+
+    #[test]
+    fn density_is_a_theme_axis_with_shared_control_metrics() {
+        let compact = ThemeDefinition::dark()
+            .with_density(ThemeDensity::Compact)
+            .resolve()
+            .unwrap();
+        let comfortable = ThemeDefinition::dark()
+            .with_density(ThemeDensity::Comfortable)
+            .resolve()
+            .unwrap();
+
+        assert_eq!(compact.density, ThemeDensity::Compact);
+        assert_eq!(comfortable.density, ThemeDensity::Comfortable);
+        assert!(comfortable.metrics.control_height > compact.metrics.control_height);
+        assert!(comfortable.metrics.spacing > compact.metrics.spacing);
+    }
+
+    #[test]
+    fn frame_presets_are_derived_from_the_current_palette() {
+        let mut theme = Theme::dark();
+        theme.palette.surface = color_from_srgb(12, 34, 56);
+
+        assert_eq!(
+            theme.frame().visuals.group.fill,
+            Some(theme.palette.surface)
+        );
+    }
+
+    #[test]
+    fn sparse_style_override_distinguishes_inherit_from_explicit_none() {
+        let inherited = StyleOverride::<Option<Color32>>::Inherited;
+        let cleared = StyleOverride::explicit(None);
+        let white = Color32::from_rgb(255, 255, 255);
+
+        assert_eq!(inherited.resolve(Some(white)), Some(white));
+        assert_eq!(cleared.resolve(Some(white)), None);
+    }
+
+    #[test]
+    fn invalid_theme_metrics_and_contrast_are_rejected() {
+        let mut theme = Theme::dark();
+        theme.metrics.control_height = f32::NAN;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InvalidMetric { .. })
+        ));
+
+        let mut theme = Theme::light();
+        theme.palette.text = theme.palette.surface;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InsufficientContrast { .. })
+        ));
+
+        let mut theme = Theme::dark();
+        theme.typography.titles[0].line_height = 0.0;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InvalidMetric {
+                name: "typography.title1.line_height",
+                ..
+            })
+        ));
     }
 }

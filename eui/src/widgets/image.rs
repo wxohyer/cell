@@ -3,8 +3,9 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use crate::image::{ImageHandle, ImageInfo};
+use crate::image::{ImageHandle, ImageInfo, NineSlice};
 use crate::renderer::Renderer;
+use crate::style::Theme;
 
 use super::widget::{Widget, WidgetId};
 
@@ -98,39 +99,7 @@ impl Default for ImageAlignment {
     }
 }
 
-/// 九宫格图片的边框厚度。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ImageNineSlice {
-    pub left: f32,
-    pub right: f32,
-    pub top: f32,
-    pub bottom: f32,
-    pub fill_center: bool,
-}
-
-impl ImageNineSlice {
-    pub fn new(left: f32, right: f32, top: f32, bottom: f32) -> Self {
-        Self {
-            left,
-            right,
-            top,
-            bottom,
-            fill_center: true,
-        }
-    }
-}
-
-impl Default for ImageNineSlice {
-    fn default() -> Self {
-        Self {
-            left: 0.0,
-            right: 0.0,
-            top: 0.0,
-            bottom: 0.0,
-            fill_center: true,
-        }
-    }
-}
+pub type ImageNineSlice = NineSlice;
 
 /// 平铺图片时的参数。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,6 +147,12 @@ pub struct ImageStyle {
 
 impl Default for ImageStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ImageStyle {
+    pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             tint: Color32::white(),
             background: None,
@@ -226,6 +201,7 @@ pub struct Image {
     source: Option<ImageSource>,
     style: ImageStyle,
     bounds: Rect,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -234,17 +210,18 @@ impl Image {
         Self {
             id: Uuid::new_v4(),
             source,
-            style: ImageStyle::default(),
+            style: ImageStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme_managed: true,
             dirty: true,
         }
     }
 
     pub fn with_style(source: Option<ImageSource>, style: ImageStyle) -> Self {
-        Self {
-            style,
-            ..Self::new(source)
-        }
+        let mut image = Self::new(source);
+        image.style = style;
+        image.theme_managed = false;
+        image
     }
 
     pub fn set_source(&mut self, source: Option<ImageSource>) {
@@ -259,6 +236,7 @@ impl Image {
     }
 
     pub fn style_mut(&mut self) -> &mut ImageStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -429,95 +407,14 @@ impl Image {
         source: ImageSource,
         slice: ImageNineSlice,
     ) {
-        let bounds = self.bounds;
-        let size = Vec2::new(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y);
-        if size.x <= 0.0 || size.y <= 0.0 {
-            return;
-        }
-
-        let mut left = slice.left.max(0.0);
-        let mut right = slice.right.max(0.0);
-        let mut top = slice.top.max(0.0);
-        let mut bottom = slice.bottom.max(0.0);
-        let horizontal = (left + right).max(1.0);
-        let vertical = (top + bottom).max(1.0);
-
-        if size.x < horizontal {
-            let scale = size.x / horizontal;
-            left *= scale;
-            right *= scale;
-        }
-        if size.y < vertical {
-            let scale = size.y / vertical;
-            top *= scale;
-            bottom *= scale;
-        }
-
-        let base_u = [info.uv_min.x, info.uv_max.x];
-        let base_v = [info.uv_min.y, info.uv_max.y];
-        let uv_width = base_u[1] - base_u[0];
-        let uv_height = base_v[1] - base_v[0];
-
-        let image_width = info.size.x.max(1.0);
-        let image_height = info.size.y.max(1.0);
-
-        let uv_left = uv_width * (slice.left / image_width);
-        let uv_right = uv_width * (slice.right / image_width);
-        let uv_top = uv_height * (slice.top / image_height);
-        let uv_bottom = uv_height * (slice.bottom / image_height);
-
-        let mut cols = [
-            bounds.min.x,
-            bounds.min.x + left,
-            bounds.max.x - right,
-            bounds.max.x,
-        ];
-        let mut rows = [
-            bounds.min.y,
-            bounds.min.y + top,
-            bounds.max.y - bottom,
-            bounds.max.y,
-        ];
-
-        let mut u = [
-            base_u[0],
-            base_u[0] + uv_left,
-            base_u[1] - uv_right,
-            base_u[1],
-        ];
-        let mut v = [
-            base_v[0],
-            base_v[0] + uv_top,
-            base_v[1] - uv_bottom,
-            base_v[1],
-        ];
-
-        if source.flip_x {
-            u.reverse();
-            cols.reverse();
-        }
-        if source.flip_y {
-            v.reverse();
-            rows.reverse();
-        }
-
-        for row in 0..3 {
-            for col in 0..3 {
-                if row == 1 && col == 1 && !slice.fill_center {
-                    continue;
-                }
-                let rect = Rect::from_min_max(
-                    Vec2::new(cols[col], rows[row]),
-                    Vec2::new(cols[col + 1], rows[row + 1]),
-                );
-                if rect.max.x <= rect.min.x || rect.max.y <= rect.min.y {
-                    continue;
-                }
-                let uv_min = Vec2::new(u[col], v[row]);
-                let uv_max = Vec2::new(u[col + 1], v[row + 1]);
-                renderer.draw_image_quad(rect, uv_min, uv_max, self.style.tint);
-            }
-        }
+        renderer.draw_nine_slice(
+            self.bounds,
+            info,
+            slice,
+            self.style.tint,
+            source.flip_x,
+            source.flip_y,
+        );
     }
 
     fn draw_tiled(
@@ -675,6 +572,13 @@ impl Widget for Image {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ImageStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -706,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn nine_slice_generates_multiple_quads() {
+    fn nine_slice_uses_a_shared_sixteen_vertex_grid() {
         let mut atlas = UiTextureAtlas::new(32, 32);
         let pixels = vec![200u8; 4 * 16 * 16];
         let handle = atlas.insert_rgba8(16, 16, &pixels);
@@ -728,7 +632,7 @@ mod tests {
         image.render(&mut renderer);
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.indices.len(), 54);
-        assert_eq!(mesh.vertices.len(), 36);
+        assert_eq!(mesh.vertices.len(), 16);
     }
 
     #[test]

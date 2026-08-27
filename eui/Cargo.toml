@@ -4,20 +4,28 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cell_core = { workspace = true }
 animation = { path = "../animation", default-features = false }
 chrono = { workspace = true }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "js"] }
-fontdue = "0.8.0"
+fontdue = { workspace = true }
 image = { workspace = true, features = ["png"] }
-quick-xml = "0.41.0"
+input = { path = "../input", default-features = false }
+quick-xml = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+web-time = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fontdb = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
 
 [[bench]]
 name = "declarative_ui"
+harness = false
+
+[[bench]]
+name = "frame_render"
 harness = false

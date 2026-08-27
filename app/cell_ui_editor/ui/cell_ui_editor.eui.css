@@ -6,7 +6,7 @@
 .brand-title { color: #edf3ff; font-size: 18; padding: 0; }
 .brand-caption { color: #7f8da4; font-size: 10; padding: 0; }
 .top-menu { background: #00000000; border-color: none; padding: 12 5; item-height: 32; item-spacing: 2; item-padding: 0 10; min-width: 0; font-size: 13; color: #c5cfde; disabled-color: #657188; hover-background: #33425a; hover-color: #ffffff; selected-background: #536c98; selected-color: #ffffff; item-corner-radius: 6; active-bar-size: 0; }
-.body-dock { padding: 0; background: #111722; splitter-size: 5; splitter-color: #303c4e; splitter-hover-color: #5d85c6; splitter-active-color: #79a6ef; }
+.body-dock { padding: 0; background: #111722; splitter-size: 2; splitter-hit-extend: 8; splitter-color: #36495f; splitter-hover-color: #5d85c6; splitter-active-color: #79a6ef; }
 .left-side, .workspace-shell { padding: 0; background: #151c27; border-color: none; }
 .palette-panel, .hierarchy-panel { padding: 12; spacing: 7; }
 .section-title { color: #e2e9f5; font-size: 16; padding: 2 0; }

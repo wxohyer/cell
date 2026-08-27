@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
-    EventContext, PointerEvent, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget,
-    WidgetId, WidgetRef,
+    EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
+    UiEventPhase, Widget, WidgetId, WidgetRef,
 };
 
 /// Encapsulates the current view configuration applied by a [`Canvas`].
@@ -317,12 +317,14 @@ impl Canvas {
         }
     }
 
-    fn handle_pointer_event(&mut self, pointer: PointerEvent) {
+    fn handle_pointer_event(&mut self, pointer: PointerEvent) -> bool {
         match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
             PointerEventKind::Down => {
                 if pointer.pressed {
                     self.panning = true;
                     self.last_pointer_position = pointer.position;
+                    return true;
                 }
             }
             PointerEventKind::Move => {
@@ -332,15 +334,26 @@ impl Canvas {
                     if delta.length_squared() > 0.0 {
                         let origin = self.view_origin - delta / self.current_zoom();
                         self.set_view_origin(origin);
+                        return true;
                     }
                 } else {
+                    let changed = self.panning;
                     self.panning = false;
+                    return changed;
                 }
             }
             PointerEventKind::Up => {
+                let changed = self.panning;
                 self.panning = false;
+                return changed;
+            }
+            PointerEventKind::Cancel => {
+                let changed = self.panning;
+                self.panning = false;
+                return changed;
             }
         }
+        false
     }
 }
 
@@ -403,7 +416,7 @@ impl Widget for Canvas {
         let child_preferred = self
             .content
             .as_ref()
-            .map(|child| child.preferred_size())
+            .map(|child| child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY))))
             .unwrap_or(Vec2::ZERO);
         let normalized_preferred =
             Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
@@ -423,7 +436,10 @@ impl Widget for Canvas {
         );
 
         if let Some(content) = &mut self.content {
-            content.layout(content_origin, scaled_size);
+            content.arrange(Rect::from_min_max(
+                content_origin,
+                content_origin + scaled_size,
+            ));
             let bounds = content.bounds();
             self.content_rect = bounds;
             let natural_size = bounds.size() / zoom.max(f32::EPSILON);
@@ -513,6 +529,10 @@ impl Widget for Canvas {
         }
     }
 
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.viewport_rect())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -528,11 +548,24 @@ impl Widget for Canvas {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
-        if !rect_contains(self.viewport, pointer.position) {
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        if !rect_contains(self.viewport, pointer.position) && !self.panning {
             return;
         }
-        self.handle_pointer_event(pointer);
+        if self.handle_pointer_event(*pointer) {
+            match pointer.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => ctx.request_paint(),
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Move => ctx.request_layout(),
+                PointerEventKind::Up => ctx.release_pointer(),
+                PointerEventKind::Cancel => {
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                }
+            }
+        }
     }
 }
 
@@ -631,6 +664,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(100.0, 100.0),
                 pressed: true,
             }),
@@ -643,6 +677,7 @@ mod tests {
         let move_event = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Move,
+                button: Default::default(),
                 position: Vec2::new(80.0, 120.0),
                 pressed: true,
             }),
@@ -653,6 +688,41 @@ mod tests {
 
         assert!((canvas.view_origin().x - 20.0).abs() < 1.0e-3);
         assert!((canvas.view_origin().y - 0.0).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn pointer_cancel_ends_an_active_pan() {
+        let child = Box::new(TestWidget::new(Vec2::new(1200.0, 900.0)));
+        let mut canvas = Canvas::with_content(child);
+        canvas.layout(Vec2::ZERO, Vec2::new(600.0, 400.0));
+        let canvas_id = canvas.id();
+        let path = [canvas_id];
+        let down = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Down,
+                button: Default::default(),
+                position: Vec2::new(100.0, 100.0),
+                pressed: true,
+            }),
+            target: canvas_id,
+        };
+        let mut ctx = EventContext::new(UiEventPhase::Target, canvas_id, canvas_id, &path);
+        canvas.handle_event(&mut ctx, &down);
+        assert!(canvas.panning);
+
+        let cancel = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Cancel,
+                button: Default::default(),
+                position: Vec2::new(900.0, 900.0),
+                pressed: false,
+            }),
+            target: canvas_id,
+        };
+        let mut ctx = EventContext::new(UiEventPhase::Target, canvas_id, canvas_id, &path);
+        canvas.handle_event(&mut ctx, &cancel);
+
+        assert!(!canvas.panning);
     }
 
     #[test]
@@ -669,6 +739,7 @@ mod tests {
         let down = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Down,
+                button: Default::default(),
                 position: Vec2::new(150.0, 150.0),
                 pressed: true,
             }),
@@ -680,6 +751,7 @@ mod tests {
         let move_event = UiEvent {
             kind: UiEventKind::Pointer(PointerEvent {
                 kind: PointerEventKind::Move,
+                button: Default::default(),
                 position: Vec2::new(100.0, 150.0),
                 pressed: true,
             }),

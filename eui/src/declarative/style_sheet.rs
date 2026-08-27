@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
+use crate::style::Theme;
+
 use super::{DeclarativeError, UiElement};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -153,6 +155,14 @@ impl StyleSheet {
     }
 
     pub fn resolve(&self, element: &UiElement) -> Result<ResolvedStyle, DeclarativeError> {
+        self.resolve_with_theme(element, &Theme::default())
+    }
+
+    pub fn resolve_with_theme(
+        &self,
+        element: &UiElement,
+        theme: &Theme,
+    ) -> Result<ResolvedStyle, DeclarativeError> {
         let mut matches = self
             .rules
             .iter()
@@ -167,8 +177,68 @@ impl StyleSheet {
         if let Some(inline) = element.attribute("style") {
             properties.extend(parse_declarations(inline)?);
         }
+        for value in properties.values_mut() {
+            *value = resolve_theme_token(value, theme)?;
+        }
         Ok(ResolvedStyle { properties })
     }
+}
+
+fn resolve_theme_token(value: &str, theme: &Theme) -> Result<String, DeclarativeError> {
+    let value = value.trim();
+    let Some(name) = value
+        .strip_prefix("token(")
+        .and_then(|value| value.strip_suffix(')'))
+        .map(str::trim)
+    else {
+        return Ok(value.to_owned());
+    };
+    let palette = theme.palette;
+    let color = match name {
+        "color.canvas" => Some(palette.canvas),
+        "color.surface" => Some(palette.surface),
+        "color.elevated" => Some(palette.elevated),
+        "color.field" => Some(palette.field),
+        "color.border" => Some(palette.border),
+        "color.text" => Some(palette.text),
+        "color.muted" => Some(palette.muted),
+        "color.accent" => Some(palette.accent),
+        "color.success" => Some(palette.success),
+        "color.warning" => Some(palette.warning),
+        "color.danger" => Some(palette.danger),
+        _ => None,
+    };
+    if let Some(color) = color {
+        let [red, green, blue, alpha] = color.to_rgba();
+        return Ok(if alpha == u8::MAX {
+            format!("#{red:02X}{green:02X}{blue:02X}")
+        } else {
+            format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
+        });
+    }
+    let number = match name {
+        "metric.control-height-compact" => Some(theme.metrics.control_height_compact),
+        "metric.control-height" => Some(theme.metrics.control_height),
+        "metric.control-height-emphasized" => Some(theme.metrics.control_height_emphasized),
+        "metric.corner-radius" => Some(theme.metrics.corner_radius),
+        "metric.overlay-corner-radius" => Some(theme.metrics.overlay_corner_radius),
+        "metric.focus-ring-width" => Some(theme.metrics.focus_ring_width),
+        "metric.focus-ring-gap" => Some(theme.metrics.focus_ring_gap),
+        "metric.spacing" => Some(theme.metrics.spacing),
+        "typography.text-size" => Some(theme.typography.text.font_size),
+        "typography.text-line-height" => Some(theme.typography.text.line_height),
+        "typography.paragraph-size" => Some(theme.typography.paragraph.font_size),
+        "typography.paragraph-line-height" => Some(theme.typography.paragraph.line_height),
+        "typography.title-1-size" => Some(theme.typography.title(1).font_size),
+        "typography.title-2-size" => Some(theme.typography.title(2).font_size),
+        "typography.title-3-size" => Some(theme.typography.title(3).font_size),
+        "typography.title-4-size" => Some(theme.typography.title(4).font_size),
+        "typography.title-5-size" => Some(theme.typography.title(5).font_size),
+        _ => None,
+    };
+    number
+        .map(|value| value.to_string())
+        .ok_or_else(|| DeclarativeError::Css(format!("unknown theme token '{name}'")))
 }
 
 fn strip_comments(source: &str) -> Result<String, DeclarativeError> {
@@ -231,5 +301,19 @@ mod tests {
         let style = sheet.resolve(&document.root).unwrap();
         assert_eq!(style.get("color"), Some("#333333"));
         assert_eq!(style.get("padding"), Some("8"));
+    }
+
+    #[test]
+    fn resolves_semantic_color_and_metric_tokens_for_the_selected_theme() {
+        let sheet = StyleSheet::parse(
+            "Label { color: token(color.text); font-size: token(typography.title-3-size); }",
+        )
+        .unwrap();
+        let document = UiDocument::parse("<Label/>").unwrap();
+        let style = sheet
+            .resolve_with_theme(&document.root, &Theme::light())
+            .unwrap();
+        assert_eq!(style.get("color"), Some("#1B242E"));
+        assert_eq!(style.get("font-size"), Some("24"));
     }
 }

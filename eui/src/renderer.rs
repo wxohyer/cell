@@ -6,17 +6,23 @@ use math::{
     Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
     SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
 };
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::widgets::Widget;
 
 use crate::frame::Shadow;
 
-use crate::font::{FontAtlas, FontId, TextLayout};
-use crate::image::{ImageHandle, ImageInfo, UiTextureAtlas};
+use crate::font::{
+    FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
+};
+use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
+const SDF_FILL_MODE: f32 = 6.0;
+const SDF_STROKE_MODE: f32 = 7.0;
+const SDF_GLOW_MODE: f32 = 8.0;
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +44,8 @@ pub struct Renderer<'a> {
     images: Option<&'a UiTextureAtlas>,
     clip_stack: Vec<Rect>,
     widget_capture: Option<WidgetCapture>,
+    portal_owners: HashSet<Uuid>,
+    forced_portal_root: Option<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +91,8 @@ impl<'a> Renderer<'a> {
             images,
             clip_stack: Vec::new(),
             widget_capture: None,
+            portal_owners: HashSet::new(),
+            forced_portal_root: None,
         }
     }
 
@@ -97,7 +107,24 @@ impl<'a> Renderer<'a> {
 
     /// Paints one widget while recording which generated geometry belongs to it.
     pub fn render_widget(&mut self, widget: &dyn Widget) {
+        if self.portal_owners.contains(&widget.id()) && self.forced_portal_root != Some(widget.id())
+        {
+            return;
+        }
         self.render_widget_part(widget, |renderer| widget.render(renderer));
+    }
+
+    /// Configures widgets whose paint must be deferred to the global overlay pass.
+    pub(crate) fn set_portal_owners(&mut self, owners: impl IntoIterator<Item = Uuid>) {
+        self.portal_owners.clear();
+        self.portal_owners.extend(owners);
+    }
+
+    /// Paints one deferred portal root while continuing to defer nested portals.
+    pub(crate) fn render_portal_widget(&mut self, widget: &dyn Widget) {
+        let previous = self.forced_portal_root.replace(widget.id());
+        self.render_widget(widget);
+        self.forced_portal_root = previous;
     }
 
     pub(crate) fn render_widget_part(
@@ -151,6 +178,33 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// Renders retained geometry in source coordinates, then translates it into
+    /// `viewport`. The inverse-shifted source clip prevents offscreen culling
+    /// from discarding content that becomes visible after scrolling.
+    pub fn render_translated_clipped(
+        &mut self,
+        viewport: Rect,
+        delta: Vec2,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, viewport))
+            .unwrap_or(viewport);
+        let source_clip =
+            Rect::from_min_max(destination_clip.min - delta, destination_clip.max - delta);
+        self.clip_stack.push(source_clip);
+        let capture = self.begin_capture();
+        paint(self);
+        self.builder.translate_since(
+            capture.vertex_start,
+            capture.glyph_start,
+            delta,
+            Some(destination_clip),
+        );
+        self.clip_stack.pop();
+    }
+
     pub fn draw_mesh(&mut self, mesh: &UiMesh) {
         self.builder.append_mesh(mesh);
     }
@@ -190,6 +244,13 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            let feather =
+                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -219,6 +280,11 @@ impl<'a> Renderer<'a> {
         });
         let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_aa_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -346,14 +412,25 @@ impl<'a> Renderer<'a> {
                     || shadow.spread.abs() > f32::EPSILON
                     || shadow.offset.length_squared() > f32::EPSILON)
         }) {
-            self.builder.add_rounded_rect_shadow(
-                rounded,
-                ROUNDED_RECT_SEGMENTS_PER_CORNER,
-                shadow.offset,
-                shadow.spread,
-                shadow.blur,
-                shadow.color,
-            );
+            if uniform_corner_radius(rounded.normalized_radii()).is_some() {
+                self.builder.add_analytic_rounded_rect_shadow_with_clip(
+                    rounded,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.blur,
+                    shadow.color,
+                    self.current_clip(),
+                );
+            } else {
+                self.builder.add_rounded_rect_shadow(
+                    rounded,
+                    ROUNDED_RECT_SEGMENTS_PER_CORNER,
+                    shadow.offset,
+                    shadow.spread,
+                    shadow.blur,
+                    shadow.color,
+                );
+            }
         }
         let stroke = stroke.and_then(|style| {
             if style.width > 0.0 {
@@ -363,6 +440,13 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
+            let feather =
+                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+            self.builder
+                .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
+            return;
+        }
         self.builder.add_rounded_rect_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
@@ -430,6 +514,30 @@ impl<'a> Renderer<'a> {
             .layout_text_with_font(text, font_size, origin, max_width, font)
     }
 
+    pub fn layout_text_with_role(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        role: FontRole,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_role(text, font_size, origin, max_width, role)
+    }
+
+    pub fn layout_text_with_families(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        families: FontFamilyList,
+    ) -> TextLayout {
+        self.font
+            .layout_text_with_families(text, font_size, origin, max_width, families)
+    }
+
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
     pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
@@ -463,6 +571,41 @@ impl<'a> Renderer<'a> {
 
         let layout =
             self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_request(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+        request: &FontRequest,
+    ) -> TextLayout {
+        let layout = match &request.families {
+            Some(families) => {
+                self.layout_text_with_families(text, font_size, origin, max_width, families.clone())
+            }
+            None => self.layout_text_with_role(text, font_size, origin, max_width, request.role),
+        };
+        self.draw_text_layout(&layout, color);
+        layout
+    }
+
+    pub fn draw_text_with_request_and_options(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> TextLayout {
+        let layout = self
+            .font
+            .layout_text_with_request_and_options(text, font_size, origin, options, request);
         self.draw_text_layout(&layout, color);
         layout
     }
@@ -540,6 +683,13 @@ impl<'a> Renderer<'a> {
         self.clip_stack.last().copied()
     }
 
+    /// Returns the active source-space clip used by the current paint pass.
+    /// Virtualized widgets use this to derive their visible item range without
+    /// receiving scroll-container internals through a separate side channel.
+    pub fn clip_rect(&self) -> Option<Rect> {
+        self.current_clip()
+    }
+
     fn push_gradient_quad(
         &mut self,
         rect: Rect,
@@ -601,6 +751,180 @@ impl<'a> Renderer<'a> {
         self.builder
             .add_quad_with_attributes(rect, tint, uv_min, uv_max, IMAGE_MODE, [0.0; 4], clip);
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        tint: Color32,
+        flip_x: bool,
+        flip_y: bool,
+    ) {
+        self.draw_nine_slice_mode(
+            rect, info, slice, tint, flip_x, flip_y, IMAGE_MODE, [0.0; 4],
+        );
+    }
+
+    pub fn draw_sdf_fill_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        color: Color32,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            color,
+            false,
+            false,
+            SDF_FILL_MODE,
+            [distance_range.max(1.0e-3), 0.0, 0.0, 0.0],
+        );
+    }
+
+    pub fn draw_sdf_stroke_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        stroke: Stroke,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            stroke.color,
+            false,
+            false,
+            SDF_STROKE_MODE,
+            [distance_range.max(1.0e-3), stroke.width.max(0.0), 0.0, 0.0],
+        );
+    }
+
+    pub fn draw_sdf_glow_nine_slice(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        distance_range: f32,
+        width: f32,
+        color: Color32,
+    ) {
+        self.draw_nine_slice_mode(
+            rect,
+            info,
+            slice,
+            color,
+            false,
+            false,
+            SDF_GLOW_MODE,
+            [distance_range.max(1.0e-3), width.max(0.0), 0.0, 0.0],
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_nine_slice_mode(
+        &mut self,
+        rect: Rect,
+        info: &ImageInfo,
+        slice: NineSlice,
+        tint: Color32,
+        flip_x: bool,
+        flip_y: bool,
+        mode: f32,
+        data: [f32; 4],
+    ) {
+        let size = rect.size();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return;
+        }
+        let image_width = info.size.x.max(1.0);
+        let image_height = info.size.y.max(1.0);
+        let (source_left, source_right) =
+            fit_borders(slice.left.max(0.0), slice.right.max(0.0), image_width);
+        let (source_top, source_bottom) =
+            fit_borders(slice.top.max(0.0), slice.bottom.max(0.0), image_height);
+        let (mut left, mut right) = if flip_x {
+            (source_right, source_left)
+        } else {
+            (source_left, source_right)
+        };
+        let (mut top, mut bottom) = if flip_y {
+            (source_bottom, source_top)
+        } else {
+            (source_top, source_bottom)
+        };
+        (left, right) = fit_borders(left, right, size.x);
+        (top, bottom) = fit_borders(top, bottom, size.y);
+
+        let cols = [
+            rect.min.x,
+            rect.min.x + left,
+            rect.max.x - right,
+            rect.max.x,
+        ];
+        let rows = [
+            rect.min.y,
+            rect.min.y + top,
+            rect.max.y - bottom,
+            rect.max.y,
+        ];
+        let uv_width = info.uv_max.x - info.uv_min.x;
+        let uv_height = info.uv_max.y - info.uv_min.y;
+        let mut u = [
+            info.uv_min.x,
+            info.uv_min.x + uv_width * (source_left / image_width),
+            info.uv_max.x - uv_width * (source_right / image_width),
+            info.uv_max.x,
+        ];
+        let mut v = [
+            info.uv_min.y,
+            info.uv_min.y + uv_height * (source_top / image_height),
+            info.uv_max.y - uv_height * (source_bottom / image_height),
+            info.uv_max.y,
+        ];
+        if flip_x {
+            u.reverse();
+        }
+        if flip_y {
+            v.reverse();
+        }
+        let clip = self.current_clip();
+        self.builder.add_nine_slice_grid(
+            cols,
+            rows,
+            u,
+            v,
+            tint,
+            mode,
+            data,
+            slice.fill_center,
+            clip,
+        );
+    }
+}
+
+fn fit_borders(first: f32, second: f32, available: f32) -> (f32, f32) {
+    let total = first + second;
+    if total <= available || total <= f32::EPSILON {
+        return (first, second);
+    }
+    let scale = available.max(0.0) / total;
+    (first * scale, second * scale)
+}
+
+fn uniform_corner_radius(radii: CornerRadii) -> Option<f32> {
+    let radius = radii.top_left;
+    ((radii.top_right - radius).abs() <= 1.0e-4
+        && (radii.bottom_right - radius).abs() <= 1.0e-4
+        && (radii.bottom_left - radius).abs() <= 1.0e-4)
+        .then_some(radius)
 }
 
 fn intersect_rect(a: Rect, b: Rect) -> Rect {
@@ -683,7 +1007,8 @@ mod tests {
             .map(|vertex| vertex.pos.x)
             .fold(f32::INFINITY, f32::min);
         assert!((min_x + 0.25).abs() < 0.01);
-        assert!(mesh.vertices.iter().any(|vertex| vertex.color.a() == 0));
+        assert_eq!(mesh.vertices.len(), 4);
+        assert!(mesh.vertices.iter().all(|vertex| vertex.mode == -1.0));
     }
 
     #[test]

@@ -3,8 +3,14 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
-use crate::renderer::Renderer;
+use super::widget::{
+    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_options,
+};
+use crate::{
+    font::{FontFamilyList, FontRequest, FontRole, TextLayoutOptions},
+    renderer::Renderer,
+    style::Theme,
+};
 
 /// 最基础的文本控件，仅负责展示一段静态文本
 #[derive(Clone, Debug)]
@@ -13,16 +19,30 @@ pub struct Text {
     content: String,
     style: TextStyle,
     bounds: Rect,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Text {
     pub fn new(content: impl Into<String>, style: TextStyle) -> Self {
+        Self::with_theme_ownership(content.into(), style, false)
+    }
+
+    pub fn themed(content: impl Into<String>) -> Self {
+        Self::with_theme_ownership(
+            content.into(),
+            TextStyle::from_theme(&Theme::default()),
+            true,
+        )
+    }
+
+    fn with_theme_ownership(content: String, style: TextStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
-            content: content.into(),
+            content,
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            theme_managed,
             dirty: true,
         }
     }
@@ -44,6 +64,8 @@ impl Text {
     }
 
     pub fn style_mut(&mut self) -> &mut TextStyle {
+        self.theme_managed = false;
+        self.dirty = true;
         &mut self.style
     }
 }
@@ -53,8 +75,23 @@ impl Widget for Text {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.content.clone())
+    }
+
     fn preferred_size(&self) -> Vec2 {
-        estimate_text_size(&self.content, self.style.font_size)
+        estimate_text_size_with_options(
+            &self.content,
+            self.style.font_size,
+            &FontRequest {
+                families: self.style.font_families.clone(),
+                ..FontRequest::role(self.style.font_role)
+            },
+            TextLayoutOptions {
+                line_height: self.style.line_height,
+                ..TextLayoutOptions::default()
+            },
+        )
     }
 
     fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
@@ -72,12 +109,20 @@ impl Widget for Text {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_text(
+        let request = FontRequest {
+            families: self.style.font_families.clone(),
+            ..FontRequest::role(self.style.font_role)
+        };
+        renderer.draw_text_with_request_and_options(
             self.bounds.min,
             &self.content,
             self.style.color,
             self.style.font_size,
-            None,
+            TextLayoutOptions {
+                line_height: self.style.line_height,
+                ..TextLayoutOptions::default()
+            },
+            &request,
         );
     }
 
@@ -96,21 +141,40 @@ impl Widget for Text {
     fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = TextStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
 }
 
 /// 文本样式：目前仅包含颜色与字号
 /// 文本控件的外观配置。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TextStyle {
     pub color: Color32,
     pub font_size: f32,
+    pub line_height: f32,
+    pub font_role: FontRole,
+    pub font_families: Option<FontFamilyList>,
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl TextStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            color: Color32::white(),
-            font_size: 15.0,
+            color: theme.palette.text,
+            font_size: theme.typography.text.font_size,
+            line_height: theme.typography.text.line_height,
+            font_role: theme.typography.text.font_role,
+            font_families: None,
         }
     }
 }

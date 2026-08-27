@@ -1,11 +1,16 @@
+use std::collections::HashMap;
+
 use eui::widgets::widget::{
-    EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, estimate_text_size,
+    EventContext, PointerEventKind, SemanticsRole, UiCommand, UiEvent, UiEventKind, UiEventPhase,
+    UiFocusEventKind, WidgetSemantics, estimate_text_size_with_font,
 };
-use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation};
+use eui::widgets::{PanelStyle, ScrollView};
+use eui::{
+    FocusOrigin, FontRequest, FontRole, Renderer, StrokeStyle, Theme, Widget, WidgetId,
+    WidgetInvalidation,
+};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
-
-use crate::theme::{srgb, srgb_alpha};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum LogKind {
@@ -56,67 +61,275 @@ pub struct LogViewStyle {
     pub sequence_text: Color32,
     pub message_text: Color32,
     pub muted_message_text: Color32,
+    pub row_hover: Color32,
+    pub focus_border: Color32,
+    pub divider_color: Color32,
+    pub command_color: Color32,
+    pub success_color: Color32,
+    pub pending_color: Color32,
+    pub error_color: Color32,
+    pub info_color: Color32,
+    pub error_background: Color32,
+    pub message_font_role: FontRole,
+    pub meta_font_role: FontRole,
 }
 
 impl Default for LogViewStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl LogViewStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            row_height: 20.0,
-            content_padding: 3.0,
-            message_offset: 108.0,
-            sequence_font_size: 9.0,
+            row_height: 22.0,
+            content_padding: 2.0,
+            message_offset: 118.0,
+            sequence_font_size: 9.5,
             kind_font_size: 9.5,
-            message_font_size: 10.0,
-            border_color: srgb_alpha(52, 52, 52, 90),
-            selection_color: srgb_alpha(22, 139, 210, 118),
-            progress_track: srgb(52, 52, 52),
-            progress_fill: srgb(22, 139, 210),
-            empty_text: srgb(112, 112, 112),
-            sequence_text: srgb(104, 104, 104),
-            message_text: srgb(210, 210, 210),
-            muted_message_text: srgb(160, 160, 160),
+            message_font_size: 11.0,
+            border_color: with_alpha(theme.palette.border, 150),
+            selection_color: with_alpha(theme.palette.accent, 92),
+            progress_track: with_alpha(theme.palette.border, 150),
+            progress_fill: theme.palette.accent,
+            empty_text: theme.palette.muted,
+            sequence_text: with_alpha(theme.palette.muted, 176),
+            message_text: theme.palette.text,
+            muted_message_text: with_alpha(theme.palette.text, 190),
+            row_hover: with_alpha(theme.palette.text, 12),
+            focus_border: theme.palette.accent,
+            divider_color: with_alpha(theme.palette.border, 96),
+            command_color: theme.palette.accent,
+            success_color: theme.palette.success,
+            pending_color: theme.palette.warning,
+            error_color: theme.palette.danger,
+            info_color: theme.palette.muted,
+            error_background: with_alpha(theme.palette.danger, 20),
+            message_font_role: theme.typography.monospace,
+            meta_font_role: theme.typography.ui,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TextPosition {
-    row: usize,
+    sequence: u64,
     byte: usize,
 }
 
-pub struct LogView {
-    id: WidgetId,
+#[derive(Default)]
+struct LogStore {
     rows: Vec<LogEntry>,
-    query: String,
+    display_text: Vec<String>,
+    search_text: Vec<String>,
+    sequence_text: Vec<String>,
+    visible_indices: Vec<usize>,
+    visible_rank: HashMap<u64, usize>,
+    sequence_index: HashMap<u64, usize>,
+    query_folded: String,
     kinds: Vec<LogKind>,
+}
+
+impl LogStore {
+    fn set_rows(&mut self, rows: Vec<LogEntry>) -> bool {
+        if self.rows == rows {
+            return false;
+        }
+        self.rows = rows;
+        self.rebuild_all();
+        true
+    }
+
+    fn append(&mut self, row: LogEntry) -> bool {
+        if self.sequence_index.contains_key(&row.sequence) {
+            return false;
+        }
+        let index = self.rows.len();
+        let display = compact_text(&row.text);
+        let search = display.to_lowercase();
+        let visible = self.matches_cached(row.kind, &search);
+        self.sequence_index.insert(row.sequence, index);
+        self.rows.push(row);
+        self.display_text.push(display);
+        self.search_text.push(search);
+        self.sequence_text
+            .push(format_sequence(self.rows[index].sequence));
+        if visible {
+            let rank = self.visible_indices.len();
+            self.visible_indices.push(index);
+            self.visible_rank.insert(self.rows[index].sequence, rank);
+        }
+        true
+    }
+
+    fn upsert(&mut self, row: LogEntry) -> bool {
+        let Some(index) = self.sequence_index.get(&row.sequence).copied() else {
+            self.append(row);
+            return false;
+        };
+        if self.rows[index] == row {
+            return false;
+        }
+        self.rows[index] = row;
+        self.display_text[index] = compact_text(&self.rows[index].text);
+        self.search_text[index] = self.display_text[index].to_lowercase();
+        self.sequence_text[index] = format_sequence(self.rows[index].sequence);
+        self.rebuild_visible();
+        true
+    }
+
+    fn truncate(&mut self, max_rows: usize) -> bool {
+        if self.rows.len() <= max_rows {
+            return false;
+        }
+        let remove = self.rows.len() - max_rows;
+        self.rows.drain(..remove);
+        self.display_text.drain(..remove);
+        self.search_text.drain(..remove);
+        self.sequence_text.drain(..remove);
+        self.rebuild_indices();
+        self.rebuild_visible();
+        true
+    }
+
+    fn clear(&mut self) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        self.rows.clear();
+        self.display_text.clear();
+        self.search_text.clear();
+        self.sequence_text.clear();
+        self.visible_indices.clear();
+        self.visible_rank.clear();
+        self.sequence_index.clear();
+        true
+    }
+
+    fn set_filter(&mut self, query: String, kinds: Vec<LogKind>) -> bool {
+        let query_folded = query.to_lowercase();
+        if self.query_folded == query_folded && self.kinds == kinds {
+            return false;
+        }
+        self.query_folded = query_folded;
+        self.kinds = kinds;
+        self.rebuild_visible();
+        true
+    }
+
+    fn row(&self, visible_index: usize) -> Option<&LogEntry> {
+        self.visible_indices
+            .get(visible_index)
+            .and_then(|index| self.rows.get(*index))
+    }
+
+    fn display(&self, visible_index: usize) -> Option<&str> {
+        self.visible_indices
+            .get(visible_index)
+            .and_then(|index| self.display_text.get(*index))
+            .map(String::as_str)
+    }
+
+    fn sequence_label(&self, visible_index: usize) -> Option<&str> {
+        self.visible_indices
+            .get(visible_index)
+            .and_then(|index| self.sequence_text.get(*index))
+            .map(String::as_str)
+    }
+
+    fn visible_position(&self, sequence: u64) -> Option<usize> {
+        self.visible_rank.get(&sequence).copied()
+    }
+
+    fn contains_visible_sequence(&self, sequence: u64) -> bool {
+        self.visible_rank.contains_key(&sequence)
+    }
+
+    fn matches_cached(&self, kind: LogKind, search_text: &str) -> bool {
+        (self.kinds.is_empty() || self.kinds.contains(&kind))
+            && (self.query_folded.is_empty() || search_text.contains(&self.query_folded))
+    }
+
+    fn rebuild_all(&mut self) {
+        self.display_text = self
+            .rows
+            .iter()
+            .map(|row| compact_text(&row.text))
+            .collect();
+        self.search_text = self
+            .display_text
+            .iter()
+            .map(|text| text.to_lowercase())
+            .collect();
+        self.sequence_text = self
+            .rows
+            .iter()
+            .map(|row| format_sequence(row.sequence))
+            .collect();
+        self.rebuild_indices();
+        self.rebuild_visible();
+    }
+
+    fn rebuild_indices(&mut self) {
+        self.sequence_index.clear();
+        self.sequence_index.extend(
+            self.rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.sequence, index)),
+        );
+    }
+
+    fn rebuild_visible(&mut self) {
+        self.visible_indices.clear();
+        self.visible_rank.clear();
+        for (index, row) in self.rows.iter().enumerate() {
+            if self.matches_cached(row.kind, &self.search_text[index]) {
+                let rank = self.visible_indices.len();
+                self.visible_indices.push(index);
+                self.visible_rank.insert(row.sequence, rank);
+            }
+        }
+    }
+}
+
+struct LogBody {
+    id: WidgetId,
+    store: LogStore,
     style: LogViewStyle,
     bounds: Rect,
     viewport: Rect,
     selection_anchor: Option<TextPosition>,
     selection_head: Option<TextPosition>,
     pointer_selecting: bool,
+    hovered_row: Option<usize>,
+    focus_visible: bool,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
-impl LogView {
-    pub fn new() -> Self {
-        Self::with_style(LogViewStyle::default())
+impl LogBody {
+    fn new() -> Self {
+        Self::themed(LogViewStyle::from_theme(&Theme::default()), true)
     }
 
-    pub fn with_style(style: LogViewStyle) -> Self {
+    fn themed(style: LogViewStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
-            rows: Vec::new(),
-            query: String::new(),
-            kinds: Vec::new(),
+            store: LogStore::default(),
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::new(1600.0, 1200.0)),
             selection_anchor: None,
             selection_head: None,
             pointer_selecting: false,
+            hovered_row: None,
+            focus_visible: false,
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -125,36 +338,109 @@ impl LogView {
     }
 
     pub fn style_mut(&mut self) -> &mut LogViewStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
-    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
+    fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> bool {
         let rows = rows.into_iter().collect::<Vec<_>>();
-        if self.rows != rows {
-            self.rows = rows;
-            if self
-                .selection_head
-                .is_some_and(|position| position.row >= self.filtered_count())
-            {
-                self.clear_selection();
-            }
+        let append_from = self.store.rows.len();
+        let append_only = rows.len() >= append_from
+            && self
+                .store
+                .rows
+                .iter()
+                .zip(&rows)
+                .all(|(current, next)| current == next);
+        let changed = if append_only {
+            rows.into_iter()
+                .skip(append_from)
+                .map(|row| usize::from(self.store.append(row)))
+                .sum::<usize>()
+                > 0
+        } else {
+            self.store.set_rows(rows)
+        };
+        if changed {
+            self.validate_selection();
             self.dirty = true;
+            self.layout_dirty = true;
         }
+        changed
     }
 
     pub fn rows(&self) -> &[LogEntry] {
-        &self.rows
+        &self.store.rows
     }
 
-    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
-        let query = query.into();
-        if self.query != query || self.kinds != kinds {
-            self.query = query;
-            self.kinds = kinds;
+    /// Appends one uniquely sequenced row without rebuilding existing caches.
+    /// Returns false when the sequence already exists.
+    pub fn append(&mut self, row: LogEntry) -> bool {
+        let changed = self.store.append(row);
+        if changed {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
+    }
+
+    /// Appends every row whose sequence is not already present.
+    pub fn extend(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> usize {
+        let mut appended = 0;
+        for row in rows {
+            appended += usize::from(self.store.append(row));
+        }
+        if appended > 0 {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        appended
+    }
+
+    /// Updates a matching sequence or appends it when absent. Returns true when
+    /// an existing row was replaced.
+    fn upsert(&mut self, row: LogEntry) -> (bool, bool) {
+        let existed = self.store.sequence_index.contains_key(&row.sequence);
+        let changed = self.store.upsert(row);
+        if changed || !existed {
+            self.validate_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        (existed && changed, changed || !existed)
+    }
+
+    /// Retains at most the newest `max_rows` entries.
+    pub fn truncate(&mut self, max_rows: usize) -> bool {
+        let changed = self.store.truncate(max_rows);
+        if changed {
+            self.validate_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let changed = self.store.clear();
+        if changed {
             self.clear_selection();
             self.dirty = true;
+            self.layout_dirty = true;
         }
+        changed
+    }
+
+    fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) -> bool {
+        let changed = self.store.set_filter(query.into(), kinds);
+        if changed {
+            self.validate_selection();
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        changed
     }
 
     pub fn set_viewport(&mut self, viewport: Rect) {
@@ -165,7 +451,7 @@ impl LogView {
     }
 
     pub fn filtered_count(&self) -> usize {
-        self.rows.iter().filter(|row| self.matches(row)).count()
+        self.store.visible_indices.len()
     }
 
     pub fn select_all(&mut self) {
@@ -175,11 +461,22 @@ impl LogView {
         };
         let end = self
             .filtered_row(last)
-            .map(|row| Self::single_line_text(&row.text).len())
+            .and_then(|row| {
+                self.store
+                    .sequence_index
+                    .get(&row.sequence)
+                    .and_then(|index| self.store.display_text.get(*index))
+            })
+            .map(String::len)
             .unwrap_or(0);
-        self.selection_anchor = Some(TextPosition { row: 0, byte: 0 });
+        let first_sequence = self.filtered_row(0).map(|row| row.sequence).unwrap_or(0);
+        let last_sequence = self.filtered_row(last).map(|row| row.sequence).unwrap_or(0);
+        self.selection_anchor = Some(TextPosition {
+            sequence: first_sequence,
+            byte: 0,
+        });
         self.selection_head = Some(TextPosition {
-            row: last,
+            sequence: last_sequence,
             byte: end,
         });
         self.dirty = true;
@@ -187,44 +484,40 @@ impl LogView {
 
     pub fn selected_text(&self) -> Option<String> {
         let (start, end) = self.ordered_selection()?;
-        let lines = self
-            .rows
-            .iter()
-            .filter(|row| self.matches(row))
-            .enumerate()
-            .filter(|(index, _)| *index >= start.row && *index <= end.row)
-            .filter_map(|(index, row)| {
-                let text = Self::single_line_text(&row.text);
-                let (start_byte, end_byte) = self.selection_span(index, &text)?;
+        let start_rank = self.store.visible_position(start.sequence)?;
+        let end_rank = self.store.visible_position(end.sequence)?;
+        let lines = (start_rank..=end_rank)
+            .filter_map(|rank| {
+                let text = self.store.display(rank)?;
+                let (start_byte, end_byte) = self.selection_span(rank, text)?;
                 Some(text[start_byte..end_byte].to_owned())
             })
             .collect::<Vec<_>>();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    fn matches(&self, row: &LogEntry) -> bool {
-        let kind_matches = self.kinds.is_empty() || self.kinds.contains(&row.kind);
-        let query_matches =
-            self.query.is_empty() || row.text.to_lowercase().contains(&self.query.to_lowercase());
-        kind_matches && query_matches
+    #[cfg(test)]
+    fn visible_rows(&self) -> impl Iterator<Item = (usize, &LogEntry)> {
+        self.visible_rows_in(self.viewport)
     }
 
-    fn visible_rows(&self) -> impl Iterator<Item = (usize, &LogEntry)> {
-        let viewport = self.viewport;
+    fn visible_rows_in(&self, viewport: Rect) -> impl Iterator<Item = (usize, &LogEntry)> {
         let origin_y = self.bounds.min.y + self.style.content_padding;
-        let row_height = self.style.row_height;
-        self.rows
-            .iter()
-            .filter(|row| self.matches(row))
-            .enumerate()
-            .filter(move |(index, _)| {
-                let y = origin_y + *index as f32 * row_height;
-                y + row_height >= viewport.min.y && y <= viewport.max.y
-            })
+        let row_height = self.style.row_height.max(1.0);
+        let count = self.filtered_count();
+        let first =
+            (((viewport.min.y - origin_y) / row_height).floor() as isize - 1).max(0) as usize;
+        let end = (((viewport.max.y - origin_y) / row_height).ceil() as isize + 1).max(0) as usize;
+        let range = first.min(count)..end.min(count);
+        range.filter_map(|visible_index| {
+            self.store
+                .row(visible_index)
+                .map(|row| (visible_index, row))
+        })
     }
 
     fn filtered_row(&self, index: usize) -> Option<&LogEntry> {
-        self.rows.iter().filter(|row| self.matches(row)).nth(index)
+        self.store.row(index)
     }
 
     fn position_from_pointer(&self, position: Vec2) -> Option<TextPosition> {
@@ -239,51 +532,100 @@ impl LogView {
             (relative_y / self.style.row_height).floor() as usize
         }
         .min(count - 1);
-        let text = Self::single_line_text(&self.filtered_row(row)?.text);
+        let row_entry = self.filtered_row(row)?;
+        let text = self.store.display(row)?;
         let text_x = self.bounds.min.x + 2.0 + self.style.message_offset;
         Some(TextPosition {
-            row,
-            byte: self.byte_at_x(&text, (position.x - text_x).max(0.0)),
+            sequence: row_entry.sequence,
+            byte: self.byte_at_x(text, (position.x - text_x).max(0.0)),
         })
+    }
+
+    fn hovered_row_from_pointer(&self, position: Vec2) -> Option<usize> {
+        if !rect_contains(self.bounds, position) {
+            return None;
+        }
+        let relative_y = position.y - self.bounds.min.y - self.style.content_padding;
+        if relative_y < 0.0 {
+            return None;
+        }
+        let row = (relative_y / self.style.row_height.max(1.0)).floor() as usize;
+        (row < self.filtered_count()).then_some(row)
     }
 
     fn byte_at_x(&self, text: &str, x: f32) -> usize {
         if x <= 0.0 || text.is_empty() {
             return 0;
         }
-        let mut previous = (0, 0.0);
-        for (byte, _) in text.char_indices().skip(1) {
-            let width = estimate_text_size(&text[..byte], self.style.message_font_size).x;
-            if x < (previous.1 + width) * 0.5 {
-                return previous.0;
+        let boundaries = text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain([text.len()])
+            .collect::<Vec<_>>();
+        let mut low = 0usize;
+        let mut high = boundaries.len() - 1;
+        while low < high {
+            let middle = (low + high) / 2;
+            let width = estimate_text_size_with_font(
+                &text[..boundaries[middle]],
+                self.style.message_font_size,
+                self.style.message_font_role,
+                None,
+            )
+            .x;
+            if width < x {
+                low = middle + 1;
+            } else {
+                high = middle;
             }
-            if x < width {
-                return byte;
-            }
-            previous = (byte, width);
         }
-        text.len()
+        let right = boundaries[low];
+        let left = boundaries[low.saturating_sub(1)];
+        let left_width = estimate_text_size_with_font(
+            &text[..left],
+            self.style.message_font_size,
+            self.style.message_font_role,
+            None,
+        )
+        .x;
+        let right_width = estimate_text_size_with_font(
+            &text[..right],
+            self.style.message_font_size,
+            self.style.message_font_role,
+            None,
+        )
+        .x;
+        if x - left_width <= right_width - x {
+            left
+        } else {
+            right
+        }
     }
 
     fn ordered_selection(&self) -> Option<(TextPosition, TextPosition)> {
         let anchor = self.selection_anchor?;
         let head = self.selection_head?;
-        (anchor != head).then(|| {
-            if anchor <= head {
-                (anchor, head)
-            } else {
-                (head, anchor)
-            }
+        if anchor == head {
+            return None;
+        }
+        let anchor_rank = self.store.visible_position(anchor.sequence)?;
+        let head_rank = self.store.visible_position(head.sequence)?;
+        Some(if (anchor_rank, anchor.byte) <= (head_rank, head.byte) {
+            (anchor, head)
+        } else {
+            (head, anchor)
         })
     }
 
     fn selection_span(&self, row: usize, text: &str) -> Option<(usize, usize)> {
         let (start, end) = self.ordered_selection()?;
-        if row < start.row || row > end.row {
+        let start_row = self.store.visible_position(start.sequence)?;
+        let end_row = self.store.visible_position(end.sequence)?;
+        if row < start_row || row > end_row {
             return None;
         }
-        let start_byte = Self::clamp_byte(text, if row == start.row { start.byte } else { 0 });
-        let end_byte = Self::clamp_byte(text, if row == end.row { end.byte } else { text.len() });
+        let start_byte = Self::clamp_byte(text, if row == start_row { start.byte } else { 0 });
+        let end_byte = Self::clamp_byte(text, if row == end_row { end.byte } else { text.len() });
         (start_byte < end_byte).then_some((start_byte, end_byte))
     }
 
@@ -301,22 +643,268 @@ impl LogView {
         self.pointer_selecting = false;
     }
 
-    fn palette(kind: LogKind) -> (Color32, Option<Color32>, &'static str) {
-        match kind {
-            LogKind::Command => (srgb(22, 139, 210), None, "CMD"),
-            LogKind::Success => (srgb(111, 207, 151), None, "OK"),
-            LogKind::Pending => (srgb(91, 169, 214), None, "TASK"),
-            LogKind::Error => (srgb(224, 108, 117), Some(srgb(42, 25, 25)), "ERR"),
-            LogKind::Info => (srgb(141, 141, 141), None, "INFO"),
+    fn validate_selection(&mut self) {
+        let valid = self
+            .selection_anchor
+            .zip(self.selection_head)
+            .is_none_or(|(anchor, head)| {
+                self.store.contains_visible_sequence(anchor.sequence)
+                    && self.store.contains_visible_sequence(head.sequence)
+            });
+        if !valid {
+            self.clear_selection();
         }
     }
 
-    fn single_line_text(text: &str) -> String {
-        text.lines()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join("  ·  ")
+    fn palette(&self, kind: LogKind) -> (Color32, Option<Color32>, &'static str) {
+        match kind {
+            LogKind::Command => (self.style.command_color, None, "CMD"),
+            LogKind::Success => (self.style.success_color, None, "OK"),
+            LogKind::Pending => (self.style.pending_color, None, "TASK"),
+            LogKind::Error => (
+                self.style.error_color,
+                Some(self.style.error_background),
+                "ERR",
+            ),
+            LogKind::Info => (self.style.info_color, None, "INFO"),
+        }
+    }
+}
+
+fn compact_text(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+}
+
+fn format_sequence(sequence: u64) -> String {
+    format!("#{sequence:04}")
+}
+
+fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    let [red, green, blue, _] = color.to_rgba();
+    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn apply_scroll_theme(scroll: &mut ScrollView, theme: &Theme) {
+    let style = scroll.style_mut();
+    style.background = Some(theme.palette.field);
+    style.border_color = None;
+    style.border_width = 0.0;
+    style.shadow = None;
+    style.scrollbar.track_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+    style.scrollbar.thumb_color = with_alpha(theme.palette.muted, 112);
+    style.scrollbar.thumb_hover_color = with_alpha(theme.palette.muted, 190);
+    style.scrollbar.thumb_pressed_color = theme.palette.accent;
+}
+
+/// Scrollable, virtualized application log built from EUI's retained
+/// [`ScrollView`] and a private fixed-row content widget.
+pub struct LogView {
+    id: WidgetId,
+    scroll: ScrollView,
+    bounds: Rect,
+    follow_tail: bool,
+    pending_follow_tail: bool,
+}
+
+impl LogView {
+    pub fn new() -> Self {
+        Self::themed(LogViewStyle::from_theme(&Theme::default()), true)
+    }
+
+    pub fn with_style(style: LogViewStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: LogViewStyle, theme_managed: bool) -> Self {
+        let body = LogBody::themed(style, theme_managed);
+        let mut scroll = ScrollView::with_content(Box::new(body));
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_allow_horizontal_scroll(false);
+        apply_scroll_theme(&mut scroll, &Theme::default());
+        Self {
+            id: Uuid::new_v4(),
+            scroll,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            follow_tail: true,
+            pending_follow_tail: true,
+        }
+    }
+
+    fn body(&self) -> &LogBody {
+        self.scroll
+            .content()
+            .and_then(|content| content.as_any().downcast_ref::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn body_mut(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn body_mut_preserving_layout(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut_preserving_layout()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn body_mut_untracked(&mut self) -> &mut LogBody {
+        self.scroll
+            .content_mut_untracked()
+            .and_then(|content| content.as_any_mut().downcast_mut::<LogBody>())
+            .expect("LogView must retain its LogBody content")
+    }
+
+    fn commit_data_layout_change(&mut self, follow_tail: bool) {
+        self.pending_follow_tail |= follow_tail;
+        self.scroll.invalidate_content_layout();
+    }
+
+    pub fn style(&self) -> &LogViewStyle {
+        self.body().style()
+    }
+
+    pub fn style_mut(&mut self) -> &mut LogViewStyle {
+        self.body_mut().style_mut()
+    }
+
+    pub fn scroll_style_mut(&mut self) -> &mut PanelStyle {
+        self.scroll.style_mut()
+    }
+
+    pub fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        if self.body_mut_untracked().set_rows(rows) {
+            self.commit_data_layout_change(follow_tail);
+        }
+    }
+
+    pub fn rows(&self) -> &[LogEntry] {
+        self.body().rows()
+    }
+
+    pub fn append(&mut self, row: LogEntry) -> bool {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let changed = self.body_mut_untracked().append(row);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        changed
+    }
+
+    pub fn extend(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> usize {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let appended = self.body_mut_untracked().extend(rows);
+        if appended > 0 {
+            self.commit_data_layout_change(follow_tail);
+        }
+        appended
+    }
+
+    pub fn upsert(&mut self, row: LogEntry) -> bool {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let (replaced, changed) = self.body_mut_untracked().upsert(row);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        replaced
+    }
+
+    pub fn truncate(&mut self, max_rows: usize) -> bool {
+        let follow_tail = self.follow_tail && self.is_at_tail();
+        let changed = self.body_mut_untracked().truncate(max_rows);
+        if changed {
+            self.commit_data_layout_change(follow_tail);
+        }
+        changed
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let changed = self.body_mut_untracked().clear();
+        if changed {
+            self.pending_follow_tail = self.follow_tail;
+            self.scroll.invalidate_content_layout();
+        }
+        changed
+    }
+
+    pub fn set_filter(&mut self, query: impl Into<String>, kinds: Vec<LogKind>) {
+        if self.body_mut_untracked().set_filter(query, kinds) {
+            self.pending_follow_tail = self.follow_tail;
+            self.scroll.invalidate_content_layout();
+        }
+    }
+
+    /// Compatibility hook for older external ScrollView integrations. The
+    /// internal LogBody now derives its visible range from the renderer clip.
+    pub fn set_viewport(&mut self, viewport: Rect) {
+        self.body_mut_preserving_layout().set_viewport(viewport);
+    }
+
+    pub fn filtered_count(&self) -> usize {
+        self.body().filtered_count()
+    }
+
+    pub fn select_all(&mut self) {
+        self.body_mut_preserving_layout().select_all();
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.body().selected_text()
+    }
+
+    pub fn scroll_id(&self) -> WidgetId {
+        self.scroll.id()
+    }
+
+    pub fn scroll_offset(&self) -> Vec2 {
+        self.scroll.scroll_offset()
+    }
+
+    pub fn set_scroll_offset(&mut self, offset: Vec2) {
+        self.pending_follow_tail = false;
+        self.scroll.set_scroll_offset(offset);
+    }
+
+    pub fn scroll_by(&mut self, delta: Vec2) -> bool {
+        self.pending_follow_tail = false;
+        self.scroll.scroll_by(delta)
+    }
+
+    pub fn vertical_scroll_range(&self) -> f32 {
+        self.scroll.vertical_scroll_range()
+    }
+
+    pub fn set_follow_tail(&mut self, follow: bool) {
+        self.follow_tail = follow;
+        self.pending_follow_tail = follow;
+    }
+
+    pub fn follows_tail(&self) -> bool {
+        self.follow_tail
+    }
+
+    pub fn is_at_tail(&self) -> bool {
+        (self.scroll.scroll_offset().y - self.scroll.vertical_scroll_range()).abs() <= 0.5
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.pending_follow_tail = true;
+        self.scroll.set_scroll_offset(Vec2::new(
+            self.scroll.scroll_offset().x,
+            self.scroll.vertical_scroll_range(),
+        ));
     }
 }
 
@@ -331,16 +919,130 @@ impl Widget for LogView {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::List).with_label(format!(
+            "Log output, {} visible rows",
+            self.filtered_count()
+        ))
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.body().preferred_size()
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        self.scroll.layout(origin, max_size);
+        if self.pending_follow_tail {
+            let offset = Vec2::new(
+                self.scroll.scroll_offset().x,
+                self.scroll.vertical_scroll_range(),
+            );
+            self.scroll.set_scroll_offset(offset);
+            self.scroll.layout(origin, max_size);
+            self.pending_follow_tail = false;
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.render_widget(&self.scroll);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.scroll.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.scroll.invalidation()
+    }
+
+    fn mark_clean(&mut self) {
+        self.scroll.mark_clean();
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        apply_scroll_theme(&mut self.scroll, theme);
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.scroll);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.scroll);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Focus(focus) => {
+                let focus_visible =
+                    focus.kind == UiFocusEventKind::In && focus.origin == FocusOrigin::Keyboard;
+                let body = self.body_mut_preserving_layout();
+                if body.focus_visible != focus_visible {
+                    body.focus_visible = focus_visible;
+                    body.dirty = true;
+                    ctx.request_paint();
+                }
+            }
+            UiEventKind::Command(command) => match command.command {
+                UiCommand::SelectAll => {
+                    self.select_all();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                UiCommand::Copy => {
+                    if let Some(text) = self.selected_text() {
+                        ctx.set_clipboard_text(text);
+                    }
+                    ctx.stop_propagation();
+                }
+                UiCommand::Cut | UiCommand::Paste => {}
+            },
+            UiEventKind::Pointer(_)
+            | UiEventKind::Wheel(_)
+            | UiEventKind::Key(_)
+            | UiEventKind::Text(_)
+            | UiEventKind::Ime(_) => {}
+        }
+    }
+}
+
+impl Default for LogBody {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for LogBody {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(
             900.0,
             self.style.content_padding * 2.0
                 + self.filtered_count().max(1) as f32 * self.style.row_height,
         )
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -357,18 +1059,22 @@ impl Widget for LogView {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if self.rows.is_empty() {
-            renderer.draw_text(
+        if self.store.rows.is_empty() {
+            renderer.draw_text_with_request(
                 self.bounds.min + Vec2::new(10.0, 10.0),
                 "LogView 已就绪。",
                 self.style.empty_text,
                 self.style.message_font_size,
                 None,
+                &FontRequest::role(self.style.message_font_role),
             );
             return;
         }
 
-        for (visible_index, row) in self.visible_rows() {
+        let meta_request = FontRequest::role(self.style.meta_font_role);
+        let message_request = FontRequest::role(self.style.message_font_role);
+        let viewport = renderer.clip_rect().unwrap_or(self.viewport);
+        for (visible_index, row) in self.visible_rows_in(viewport) {
             let y = self.bounds.min.y
                 + self.style.content_padding
                 + visible_index as f32 * self.style.row_height;
@@ -376,29 +1082,70 @@ impl Widget for LogView {
                 Vec2::new(self.bounds.min.x + 2.0, y),
                 Vec2::new(self.bounds.max.x - 6.0, y + self.style.row_height),
             );
-            let (color, background, label) = Self::palette(row.kind);
+            let (color, background, label) = self.palette(row.kind);
             if let Some(background) = background {
                 renderer.draw_rect(rect, Some(background), None);
             }
-            renderer.draw_text(
-                Vec2::new(rect.min.x + 6.0, rect.min.y + 3.0),
-                &format!("#{:04}", row.sequence),
+            if self.hovered_row == Some(visible_index) {
+                renderer.draw_rect(rect, Some(self.style.row_hover), None);
+            }
+            renderer.draw_text_with_request(
+                Vec2::new(rect.min.x + 7.0, rect.min.y + 4.0),
+                self.store.sequence_label(visible_index).unwrap_or_default(),
                 self.style.sequence_text,
                 self.style.sequence_font_size,
                 None,
+                &meta_request,
             );
-            renderer.draw_text(
+            let kind_rect = Rect::from_min_max(
                 Vec2::new(rect.min.x + 62.0, rect.min.y + 3.0),
+                Vec2::new(rect.min.x + 108.0, rect.max.y - 3.0),
+            );
+            renderer.draw_rounded_rect(
+                kind_rect,
+                CornerRadii::same(3.0),
+                Some(with_alpha(color, 22)),
+                None,
+            );
+            renderer.draw_text_with_request(
+                Vec2::new(kind_rect.min.x + 6.0, kind_rect.min.y + 2.0),
                 label,
                 color,
                 self.style.kind_font_size,
                 None,
+                &meta_request,
             );
-            let text = Self::single_line_text(&row.text);
-            let text_origin = Vec2::new(rect.min.x + self.style.message_offset, rect.min.y + 3.0);
-            if let Some((start, end)) = self.selection_span(visible_index, &text) {
-                let start_x = estimate_text_size(&text[..start], self.style.message_font_size).x;
-                let end_x = estimate_text_size(&text[..end], self.style.message_font_size).x;
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(
+                        rect.min.x + self.style.message_offset - 7.0,
+                        rect.min.y + 4.0,
+                    ),
+                    Vec2::new(
+                        rect.min.x + self.style.message_offset - 6.0,
+                        rect.max.y - 4.0,
+                    ),
+                ),
+                Some(self.style.divider_color),
+                None,
+            );
+            let text = self.store.display(visible_index).unwrap_or_default();
+            let text_origin = Vec2::new(rect.min.x + self.style.message_offset, rect.min.y + 3.5);
+            if let Some((start, end)) = self.selection_span(visible_index, text) {
+                let start_x = estimate_text_size_with_font(
+                    &text[..start],
+                    self.style.message_font_size,
+                    self.style.message_font_role,
+                    None,
+                )
+                .x;
+                let end_x = estimate_text_size_with_font(
+                    &text[..end],
+                    self.style.message_font_size,
+                    self.style.message_font_role,
+                    None,
+                )
+                .x;
                 renderer.draw_rect(
                     Rect::from_min_max(
                         Vec2::new(text_origin.x + start_x, rect.min.y + 1.0),
@@ -408,9 +1155,9 @@ impl Widget for LogView {
                     None,
                 );
             }
-            renderer.draw_text(
+            renderer.draw_text_with_request(
                 text_origin,
-                &text,
+                text,
                 if row.kind == LogKind::Info {
                     self.style.muted_message_text
                 } else {
@@ -418,6 +1165,7 @@ impl Widget for LogView {
                 },
                 self.style.message_font_size,
                 None,
+                &message_request,
             );
             if let Some(progress) = row.progress {
                 let track = Rect::from_min_max(
@@ -449,7 +1197,14 @@ impl Widget for LogView {
         renderer.draw_rect(
             self.bounds,
             None,
-            Some(StrokeStyle::new(self.style.border_color, 1.0)),
+            Some(StrokeStyle::new(
+                if self.focus_visible {
+                    self.style.focus_border
+                } else {
+                    self.style.border_color
+                },
+                if self.focus_visible { 1.5 } else { 1.0 },
+            )),
         );
     }
 
@@ -458,8 +1213,10 @@ impl Widget for LogView {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
         }
@@ -467,6 +1224,15 @@ impl Widget for LogView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = LogViewStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -481,14 +1247,28 @@ impl Widget for LogView {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
-        let UiEventKind::Pointer(pointer) = event.kind;
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        let next_hover = match pointer.kind {
+            PointerEventKind::Leave | PointerEventKind::Cancel => None,
+            _ => self.hovered_row_from_pointer(pointer.position),
+        };
+        if self.hovered_row != next_hover {
+            self.hovered_row = next_hover;
+            self.dirty = true;
+            ctx.request_paint();
+        }
         match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
             PointerEventKind::Down => {
                 if let Some(position) = self.position_from_pointer(pointer.position) {
                     self.selection_anchor = Some(position);
                     self.selection_head = Some(position);
                     self.pointer_selecting = true;
                     self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_paint();
                 }
             }
             PointerEventKind::Move if self.pointer_selecting && pointer.pressed => {
@@ -497,6 +1277,7 @@ impl Widget for LogView {
                 {
                     self.selection_head = Some(position);
                     self.dirty = true;
+                    ctx.request_paint();
                 }
             }
             PointerEventKind::Up if self.pointer_selecting => {
@@ -505,8 +1286,16 @@ impl Widget for LogView {
                 }
                 self.pointer_selecting = false;
                 self.dirty = true;
+                ctx.release_pointer();
+                ctx.request_paint();
             }
-            PointerEventKind::Move | PointerEventKind::Up => {}
+            PointerEventKind::Cancel if self.pointer_selecting => {
+                self.pointer_selecting = false;
+                self.dirty = true;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+            PointerEventKind::Move | PointerEventKind::Up | PointerEventKind::Cancel => {}
         }
     }
 }
@@ -514,6 +1303,7 @@ impl Widget for LogView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::{FontAtlas, PointerEvent, TextEditState, UiInput, UiScene};
 
     fn row(sequence: u64) -> LogEntry {
         LogEntry::new(sequence, LogKind::Info, format!("row {sequence}"))
@@ -530,19 +1320,25 @@ mod tests {
         ));
 
         assert_eq!(view.filtered_count(), 2_048);
-        let viewport_rows = (600.0 / view.style.row_height).ceil() as usize + 2;
-        assert!(view.visible_rows().count() <= viewport_rows);
+        let viewport_rows = (600.0 / view.style().row_height).ceil() as usize + 4;
+        assert!(view.body().visible_rows().count() <= viewport_rows);
     }
 
     #[test]
     fn selection_copies_unicode_text_across_filtered_rows() {
         let mut view = LogView::new();
         view.set_rows([row(1), LogEntry::new(2, LogKind::Info, "渲染 完成")]);
-        view.selection_anchor = Some(TextPosition { row: 0, byte: 4 });
-        view.selection_head = Some(TextPosition {
-            row: 1,
-            byte: "渲染".len(),
-        });
+        {
+            let body = view.body_mut_preserving_layout();
+            body.selection_anchor = Some(TextPosition {
+                sequence: 1,
+                byte: 4,
+            });
+            body.selection_head = Some(TextPosition {
+                sequence: 2,
+                byte: "渲染".len(),
+            });
+        }
 
         assert_eq!(view.selected_text().as_deref(), Some("1\n渲染"));
     }
@@ -555,5 +1351,211 @@ mod tests {
         view.select_all();
 
         assert_eq!(view.selected_text().as_deref(), Some("first  ·  second"));
+    }
+
+    #[test]
+    fn pointer_cancel_ends_selection_drag_without_clearing_selection() {
+        let mut view = LogView::new();
+        view.set_rows([row(1)]);
+        let body = view.body_mut_preserving_layout();
+        body.pointer_selecting = true;
+        body.selection_anchor = Some(TextPosition {
+            sequence: 1,
+            byte: 0,
+        });
+        body.selection_head = Some(TextPosition {
+            sequence: 1,
+            byte: 2,
+        });
+        let body_id = body.id();
+        let path = [body_id];
+        let cancel = UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Cancel,
+                button: Default::default(),
+                position: Vec2::ZERO,
+                pressed: false,
+            }),
+            target: body_id,
+        };
+
+        let mut ctx = EventContext::new(UiEventPhase::Target, body_id, body_id, &path);
+        body.handle_event(&mut ctx, &cancel);
+
+        assert!(!body.pointer_selecting);
+        assert!(body.selection_anchor.is_some());
+        assert!(body.selection_head.is_some());
+    }
+
+    #[test]
+    fn incremental_rows_update_cached_filter_without_replacing_the_store() {
+        let mut view = LogView::new();
+        view.set_filter("build", vec![LogKind::Success]);
+
+        assert!(view.append(LogEntry::new(1, LogKind::Success, "Build completed")));
+        assert!(view.append(LogEntry::new(2, LogKind::Info, "build skipped")));
+        assert!(!view.append(LogEntry::new(1, LogKind::Success, "duplicate")));
+        assert_eq!(view.filtered_count(), 1);
+
+        assert!(view.upsert(LogEntry::new(1, LogKind::Error, "build failed")));
+        assert_eq!(view.filtered_count(), 0);
+    }
+
+    #[test]
+    fn append_and_filter_preserve_selection_by_sequence() {
+        let mut view = LogView::new();
+        view.set_rows([row(10), row(20)]);
+        {
+            let body = view.body_mut_preserving_layout();
+            body.selection_anchor = Some(TextPosition {
+                sequence: 10,
+                byte: 0,
+            });
+            body.selection_head = Some(TextPosition {
+                sequence: 20,
+                byte: 3,
+            });
+        }
+
+        assert!(view.append(row(30)));
+        assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
+
+        view.set_filter("row", Vec::new());
+        assert_eq!(view.selected_text().as_deref(), Some("row 10\nrow"));
+        assert!(view.truncate(2));
+        assert!(view.selected_text().is_none());
+    }
+
+    #[test]
+    fn internal_scroll_follows_tail_until_the_user_scrolls_away() {
+        let mut view = LogView::new();
+        view.set_rows((0..100).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert!(view.vertical_scroll_range() > 0.0);
+        assert!(view.is_at_tail());
+
+        view.set_scroll_offset(Vec2::ZERO);
+        assert!(!view.is_at_tail());
+        assert!(view.append(row(100)));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert_eq!(view.scroll_offset().y, 0.0);
+
+        view.scroll_to_end();
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        assert!(view.is_at_tail());
+    }
+
+    #[test]
+    fn disabling_follow_tail_cancels_the_initial_pending_jump() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..100).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+
+        assert_eq!(view.scroll_offset().y, 0.0);
+        assert!(!view.is_at_tail());
+    }
+
+    #[test]
+    fn identical_data_and_filter_sync_remain_clean() {
+        let rows = (0..128).map(row).collect::<Vec<_>>();
+        let mut view = LogView::new();
+        view.set_rows(rows.clone());
+        view.set_filter("row", Vec::new());
+        view.layout(Vec2::ZERO, Vec2::new(360.0, 100.0));
+        view.mark_clean();
+
+        view.set_rows(rows);
+        view.set_filter("row", Vec::new());
+
+        assert!(!view.is_dirty());
+        assert_eq!(view.invalidation(), WidgetInvalidation::Clean);
+    }
+
+    #[test]
+    fn scene_routes_select_all_and_copy_to_the_focused_log_view() {
+        let mut view = LogView::new();
+        view.set_rows([
+            LogEntry::new(1, LogKind::Info, "第一行"),
+            LogEntry::new(2, LogKind::Success, "second"),
+        ]);
+        let view_id = view.id();
+        let mut scene = UiScene::new(view);
+        let size = Vec2::new(480.0, 160.0);
+        scene.update(size, UiInput::default());
+        scene.request_focus(view_id);
+        scene.update(size, UiInput::default());
+
+        let frame = scene.update(
+            size,
+            UiInput {
+                text_edit: Some(TextEditState {
+                    select_all: true,
+                    copy: true,
+                    ..TextEditState::default()
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(frame.clipboard_text.as_deref(), Some("第一行\nsecond"));
+    }
+
+    #[test]
+    fn managed_log_style_tracks_theme_but_explicit_style_does_not() {
+        let managed = LogView::new();
+        let managed_id = managed.id();
+        let mut managed_scene = UiScene::new(managed);
+        managed_scene.set_theme(Theme::light()).unwrap();
+        let managed_colors = managed_scene
+            .with_widget(managed_id, |widget| {
+                let view = widget.as_any().downcast_ref::<LogView>().unwrap();
+                (view.style().message_text, view.style().error_color)
+            })
+            .unwrap();
+        assert_eq!(managed_colors.0, Theme::light().palette.text);
+        assert_eq!(managed_colors.1, Theme::light().palette.danger);
+
+        let custom_color = Color32::from_rgb(1, 2, 3);
+        let custom = LogView::with_style(LogViewStyle {
+            message_text: custom_color,
+            ..LogViewStyle::default()
+        });
+        let custom_id = custom.id();
+        let mut custom_scene = UiScene::new(custom);
+        custom_scene.set_theme(Theme::light()).unwrap();
+        let custom_message = custom_scene
+            .with_widget(custom_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<LogView>()
+                    .unwrap()
+                    .style()
+                    .message_text
+            })
+            .unwrap();
+        assert_eq!(custom_message, custom_color);
+    }
+
+    #[test]
+    fn fifty_thousand_rows_emit_only_viewport_geometry() {
+        let mut view = LogView::new();
+        view.set_follow_tail(false);
+        view.set_rows((0..50_000).map(row));
+        view.layout(Vec2::ZERO, Vec2::new(900.0, 320.0));
+        view.set_scroll_offset(Vec2::new(0.0, 400_000.0));
+
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.push_clip(view.bounds());
+        view.render(&mut renderer);
+        renderer.pop_clip();
+        let mesh = renderer.into_mesh();
+
+        assert!(mesh.glyphs.len() < 1_000, "glyphs={}", mesh.glyphs.len());
+        assert!(
+            mesh.vertices.len() < 2_000,
+            "vertices={}",
+            mesh.vertices.len()
+        );
     }
 }

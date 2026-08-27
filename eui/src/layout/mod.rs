@@ -9,6 +9,7 @@ pub mod dock;
 pub mod grid;
 pub mod hbox;
 pub mod linear;
+pub(crate) mod metrics;
 pub mod panel;
 pub mod size_box;
 pub mod uniform_grid;

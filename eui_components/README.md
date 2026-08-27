@@ -7,9 +7,16 @@
 ## 当前组件
 
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
+- `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
+  有界本地历史导航；不拥有命令注册表或执行服务；
 - `StatOverlay`：FPS、CPU 帧耗时和 EUI Draw Call/Mesh 快照展示；
+- `ConsoleDrawer`：从状态栏向上展开的 Console portal，包含日志搜索、虚拟化输出和命令
+  输入；只接收展示模型，不执行命令；
 - `EditorWorkspaceShell`：菜单/工具栏、三栏工作区、页签、状态栏、附件、浮层和 Modal
   的应用工作区外壳。
+- `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
+  图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
+- `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，使用隐藏页签栏的 `TabView` 保留页面状态。
 
 ## 边界
 
@@ -21,9 +28,19 @@
 
 `eui_components` 不负责：
 
-- `ControlService`、权限判定、命令执行、Console 历史或领域对象所有权；
+- `ControlService`、权限判定、命令执行、持久化 Console 历史或领域对象所有权；
 - winit 事件循环、系统剪贴板、窗口生命周期、GPU surface 或帧提交；
 - 持久化、网络、认证以及 `app/*` 的组合根职责。
+
+`ConsoleDrawer` 直接组合 EUI 正式 `Drawer` 的 Bottom placement：进入边界只布局一次，
+动画阶段复用 Portal mesh 平移，并通过 viewport bottom inset 保留 22 px 状态栏。它不显示
+遮罩，指针只在抽屉矩形内被阻断。命令栏使用 `CommandInput`，应用通过
+`set_command_suggestions` 更新候选，并可通过 `accept_command_completion` 接受当前补全。
+应用负责把
+`cell_console::ConsoleLine` 转换成 `LogEntry`，并在打开时把焦点交给命令输入框。
+
+`StatOverlay` 激活后使用 `PassThrough` Portal，不参与指针阻断；高频统计刷新只更新浮层
+mesh，保留基础场景 checkpoint。
 
 依赖方向固定为：
 
@@ -36,6 +53,35 @@ app/* 或 arena/* -> eui_components -> eui
 
 完整分层见 [UI 分层与组合控件边界](../docs/architecture/ui-layering.md)。
 
+## Activity Bar 与 Side Bar
+
+`ActivityBar` 只维护工作区入口状态，不拥有业务服务或持久化。应用消费
+`SelectionChanged`、`Expanded`、`Collapsed` 和 `ViewChanged`，或将它与
+`EditorWorkspaceShell + SideBarHost` 组合。再次点击 active 项会折叠 Side Bar；空间不足时
+active 项优先保留，其余入口进入 Overflow。工作区组合保留 4 px VS Code 风格 splitter，
+可拖动调整 Side Bar 宽度并输出 `Resized` Action。
+
+```rust
+use eui_components::{ActivityBar, ActivityIcon, ActivityItem};
+
+let mut activity = ActivityBar::new();
+activity.add_item(ActivityItem::new(
+    "explorer",
+    "Explorer",
+    ActivityIcon::glyph("E"),
+));
+activity.set_active_key(Some("explorer"));
+
+let state = activity.state();       // 由 app/* 序列化和保存
+activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 状态
+```
+
+状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
+
+声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
+`CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay` 和 `EditorWorkspaceShell`。业务页面
+仍通过共享 `WidgetBuildContext` 构建，因此页面内部的 ID、绑定和命令会进入同一份声明式索引。
+
 ## LogView 示例
 
 ```rust
@@ -47,9 +93,33 @@ log.set_rows([
     LogEntry::new(2, LogKind::Success, "build completed"),
 ]);
 log.set_filter("build", Vec::new());
+log.append(LogEntry::new(3, LogKind::Info, "incremental row"));
 ```
 
-系统剪贴板仍由宿主负责：组件只通过 `selected_text()` 返回已经选择的文本。
+`LogView` 内部组合正式的 EUI `ScrollView` 与私有固定行高 `LogBody`。过滤结果、规范化搜索
+文本、序号标签和稳定 sequence 索引只在数据变化时更新；绘制阶段根据 Renderer 当前裁剪
+直接计算可见范围，不再扫描全部日志。`set_rows` 保留兼容，实时输出优先使用 `append`、
+`extend`、`upsert`、`truncate` 和 `clear`。
+
+默认启用智能追尾：用户仍在底部时，新日志自动保持到底部；用户向上滚动后不会抢回视口。
+可通过 `set_follow_tail`、`scroll_to_end`、`is_at_tail` 和 `scroll_by` 控制。选择以
+`sequence + UTF-8 byte` 表示，追加后仍稳定；过滤隐藏选区端点时才清除。
+
+获得焦点后，`Command+A` 与 `Command+C` 由组件直接通过 EUI Command/clipboard 输出处理；
+应用无需再次读取 `selected_text()` 写剪贴板。`selected_text()` 继续保留给自定义宿主。
+
+声明式应用注册 `register_declarative_factories` 后可创建空的、由应用填充数据的 LogView：
+
+```xml
+<LogView id="output" follow-tail="true"
+         row-height="22" message-font-size="11"/>
+```
+
+性能基准：
+
+```bash
+cargo bench -p eui_components --bench log_view
+```
 
 ## 验证
 

@@ -1,10 +1,11 @@
-use std::{collections::BTreeMap, time::Duration, time::Instant};
+use std::collections::BTreeMap;
 
-use math::{Color32, Vec2};
+use math::Color32;
+use web_time::{Duration, Instant};
 
 use crate::{
-    FontAtlas, Panel, SharedFontAtlas, SharedImageAtlas, SizeBox, UiFrame, UiRuntime, UiScene,
-    WidgetId, style::Theme,
+    FontAtlas, Frame, FrameContainer, SharedFontAtlas, SharedImageAtlas, UiFrame, UiRuntime,
+    UiScene, WidgetId, style::Theme,
 };
 
 use super::{
@@ -14,13 +15,24 @@ use super::{
 /// Reusable runtime state for an XML/CSS EUI document.
 ///
 /// It keeps the widget runtime, declarative metadata and ViewModel together,
-/// and owns the repeated root `SizeBox` resize and binding synchronization.
+/// while the scene itself owns viewport layout and binding synchronization.
 pub struct DeclarativeUi {
     runtime: UiRuntime,
     output: BuildOutput,
     view_model: BTreeMap<String, UiValue>,
-    root_id: WidgetId,
-    size: Vec2,
+}
+
+/// Shared atlases used to construct a declarative scene without duplicating resources.
+#[derive(Clone)]
+pub struct DeclarativeUiResources {
+    pub font: SharedFontAtlas,
+    pub images: SharedImageAtlas,
+}
+
+impl DeclarativeUiResources {
+    pub fn new(font: SharedFontAtlas, images: SharedImageAtlas) -> Self {
+        Self { font, images }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,45 +63,48 @@ impl DeclarativeUi {
         self.runtime.theme()
     }
 
-    pub fn set_theme(&mut self, theme: Theme) {
-        self.runtime.set_theme(theme);
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
+        self.runtime.set_theme(theme)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         xml: &str,
         css: &str,
         factories: &WidgetFactoryRegistry,
         view_model: BTreeMap<String, UiValue>,
-        root_name: &str,
-        error_tag: &str,
-        size: Vec2,
         background: Color32,
         font: FontAtlas,
     ) -> Result<Self, DeclarativeError> {
-        Self::new_profiled(
-            xml,
-            css,
-            factories,
-            view_model,
-            root_name,
-            error_tag,
-            size,
-            background,
-            font,
-            |_, _| {},
-        )
+        Self::new_profiled(xml, css, factories, view_model, background, font, |_, _| {})
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Builds a declarative tree against the selected theme before the first
+    /// rendered frame. The root canvas and CSS `token(...)` values use the same
+    /// theme, so callers do not need a separate background color argument.
+    pub fn new_with_theme(
+        xml: &str,
+        css: &str,
+        factories: &WidgetFactoryRegistry,
+        view_model: BTreeMap<String, UiValue>,
+        theme: Theme,
+        font: FontAtlas,
+    ) -> Result<Self, DeclarativeError> {
+        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let mut scene = UiScene::with_font(root, font);
+        scene.set_theme(theme).map_err(theme_error)?;
+        Ok(Self::finish_build(
+            scene,
+            output,
+            view_model,
+            &mut |_, _| {},
+        ))
+    }
+
     pub fn new_profiled(
         xml: &str,
         css: &str,
         factories: &WidgetFactoryRegistry,
         view_model: BTreeMap<String, UiValue>,
-        root_name: &str,
-        error_tag: &str,
-        size: Vec2,
         background: Color32,
         font: FontAtlas,
         observe: impl FnMut(DeclarativeBuildStage, Duration),
@@ -99,55 +114,57 @@ impl DeclarativeUi {
             css,
             factories,
             view_model,
-            root_name,
-            error_tag,
-            size,
             background,
             move |root| UiScene::with_font(root, font),
             observe,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn with_shared_resources(
         xml: &str,
         css: &str,
         factories: &WidgetFactoryRegistry,
         view_model: BTreeMap<String, UiValue>,
-        root_name: &str,
-        error_tag: &str,
-        size: Vec2,
         background: Color32,
-        font: SharedFontAtlas,
-        images: SharedImageAtlas,
+        resources: DeclarativeUiResources,
     ) -> Result<Self, DeclarativeError> {
         Self::with_shared_resources_profiled(
             xml,
             css,
             factories,
             view_model,
-            root_name,
-            error_tag,
-            size,
             background,
-            font,
-            images,
+            resources,
             |_, _| {},
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    pub fn with_shared_resources_and_theme(
+        xml: &str,
+        css: &str,
+        factories: &WidgetFactoryRegistry,
+        view_model: BTreeMap<String, UiValue>,
+        theme: Theme,
+        resources: DeclarativeUiResources,
+    ) -> Result<Self, DeclarativeError> {
+        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let mut scene = UiScene::with_shared_resources(root, resources.font, resources.images);
+        scene.set_theme(theme).map_err(theme_error)?;
+        Ok(Self::finish_build(
+            scene,
+            output,
+            view_model,
+            &mut |_, _| {},
+        ))
+    }
+
     pub fn with_shared_resources_profiled(
         xml: &str,
         css: &str,
         factories: &WidgetFactoryRegistry,
         view_model: BTreeMap<String, UiValue>,
-        root_name: &str,
-        error_tag: &str,
-        size: Vec2,
         background: Color32,
-        font: SharedFontAtlas,
-        images: SharedImageAtlas,
+        resources: DeclarativeUiResources,
         observe: impl FnMut(DeclarativeBuildStage, Duration),
     ) -> Result<Self, DeclarativeError> {
         Self::build_profiled(
@@ -155,70 +172,42 @@ impl DeclarativeUi {
             css,
             factories,
             view_model,
-            root_name,
-            error_tag,
-            size,
             background,
-            move |root| UiScene::with_shared_resources(root, font, images),
+            move |root| UiScene::with_shared_resources(root, resources.font, resources.images),
             observe,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build_profiled(
         xml: &str,
         css: &str,
         factories: &WidgetFactoryRegistry,
         view_model: BTreeMap<String, UiValue>,
-        root_name: &str,
-        error_tag: &str,
-        size: Vec2,
         background: Color32,
-        make_scene: impl FnOnce(Panel) -> UiScene,
+        make_scene: impl FnOnce(FrameContainer) -> UiScene,
         mut observe: impl FnMut(DeclarativeBuildStage, Duration),
     ) -> Result<Self, DeclarativeError> {
-        let (root, output, root_id) = build_root_profiled(
-            xml,
-            css,
-            factories,
-            root_name,
-            error_tag,
-            background,
-            &mut observe,
-        )?;
+        let (root, output) = build_root_profiled(xml, css, factories, background, &mut observe)?;
         let started = Instant::now();
         let scene = make_scene(root);
         observe(DeclarativeBuildStage::ResourceSetup, started.elapsed());
-        Ok(Self::finish_build(
-            scene,
-            output,
-            view_model,
-            root_id,
-            size,
-            &mut observe,
-        ))
+        Ok(Self::finish_build(scene, output, view_model, &mut observe))
     }
 
     fn finish_build(
         mut scene: UiScene,
         output: BuildOutput,
         view_model: BTreeMap<String, UiValue>,
-        root_id: WidgetId,
-        size: Vec2,
         observe: &mut impl FnMut(DeclarativeBuildStage, Duration),
     ) -> Self {
         let started = Instant::now();
         output.apply_bindings(&mut scene, &view_model);
         observe(DeclarativeBuildStage::SceneBindings, started.elapsed());
-        let mut declarative = Self {
+        Self {
             runtime: UiRuntime::new(scene),
             output,
             view_model,
-            root_id,
-            size: Vec2::new(f32::NAN, f32::NAN),
-        };
-        declarative.resize(size);
-        declarative
+        }
     }
 
     pub fn runtime(&self) -> &UiRuntime {
@@ -241,23 +230,6 @@ impl DeclarativeUi {
         &mut self.view_model
     }
 
-    pub fn resize(&mut self, size: Vec2) -> bool {
-        if (size - self.size).length_squared() <= f32::EPSILON {
-            return false;
-        }
-        self.size = size;
-        if let Some(root) = self
-            .runtime
-            .scene_mut()
-            .widget_mut(self.root_id)
-            .and_then(|widget| widget.as_any_mut().downcast_mut::<SizeBox>())
-        {
-            root.set_width(Some(size.x));
-            root.set_height(Some(size.y));
-        }
-        true
-    }
-
     pub fn capture_bindings(&mut self, frame: &UiFrame) -> bool {
         self.output
             .capture_bindings(self.runtime.scene(), frame, &mut self.view_model)
@@ -277,11 +249,9 @@ fn build_root_profiled(
     xml: &str,
     css: &str,
     factories: &WidgetFactoryRegistry,
-    root_name: &str,
-    error_tag: &str,
     background: Color32,
     observe: &mut impl FnMut(DeclarativeBuildStage, Duration),
-) -> Result<(Panel, BuildOutput, WidgetId), DeclarativeError> {
+) -> Result<(FrameContainer, BuildOutput), DeclarativeError> {
     let started = Instant::now();
     let document = UiDocument::parse(xml)?;
     observe(DeclarativeBuildStage::XmlParse, started.elapsed());
@@ -291,20 +261,31 @@ fn build_root_profiled(
     let started = Instant::now();
     let mut output = document.build(&styles, factories)?;
     observe(DeclarativeBuildStage::WidgetBuild, started.elapsed());
-    let root_id = output
-        .id(root_name)
-        .ok_or_else(|| DeclarativeError::Build {
-            tag: error_tag.into(),
-            message: format!("required id '{root_name}' is missing"),
-        })?;
     let started = Instant::now();
-    let mut root = Panel::new();
-    root.set_padding(0.0);
-    root.set_spacing(0.0);
-    root.style_mut().background = Some(background);
-    root.add_child(output.take_root());
+    let root = FrameContainer::new(Frame::none().with_fill(background), output.take_root());
     observe(DeclarativeBuildStage::RootSetup, started.elapsed());
-    Ok((root, output, root_id))
+    Ok((root, output))
+}
+
+fn build_root_with_theme(
+    xml: &str,
+    css: &str,
+    factories: &WidgetFactoryRegistry,
+    theme: Theme,
+) -> Result<(FrameContainer, BuildOutput), DeclarativeError> {
+    theme.validate().map_err(theme_error)?;
+    let document = UiDocument::parse(xml)?;
+    let styles = StyleSheet::parse(css)?;
+    let mut output = document.build_with_theme(&styles, factories, &theme)?;
+    let root = FrameContainer::themed(crate::FrameRole::Canvas, output.take_root());
+    Ok((root, output))
+}
+
+fn theme_error(error: crate::style::ThemeValidationError) -> DeclarativeError {
+    DeclarativeError::Build {
+        tag: "Theme".into(),
+        message: error.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -312,32 +293,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_resizes_and_synchronizes_bindings() {
+    fn builds_any_root_fills_viewport_and_synchronizes_bindings() {
         let mut ui = DeclarativeUi::new(
-            r#"<SizeBox id="root"><Label bind="message"/></SizeBox>"#,
+            r#"<Label bind="message"/>"#,
             "",
             &WidgetFactoryRegistry::new(),
             BTreeMap::from([("message".into(), UiValue::Text("hello".into()))]),
-            "root",
-            "DeclarativeUiTest",
-            Vec2::new(320.0, 200.0),
             Color32::from_rgb(0, 0, 0),
             FontAtlas::default(),
         )
         .unwrap();
-        let root = ui
-            .runtime()
-            .scene()
-            .widget(ui.root_id)
-            .unwrap()
-            .as_any()
-            .downcast_ref::<SizeBox>()
-            .unwrap();
-        assert_eq!(root.width(), Some(320.0));
-        assert!(ui.resize(Vec2::new(640.0, 480.0)));
-        assert!(!ui.resize(Vec2::new(640.0, 480.0)));
+        ui.runtime_mut()
+            .scene_mut()
+            .render(math::Vec2::new(640.0, 480.0));
+        assert_eq!(
+            ui.runtime().scene().root().bounds().size(),
+            math::Vec2::new(640.0, 480.0)
+        );
         ui.view_model_mut()
             .insert("message".into(), UiValue::Text("updated".into()));
         assert!(ui.apply_bindings());
+    }
+
+    #[test]
+    fn themed_build_resolves_tokens_and_canvas_before_first_frame() {
+        let light = Theme::light();
+        let mut ui = DeclarativeUi::new_with_theme(
+            r#"<Label id="label">Light</Label>"#,
+            "Label { color: token(color.text); }",
+            &WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            light,
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let label_id = ui.output().id("label").unwrap();
+        let color = ui
+            .runtime()
+            .scene()
+            .with_widget(label_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::Label>()
+                    .unwrap()
+                    .style()
+                    .text_color
+            })
+            .unwrap();
+        assert_eq!(color, light.palette.text);
+        ui.runtime_mut()
+            .scene_mut()
+            .render(math::Vec2::new(320.0, 180.0));
+        assert_eq!(ui.theme().mode, crate::ThemeMode::Light);
     }
 }

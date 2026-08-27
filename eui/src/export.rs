@@ -6,7 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use image::{ImageBuffer, ImageFormat, Rgba};
-use math::{Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex};
+use math::{
+    Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex, gamma_u8_from_linear_f32,
+    linear_f32_from_gamma_u8,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -580,7 +583,12 @@ fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
             } else {
                 [0.0; 3]
             };
-            [to_u8(rgb[0]), to_u8(rgb[1]), to_u8(rgb[2]), to_u8(alpha)]
+            [
+                gamma_u8_from_linear_f32(rgb[0]),
+                gamma_u8_from_linear_f32(rgb[1]),
+                gamma_u8_from_linear_f32(rgb[2]),
+                to_u8(alpha),
+            ]
         })
         .collect::<Vec<_>>();
     ImageBuffer::from_raw(width, height, bytes).expect("baked image dimensions match")
@@ -704,6 +712,25 @@ fn raster_triangle(
             let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
                 let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
                 [color[0], color[1], color[2], color[3] * coverage]
+            } else if mode > 5.5 {
+                let sampled = sample_atlas(atlas, uv);
+                let distance = (sampled[3] - 0.5) * 2.0 * data[0].max(0.0001);
+                let aa = 1.0;
+                let coverage = if mode > 7.5 {
+                    let width = data[1].max(aa);
+                    smoothstep(-aa, aa, distance)
+                        * (1.0 - smoothstep(0.0, width, distance.max(0.0)))
+                } else if mode > 6.5 {
+                    let half_stroke = (data[1] * 0.5).max(0.0);
+                    1.0 - smoothstep(
+                        (half_stroke - aa).max(0.0),
+                        half_stroke + aa,
+                        distance.abs(),
+                    )
+                } else {
+                    1.0 - smoothstep(-aa, aa, distance)
+                };
+                [color[0], color[1], color[2], color[3] * coverage]
             } else if mode > 4.5 {
                 let sampled = sample_atlas(atlas, uv);
                 [
@@ -733,6 +760,14 @@ fn edge(a: Vec2, b: Vec2, point: Vec2) -> f32 {
     (point.x - a.x) * (b.y - a.y) - (point.y - a.y) * (b.x - a.x)
 }
 
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if value < edge0 { 0.0 } else { 1.0 };
+    }
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn interpolate_vec2(values: [Vec2; 3], weights: [f32; 3]) -> Vec2 {
     values[0] * weights[0] + values[1] * weights[1] + values[2] * weights[2]
 }
@@ -750,9 +785,9 @@ fn interpolate_color(values: [Color32; 3], weights: [f32; 3]) -> [f32; 4] {
 fn color_f32(color: Color32) -> [f32; 4] {
     let [r, g, b, a] = color.to_rgba();
     [
-        r as f32 / 255.0,
-        g as f32 / 255.0,
-        b as f32 / 255.0,
+        linear_f32_from_gamma_u8(r),
+        linear_f32_from_gamma_u8(g),
+        linear_f32_from_gamma_u8(b),
         a as f32 / 255.0,
     ]
 }

@@ -3,8 +3,18 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey,
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 菜单项的唯一标识，使用 `Uuid` 避免冲突。
 pub type MenuItemId = Uuid;
@@ -37,11 +47,20 @@ pub struct ContextMenu {
     item_bounds: Vec<Rect>,
     visible: bool,
     highlighted: Option<usize>,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl ContextMenu {
     pub fn new(style: ContextMenuStyle) -> Self {
+        Self::with_theme_ownership(style, false)
+    }
+
+    pub fn themed() -> Self {
+        Self::with_theme_ownership(ContextMenuStyle::from_theme(&Theme::default()), true)
+    }
+
+    fn with_theme_ownership(style: ContextMenuStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             items: Vec::new(),
@@ -50,6 +69,7 @@ impl ContextMenu {
             item_bounds: Vec::new(),
             visible: false,
             highlighted: None,
+            theme_managed,
             dirty: true,
         }
     }
@@ -82,6 +102,8 @@ impl ContextMenu {
     }
 
     pub fn style_mut(&mut self) -> &mut ContextMenuStyle {
+        self.theme_managed = false;
+        self.dirty = true;
         &mut self.style
     }
 
@@ -101,7 +123,7 @@ impl ContextMenu {
 
     pub fn update_interaction(
         &mut self,
-        interaction: super::widget::WidgetInteraction,
+        interaction: super::widget::EventState,
     ) -> ContextMenuEvent {
         let mut event = ContextMenuEvent::default();
 
@@ -201,6 +223,58 @@ impl Widget for ContextMenu {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Menu)
+    }
+
+    fn visibility(&self) -> super::widget::WidgetVisibility {
+        if self.visible {
+            super::widget::WidgetVisibility::Visible
+        } else {
+            super::widget::WidgetVisibility::Collapsed
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = ContextMenu::update_interaction(self, interaction);
+        let mut output = WidgetUpdate::default();
+        if let Some(id) = event.highlighted
+            && let Some(index) = self.items.iter().position(|item| item.id == id)
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Highlighted).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                ),
+            );
+        }
+        if let Some(id) = event.selected
+            && let Some(index) = self.items.iter().position(|item| item.id == id)
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                ),
+            );
+        }
+        if event.dismissed {
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Dismissed));
+        }
+        output
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
     }
@@ -262,6 +336,29 @@ impl Widget for ContextMenu {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.visible.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::ContextMenu,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
+            dismiss_policy: super::overlay::OverlayDismissPolicy::POPUP,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible {
+            return None;
+        }
+        self.set_visible(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -276,6 +373,23 @@ impl Widget for ContextMenu {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+
+    fn hit_test_visible(&self) -> bool {
+        self.is_visible()
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ContextMenuStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
+}
+
+impl Default for ContextMenu {
+    fn default() -> Self {
+        Self::themed()
     }
 }
 
@@ -296,22 +410,29 @@ pub struct ContextMenuStyle {
     pub min_width: f32,
 }
 
-impl Default for ContextMenuStyle {
-    fn default() -> Self {
+impl ContextMenuStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
-            background: Color32::from_rgb(40, 40, 48),
-            border_color: Some(Color32::from_rgb(80, 80, 90)),
+            background: palette.elevated,
+            border_color: Some(palette.border),
             border_width: 1.0,
-            text_color: Color32::white(),
-            disabled_text_color: Color32::from_rgb(140, 140, 150),
-            highlight_color: Color32::from_rgb(60, 90, 140),
-            font_size: 18.0,
-            item_height: 28.0,
+            text_color: palette.text,
+            disabled_text_color: palette.muted,
+            highlight_color: palette.surface,
+            font_size: theme.typography.text.font_size,
+            item_height: theme.metrics.control_height_compact,
             item_spacing: 2.0,
             outer_padding: Vec2::new(6.0, 6.0),
             item_padding: Vec2::new(10.0, 4.0),
             min_width: 160.0,
         }
+    }
+}
+
+impl Default for ContextMenuStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -325,4 +446,17 @@ pub struct ContextMenuEvent {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_context_menu_follows_runtime_theme() {
+        let mut menu = ContextMenu::themed();
+        menu.apply_theme(&Theme::light());
+        assert_eq!(menu.style().background, Theme::light().palette.elevated);
+        assert_eq!(menu.style().text_color, Theme::light().palette.text);
+    }
 }

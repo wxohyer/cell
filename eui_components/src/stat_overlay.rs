@@ -1,8 +1,9 @@
-use eui::{Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation};
+use eui::{
+    OverlayDescriptor, OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, Renderer,
+    StrokeStyle, Theme, Widget, WidgetId, WidgetInvalidation,
+};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
-
-use crate::theme::{srgb, srgb_alpha};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StatSnapshot {
@@ -41,14 +42,20 @@ pub struct StatOverlayStyle {
 
 impl Default for StatOverlayStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl StatOverlayStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             width: 252.0,
             panel_gap: 8.0,
-            background: srgb_alpha(10, 14, 18, 226),
-            border: srgb(68, 82, 94),
-            title: srgb(84, 178, 230),
-            label: srgb(156, 165, 173),
-            value: srgb(232, 238, 242),
+            background: theme.palette.elevated,
+            border: theme.palette.border,
+            title: theme.palette.accent,
+            label: theme.palette.muted,
+            value: theme.palette.text,
         }
     }
 }
@@ -58,22 +65,30 @@ pub struct StatOverlay {
     bounds: Rect,
     active: ActiveStatGroups,
     snapshot: StatSnapshot,
+    rate_label: String,
     style: StatOverlayStyle,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl StatOverlay {
     pub fn new() -> Self {
-        Self::with_style(StatOverlayStyle::default())
+        Self::themed(StatOverlayStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: StatOverlayStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: StatOverlayStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             active: ActiveStatGroups::default(),
             snapshot: StatSnapshot::default(),
+            rate_label: "FPS".to_owned(),
             style,
+            theme_managed,
             dirty: true,
         }
     }
@@ -94,11 +109,24 @@ impl StatOverlay {
         self.snapshot
     }
 
+    pub fn set_rate_label(&mut self, label: impl Into<String>) {
+        let label = label.into();
+        if self.rate_label != label {
+            self.rate_label = label;
+            self.dirty = true;
+        }
+    }
+
+    pub fn rate_label(&self) -> &str {
+        &self.rate_label
+    }
+
     pub fn style(&self) -> &StatOverlayStyle {
         &self.style
     }
 
     pub fn style_mut(&mut self) -> &mut StatOverlayStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -185,9 +213,16 @@ impl Widget for StatOverlay {
                 renderer,
                 top,
                 96.0,
-                "STAT FPS",
+                if self.rate_label == "FPS" {
+                    "STAT FPS"
+                } else {
+                    "STAT REDRAW"
+                },
                 &[
-                    ("FPS", format!("{:.1}", self.snapshot.fps)),
+                    (
+                        self.rate_label.as_str(),
+                        format!("{:.1}", self.snapshot.fps),
+                    ),
                     (
                         "Frame interval",
                         format!("{:.2} ms", self.snapshot.frame_interval_ms),
@@ -220,6 +255,18 @@ impl Widget for StatOverlay {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.active.any().then_some(OverlayDescriptor {
+            kind: OverlayKind::CustomTransient,
+            bounds: self.bounds,
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -234,6 +281,13 @@ impl Widget for StatOverlay {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = StatOverlayStyle::from_theme(theme);
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -270,5 +324,20 @@ mod tests {
         assert_eq!(compact_count(999), "999");
         assert_eq!(compact_count(1_500), "1.5 K");
         assert_eq!(compact_count(2_000_000), "2.00 M");
+    }
+
+    #[test]
+    fn active_stats_render_as_a_pass_through_portal() {
+        let mut overlay = StatOverlay::new();
+        overlay.set_stats(
+            ActiveStatGroups {
+                fps: true,
+                drawcalls: false,
+            },
+            StatSnapshot::default(),
+        );
+        let descriptor = overlay.overlay_descriptor().unwrap();
+        assert!(descriptor.portal);
+        assert_eq!(descriptor.pointer_policy, OverlayPointerPolicy::PassThrough);
     }
 }

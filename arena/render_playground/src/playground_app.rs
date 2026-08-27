@@ -850,8 +850,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 let screen = Vec2::new(width, height);
 
                 let input_frame = self.input.next_frame();
-                self.ui.apply_input(&input_frame);
-                let ui_frame = self.ui.run_frame(screen);
+                let ui_frame = self.ui.run_frame(&input_frame, screen);
                 let ui_actions = self.ui.process_events(&ui_frame);
                 if ui_actions.toggle_controller {
                     self.toggle_controller();
@@ -1087,12 +1086,8 @@ impl PlaygroundUi {
         self.runtime.image_atlas()
     }
 
-    fn apply_input(&mut self, input: &InputFrame) {
-        input.ui().apply(&mut self.runtime);
-    }
-
-    fn run_frame(&mut self, size: Vec2) -> UiFrame {
-        self.runtime.update(size)
+    fn run_frame(&mut self, input: &InputFrame, size: Vec2) -> UiFrame {
+        self.runtime.update_with_input(size, input.ui())
     }
 
     fn process_events(&mut self, frame: &UiFrame) -> UiActions {

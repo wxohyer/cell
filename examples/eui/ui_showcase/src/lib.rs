@@ -4,10 +4,23 @@
 //! Rust-only are integrated through application-level custom factories.
 
 mod native;
-mod runtime;
 mod ui;
 
-/// Launch the desktop showcase.
+pub use crate::ui::UiShowcase;
+use eui_winit::{WindowSpec, run_app};
+
+/// Launch the showcase on the current platform.
 pub fn run() -> anyhow::Result<()> {
-    runtime::run()
+    run_app::<UiShowcase>(
+        WindowSpec::new("Cell UI Lab · EUI Components Showcase", (1600, 1000))
+            .with_min_size(1180, 720),
+    )
+}
+
+/// Start the showcase when loaded as a browser WebAssembly module.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
+    console_error_panic_hook::set_once();
+    run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }

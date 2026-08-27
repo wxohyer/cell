@@ -4,8 +4,13 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
+    UiActionKind, UiActionValue,
+    pressable::{PressableResponse, PressableState},
     visual::lerp_color,
-    widget::{Widget, WidgetId, WidgetInteraction, WidgetInvalidation},
+    widget::{
+        CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
+        WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    },
 };
 use crate::{
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
@@ -28,9 +33,7 @@ pub struct Switch {
     knob_bounds: Rect,
     style: SwitchStyle,
     checked: bool,
-    hovered: bool,
-    pressed: bool,
-    focus_visible: bool,
+    interaction: PressableState,
     enabled: bool,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
@@ -61,9 +64,7 @@ impl Switch {
             knob_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style,
             checked: false,
-            hovered: false,
-            pressed: false,
-            focus_visible: false,
+            interaction: PressableState::default(),
             enabled: true,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
@@ -94,9 +95,7 @@ impl Switch {
         if self.enabled != enabled {
             self.enabled = enabled;
             if !enabled {
-                self.hovered = false;
-                self.pressed = false;
-                self.focus_visible = false;
+                self.interaction.reset();
                 self.interaction_motion.snap_to(false, false, false);
             }
             self.dirty = true;
@@ -155,62 +154,37 @@ impl Switch {
         lerp_color(off, on, self.selection_motion.value())
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> SwitchEvent {
-        if !self.enabled {
-            return SwitchEvent::None;
-        }
-
-        if self.focus_visible != interaction.focus_visible {
-            self.focus_visible = interaction.focus_visible;
-            self.dirty = true;
-        }
-
-        let mut event = SwitchEvent::None;
-        if let Some(pointer) = interaction.pointer {
-            let inside = rect_contains(self.bounds, pointer.position);
-            if self.hovered != inside {
-                self.hovered = inside;
-                self.dirty = true;
-            }
-
-            if inside && pointer.pressed && !self.pressed {
-                self.pressed = true;
-                self.dirty = true;
-            }
-
-            if pointer.released {
-                if self.pressed && inside {
-                    self.checked = !self.checked;
-                    self.dirty = true;
-                    event = SwitchEvent::Toggled(self.checked);
-                }
-                self.pressed = false;
-            }
-        } else {
-            if self.hovered {
-                self.hovered = false;
-                self.dirty = true;
-            }
-            if self.pressed {
-                self.pressed = false;
-                self.dirty = true;
-            }
-        }
-
-        if interaction.activate {
+    pub fn update_interaction(&mut self, interaction: EventState) -> SwitchEvent {
+        let before = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        let response = self
+            .interaction
+            .update_legacy(self.bounds, self.enabled, interaction);
+        let after = (
+            self.interaction.hovered(),
+            self.interaction.focused(),
+            self.interaction.focus_visible(),
+            self.interaction.pressed(),
+        );
+        self.dirty |= before != after;
+        if response == PressableResponse::Activated {
             self.checked = !self.checked;
             self.dirty = true;
-            event = SwitchEvent::Toggled(self.checked);
+            SwitchEvent::Toggled(self.checked)
+        } else {
+            SwitchEvent::None
         }
-
-        event
     }
 
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         let interaction_changed = self.interaction_motion.update(
-            self.enabled && self.hovered,
-            self.enabled && self.pressed,
-            self.enabled && self.focus_visible,
+            self.enabled && self.interaction.hovered(),
+            self.enabled && self.interaction.pressed(),
+            self.enabled && self.interaction.focus_visible(),
             delta_seconds,
             theme,
         );
@@ -231,6 +205,43 @@ impl Widget for Switch {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Switch,
+            checked: Some(if self.checked {
+                CheckedState::True
+            } else {
+                CheckedState::False
+            }),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self
+            .interaction
+            .handle_event(self.bounds, self.enabled, ctx, event)
+            == PressableResponse::Activated
+        {
+            self.checked = !self.checked;
+            self.dirty = true;
+            ctx.request_paint();
+            ctx.emit_action_value(
+                UiActionKind::ValueChanged,
+                UiActionValue::Bool(self.checked),
+            );
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
+        self.advance_motion(delta_seconds, motion_theme);
+        WidgetUpdate::default()
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -395,10 +406,6 @@ impl Default for SwitchStyle {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,22 +419,22 @@ mod tests {
         let off_x = switch.knob_bounds().min.x;
         let center = Vec2::new(19.0, 11.0);
 
-        switch.update_interaction(WidgetInteraction {
+        switch.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: center,
                 pressed: true,
                 released: false,
             }),
-            ..WidgetInteraction::default()
+            ..EventState::default()
         });
         assert_eq!(
-            switch.update_interaction(WidgetInteraction {
+            switch.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: center,
                     pressed: false,
                     released: true,
                 }),
-                ..WidgetInteraction::default()
+                ..EventState::default()
             }),
             SwitchEvent::Toggled(true)
         );

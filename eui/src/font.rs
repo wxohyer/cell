@@ -7,13 +7,25 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use fontdue::Font;
 use fontdue::layout::{CoordinateSystem, GlyphPosition, Layout, LayoutSettings, TextStyle};
-use fontdue::{Font, FontSettings};
 
 use math::{Rect, Vec2};
+use thiserror::Error;
+
+use crate::image::TextureDirtyRegion;
+
+mod manager;
+mod system;
+
+pub use manager::{
+    FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
+    FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight,
+};
 
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;
+const TEXT_LAYOUT_CACHE_CAPACITY: usize = 4096;
 
 /// 单个字形的布局结果，包含其在画布坐标系的矩形与采样 UV
 #[derive(Clone, Debug)]
@@ -28,6 +40,22 @@ pub struct TextGlyph {
 pub struct TextLayout {
     pub bounds: Rect,
     pub glyphs: Vec<TextGlyph>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLayoutOptions {
+    pub max_width: Option<f32>,
+    /// Unitless multiplier applied to the font size.
+    pub line_height: f32,
+}
+
+impl Default for TextLayoutOptions {
+    fn default() -> Self {
+        Self {
+            max_width: None,
+            line_height: 1.15,
+        }
+    }
 }
 
 /// 通过字形索引 + 像素大小作为缓存 key
@@ -46,12 +74,32 @@ struct GlyphInfo {
     size: Vec2,
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct TextLayoutKey {
+    text: String,
+    font_size_bits: u32,
+    max_width_bits: Option<u32>,
+    line_height_bits: u32,
+    chain: Box<[FontId]>,
+}
+
 /// UI 框架全局共享的字体图集类型
 pub type SharedFontAtlas = Rc<RefCell<FontAtlas>>;
 
+/// Recoverable error returned when application-provided font bytes are invalid.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum FontLoadError {
+    #[error("invalid TrueType/OpenType font: {0}")]
+    Invalid(&'static str),
+    #[error("font atlas cannot address more than 65536 registered fonts")]
+    TooManyFonts,
+    #[error("font-family list is empty or invalid")]
+    InvalidFamilyList,
+}
+
 /// 字体图集：负责字形栅格化、贴图管理以及文本布局
 pub struct FontAtlas {
-    fonts: Vec<Font>,
+    manager: FontManager,
     atlas: Vec<u8>,
     width: u32,
     height: u32,
@@ -59,17 +107,28 @@ pub struct FontAtlas {
     cursor_y: u32,
     row_height: u32,
     glyphs: HashMap<GlyphKey, GlyphInfo>,
+    text_layouts: HashMap<TextLayoutKey, TextLayout>,
+    text_layout_hits: u64,
+    text_layout_misses: u64,
     /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
     scale_factor: f32,
     dirty: bool,
+    dirty_region: Option<TextureDirtyRegion>,
 }
 
 impl FontAtlas {
     /// 通过字节数组构建字体，初始化一个默认大小的贴图
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        let font = Font::from_bytes(bytes, FontSettings::default())
-            .expect("failed to load font from bytes");
-        Self::from_font(font)
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, FontLoadError> {
+        let mut manager = FontManager::platform_default();
+        let id = manager.register_font("Application Default", bytes)?;
+        manager.set_default_family(
+            FontRole::Ui,
+            FontFamilyList::new([FontFamily::named("Application Default")]),
+        );
+        let mut atlas = Self::with_manager(manager);
+        debug_assert_eq!(id.0 as usize, atlas.manager.database().len() - 1);
+        atlas.dirty = true;
+        Ok(atlas)
     }
 
     /// 生成一个共享引用，便于 UI 中多处同时使用
@@ -78,10 +137,40 @@ impl FontAtlas {
     }
 
     /// 在图集中追加一套字体，返回对应的 FontId。
-    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, &'static str> {
-        let font = Font::from_bytes(bytes, FontSettings::default())?;
-        self.fonts.push(font);
-        Ok(FontId((self.fonts.len() - 1) as u16))
+    pub fn add_font_from_bytes(&mut self, bytes: &[u8]) -> Result<FontId, FontLoadError> {
+        let family = format!("Application Font {}", self.manager.database().len());
+        self.manager.register_font(family, bytes)
+    }
+
+    /// Builds an atlas around an application-configured font manager.
+    pub fn with_manager(manager: FontManager) -> Self {
+        let width = INITIAL_ATLAS_SIZE;
+        let height = INITIAL_ATLAS_SIZE;
+        Self {
+            manager,
+            atlas: vec![0; (width * height) as usize],
+            width,
+            height,
+            cursor_x: 0,
+            cursor_y: 0,
+            row_height: 0,
+            glyphs: HashMap::new(),
+            text_layouts: HashMap::new(),
+            text_layout_hits: 0,
+            text_layout_misses: 0,
+            scale_factor: 1.0,
+            dirty: true,
+            dirty_region: Some(TextureDirtyRegion::full(width, height)),
+        }
+    }
+
+    pub fn font_manager(&self) -> &FontManager {
+        &self.manager
+    }
+
+    pub fn font_manager_mut(&mut self) -> &mut FontManager {
+        self.clear_glyph_cache();
+        &mut self.manager
     }
 
     /// 布局一段文本，同时生成对应的字形四边形及整体包围盒
@@ -92,7 +181,35 @@ impl FontAtlas {
         origin: Vec2,
         max_width: Option<f32>,
     ) -> TextLayout {
-        self.layout_text_with_font(text, font_size, origin, max_width, FontId::default())
+        self.layout_text_with_request(text, font_size, origin, max_width, &FontRequest::default())
+    }
+
+    pub fn layout_text_with_role(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        role: FontRole,
+    ) -> TextLayout {
+        self.layout_text_with_request(text, font_size, origin, max_width, &FontRequest::role(role))
+    }
+
+    pub fn layout_text_with_families(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        families: FontFamilyList,
+    ) -> TextLayout {
+        self.layout_text_with_request(
+            text,
+            font_size,
+            origin,
+            max_width,
+            &FontRequest::families(families),
+        )
     }
 
     /// 使用指定字体布局文本。
@@ -104,41 +221,183 @@ impl FontAtlas {
         max_width: Option<f32>,
         font_id: FontId,
     ) -> TextLayout {
+        let chain = self.manager.chain_with_primary(font_id);
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            origin,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
+    }
+
+    pub fn measure_text_with_role(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        max_width: Option<f32>,
+        role: FontRole,
+    ) -> Vec2 {
+        let chain = self.manager.resolve_chain(&FontRequest::role(role));
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
+        .bounds
+        .size()
+    }
+
+    pub fn measure_text_with_families(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        max_width: Option<f32>,
+        families: FontFamilyList,
+    ) -> Vec2 {
+        let chain = self.manager.resolve_chain(&FontRequest::families(families));
+        self.layout_text_with_chain(
+            text,
+            font_size,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            &chain,
+        )
+        .bounds
+        .size()
+    }
+
+    /// Returns cumulative retained text-layout cache statistics.
+    pub fn text_layout_cache_stats(&self) -> (u64, u64, usize) {
+        (
+            self.text_layout_hits,
+            self.text_layout_misses,
+            self.text_layouts.len(),
+        )
+    }
+
+    fn layout_text_with_request(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        max_width: Option<f32>,
+        request: &FontRequest,
+    ) -> TextLayout {
+        self.layout_text_with_request_and_options(
+            text,
+            font_size,
+            origin,
+            TextLayoutOptions {
+                max_width,
+                ..TextLayoutOptions::default()
+            },
+            request,
+        )
+    }
+
+    pub fn layout_text_with_request_and_options(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> TextLayout {
+        let chain = self.manager.resolve_chain(request);
+        self.layout_text_with_chain(text, font_size, origin, options, &chain)
+    }
+
+    fn layout_text_with_chain(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        origin: Vec2,
+        options: TextLayoutOptions,
+        chain: &[FontId],
+    ) -> TextLayout {
+        if text.is_empty() || self.manager.database().is_empty() || chain.is_empty() {
+            return TextLayout {
+                bounds: Rect::from_min_max(origin, origin),
+                glyphs: Vec::new(),
+            };
+        }
+
+        let font_size = finite_non_negative(font_size);
+        let max_width = options.max_width.map(finite_non_negative);
+        let line_height = if options.line_height.is_finite() {
+            options.line_height.max(0.1)
+        } else {
+            TextLayoutOptions::default().line_height
+        };
+        let key = TextLayoutKey {
+            text: text.to_owned(),
+            font_size_bits: font_size.to_bits(),
+            max_width_bits: max_width.map(f32::to_bits),
+            line_height_bits: line_height.to_bits(),
+            chain: chain.into(),
+        };
+        if let Some(layout) = self.text_layouts.get(&key) {
+            self.text_layout_hits = self.text_layout_hits.saturating_add(1);
+            return translate_text_layout(layout, origin);
+        }
+        self.text_layout_misses = self.text_layout_misses.saturating_add(1);
+
         let scale_factor = self.scale_factor;
         let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
         layout.reset(&LayoutSettings {
             max_width: max_width.map(|width| width * scale_factor),
             max_height: None,
-            line_height: 1.15,
+            line_height,
             ..Default::default()
         });
 
-        let font_index = font_id.0 as usize;
-        let font_index = font_index.min(self.fonts.len().saturating_sub(1));
-        let fonts_refs: Vec<&Font> = self.fonts.iter().collect();
-        layout.append(
+        let fonts_refs: Vec<&Font> = self.manager.fonts().collect();
+        append_fallback_runs(
+            &mut layout,
             &fonts_refs,
-            &TextStyle {
-                text,
-                px: font_size * scale_factor,
-                font_index,
-                user_data: 0,
-            },
+            text,
+            font_size * scale_factor,
+            chain,
         );
+
+        // Populate the atlas first. Atlas growth changes every cached vertical
+        // UV, so geometry must read GlyphInfo only after all insertions finish.
+        for glyph in layout.glyphs() {
+            if glyph.width == 0 || glyph.height == 0 {
+                continue;
+            }
+            self.get_or_insert(glyph.font_index as u16, glyph);
+        }
 
         let mut glyph_quads = Vec::new();
         let mut logical_width: f32 = 0.0;
-
         for glyph in layout.glyphs() {
             if glyph.width == 0 || glyph.height == 0 {
                 continue;
             }
 
-            let info = self.get_or_insert(font_index as u16, glyph);
+            let key = GlyphKey {
+                font_id: glyph.font_index as u16,
+                glyph_index: glyph.key.glyph_index as usize,
+                px_key: (glyph.key.px * 64.0).round() as u16,
+            };
+            let info = &self.glyphs[&key];
             // fontdue's GlyphPosition already points at the raster bitmap's
             // top-left corner. Applying xmin/ymin again shifts bearings twice.
-            let x = origin.x + glyph.x / scale_factor;
-            let y = origin.y + glyph.y / scale_factor;
+            let x = glyph.x / scale_factor;
+            let y = glyph.y / scale_factor;
             let size = info.size / scale_factor;
             let rect = Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + size.x, y + size.y));
 
@@ -163,14 +422,16 @@ impl FontAtlas {
                 logical_width = logical_width.max((width - line.padding / scale_factor).max(0.0));
             }
         }
-        let logical_height = (layout.height() / scale_factor).max(font_size * 1.15);
-        TextLayout {
-            bounds: Rect::from_min_max(
-                origin,
-                Vec2::new(origin.x + logical_width, origin.y + logical_height),
-            ),
+        let logical_height = (layout.height() / scale_factor).max(font_size * line_height);
+        let cached = TextLayout {
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(logical_width, logical_height)),
             glyphs: glyph_quads,
+        };
+        if self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY {
+            self.text_layouts.clear();
         }
+        self.text_layouts.insert(key, cached.clone());
+        translate_text_layout(&cached, origin)
     }
 
     /// 返回贴图尺寸，供渲染管线创建/resize 纹理使用
@@ -198,12 +459,7 @@ impl FontAtlas {
         }
 
         self.scale_factor = scale_factor;
-        self.atlas.fill(0);
-        self.cursor_x = 0;
-        self.cursor_y = 0;
-        self.row_height = 0;
-        self.glyphs.clear();
-        self.dirty = true;
+        self.clear_glyph_cache();
         true
     }
 
@@ -215,7 +471,13 @@ impl FontAtlas {
     pub fn take_dirty(&mut self) -> bool {
         let dirty = self.dirty;
         self.dirty = false;
+        self.dirty_region = None;
         dirty
+    }
+
+    pub fn take_dirty_region(&mut self) -> Option<TextureDirtyRegion> {
+        self.dirty = false;
+        self.dirty_region.take()
     }
 
     /// 获取或栅格化字形，保持缓存一致性
@@ -227,12 +489,22 @@ impl FontAtlas {
         };
 
         if !self.glyphs.contains_key(&key) {
-            let (metrics, bitmap) =
-                self.fonts[font_id as usize].rasterize_indexed(glyph.key.glyph_index, glyph.key.px);
-            self.insert_glyph(key, &metrics, &bitmap);
+            if let Some(font) = self.manager.font(FontId(font_id)) {
+                let (metrics, bitmap) = font.rasterize_indexed(glyph.key.glyph_index, glyph.key.px);
+                self.insert_glyph(key, &metrics, &bitmap);
+            } else {
+                self.glyphs.insert(
+                    key,
+                    GlyphInfo {
+                        uv_min: Vec2::ZERO,
+                        uv_max: Vec2::ZERO,
+                        size: Vec2::ZERO,
+                    },
+                );
+            }
         }
-
-        self.glyphs.get(&key).unwrap()
+        // The entry is inserted in both the valid and invalid FontId paths.
+        &self.glyphs[&key]
     }
 
     /// 将字形写入贴图，若超出空间则自动扩展贴图高度
@@ -260,20 +532,22 @@ impl FontAtlas {
             self.grow_atlas();
         }
 
+        let glyph_x = self.cursor_x;
+        let glyph_y = self.cursor_y;
         for row in 0..height {
-            let dst_index = ((self.cursor_y + row) * self.width + self.cursor_x) as usize;
+            let dst_index = ((glyph_y + row) * self.width + glyph_x) as usize;
             let src_index = (row * width) as usize;
             self.atlas[dst_index..dst_index + width as usize]
                 .copy_from_slice(&bitmap[src_index..src_index + width as usize]);
         }
 
         let uv_min = Vec2::new(
-            self.cursor_x as f32 / self.width as f32,
-            self.cursor_y as f32 / self.height as f32,
+            glyph_x as f32 / self.width as f32,
+            glyph_y as f32 / self.height as f32,
         );
         let uv_max = Vec2::new(
-            (self.cursor_x + width) as f32 / self.width as f32,
-            (self.cursor_y + height) as f32 / self.height as f32,
+            (glyph_x + width) as f32 / self.width as f32,
+            (glyph_y + height) as f32 / self.height as f32,
         );
 
         self.glyphs.insert(
@@ -288,6 +562,15 @@ impl FontAtlas {
         self.cursor_x += width + 1;
         self.row_height = self.row_height.max(height + 1);
         self.dirty = true;
+        self.dirty_region = Some(self.dirty_region.map_or(
+            TextureDirtyRegion {
+                x: glyph_x,
+                y: glyph_y,
+                width,
+                height,
+            },
+            |dirty| dirty.include(glyph_x, glyph_y, width, height),
+        ));
     }
 
     /// 扩展贴图高度（宽度保持不变），并拷贝已有数据
@@ -309,38 +592,109 @@ impl FontAtlas {
             glyph.uv_min.y *= uv_scale;
             glyph.uv_max.y *= uv_scale;
         }
+        self.text_layouts.clear();
         self.dirty = true;
+        self.dirty_region = Some(TextureDirtyRegion::full(self.width, self.height));
+    }
+
+    fn clear_glyph_cache(&mut self) {
+        self.atlas.fill(0);
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.row_height = 0;
+        self.glyphs.clear();
+        self.text_layouts.clear();
+        self.dirty = true;
+        self.dirty_region = Some(TextureDirtyRegion::full(self.width, self.height));
+    }
+}
+
+fn finite_non_negative(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
+    if origin == Vec2::ZERO {
+        return layout.clone();
+    }
+    TextLayout {
+        bounds: Rect::from_min_max(layout.bounds.min + origin, layout.bounds.max + origin),
+        glyphs: layout
+            .glyphs
+            .iter()
+            .map(|glyph| TextGlyph {
+                rect: Rect::from_min_max(glyph.rect.min + origin, glyph.rect.max + origin),
+                uv_min: glyph.uv_min,
+                uv_max: glyph.uv_max,
+            })
+            .collect(),
     }
 }
 
 impl Default for FontAtlas {
     fn default() -> Self {
-        Self::from_bytes(include_bytes!("../assets/fonts/simsun.ttf"))
-    }
-}
-
-impl FontAtlas {
-    fn from_font(font: Font) -> Self {
-        let width = INITIAL_ATLAS_SIZE;
-        let height = INITIAL_ATLAS_SIZE;
-        Self {
-            fonts: vec![font],
-            atlas: vec![0; (width * height) as usize],
-            width,
-            height,
-            cursor_x: 0,
-            cursor_y: 0,
-            row_height: 0,
-            glyphs: HashMap::new(),
-            scale_factor: 1.0,
-            dirty: true,
-        }
+        Self::with_manager(FontManager::platform_default())
     }
 }
 
 /// 字体句柄：引用 FontAtlas 中注册的字体。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u16);
+
+fn append_fallback_runs(
+    layout: &mut Layout<usize>,
+    fonts: &[&Font],
+    text: &str,
+    px: f32,
+    chain: &[FontId],
+) {
+    let mut run_start = 0;
+    let mut run_font = None;
+    for (offset, character) in text.char_indices() {
+        let selected = if character.is_control() {
+            chain.first().copied()
+        } else {
+            chain
+                .iter()
+                .copied()
+                .find(|id| {
+                    fonts
+                        .get(id.0 as usize)
+                        .is_some_and(|font| font.has_glyph(character))
+                })
+                .or_else(|| chain.last().copied())
+        };
+        if selected != run_font {
+            if let Some(font) = run_font {
+                append_run(layout, fonts, &text[run_start..offset], px, font);
+            }
+            run_start = offset;
+            run_font = selected;
+        }
+    }
+    if let Some(font) = run_font {
+        append_run(layout, fonts, &text[run_start..], px, font);
+    }
+}
+
+fn append_run(layout: &mut Layout<usize>, fonts: &[&Font], text: &str, px: f32, font: FontId) {
+    if text.is_empty() || font.0 as usize >= fonts.len() {
+        return;
+    }
+    layout.append(
+        fonts,
+        &TextStyle {
+            text,
+            px,
+            font_index: font.0 as usize,
+            user_data: font.0 as usize,
+        },
+    );
+}
 
 #[cfg(test)]
 mod tests {
@@ -391,7 +745,84 @@ mod tests {
         let retina = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
         let retina_size = retina.glyphs[0].uv_max.x - retina.glyphs[0].uv_min.x;
 
-        assert!((normal_width - retina.bounds.width()).abs() < 1.0);
+        // fontdue rounds each fallback run at physical-pixel boundaries. A
+        // mixed Latin/CJK string can therefore differ by at most one physical
+        // pixel per run while remaining stable in logical layout.
+        assert!(
+            (normal_width - retina.bounds.width()).abs() < 2.0,
+            "normal={normal_width}, retina={}",
+            retina.bounds.width()
+        );
         assert!(retina_size > normal_size);
+    }
+
+    #[test]
+    fn invalid_application_font_is_a_recoverable_error() {
+        assert!(matches!(
+            FontAtlas::from_bytes(b"not a font"),
+            Err(FontLoadError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn repeated_text_layout_reuses_shape_and_translates_cached_glyphs() {
+        let mut atlas = FontAtlas::default();
+        let first = atlas.layout_text("Cache 中文", 16.0, Vec2::ZERO, Some(240.0));
+        let translated = atlas.layout_text("Cache 中文", 16.0, Vec2::new(17.0, 23.0), Some(240.0));
+        let (hits, misses, entries) = atlas.text_layout_cache_stats();
+
+        assert_eq!((hits, misses, entries), (1, 1, 1));
+        assert_eq!(translated.bounds.min, Vec2::new(17.0, 23.0));
+        assert_eq!(translated.bounds.size(), first.bounds.size());
+        assert_eq!(translated.glyphs[0].uv_min, first.glyphs[0].uv_min);
+        assert_eq!(
+            translated.glyphs[0].rect.min,
+            first.glyphs[0].rect.min + Vec2::new(17.0, 23.0)
+        );
+    }
+
+    #[test]
+    fn line_height_participates_in_layout_and_cache_identity() {
+        let mut atlas = FontAtlas::default();
+        let request = FontRequest::role(FontRole::Body);
+        let compact = atlas.layout_text_with_request_and_options(
+            "First line\nSecond line",
+            14.0,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width: Some(200.0),
+                line_height: 1.2,
+            },
+            &request,
+        );
+        let relaxed = atlas.layout_text_with_request_and_options(
+            "First line\nSecond line",
+            14.0,
+            Vec2::ZERO,
+            TextLayoutOptions {
+                max_width: Some(200.0),
+                line_height: 1.8,
+            },
+            &request,
+        );
+        let (_, misses, entries) = atlas.text_layout_cache_stats();
+
+        assert!(relaxed.bounds.height() > compact.bounds.height());
+        assert_eq!(misses, 2);
+        assert_eq!(entries, 2);
+    }
+
+    #[test]
+    fn glyph_insert_reports_only_the_changed_atlas_region() {
+        let mut atlas = FontAtlas::default();
+        assert_eq!(
+            atlas.take_dirty_region(),
+            Some(TextureDirtyRegion::full(atlas.width, atlas.height))
+        );
+        atlas.layout_text("A", 18.0, Vec2::ZERO, None);
+        let dirty = atlas.take_dirty_region().expect("glyph dirty region");
+        assert!(dirty.width > 0 && dirty.height > 0);
+        assert!(dirty.width < atlas.width || dirty.height < atlas.height);
+        assert_eq!(atlas.take_dirty_region(), None);
     }
 }

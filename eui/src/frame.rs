@@ -4,7 +4,52 @@
 
 use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 
-use crate::style::{FrameVisuals, Style};
+use crate::image::{ImageHandle, NineSlice};
+use crate::style::{FrameTheme, FrameVisuals, Theme};
+
+/// Theme-managed frame presets shared by Rust and declarative construction.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameRole {
+    #[default]
+    None,
+    Group,
+    Window,
+    Canvas,
+    Surface,
+    Elevated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NineSliceBrush {
+    pub image: ImageHandle,
+    pub slice: NineSlice,
+    pub tint: Color32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdfGlow {
+    pub color: Color32,
+    pub width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SdfBrush {
+    pub image: ImageHandle,
+    pub slice: NineSlice,
+    pub distance_range: f32,
+    pub fill: Color32,
+    pub stroke: Option<Stroke>,
+    pub glow: Option<SdfGlow>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FrameBrush {
+    #[default]
+    None,
+    Solid(Color32),
+    NineSlice(NineSliceBrush),
+    SdfNineSlice(SdfBrush),
+}
 
 /// 描述内容周围的额外空间和视觉装饰。
 ///
@@ -33,10 +78,19 @@ use crate::style::{FrameVisuals, Style};
 pub struct Frame {
     inner_margin: Margin,
     outer_margin: Margin,
-    fill: Option<Color32>,
+    brush: FrameBrush,
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
+}
+
+/// Normalized rectangles derived from one allocated outer rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameRects {
+    pub outer: Rect,
+    pub widget: Rect,
+    pub fill: Rect,
+    pub content: Rect,
 }
 
 impl Frame {
@@ -45,7 +99,7 @@ impl Frame {
         Self {
             inner_margin: Margin::ZERO,
             outer_margin: Margin::ZERO,
-            fill: None,
+            brush: FrameBrush::None,
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
@@ -53,7 +107,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for grouped content.
-    pub fn group(style: &Style) -> Self {
+    pub fn group(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.group_inner_margin,
             style.spacing.group_outer_margin,
@@ -62,7 +116,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for floating windows.
-    pub fn window(style: &Style) -> Self {
+    pub fn window(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.window_inner_margin,
             style.spacing.window_outer_margin,
@@ -71,7 +125,7 @@ impl Frame {
     }
 
     /// Construct a frame using the defaults for a free drawing canvas.
-    pub fn canvas(style: &Style) -> Self {
+    pub fn canvas(style: &FrameTheme) -> Self {
         Self::from_style(
             style.spacing.canvas_margin,
             Margin::ZERO,
@@ -79,11 +133,27 @@ impl Frame {
         )
     }
 
+    pub fn from_role(role: FrameRole, theme: &Theme) -> Self {
+        match role {
+            FrameRole::None => Self::none(),
+            FrameRole::Group => Self::group(&theme.frame()),
+            FrameRole::Window => Self::window(&theme.frame()),
+            FrameRole::Canvas => Self::canvas(&theme.frame()),
+            FrameRole::Surface => Self::none()
+                .with_fill(theme.palette.surface)
+                .with_rounding(theme.metrics.corner_radius),
+            FrameRole::Elevated => Self::none()
+                .with_fill(theme.palette.elevated)
+                .with_stroke(Stroke::new(1.0, theme.palette.border))
+                .with_rounding(theme.metrics.overlay_corner_radius),
+        }
+    }
+
     fn from_style(inner: Margin, outer: Margin, visuals: FrameVisuals) -> Self {
         Self {
             inner_margin: inner,
             outer_margin: outer,
-            fill: visuals.fill,
+            brush: visuals.fill.map_or(FrameBrush::None, FrameBrush::Solid),
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
@@ -104,7 +174,12 @@ impl Frame {
 
     /// Set the fill color.
     pub fn with_fill(mut self, fill: impl Into<Option<Color32>>) -> Self {
-        self.fill = fill.into();
+        self.brush = fill.into().map_or(FrameBrush::None, FrameBrush::Solid);
+        self
+    }
+
+    pub fn with_brush(mut self, brush: FrameBrush) -> Self {
+        self.brush = brush;
         self
     }
 
@@ -129,9 +204,26 @@ impl Frame {
     /// Multiply every stored color by the given opacity.
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
-        if let Some(fill) = self.fill {
-            self.fill = Some(multiply_color_alpha(fill, alpha));
-        }
+        self.brush = match self.brush {
+            FrameBrush::None => FrameBrush::None,
+            FrameBrush::Solid(fill) => FrameBrush::Solid(multiply_color_alpha(fill, alpha)),
+            FrameBrush::NineSlice(mut brush) => {
+                brush.tint = multiply_color_alpha(brush.tint, alpha);
+                FrameBrush::NineSlice(brush)
+            }
+            FrameBrush::SdfNineSlice(mut brush) => {
+                brush.fill = multiply_color_alpha(brush.fill, alpha);
+                if let Some(mut stroke) = brush.stroke {
+                    stroke.color = multiply_color_alpha(stroke.color, alpha);
+                    brush.stroke = Some(stroke);
+                }
+                if let Some(mut glow) = brush.glow {
+                    glow.color = multiply_color_alpha(glow.color, alpha);
+                    brush.glow = Some(glow);
+                }
+                FrameBrush::SdfNineSlice(brush)
+            }
+        };
         if let Some(stroke) = self.stroke {
             self.stroke = Some(Stroke {
                 color: multiply_color_alpha(stroke.color, alpha),
@@ -154,7 +246,14 @@ impl Frame {
 
     /// The configured fill color, if any.
     pub const fn fill(&self) -> Option<Color32> {
-        self.fill
+        match self.brush {
+            FrameBrush::Solid(fill) => Some(fill),
+            FrameBrush::None | FrameBrush::NineSlice(_) | FrameBrush::SdfNineSlice(_) => None,
+        }
+    }
+
+    pub const fn brush(&self) -> FrameBrush {
+        self.brush
     }
 
     /// The configured stroke, if any.
@@ -174,6 +273,19 @@ impl Frame {
 
     fn stroke_margin(&self) -> Margin {
         Margin::same(self.stroke.map(|stroke| stroke.width).unwrap_or(0.0))
+    }
+
+    /// Resolve every frame layer while keeping constrained rectangles valid.
+    pub fn layout_rects(&self, outer: Rect) -> FrameRects {
+        let widget = self.outer_margin.shrink_rect_clamped(outer);
+        let fill = self.stroke_margin().shrink_rect_clamped(widget);
+        let content = self.inner_margin.shrink_rect_clamped(fill);
+        FrameRects {
+            outer,
+            widget,
+            fill,
+            content,
+        }
     }
 
     /// Total margin contribution (inner + stroke + outer).
@@ -200,9 +312,7 @@ impl Frame {
 
     /// Shrink an outer rect back to the content rect.
     pub fn content_rect_from_outer(&self, outer_rect: Rect) -> Rect {
-        let widget = self.outer_margin.shrink_rect(outer_rect);
-        let fill = self.stroke_margin().shrink_rect(widget);
-        self.inner_margin.shrink_rect(fill)
+        self.layout_rects(outer_rect).content
     }
 }
 
@@ -254,6 +364,38 @@ impl Margin {
         Rect::from_min_max(
             Vec2::new(rect.min.x + self.left, rect.min.y + self.top),
             Vec2::new(rect.max.x - self.right, rect.max.y - self.bottom),
+        )
+    }
+
+    /// Shrink a rectangle and collapse over-constrained axes at their center.
+    pub fn shrink_rect_clamped(self, rect: Rect) -> Rect {
+        let shrunk = self.shrink_rect(rect);
+        let center = (rect.min + rect.max) * 0.5;
+        Rect::from_min_max(
+            Vec2::new(
+                if shrunk.min.x <= shrunk.max.x {
+                    shrunk.min.x
+                } else {
+                    center.x
+                },
+                if shrunk.min.y <= shrunk.max.y {
+                    shrunk.min.y
+                } else {
+                    center.y
+                },
+            ),
+            Vec2::new(
+                if shrunk.min.x <= shrunk.max.x {
+                    shrunk.max.x
+                } else {
+                    center.x
+                },
+                if shrunk.min.y <= shrunk.max.y {
+                    shrunk.max.y
+                } else {
+                    center.y
+                },
+            ),
         )
     }
 }
@@ -316,7 +458,7 @@ mod tests {
 
     #[test]
     fn rectangles_follow_expected_expansion() {
-        let style = Style::default();
+        let style = FrameTheme::default();
         let frame = Frame::group(&style)
             .with_inner_margin(Margin::symmetric(4.0, 2.0))
             .with_outer_margin(Margin::same(3.0))
@@ -358,5 +500,23 @@ mod tests {
         assert_eq!(frame.fill().unwrap().to_rgba()[3], 110);
         assert_eq!(frame.stroke().unwrap().color.to_rgba()[3], 90);
         assert_eq!(frame.shadow().color.to_rgba()[3], 100);
+    }
+
+    #[test]
+    fn constrained_rectangles_collapse_without_inverting() {
+        let frame = Frame::none()
+            .with_inner_margin(Margin::same(20.0))
+            .with_outer_margin(Margin::same(20.0))
+            .with_stroke(Stroke::new(10.0, Color32::white()));
+        let rects = frame.layout_rects(Rect::from_min_max(Vec2::ZERO, Vec2::new(12.0, 8.0)));
+
+        for rect in [rects.widget, rects.fill, rects.content] {
+            assert!(rect.min.x <= rect.max.x);
+            assert!(rect.min.y <= rect.max.y);
+            assert!(rect.width() >= 0.0);
+            assert!(rect.height() >= 0.0);
+        }
+        assert_eq!(rects.content.width(), 0.0);
+        assert_eq!(rects.content.height(), 0.0);
     }
 }

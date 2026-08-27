@@ -84,7 +84,7 @@ Blender 检查三角形拓扑。不传路径时写入工作目录下的
 - 仅桌面本地目标；不包含远程连接和 Web 生命周期。
 - 异步任务展示进度，但当前 Control 协议不提供取消操作。
 - 任意实时 `stat` 分组开启时，Arena 会请求连续重绘；全部关闭后恢复事件驱动。
-- 输出上限为 2048 行；`eui_components::LogView` 只绘制当前可见行，选择与复制不会
+- 输出上限为 2048 行；`eui_components::LogView` 内建 ScrollView，只绘制当前可见行，选择与复制不会
   展开为逐行输入控件。
 - `eui` 只拥有通用控件；`eui_components` 拥有可复用组合控件；Console 会话、命令、
   Control 和统计采样仍保留在本 Arena。

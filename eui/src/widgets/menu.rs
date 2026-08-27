@@ -9,8 +9,18 @@ use std::fmt;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 菜单的排列方式，与常见导航菜单的 horizontal、vertical、inline 对应。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,15 +229,20 @@ pub struct Menu {
     pressed_key: Option<String>,
     pointer_down: bool,
     selectable: bool,
+    theme_managed: bool,
     dirty: bool,
 }
 
 impl Menu {
     pub fn new() -> Self {
-        Self::with_style(MenuStyle::default())
+        Self::themed(MenuStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: MenuStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: MenuStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             entries: Vec::new(),
@@ -240,12 +255,19 @@ impl Menu {
             pressed_key: None,
             pointer_down: false,
             selectable: true,
+            theme_managed,
             dirty: true,
         }
     }
 
     pub fn entries(&self) -> &[MenuEntry] {
         &self.entries
+    }
+
+    /// Returns the display label for a leaf command key, including nested
+    /// submenu and group entries.
+    pub fn item_label(&self, key: &str) -> Option<&str> {
+        find_item(&self.entries, key).map(|item| item.label.as_str())
     }
 
     pub fn clear(&mut self) {
@@ -324,11 +346,12 @@ impl Menu {
     }
 
     pub fn style_mut(&mut self) -> &mut MenuStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> MenuEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> MenuEvent {
         let mut event = MenuEvent::default();
         let pointer_key = interaction.pointer.and_then(|pointer| {
             self.rows
@@ -519,6 +542,55 @@ impl Widget for Menu {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Menu,
+            value: self.selected_key().map(str::to_owned),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = Menu::update_interaction(self, interaction);
+        let mut output = WidgetUpdate {
+            layout_requested: event.open_changed.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some(key) = event.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.selection_changed
+            && let Some(key) = event.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
+    }
+
     fn is_focusable(&self) -> bool {
         true
     }
@@ -662,6 +734,13 @@ impl Widget for Menu {
         self.dirty = false;
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = MenuStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -704,38 +783,46 @@ pub struct MenuStyle {
     pub chevron_size: f32,
 }
 
-impl Default for MenuStyle {
-    fn default() -> Self {
+impl MenuStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            background: Color32::from_rgb(255, 255, 255),
+            background: palette.surface,
             border_color: None,
             border_width: 1.0,
             corner_radii: CornerRadii::ZERO,
-            item_corner_radii: CornerRadii::same(8.0),
+            item_corner_radii: CornerRadii::same(metrics.corner_radius),
             padding: Vec2::new(4.0, 4.0),
             item_padding: Vec2::new(16.0, 0.0),
             item_height: 40.0,
             item_spacing: 4.0,
             inline_indent: 24.0,
             min_width: 180.0,
-            font_size: 14.0,
+            font_size: theme.typography.text.font_size,
             extra_font_size: 12.0,
-            text_color: Color32::from_rgb(31, 31, 31),
-            extra_text_color: Color32::from_rgb(140, 140, 140),
-            disabled_text_color: Color32::from_rgb(190, 190, 190),
-            group_text_color: Color32::from_rgb(120, 120, 120),
-            hover_background: Color32::from_rgb(245, 245, 245),
-            hover_text_color: Color32::from_rgb(31, 31, 31),
-            selected_background: Color32::from_rgb(230, 244, 255),
-            selected_text_color: Color32::from_rgb(22, 119, 255),
-            danger_text_color: Color32::from_rgb(255, 77, 79),
-            danger_hover_color: Color32::from_rgb(255, 77, 79),
-            divider_color: Color32::from_rgb(235, 235, 235),
-            active_bar_color: Color32::from_rgb(22, 119, 255),
+            text_color: palette.text,
+            extra_text_color: palette.muted,
+            disabled_text_color: palette.muted,
+            group_text_color: palette.muted,
+            hover_background: palette.elevated,
+            hover_text_color: palette.text,
+            selected_background: palette.elevated,
+            selected_text_color: palette.accent,
+            danger_text_color: palette.danger,
+            danger_hover_color: palette.danger,
+            divider_color: palette.border,
+            active_bar_color: palette.accent,
             active_bar_size: 2.0,
             icon_gap: 10.0,
             chevron_size: 7.0,
         }
+    }
+}
+
+impl Default for MenuStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -1011,7 +1098,7 @@ mod tests {
         menu.layout(Vec2::ZERO, Vec2::new(240.0, 400.0));
         let home = menu.rows[0].bounds;
         let point = Vec2::new(home.min.x + 10.0, home.min.y + 10.0);
-        menu.update_interaction(WidgetInteraction {
+        menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: true,
@@ -1019,7 +1106,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let event = menu.update_interaction(WidgetInteraction {
+        let event = menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: false,
@@ -1040,7 +1127,7 @@ mod tests {
             .unwrap()
             .bounds;
         let point = Vec2::new(submenu.min.x + 10.0, submenu.min.y + 10.0);
-        menu.update_interaction(WidgetInteraction {
+        menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: true,
@@ -1048,7 +1135,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let event = menu.update_interaction(WidgetInteraction {
+        let event = menu.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: point,
                 pressed: false,
@@ -1057,5 +1144,16 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(event.open_changed, Some(("assets".into(), false)));
+    }
+
+    #[test]
+    fn managed_menu_follows_runtime_theme() {
+        let mut menu = Menu::new();
+        menu.apply_theme(&Theme::light());
+        assert_eq!(menu.style().background, Theme::light().palette.surface);
+        assert_eq!(
+            menu.style().selected_text_color,
+            Theme::light().palette.accent
+        );
     }
 }

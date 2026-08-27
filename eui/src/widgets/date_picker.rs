@@ -4,8 +4,18 @@ use chrono::{Datelike, Local};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue,
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 /// 不带时区的公历日期。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,6 +86,7 @@ pub struct DatePicker {
     id: WidgetId,
     field_bounds: Rect,
     popup_bounds: Rect,
+    available_bounds: Option<Rect>,
     clear_bounds: Rect,
     previous_year_bounds: Rect,
     previous_month_bounds: Rect,
@@ -96,7 +107,9 @@ pub struct DatePicker {
     open: bool,
     hovered: Option<DateValue>,
     pointer_down: bool,
+    theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for DatePicker {
@@ -107,16 +120,21 @@ impl Default for DatePicker {
 
 impl DatePicker {
     pub fn new() -> Self {
-        Self::with_style(DatePickerStyle::default())
+        Self::themed(DatePickerStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: DatePickerStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: DatePickerStyle, theme_managed: bool) -> Self {
         let today = DateValue::today();
         let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         Self {
             id: Uuid::new_v4(),
             field_bounds: zero,
             popup_bounds: zero,
+            available_bounds: None,
             clear_bounds: zero,
             previous_year_bounds: zero,
             previous_month_bounds: zero,
@@ -137,7 +155,9 @@ impl DatePicker {
             open: false,
             hovered: None,
             pointer_down: false,
+            theme_managed,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -267,12 +287,21 @@ impl DatePicker {
     }
 
     pub fn style_mut(&mut self) -> &mut DatePickerStyle {
+        self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
     pub fn popup_bounds(&self) -> Option<Rect> {
         self.open.then_some(self.popup_bounds)
+    }
+
+    pub fn set_available_bounds(&mut self, bounds: Rect) {
+        if self.available_bounds != Some(bounds) {
+            self.available_bounds = Some(bounds);
+            self.update_popup_bounds();
+        }
     }
 
     fn date_is_enabled(&self, value: DateValue) -> bool {
@@ -294,16 +323,21 @@ impl DatePicker {
             } else {
                 0.0
             };
-        self.popup_bounds = Rect::from_min_max(
-            Vec2::new(
-                self.field_bounds.min.x,
-                self.field_bounds.max.y + self.style.popup_gap,
-            ),
-            Vec2::new(
-                self.field_bounds.min.x + width,
-                self.field_bounds.max.y + self.style.popup_gap + height,
-            ),
+        let mut min = Vec2::new(
+            self.field_bounds.min.x,
+            self.field_bounds.max.y + self.style.popup_gap,
         );
+        if let Some(viewport) = self.available_bounds {
+            if min.y + height > viewport.max.y
+                && self.field_bounds.min.y - self.style.popup_gap - height >= viewport.min.y
+            {
+                min.y = self.field_bounds.min.y - self.style.popup_gap - height;
+            }
+            min.x = min
+                .x
+                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+        }
+        self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         let header = self.header_bounds();
         let button_width = 28.0;
         self.previous_year_bounds = Rect::from_min_max(
@@ -399,7 +433,7 @@ impl DatePicker {
         self.format_value(value)
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> DatePickerEvent {
+    pub fn update_interaction(&mut self, interaction: EventState) -> DatePickerEvent {
         if !self.enabled {
             return DatePickerEvent::None;
         }
@@ -492,8 +526,49 @@ impl Widget for DatePicker {
     fn id(&self) -> WidgetId {
         self.id
     }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let event = DatePicker::update_interaction(self, interaction);
+        let action = match event {
+            DatePickerEvent::None => return WidgetUpdate::default(),
+            DatePickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            DatePickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            DatePickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+            DatePickerEvent::Changed(value) => UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Date {
+                    year: value.year(),
+                    month: value.month(),
+                    day: value.day(),
+                }),
+            DatePickerEvent::PanelChanged { year, month } => {
+                UiAction::new(self.id, UiActionKind::ViewChanged)
+                    .with_value(UiActionValue::CalendarPanel { year, month })
+            }
+        };
+        WidgetUpdate::default().with_action(action)
+    }
+
     fn is_focusable(&self) -> bool {
-        true
+        self.enabled
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::ComboBox,
+            label: Some(self.placeholder.clone()),
+            value: self.value.map(|value| self.format_value(value)),
+            expanded: Some(self.open),
+            ..WidgetSemantics::default()
+        }
     }
     fn preferred_size(&self) -> Vec2 {
         self.style.size
@@ -510,14 +585,11 @@ impl Widget for DatePicker {
             Vec2::new(self.field_bounds.max.x - 26.0, self.field_bounds.max.y),
         );
         self.update_popup_bounds();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
-        if self.open {
-            Rect::from_min_max(self.field_bounds.min, self.popup_bounds.max)
-        } else {
-            self.field_bounds
-        }
+        self.field_bounds
     }
 
     fn render(&self, renderer: &mut Renderer) {
@@ -603,6 +675,34 @@ impl Widget for DatePicker {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.popup_bounds().map(|bounds| {
+            super::overlay::OverlayDescriptor::popup(
+                super::overlay::OverlayKind::DatePicker,
+                bounds,
+            )
+        })
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        _reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.open {
+            return None;
+        }
+        self.set_open(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        render_date_picker_popup(self, renderer);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -612,8 +712,25 @@ impl Widget for DatePicker {
     fn is_dirty(&self) -> bool {
         self.dirty
     }
+    fn invalidation(&self) -> super::widget::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            super::widget::WidgetInvalidation::Paint
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
+    }
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = DatePickerStyle::from_theme(theme);
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 }
 
@@ -790,31 +907,38 @@ pub struct DatePickerStyle {
     pub accent_color: Color32,
 }
 
-impl Default for DatePickerStyle {
-    fn default() -> Self {
+impl DatePickerStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
+        let metrics = theme.metrics;
         Self {
-            size: Vec2::new(190.0, 36.0),
+            size: Vec2::new(190.0, metrics.control_height),
             padding: Vec2::new(12.0, 0.0),
-            font_size: 14.0,
-            header_font_size: 14.0,
+            font_size: theme.typography.text.font_size,
+            header_font_size: theme.typography.text.font_size,
             weekday_font_size: 12.0,
             footer_font_size: 13.0,
-            text_color: Color32::from_rgb(220, 224, 235),
-            placeholder_color: Color32::from_rgb(139, 146, 161),
-            muted_text_color: Color32::from_rgb(125, 132, 148),
-            disabled_text_color: Color32::from_rgb(82, 87, 99),
-            selected_text_color: Color32::white(),
-            background: Color32::from_rgb(36, 38, 48),
-            disabled_background: Color32::from_rgb(48, 50, 59),
-            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 40),
-            focus_border_color: Color32::from_rgb(64, 150, 255),
+            text_color: palette.text,
+            placeholder_color: palette.muted,
+            muted_text_color: palette.muted,
+            disabled_text_color: Color32::from_rgba_unmultiplied(
+                palette.muted.r(),
+                palette.muted.g(),
+                palette.muted.b(),
+                128,
+            ),
+            selected_text_color: palette.surface,
+            background: palette.field,
+            disabled_background: palette.surface,
+            border_color: palette.border,
+            focus_border_color: palette.accent,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(7.0),
-            icon_color: Color32::from_rgb(164, 172, 190),
-            clear_color: Color32::from_rgb(164, 172, 190),
-            popup_background: Color32::from_rgb(40, 42, 52),
-            popup_border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 35),
-            popup_corner_radii: CornerRadii::same(7.0),
+            corner_radii: CornerRadii::same(metrics.corner_radius),
+            icon_color: palette.muted,
+            clear_color: palette.muted,
+            popup_background: palette.elevated,
+            popup_border_color: palette.border,
+            popup_corner_radii: CornerRadii::same(metrics.overlay_corner_radius),
             popup_padding: Vec2::new(8.0, 8.0),
             popup_gap: 6.0,
             popup_width: 280.0,
@@ -822,15 +946,21 @@ impl Default for DatePickerStyle {
             weekday_height: 28.0,
             cell_height: 32.0,
             footer_height: 36.0,
-            hover_background: Color32::from_rgb(58, 60, 72),
-            selected_background: Color32::from_rgb(22, 119, 255),
-            accent_color: Color32::from_rgb(64, 150, 255),
+            hover_background: palette.surface,
+            selected_background: palette.accent,
+            accent_color: palette.accent,
         }
     }
 }
 
+impl Default for DatePickerStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
 fn is_leap_year(year: u16) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 fn days_in_month(year: u16, month: u8) -> u8 {
@@ -946,7 +1076,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::{PointerState, WidgetInteraction};
+    use crate::widgets::widget::{EventState, PointerState};
     use crate::widgets::{Panel, UiInput, UiScene};
 
     #[test]
@@ -978,7 +1108,7 @@ mod tests {
         picker.set_value(Some(DateValue::from_ymd(2026, 8, 15).unwrap()));
         picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
         assert_eq!(
-            picker.update_interaction(WidgetInteraction {
+            picker.update_interaction(EventState {
                 pointer: Some(PointerState {
                     position: Vec2::new(10.0, 10.0),
                     pressed: true,
@@ -989,7 +1119,7 @@ mod tests {
             DatePickerEvent::Opened
         );
         let grid = picker.grid_bounds();
-        let release = WidgetInteraction {
+        let release = EventState {
             pointer: Some(PointerState {
                 position: grid.min
                     + Vec2::new(picker.cell_width() * 5.5, picker.style.cell_height * 2.5),
@@ -1016,6 +1146,18 @@ mod tests {
     }
 
     #[test]
+    fn popup_stays_inside_available_bounds_near_right_edge() {
+        let mut picker = DatePicker::new();
+        picker.layout(Vec2::new(760.0, 40.0), Vec2::new(190.0, 36.0));
+        picker.set_open(true);
+        picker.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(900.0, 600.0)));
+
+        let popup = picker.popup_bounds().unwrap();
+        assert!(popup.max.x <= 900.0);
+        assert!(popup.min.x < picker.field_bounds.min.x);
+    }
+
+    #[test]
     fn scene_dispatches_pointer_to_date_picker() {
         let picker = DatePicker::new();
         let picker_id = picker.id();
@@ -1035,8 +1177,21 @@ mod tests {
             },
         );
         assert_eq!(
-            frame.date_picker_events,
-            vec![(picker_id, DatePickerEvent::Opened)]
+            frame.actions,
+            vec![UiAction::new(picker_id, UiActionKind::Opened)]
         );
+    }
+
+    #[test]
+    fn managed_date_picker_follows_runtime_theme_and_keeps_popup_out_of_flow_bounds() {
+        let mut picker = DatePicker::new();
+        picker.layout(Vec2::ZERO, Vec2::new(220.0, 40.0));
+        picker.set_open(true);
+        let field = picker.bounds();
+        assert_eq!(field.height(), picker.style().size.y);
+
+        picker.apply_theme(&Theme::light());
+        assert_eq!(picker.style().background, Theme::light().palette.field);
+        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Layout);
     }
 }

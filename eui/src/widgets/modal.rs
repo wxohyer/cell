@@ -3,11 +3,14 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{
-    EventContext, PointerEventKind, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-    WidgetInteraction, WidgetRef,
+use super::{
+    UiAction, UiActionKind,
+    widget::{
+        EventContext, LayoutParticipation, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
+        UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate, WidgetVisibility,
+    },
 };
-use crate::renderer::Renderer;
+use crate::{renderer::Renderer, style::Theme};
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
 #[derive(Clone, Copy, Debug)]
@@ -15,23 +18,24 @@ pub struct ModalStyle {
     pub overlay_color: Color32,
     pub content_padding: Vec2,
     pub dismiss_on_background: bool,
+    pub dismiss_on_escape: bool,
 }
 
 impl Default for ModalStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl ModalStyle {
+    pub fn from_theme(_theme: &Theme) -> Self {
         Self {
             overlay_color: Color32::from_rgba_unmultiplied(0, 0, 0, 140),
             content_padding: Vec2::splat(32.0),
             dismiss_on_background: true,
+            dismiss_on_escape: true,
         }
     }
-}
-
-/// 模态层可以触发的事件类型。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModalEvent {
-    None,
-    Dismissed,
 }
 
 /// 屏蔽背景交互的模态容器，可以承载任意子控件。
@@ -42,30 +46,32 @@ pub struct Modal {
     bounds: Rect,
     content_bounds: Rect,
     visible: bool,
+    theme_managed: bool,
     dirty: bool,
     background_pressed: bool,
-    pending_dismiss: bool,
 }
 
 impl Modal {
     pub fn new(content: WidgetRef) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            content,
-            style: ModalStyle::default(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            visible: true,
-            dirty: true,
-            background_pressed: false,
-            pending_dismiss: false,
-        }
+        Self::themed(content, ModalStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(content: WidgetRef, style: ModalStyle) -> Self {
-        let mut modal = Self::new(content);
-        modal.style = style;
-        modal
+        Self::themed(content, style, false)
+    }
+
+    fn themed(content: WidgetRef, style: ModalStyle, theme_managed: bool) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            content,
+            style,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            visible: true,
+            theme_managed,
+            dirty: true,
+            background_pressed: false,
+        }
     }
 
     pub fn set_content(&mut self, content: WidgetRef) {
@@ -94,6 +100,7 @@ impl Modal {
     }
 
     pub fn style_mut(&mut self) -> &mut ModalStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -107,26 +114,15 @@ impl Modal {
             self.visible = visible;
             self.dirty = true;
             self.background_pressed = false;
-            self.pending_dismiss = false;
         }
     }
 
-    pub fn update_interaction(&mut self, _interaction: WidgetInteraction) -> ModalEvent {
-        if !self.visible {
-            self.background_pressed = false;
-            self.pending_dismiss = false;
-            return ModalEvent::None;
-        }
+    pub fn set_dismiss_on_background(&mut self, dismiss: bool) {
+        self.style.dismiss_on_background = dismiss;
+    }
 
-        if self.pending_dismiss && self.style.dismiss_on_background {
-            self.visible = false;
-            self.pending_dismiss = false;
-            self.background_pressed = false;
-            self.dirty = true;
-            ModalEvent::Dismissed
-        } else {
-            ModalEvent::None
-        }
+    pub fn set_dismiss_on_escape(&mut self, dismiss: bool) {
+        self.style.dismiss_on_escape = dismiss;
     }
 }
 
@@ -135,12 +131,28 @@ impl Widget for Modal {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Dialog)
+    }
+
     fn preferred_size(&self) -> Vec2 {
         let pref = self.content.preferred_size();
         Vec2::new(
             pref.x + self.style.content_padding.x * 2.0,
             pref.y + self.style.content_padding.y * 2.0,
         )
+    }
+
+    fn layout_participation(&self) -> LayoutParticipation {
+        LayoutParticipation::Overlay
+    }
+
+    fn visibility(&self) -> WidgetVisibility {
+        if self.visible {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -166,7 +178,10 @@ impl Widget for Modal {
             origin.x + (size.x - content_size.x) * 0.5,
             origin.y + (size.y - content_size.y) * 0.5,
         );
-        self.content.layout(content_origin, content_size);
+        self.content.arrange(Rect::from_min_max(
+            content_origin,
+            content_origin + content_size,
+        ));
         self.content_bounds = self.content.bounds();
         self.dirty = false;
     }
@@ -181,6 +196,48 @@ impl Widget for Modal {
         }
         renderer.draw_rect(self.bounds, Some(self.style.overlay_color), None);
         renderer.render_widget(self.content.as_ref());
+    }
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.visible.then_some(super::overlay::OverlayDescriptor {
+            kind: super::overlay::OverlayKind::Modal,
+            bounds: self.bounds,
+            pointer_policy: super::overlay::OverlayPointerPolicy::BlockAll,
+            dismiss_policy: super::overlay::OverlayDismissPolicy {
+                outside_pointer: false,
+                escape: self.style.dismiss_on_escape,
+                modal_background: self.style.dismiss_on_background,
+                timeout: false,
+            },
+            focus_scope: true,
+            portal: true,
+            creates_stacking_context: true,
+        })
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.visible {
+            self.arrange(viewport);
+        }
+    }
+
+    fn dismiss_overlay(
+        &mut self,
+        reason: super::overlay::OverlayDismissReason,
+    ) -> Option<WidgetUpdate> {
+        if !self.visible
+            || match reason {
+                super::overlay::OverlayDismissReason::Escape => !self.style.dismiss_on_escape,
+                super::overlay::OverlayDismissReason::ModalBackground => {
+                    !self.style.dismiss_on_background
+                }
+                _ => true,
+            }
+        {
+            return None;
+        }
+        self.set_visible(false);
+        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Dismissed)))
     }
 
     fn is_dirty(&self) -> bool {
@@ -218,6 +275,29 @@ impl Widget for Modal {
         }
     }
 
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.content.as_ref());
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.content.as_mut());
+    }
+
+    fn hit_test_visible(&self) -> bool {
+        self.is_visible()
+    }
+
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.content_bounds())
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = ModalStyle::from_theme(theme);
+            self.dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -235,31 +315,38 @@ impl Widget for Modal {
             return;
         }
 
-        match event.kind {
-            UiEventKind::Pointer(pointer) => {
-                let inside_content = rect_contains(self.content_bounds, pointer.position);
-                match pointer.kind {
-                    PointerEventKind::Down => {
-                        self.background_pressed = !inside_content;
-                        if !inside_content {
-                            ctx.stop_propagation();
-                        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            let inside_content = rect_contains(self.content_bounds, pointer.position);
+            match pointer.kind {
+                PointerEventKind::Enter | PointerEventKind::Leave => {}
+                PointerEventKind::Down => {
+                    self.background_pressed = !inside_content;
+                    if !inside_content {
+                        ctx.stop_propagation();
                     }
-                    PointerEventKind::Up => {
-                        if self.background_pressed && !inside_content {
-                            self.pending_dismiss = true;
-                            ctx.stop_propagation();
-                        }
+                }
+                PointerEventKind::Up => {
+                    if self.background_pressed
+                        && !inside_content
+                        && self.style.dismiss_on_background
+                    {
+                        self.set_visible(false);
+                        ctx.emit_action(UiActionKind::Dismissed);
+                        ctx.stop_propagation();
+                    }
+                    self.background_pressed = false;
+                }
+                PointerEventKind::Move => {
+                    if !inside_content {
+                        ctx.stop_propagation();
+                    }
+                    if inside_content {
                         self.background_pressed = false;
                     }
-                    PointerEventKind::Move => {
-                        if !inside_content {
-                            ctx.stop_propagation();
-                        }
-                        if inside_content {
-                            self.background_pressed = false;
-                        }
-                    }
+                }
+                PointerEventKind::Cancel => {
+                    self.background_pressed = false;
+                    ctx.release_pointer();
                 }
             }
         }

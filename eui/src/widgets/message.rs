@@ -5,10 +5,18 @@ use std::collections::VecDeque;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{Widget, WidgetId, WidgetInteraction, estimate_text_size};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiCloseReason,
+    widget::{
+        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        estimate_text_size,
+    },
+};
 use crate::{
     frame::Shadow,
+    motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
+    style::Theme,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +34,10 @@ pub struct MessageId(u64);
 impl MessageId {
     pub const fn get(self) -> u64 {
         self.0
+    }
+
+    pub const fn from_raw(value: u64) -> Self {
+        Self(value)
     }
 }
 
@@ -173,6 +185,7 @@ pub struct Message {
     pointer_down: Option<MessageId>,
     spinner_phase: f32,
     pending_events: Vec<MessageEvent>,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -184,10 +197,14 @@ impl Default for Message {
 
 impl Message {
     pub fn new() -> Self {
-        Self::with_style(MessageStyle::default())
+        Self::themed(MessageStyle::from_theme(&Theme::default()), true)
     }
 
     pub fn with_style(style: MessageStyle) -> Self {
+        Self::themed(style, false)
+    }
+
+    fn themed(style: MessageStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -201,6 +218,7 @@ impl Message {
             pointer_down: None,
             spinner_phase: 0.0,
             pending_events: Vec::new(),
+            theme_managed,
             dirty: true,
         }
     }
@@ -251,6 +269,7 @@ impl Message {
     }
 
     pub fn style_mut(&mut self) -> &mut MessageStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
@@ -371,7 +390,7 @@ impl Message {
         self.take_events()
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> Vec<MessageEvent> {
+    pub fn update_interaction(&mut self, interaction: EventState) -> Vec<MessageEvent> {
         let Some(pointer) = interaction.pointer else {
             self.hovered = None;
             self.pointer_down = None;
@@ -629,6 +648,44 @@ impl Widget for Message {
         self.id
     }
 
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics {
+            role: SemanticsRole::Alert,
+            label: self.items.back().map(|item| item.content.clone()),
+            ..WidgetSemantics::default()
+        }
+    }
+
+    fn update_frame(&mut self, delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
+        let actions = self
+            .advance(delta_seconds)
+            .into_iter()
+            .filter_map(|event| message_action(self.id, event))
+            .collect();
+        WidgetUpdate {
+            actions,
+            ..WidgetUpdate::default()
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        let mut events = self.advance(delta_seconds);
+        events.extend(Message::update_interaction(self, interaction));
+        let actions = events
+            .into_iter()
+            .filter_map(|event| message_action(self.id, event))
+            .collect();
+        WidgetUpdate {
+            actions,
+            ..WidgetUpdate::default()
+        }
+    }
+
     fn preferred_size(&self) -> Vec2 {
         Vec2::ZERO
     }
@@ -641,6 +698,27 @@ impl Widget for Message {
     }
 
     fn render(&self, _renderer: &mut Renderer) {}
+
+    fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
+        self.overlay_bounds()
+            .map(|bounds| super::overlay::OverlayDescriptor {
+                kind: super::overlay::OverlayKind::Message,
+                bounds,
+                pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::TIMEOUT,
+                focus_scope: false,
+                portal: false,
+                creates_stacking_context: false,
+            })
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.set_available_bounds(viewport);
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        Message::render_overlay(self, renderer);
+    }
 
     fn is_dirty(&self) -> bool {
         self.dirty
@@ -656,6 +734,14 @@ impl Widget for Message {
             .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = MessageStyle::from_theme(theme);
+            self.relayout_items();
+            self.dirty = true;
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -663,6 +749,32 @@ impl Widget for Message {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+fn message_action(source: WidgetId, event: MessageEvent) -> Option<UiAction> {
+    let (kind, id, key, reason) = match event {
+        MessageEvent::None => return None,
+        MessageEvent::Opened { id, key } => (UiActionKind::Opened, id, key, None),
+        MessageEvent::Clicked { id, key } => (UiActionKind::Activated, id, key, None),
+        MessageEvent::Closed { id, key, reason } => (
+            UiActionKind::Closed,
+            id,
+            key,
+            Some(match reason {
+                MessageCloseReason::Expired => UiCloseReason::Expired,
+                MessageCloseReason::Dismissed => UiCloseReason::Dismissed,
+                MessageCloseReason::Evicted => UiCloseReason::Evicted,
+                MessageCloseReason::Destroyed => UiCloseReason::Destroyed,
+            }),
+        ),
+    };
+    Some(
+        UiAction::new(source, kind).with_value(UiActionValue::Message {
+            id: id.get(),
+            key,
+            reason,
+        }),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -692,38 +804,45 @@ pub struct MessageStyle {
     pub close_color: Color32,
 }
 
-impl Default for MessageStyle {
-    fn default() -> Self {
+impl MessageStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             min_width: 180.0,
             max_width: 480.0,
             item_height: 44.0,
             gap: 10.0,
             horizontal_padding: 14.0,
-            background: Color32::from_rgb(37, 40, 48),
-            text_color: Color32::from_rgb(232, 236, 244),
+            background: palette.elevated,
+            text_color: palette.text,
             font_size: 13.0,
-            border_color: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+            border_color: palette.border,
             border_width: 1.0,
-            corner_radii: CornerRadii::same(8.0),
+            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             shadow: Shadow {
                 offset: Vec2::new(0.0, 6.0),
                 spread: 0.0,
                 blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
             },
             icon_size: 18.0,
             icon_font_size: 12.0,
             icon_gap: 10.0,
-            icon_text_color: Color32::white(),
-            info_color: Color32::from_rgb(22, 119, 255),
-            success_color: Color32::from_rgb(82, 196, 26),
-            warning_color: Color32::from_rgb(250, 173, 20),
-            error_color: Color32::from_rgb(255, 77, 79),
+            icon_text_color: palette.surface,
+            info_color: palette.accent,
+            success_color: palette.success,
+            warning_color: palette.warning,
+            error_color: palette.danger,
             close_size: 16.0,
             close_gap: 8.0,
-            close_color: Color32::from_rgb(145, 153, 168),
+            close_color: palette.muted,
         }
+    }
+}
+
+impl Default for MessageStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
     }
 }
 
@@ -734,7 +853,10 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::widget::PointerState;
+    use crate::{
+        motion::MotionTheme,
+        widgets::{UiActionKind, UiActionValue, UiCloseReason, widget::PointerState},
+    };
 
     fn host() -> Message {
         let mut host = Message::new();
@@ -781,7 +903,7 @@ mod tests {
         let mut host = host();
         host.open(MessageConfig::new("hover", MessageKind::Info).with_duration(1.0));
         let bounds = host.items()[0].bounds;
-        host.update_interaction(WidgetInteraction {
+        host.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: bounds.min + Vec2::splat(4.0),
                 pressed: false,
@@ -791,7 +913,7 @@ mod tests {
         });
         host.advance(2.0);
         assert_eq!(host.items().len(), 1);
-        host.update_interaction(WidgetInteraction::default());
+        host.update_interaction(EventState::default());
         let events = host.advance(1.0);
         assert!(host.is_empty());
         assert!(events.iter().any(|event| matches!(
@@ -811,5 +933,49 @@ mod tests {
         assert_eq!(host.destroy(Some("one")), 1);
         assert_eq!(host.items().len(), 1);
         assert_eq!(host.items()[0].key(), Some("two"));
+    }
+
+    #[test]
+    fn runtime_actions_preserve_message_identity_and_expiry_reason() {
+        let mut host = host();
+        let id = host.open(
+            MessageConfig::new("saved", MessageKind::Success)
+                .with_key("save")
+                .with_duration(0.25),
+        );
+
+        let opened = Widget::apply_event_state(
+            &mut host,
+            EventState::default(),
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(opened.actions.len(), 1);
+        assert_eq!(opened.actions[0].kind, UiActionKind::Opened);
+        assert_eq!(
+            opened.actions[0].value,
+            UiActionValue::Message {
+                id: id.get(),
+                key: Some("save".to_owned()),
+                reason: None,
+            }
+        );
+
+        let closed = Widget::apply_event_state(
+            &mut host,
+            EventState::default(),
+            0.3,
+            MotionTheme::default(),
+        );
+        assert_eq!(closed.actions.len(), 1);
+        assert_eq!(closed.actions[0].kind, UiActionKind::Closed);
+        assert_eq!(
+            closed.actions[0].value,
+            UiActionValue::Message {
+                id: id.get(),
+                key: Some("save".to_owned()),
+                reason: Some(UiCloseReason::Expired),
+            }
+        );
     }
 }

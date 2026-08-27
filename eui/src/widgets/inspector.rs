@@ -9,8 +9,17 @@ use uuid::Uuid;
 use super::input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
 use super::switch::{Switch, SwitchEvent, SwitchStyle};
 use super::text_input::{TextInput, TextInputStyle};
-use super::widget::{TextEditState, Widget, WidgetId, WidgetInteraction};
-use crate::renderer::{Renderer, StrokeStyle};
+use super::{
+    UiAction, UiActionKind, UiActionValue, UiPropertyValue,
+    widget::{
+        EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+    },
+};
+use crate::{
+    motion::MotionTheme,
+    renderer::{Renderer, StrokeStyle},
+    style::Theme,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorValue {
@@ -163,6 +172,7 @@ pub struct Inspector {
     content_bounds: Rect,
     active_editor: Option<EditorFocus>,
     pressed_category: Option<usize>,
+    theme_managed: bool,
     dirty: bool,
 }
 
@@ -171,13 +181,21 @@ pub type DetailsPanel = Inspector;
 
 impl Inspector {
     pub fn new(title: impl Into<String>) -> Self {
-        Self::with_style(title, InspectorStyle::default())
+        Self::themed(
+            title.into(),
+            InspectorStyle::from_theme(&Theme::default()),
+            true,
+        )
     }
 
     pub fn with_style(title: impl Into<String>, style: InspectorStyle) -> Self {
+        Self::themed(title.into(), style, false)
+    }
+
+    fn themed(title: String, style: InspectorStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
-            title: title.into(),
+            title,
             subtitle: "检查并编辑当前选择".into(),
             empty_message: "未选择对象".into(),
             categories: Vec::new(),
@@ -186,6 +204,7 @@ impl Inspector {
             content_bounds: zero_rect(),
             active_editor: None,
             pressed_category: None,
+            theme_managed,
             dirty: true,
         }
     }
@@ -281,11 +300,12 @@ impl Inspector {
     }
 
     pub fn style_mut(&mut self) -> &mut InspectorStyle {
+        self.theme_managed = false;
         self.dirty = true;
         &mut self.style
     }
 
-    pub fn update_interaction(&mut self, interaction: WidgetInteraction) -> InspectorResponse {
+    pub fn update_interaction(&mut self, interaction: EventState) -> InspectorResponse {
         let mut response = InspectorResponse::default();
         let pointer = interaction.pointer;
 
@@ -414,6 +434,65 @@ impl Inspector {
 impl Widget for Inspector {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
+    }
+
+    fn apply_event_state(
+        &mut self,
+        mut interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        interaction.focus |= self.has_text_focus();
+        let response = Inspector::update_interaction(self, interaction);
+        let layout_requested = response
+            .events
+            .iter()
+            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
+        let active_keys = self
+            .categories
+            .iter()
+            .filter(|category| category.expanded)
+            .map(|category| category.key.clone())
+            .collect::<Vec<_>>();
+        let actions = response
+            .events
+            .into_iter()
+            .map(|event| match event {
+                InspectorEvent::ValueChanged { key, value } => {
+                    UiAction::new(self.id, UiActionKind::ValueChanged).with_value(
+                        UiActionValue::Property {
+                            key,
+                            value: inspector_action_value(value),
+                        },
+                    )
+                }
+                InspectorEvent::CategoryToggled { key, expanded } => UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Expansion {
+                    key,
+                    active_keys: active_keys.clone(),
+                }),
+                InspectorEvent::Submitted { key } => {
+                    UiAction::new(self.id, UiActionKind::Submitted)
+                        .with_value(UiActionValue::Text(key))
+                }
+            })
+            .collect();
+        WidgetUpdate {
+            actions,
+            layout_requested,
+            ..WidgetUpdate::default()
+        }
     }
 
     fn is_focusable(&self) -> bool {
@@ -577,12 +656,39 @@ impl Widget for Inspector {
         }
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        if !self.theme_managed {
+            return;
+        }
+        self.style = InspectorStyle::from_theme(theme);
+        for category in &mut self.categories {
+            for row in &mut category.rows {
+                apply_editor_style(&mut row.editor, &self.style);
+            }
+        }
+        self.dirty = true;
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+fn inspector_action_value(value: InspectorValue) -> UiPropertyValue {
+    match value {
+        InspectorValue::Text(value) => UiPropertyValue::Text(value),
+        InspectorValue::Number(value) => UiPropertyValue::Number(value),
+        InspectorValue::Boolean(value) => UiPropertyValue::Boolean(value),
+        InspectorValue::Vector2(value) => UiPropertyValue::Vector2(value),
+        InspectorValue::Vector3(value) => UiPropertyValue::Vector3(value),
+        InspectorValue::Choice { selected, options } => {
+            UiPropertyValue::Choice { selected, options }
+        }
+        InspectorValue::ReadOnly(value) => UiPropertyValue::ReadOnly(value),
     }
 }
 
@@ -617,6 +723,13 @@ pub struct InspectorStyle {
 
 impl Default for InspectorStyle {
     fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl InspectorStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let palette = theme.palette;
         Self {
             min_size: Vec2::new(280.0, 480.0),
             padding: Vec2::new(12.0, 8.0),
@@ -626,19 +739,19 @@ impl Default for InspectorStyle {
             label_width: 104.0,
             editor_margin_y: 3.0,
             vector_gap: 3.0,
-            background: Color32::from_rgb(27, 30, 36),
-            header_background: Color32::from_rgb(31, 35, 42),
-            category_background: Color32::from_rgb(39, 43, 51),
-            row_background: Color32::from_rgb(28, 31, 37),
-            empty_background: Color32::from_rgb(22, 24, 29),
-            border_color: Color32::from_rgb(49, 54, 63),
-            row_separator: Color32::from_rgb(38, 42, 49),
-            title_color: Color32::from_rgb(225, 230, 238),
-            category_text_color: Color32::from_rgb(205, 212, 222),
-            label_color: Color32::from_rgb(166, 175, 188),
-            value_color: Color32::from_rgb(218, 224, 232),
-            muted_color: Color32::from_rgb(112, 123, 138),
-            accent_color: Color32::from_rgb(46, 144, 205),
+            background: palette.surface,
+            header_background: palette.surface,
+            category_background: palette.elevated,
+            row_background: palette.surface,
+            empty_background: palette.canvas,
+            border_color: palette.border,
+            row_separator: palette.border,
+            title_color: palette.text,
+            category_text_color: palette.text,
+            label_color: palette.muted,
+            value_color: palette.text,
+            muted_color: palette.muted,
+            accent_color: palette.accent,
             title_offset: Vec2::new(14.0, 12.0),
             subtitle_offset: Vec2::new(14.0, 38.0),
             title_font_size: 15.0,
@@ -680,6 +793,26 @@ fn editor_for(property: &InspectorProperty, style: &InspectorStyle) -> PropertyE
             dirty: true,
         },
         InspectorValue::ReadOnly(_) => PropertyEditor::ReadOnly,
+    }
+}
+
+fn apply_editor_style(editor: &mut PropertyEditor, style: &InspectorStyle) {
+    match editor {
+        PropertyEditor::Text(editor) => *editor.style_mut() = text_style(style),
+        PropertyEditor::Number(editor) => *editor.style_mut() = number_style(style),
+        PropertyEditor::Boolean(editor) => *editor.style_mut() = switch_style(style),
+        PropertyEditor::Vector2(editors) => {
+            for editor in editors {
+                *editor.style_mut() = number_style(style);
+            }
+        }
+        PropertyEditor::Vector3(editors) => {
+            for editor in editors {
+                *editor.style_mut() = number_style(style);
+            }
+        }
+        PropertyEditor::Choice { dirty, .. } => *dirty = true,
+        PropertyEditor::ReadOnly => {}
     }
 }
 
@@ -807,7 +940,7 @@ fn update_row(
     let key = row.property.key.clone();
     match &mut row.editor {
         PropertyEditor::Text(editor) => {
-            let event = editor.update_interaction(WidgetInteraction {
+            let event = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -827,7 +960,7 @@ fn update_row(
             }
         }
         PropertyEditor::Number(editor) => {
-            let event = editor.update_interaction(WidgetInteraction {
+            let event = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -843,7 +976,7 @@ fn update_row(
             }
         }
         PropertyEditor::Boolean(editor) => {
-            if let SwitchEvent::Toggled(value) = editor.update_interaction(WidgetInteraction {
+            if let SwitchEvent::Toggled(value) = editor.update_interaction(EventState {
                 pointer,
                 focus: focus.is_some(),
                 focus_visible: focus.is_some() && focus_visible,
@@ -861,7 +994,7 @@ fn update_row(
             for (component, editor) in editors.iter_mut().enumerate() {
                 let active = focus.is_some_and(|focus| focus.component == component);
                 changed |= !matches!(
-                    editor.update_interaction(WidgetInteraction {
+                    editor.update_interaction(EventState {
                         pointer,
                         focus: active,
                         focus_visible: active && focus_visible,
@@ -884,7 +1017,7 @@ fn update_row(
             for (component, editor) in editors.iter_mut().enumerate() {
                 let active = focus.is_some_and(|focus| focus.component == component);
                 changed |= !matches!(
-                    editor.update_interaction(WidgetInteraction {
+                    editor.update_interaction(EventState {
                         pointer,
                         focus: active,
                         focus_visible: active && focus_visible,
@@ -1054,9 +1187,10 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 mod tests {
     use super::super::PointerState;
     use super::*;
+    use crate::motion::MotionTheme;
 
     fn click(inspector: &mut Inspector, position: Vec2) -> InspectorResponse {
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: true,
@@ -1064,7 +1198,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: false,
@@ -1096,6 +1230,43 @@ mod tests {
     }
 
     #[test]
+    fn theme_switch_preserves_editor_identity_value_and_focus() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
+            InspectorProperty::new(
+                "node.title",
+                "标题",
+                InspectorValue::Text("Original".into()),
+            ),
+        )]);
+        let focus = EditorFocus {
+            category: 0,
+            property: 0,
+            component: 0,
+        };
+        inspector.active_editor = Some(focus);
+        let original_id = match &mut inspector.categories[0].rows[0].editor {
+            PropertyEditor::Text(editor) => {
+                editor.set_text("正在编辑");
+                editor.id()
+            }
+            _ => unreachable!(),
+        };
+
+        inspector.apply_theme(&Theme::light());
+
+        assert_eq!(inspector.active_editor, Some(focus));
+        match &inspector.categories[0].rows[0].editor {
+            PropertyEditor::Text(editor) => {
+                assert_eq!(editor.id(), original_id);
+                assert_eq!(editor.text(), "正在编辑");
+                assert_eq!(editor.style().text_color, Theme::light().palette.text);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
     fn boolean_editor_emits_stable_property_key() {
         let mut inspector = Inspector::new("Details");
         inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
@@ -1117,6 +1288,57 @@ mod tests {
     }
 
     #[test]
+    fn runtime_action_preserves_typed_property_value() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
+            InspectorProperty::new("node.enabled", "启用", InspectorValue::Boolean(true)),
+        )]);
+        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
+        let bounds = match &inspector.categories[0].rows[0].editor {
+            PropertyEditor::Boolean(editor) => editor.bounds(),
+            _ => panic!("expected boolean editor"),
+        };
+        let position = bounds.min + bounds.size() * 0.5;
+
+        Widget::apply_event_state(
+            &mut inspector,
+            EventState {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        let output = Widget::apply_event_state(
+            &mut inspector,
+            EventState {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+
+        assert_eq!(output.actions.len(), 1);
+        assert_eq!(output.actions[0].kind, UiActionKind::ValueChanged);
+        assert_eq!(
+            output.actions[0].value,
+            UiActionValue::Property {
+                key: "node.enabled".to_owned(),
+                value: UiPropertyValue::Boolean(false),
+            }
+        );
+    }
+
+    #[test]
     fn text_editor_accepts_text_edit_state() {
         let mut inspector = Inspector::new("Details");
         inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
@@ -1127,7 +1349,7 @@ mod tests {
             PropertyEditor::Text(editor) => editor.bounds(),
             _ => panic!("expected text editor"),
         };
-        inspector.update_interaction(WidgetInteraction {
+        inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position: bounds.max - Vec2::new(4.0, bounds.height() * 0.5),
                 pressed: true,
@@ -1135,7 +1357,7 @@ mod tests {
             }),
             ..Default::default()
         });
-        let response = inspector.update_interaction(WidgetInteraction {
+        let response = inspector.update_interaction(EventState {
             focus: true,
             focus_visible: true,
             text_edit: Some(TextEditState {

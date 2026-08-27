@@ -34,62 +34,49 @@ pub mod renderer;
 pub mod runtime;
 /// 样式与外观描述，包括间距、颜色与主题。
 pub mod style;
+mod widget_api;
 /// 各种交互控件与复合组件。
 pub mod widgets;
 
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
-    DeclarativeUi, ResolvedStyle, StyleSheet, UiBinding, UiDocument, UiElement, UiValue,
-    WidgetFactoryRegistry,
+    DeclarativeImageResource, DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet,
+    UiBinding, UiDocument, UiElement, UiValue, WidgetBindingAdapter, WidgetBuildContext,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
-pub use font::{FontAtlas, FontId, SharedFontAtlas};
+pub use font::{
+    FontAtlas, FontDatabase, FontFamily, FontFamilyList, FontId, FontLoadError, FontManager,
+    FontRegistrationReport, FontRequest, FontResolution, FontResolutionStatus, FontRole,
+    FontSourceKind, FontStyle, FontWeight, SharedFontAtlas, TextLayoutOptions,
+};
 /// 视觉框架的构建块（容器、边距、阴影等）。
-pub use frame::{Frame, Margin, Shadow};
+pub use frame::{
+    Frame, FrameBrush, FrameRects, FrameRole, Margin, NineSliceBrush, SdfBrush, SdfGlow, Shadow,
+};
 /// UI 图片图集相关的类型。
-pub use image::{ImageHandle, ImageInfo, SharedImageAtlas, UiTextureAtlas};
+pub use image::{
+    ImageHandle, ImageInfo, NineSlice, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas,
+};
+/// Canonical platform-independent input frame consumed by [`UiRuntime`].
+pub use input::UiInputFrame;
 /// UI 交互缓动的公共类型。
-pub use motion::{InteractionMotion, MotionTheme, TransitionSpec};
+pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。
 pub use renderer::{Renderer, StrokeStyle};
 /// UI 运行时入口。
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
 pub use style::{
-    FrameVisuals, Spacing as FrameSpacing, Style, Theme, ThemeMetrics, ThemeMode, ThemePalette,
+    FrameTheme, FrameVisuals, Spacing as FrameSpacing, SrgbColor, StyleOverride, Theme,
+    ThemeDefinition, ThemeDensity, ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition,
+    ThemeTypography, ThemeValidationError, TypographyToken, color_from_srgb, color_from_srgb_rgba,
+    contrast_ratio,
 };
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
-pub use widgets::{
-    Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
-    BadgeStatus, BadgeStyle, Button, ButtonEvent, ButtonStyle, ButtonVisual, Canvas,
-    CanvasTransform, Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual, Collapse,
-    CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize, CollapseStyle,
-    CollapseTrigger, ColorPicker, ColorPickerEvent, ColorPickerPart, ColorPickerStyle, ContextMenu,
-    ContextMenuEvent, ContextMenuStyle, CursorIcon, DatePicker, DatePickerEvent, DatePickerStyle,
-    DateValue, DetailsPanel, Divider, DividerOrientation, DividerStyle, DockItem, DockPanel,
-    DockPanelStyle, DockRegion, DockSize, Dropdown, DropdownEvent, DropdownOpenSource,
-    DropdownPlacement, DropdownStyle, DropdownTrigger, FrameContainer, GridPanel, HBox, Icon,
-    IconStyle, Image, ImageAlignment, ImageDrawType, ImageFill, ImageFillDirection, ImageFit,
-    ImageNineSlice, ImageSource, ImageStyle, ImageTiling, InputNumber, InputNumberEvent,
-    InputNumberStyle, Inspector, InspectorCategory, InspectorEvent, InspectorProperty,
-    InspectorResponse, InspectorStyle, InspectorValue, Label, LabelStyle, ListItem, ListItemId,
-    ListView, ListViewEvent, ListViewStyle, Menu, MenuEntry, MenuError, MenuEvent, MenuItem,
-    MenuItemId, MenuMode, MenuStyle, Message, MessageCloseReason, MessageConfig, MessageEvent,
-    MessageId, MessageItem, MessageKind, MessageStyle, Modal, ModalEvent, ModalStyle,
-    NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Panel, PointerState, Popconfirm,
-    PopconfirmEvent, PopconfirmStyle, Popover, PopoverEvent, PopoverStyle, ProgressBar,
-    ProgressBarStyle, RadioButton, RadioButtonEvent, RadioButtonStyle, RadioVisual, RetainerPanel,
-    RetainerUpdateMode, SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl,
-    SegmentedEvent, SegmentedStyle, Select, SelectEvent, SelectStyle, SizeBox, Slider,
-    SliderResponse, SliderStyle, Switch, SwitchEvent, SwitchStyle, TabEvent, TabId, TabPage,
-    TabStyle, TabView, Text, TextEditState, TextInput, TextInputEvent, TextInputStyle, TextStyle,
-    TimePicker, TimePickerEvent, TimePickerStyle, TimeValue, TreeNode, TreeNodeId, TreeView,
-    TreeViewEvent, TreeViewStyle, UiFrame, UiInput, UiScene, UniformGridPanel, VBox, Widget,
-    WidgetId, WidgetInteraction, WidgetInvalidation, WidgetRef, Window, WindowEvent, WindowStyle,
-    WrapBox,
-};
+pub use widget_api::*;
 
 #[cfg(test)]
 mod tests {

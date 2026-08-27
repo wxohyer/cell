@@ -2,9 +2,95 @@ use std::any::Any;
 
 use math::{Rect, Vec2};
 
-use crate::{renderer::Renderer, style::Theme};
+use crate::{
+    motion::MotionTheme,
+    renderer::Renderer,
+    style::Theme,
+    widgets::overlay::{OverlayDescriptor, OverlayDismissReason},
+};
 
-use super::{event_context::EventContext, ui_event::UiEvent, widget_id::WidgetId};
+use super::{
+    PointerEventKind, UiEventPhase,
+    event_context::EventContext,
+    interaction::EventState,
+    runtime_update::WidgetUpdate,
+    state::{FocusPolicy, LayoutParticipation, WidgetSemantics, WidgetState, WidgetVisibility},
+    ui_event::{UiEvent, UiEventKind},
+    widget_id::WidgetId,
+};
+
+/// Size range supplied by a parent during the measure pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutConstraints {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+impl LayoutConstraints {
+    pub fn new(min: Vec2, max: Vec2) -> Self {
+        let min = Vec2::new(min.x.max(0.0), min.y.max(0.0));
+        let max = Vec2::new(max.x.max(min.x), max.y.max(min.y));
+        Self { min, max }
+    }
+
+    pub fn loose(max: Vec2) -> Self {
+        Self::new(Vec2::ZERO, max)
+    }
+
+    pub fn tight(size: Vec2) -> Self {
+        let size = Vec2::new(size.x.max(0.0), size.y.max(0.0));
+        Self {
+            min: size,
+            max: size,
+        }
+    }
+
+    pub fn constrain(self, size: Vec2) -> Vec2 {
+        let size = Vec2::new(
+            if size.x.is_finite() {
+                size.x.max(0.0)
+            } else {
+                self.min.x
+            },
+            if size.y.is_finite() {
+                size.y.max(0.0)
+            } else {
+                self.min.y
+            },
+        );
+        Vec2::new(
+            size.x.clamp(self.min.x, self.max.x),
+            size.y.clamp(self.min.y, self.max.y),
+        )
+    }
+
+    /// Removes symmetric padding while preserving normalized min/max bounds.
+    pub fn deflate(self, padding: Vec2) -> Self {
+        let padding = Vec2::new(
+            if padding.x.is_finite() {
+                padding.x.max(0.0)
+            } else {
+                0.0
+            },
+            if padding.y.is_finite() {
+                padding.y.max(0.0)
+            } else {
+                0.0
+            },
+        );
+        let delta = padding * 2.0;
+        Self::new(
+            Vec2::new(
+                (self.min.x - delta.x).max(0.0),
+                (self.min.y - delta.y).max(0.0),
+            ),
+            Vec2::new(
+                (self.max.x - delta.x).max(0.0),
+                (self.max.y - delta.y).max(0.0),
+            ),
+        )
+    }
+}
 
 /// The minimum work required to make a widget's current state visible.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
@@ -38,12 +124,55 @@ pub trait Widget: Any {
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。
     fn preferred_size(&self) -> Vec2;
+    /// Measures desired size without assigning final coordinates.
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.preferred_size())
+    }
     /// 根据父布局给出的矩形重新计算自身与子控件位置。
     fn layout(&mut self, origin: Vec2, max_size: Vec2);
+    /// Assigns the final rectangle produced by the parent arrange pass.
+    fn arrange(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
+    /// Whether this widget consumes a slot in a flow/grid layout.
+    fn layout_participation(&self) -> LayoutParticipation {
+        LayoutParticipation::Flow
+    }
     /// 控件在画布上的实际矩形。
     fn bounds(&self) -> Rect;
+    /// Common visibility used consistently by layout, paint, input, focus, and semantics.
+    fn visibility(&self) -> WidgetVisibility {
+        WidgetVisibility::Visible
+    }
+    /// Whether the widget can currently respond to user interaction.
+    fn is_enabled(&self) -> bool {
+        true
+    }
     /// 将绘制命令写入渲染器。
     fn render(&self, renderer: &mut Renderer);
+    /// Describes a visible portal/overlay owned by this widget, if any.
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        None
+    }
+    /// Applies a dismissal selected by the global Overlay Manager.
+    ///
+    /// Returning `None` means this widget does not own a dismissible overlay.
+    fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
+        None
+    }
+    /// Paints the detached overlay portion. Inline widgets keep `render` separate.
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render(renderer);
+    }
+    /// Supplies the scene viewport used to place detached overlays.
+    ///
+    /// The scene calls this after layout. Widgets without detached content can
+    /// keep the default no-op implementation.
+    fn prepare_overlay(&mut self, _viewport: Rect) {}
+    /// Returns the logical caret rectangle used by the platform IME candidate window.
+    fn ime_cursor_rect(&self) -> Option<Rect> {
+        None
+    }
     /// 控件当前是否需要重新生成几何。
     fn is_dirty(&self) -> bool;
     /// Describes invalidation owned by this node, excluding descendants.
@@ -60,6 +189,14 @@ pub trait Widget: Any {
     fn visit_children(&self, _visitor: &mut dyn FnMut(&dyn Widget)) {}
     /// Visits active structural children in paint order.
     fn visit_children_mut(&mut self, _visitor: &mut dyn FnMut(&mut dyn Widget)) {}
+    /// Visits every owned child, including inactive pages used by ID lookup.
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.visit_children(visitor);
+    }
+    /// Mutable counterpart of [`Widget::visit_all_children`].
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.visit_children_mut(visitor);
+    }
     /// Returns true while this node requires another frame without new input.
     fn needs_frame(&self) -> bool {
         false
@@ -68,14 +205,124 @@ pub trait Widget: Any {
     fn is_focusable(&self) -> bool {
         false
     }
+    /// Declares how the widget participates in pointer and sequential focus.
+    fn focus_policy(&self) -> FocusPolicy {
+        if self.is_focusable() {
+            FocusPolicy::Strong
+        } else {
+            FocusPolicy::None
+        }
+    }
+    /// Stable ordering key used before structural paint order during Tab navigation.
+    fn tab_index(&self) -> i32 {
+        0
+    }
+    /// Whether this node currently participates in pointer hit testing.
+    fn hit_test_visible(&self) -> bool {
+        true
+    }
+    /// Returns platform-neutral accessibility information for this widget.
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::default()
+    }
+    /// Returns the common state consumed by scene services without downcasting.
+    fn widget_state(&self) -> WidgetState {
+        WidgetState {
+            id: self.id(),
+            bounds: self.bounds(),
+            visibility: self.visibility(),
+            layout_participation: self.layout_participation(),
+            enabled: self.is_enabled(),
+            hit_test_visible: self.hit_test_visible(),
+            invalidation: self.invalidation(),
+            focus_policy: self.focus_policy(),
+            tab_index: self.tab_index(),
+            semantics: self.semantics(),
+        }
+    }
+    /// Optional clip restricting which part of the node can route hits to children.
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        None
+    }
+    /// Paint-space translation applied to descendants without changing their
+    /// retained layout geometry. Scroll containers use this to move a subtree
+    /// without re-running child measure or layout.
+    fn children_translation(&self) -> Vec2 {
+        Vec2::ZERO
+    }
+    /// Lets node-owned chrome (splitters, tab bars) win before child traversal.
+    fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
+        false
+    }
+    /// Applies the normalized state for one routed event and emits widget-independent output.
+    fn apply_event_state(
+        &mut self,
+        _interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Advances animations and timers without replaying input for routed widgets.
+    fn update_frame(&mut self, _delta_seconds: f32, _motion_theme: MotionTheme) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Applies a logical-pixel scroll delta when this widget can consume it.
+    fn handle_scroll(&mut self, _delta: Vec2) -> bool {
+        false
+    }
     /// Applies runtime theme roles owned by this widget.
     fn apply_theme(&mut self, _theme: &Theme) {}
     /// 允许向下转型。
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    /// 处理从 UI 场景分发的事件，默认实现为空。
-    fn handle_event(&mut self, _ctx: &mut EventContext<'_>, _event: &UiEvent) {}
+    /// Handles one routed event through the shared normalization path.
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
+    }
 }
 
 /// 简化 Box<dyn Widget> 的类型别名。
 pub type WidgetRef = Box<dyn Widget>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_constraints_normalize_and_constrain_each_axis() {
+        let constraints = LayoutConstraints::new(Vec2::new(20.0, 10.0), Vec2::new(5.0, 40.0));
+        assert_eq!(constraints.min, Vec2::new(20.0, 10.0));
+        assert_eq!(constraints.max, Vec2::new(20.0, 40.0));
+        assert_eq!(
+            constraints.constrain(Vec2::new(100.0, 0.0)),
+            Vec2::new(20.0, 10.0)
+        );
+
+        let tight = LayoutConstraints::tight(Vec2::new(64.0, 32.0));
+        assert_eq!(tight.constrain(Vec2::ZERO), Vec2::new(64.0, 32.0));
+
+        let inner = LayoutConstraints::new(Vec2::new(20.0, 12.0), Vec2::new(100.0, 80.0))
+            .deflate(Vec2::new(8.0, 10.0));
+        assert_eq!(inner.min, Vec2::new(4.0, 0.0));
+        assert_eq!(inner.max, Vec2::new(84.0, 60.0));
+        assert_eq!(
+            constraints.constrain(Vec2::new(f32::NAN, f32::INFINITY)),
+            constraints.min
+        );
+    }
+}

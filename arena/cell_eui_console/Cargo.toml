@@ -12,7 +12,7 @@ cell_core = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
-input = { path = "../../input", default-features = false, features = ["eui"] }
+input = { path = "../../input", default-features = false }
 math = { path = "../../math" }
 uuid = { workspace = true, features = ["v4"] }
 

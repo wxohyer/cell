@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 cell_core = { workspace = true }
 eui = { path = "../../eui" }
-input = { path = "../../input", default-features = false, features = ["eui"] }
+input = { path = "../../input", default-features = false }
 math = { path = "../../math" }
 render = { path = "../../render" }
 env_logger = { workspace = true }

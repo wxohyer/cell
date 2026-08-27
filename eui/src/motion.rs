@@ -99,6 +99,43 @@ pub struct SelectionPositionMotion {
     value: Transition<f32>,
 }
 
+/// Reversible 0..1 channel for drawers, sheets, and other overlay surfaces.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverlayMotion {
+    value: Transition<f32>,
+}
+
+impl OverlayMotion {
+    pub fn value(&self) -> f32 {
+        self.value.value()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.value.is_active()
+    }
+
+    /// Returns whether the channel still needs a frame to observe or reach
+    /// the requested visibility. External application mutations can change a
+    /// widget target after the scene has already produced its frame summary;
+    /// the target mismatch keeps the host awake until the next scene update
+    /// retargets the transition.
+    pub fn needs_update(&self, visible: bool) -> bool {
+        self.is_active() || self.value.target() != progress_target(visible)
+    }
+
+    pub fn update(&mut self, visible: bool, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let before = self.value();
+        let spec = theme.spec(visible, theme.overlay, theme.overlay);
+        retarget(&mut self.value, visible, spec);
+        self.value.advance(delta_seconds);
+        before != self.value()
+    }
+
+    pub fn snap_to(&mut self, visible: bool) {
+        self.value.snap_to(progress_target(visible));
+    }
+}
+
 impl SelectionMotion {
     pub fn value(&self) -> f32 {
         self.value.value()
@@ -233,6 +270,18 @@ mod tests {
         assert_eq!(motion.press(), 1.0);
         assert_eq!(motion.focus(), 1.0);
         assert!(!motion.is_active());
+    }
+
+    #[test]
+    fn overlay_reports_an_external_target_change_before_first_advance() {
+        let mut motion = OverlayMotion::default();
+        assert!(!motion.needs_update(false));
+        assert!(motion.needs_update(true));
+
+        motion.update(true, 0.0, MotionTheme::default());
+        assert!(motion.needs_update(true));
+        motion.update(true, 1.0, MotionTheme::default());
+        assert!(!motion.needs_update(true));
     }
 
     #[test]

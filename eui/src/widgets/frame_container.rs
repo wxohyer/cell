@@ -1,13 +1,60 @@
 //! 视觉装饰容器：用 `Frame` 包裹一个子控件，绘制背景、描边和阴影。
 
-use math::{Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::Frame,
+    frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
     renderer::{Renderer, StrokeStyle},
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    style::{StyleOverride, Theme},
+    widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FrameClip {
+    #[default]
+    None,
+    ContentRect,
+    FillRect,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FrameOverrides {
+    inner_margin: StyleOverride<Margin>,
+    outer_margin: StyleOverride<Margin>,
+    fill: StyleOverride<Option<Color32>>,
+    brush: StyleOverride<FrameBrush>,
+    stroke: StyleOverride<Option<Stroke>>,
+    rounding: StyleOverride<CornerRadii>,
+    shadow: StyleOverride<Shadow>,
+}
+
+impl FrameOverrides {
+    fn apply(self, mut frame: Frame) -> Frame {
+        if let StyleOverride::Override(value) = self.inner_margin {
+            frame = frame.with_inner_margin(value);
+        }
+        if let StyleOverride::Override(value) = self.outer_margin {
+            frame = frame.with_outer_margin(value);
+        }
+        if let StyleOverride::Override(value) = self.fill {
+            frame = frame.with_fill(value);
+        }
+        if let StyleOverride::Override(value) = self.brush {
+            frame = frame.with_brush(value);
+        }
+        if let StyleOverride::Override(value) = self.stroke {
+            frame = frame.with_stroke(value);
+        }
+        if let StyleOverride::Override(value) = self.rounding {
+            frame = frame.with_rounding(value);
+        }
+        if let StyleOverride::Override(value) = self.shadow {
+            frame = frame.with_shadow(value);
+        }
+        frame
+    }
+}
 
 /// 装饰型容器控件，使用 [`Frame`] 为内部子控件绘制背景、描边与阴影。
 ///
@@ -16,10 +63,16 @@ use crate::{
 pub struct FrameContainer {
     id: WidgetId,
     frame: Frame,
+    role: Option<FrameRole>,
+    overrides: FrameOverrides,
+    theme: Theme,
+    clip: FrameClip,
     content: WidgetRef,
     bounds: Rect,
+    fill_rect: Rect,
     content_rect: Rect,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl FrameContainer {
@@ -28,11 +81,25 @@ impl FrameContainer {
         Self {
             id: Uuid::new_v4(),
             frame,
+            role: None,
+            overrides: FrameOverrides::default(),
+            theme: Theme::default(),
+            clip: FrameClip::None,
             content,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            fill_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_rect: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            layout_dirty: true,
         }
+    }
+
+    pub fn themed(role: FrameRole, content: WidgetRef) -> Self {
+        let theme = Theme::default();
+        let mut container = Self::new(Frame::from_role(role, &theme), content);
+        container.role = Some(role);
+        container.theme = theme;
+        container
     }
 
     /// 访问底层的帧配置。
@@ -42,8 +109,108 @@ impl FrameContainer {
 
     /// 修改底层的帧配置，并标记需要重新绘制。
     pub fn frame_mut(&mut self) -> &mut Frame {
+        self.role = None;
+        self.overrides = FrameOverrides::default();
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.frame
+    }
+
+    pub fn set_frame(&mut self, frame: Frame) {
+        self.role = None;
+        self.overrides = FrameOverrides::default();
+        self.apply_frame(frame);
+    }
+
+    fn apply_frame(&mut self, frame: Frame) {
+        if self.frame == frame {
+            return;
+        }
+        let layout_changed = self.frame.inner_margin() != frame.inner_margin()
+            || self.frame.outer_margin() != frame.outer_margin()
+            || self.frame.stroke().map(|stroke| stroke.width)
+                != frame.stroke().map(|stroke| stroke.width);
+        self.frame = frame;
+        self.dirty = true;
+        self.layout_dirty |= layout_changed;
+    }
+
+    pub fn role(&self) -> Option<FrameRole> {
+        self.role
+    }
+
+    pub fn set_role(&mut self, role: Option<FrameRole>) {
+        if self.role == role {
+            return;
+        }
+        self.role = role;
+        self.overrides = FrameOverrides::default();
+        let frame = role
+            .map(|role| Frame::from_role(role, &self.theme))
+            .unwrap_or(self.frame);
+        self.apply_frame(frame);
+    }
+
+    pub fn clip(&self) -> FrameClip {
+        self.clip
+    }
+
+    pub fn set_clip(&mut self, clip: FrameClip) {
+        if self.clip != clip {
+            self.clip = clip;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_inner_margin(&mut self, margin: Margin) {
+        if self.role.is_some() {
+            self.overrides.inner_margin = StyleOverride::explicit(margin);
+        }
+        self.apply_frame(self.frame.with_inner_margin(margin));
+    }
+
+    pub fn set_outer_margin(&mut self, margin: Margin) {
+        if self.role.is_some() {
+            self.overrides.outer_margin = StyleOverride::explicit(margin);
+        }
+        self.apply_frame(self.frame.with_outer_margin(margin));
+    }
+
+    pub fn set_fill(&mut self, fill: Option<Color32>) {
+        if self.role.is_some() {
+            self.overrides.fill = StyleOverride::explicit(fill);
+            self.overrides.brush = StyleOverride::Inherited;
+        }
+        self.apply_frame(self.frame.with_fill(fill));
+    }
+
+    pub fn set_brush(&mut self, brush: FrameBrush) {
+        if self.role.is_some() {
+            self.overrides.brush = StyleOverride::explicit(brush);
+            self.overrides.fill = StyleOverride::Inherited;
+        }
+        self.apply_frame(self.frame.with_brush(brush));
+    }
+
+    pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
+        if self.role.is_some() {
+            self.overrides.stroke = StyleOverride::explicit(stroke);
+        }
+        self.apply_frame(self.frame.with_stroke(stroke));
+    }
+
+    pub fn set_rounding(&mut self, rounding: CornerRadii) {
+        if self.role.is_some() {
+            self.overrides.rounding = StyleOverride::explicit(rounding);
+        }
+        self.apply_frame(self.frame.with_rounding(rounding));
+    }
+
+    pub fn set_shadow(&mut self, shadow: Shadow) {
+        if self.role.is_some() {
+            self.overrides.shadow = StyleOverride::explicit(shadow);
+        }
+        self.apply_frame(self.frame.with_shadow(shadow));
     }
 
     /// 获取子控件的不可变引用。
@@ -60,6 +227,7 @@ impl FrameContainer {
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn total_margin_size(&self) -> Vec2 {
@@ -74,9 +242,23 @@ impl Widget for FrameContainer {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let content = self.content.preferred_size();
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         let margin = self.total_margin_size();
-        Vec2::new(content.x + margin.x, content.y + margin.y)
+        let content_constraints = LayoutConstraints::new(
+            Vec2::new(
+                (constraints.min.x - margin.x).max(0.0),
+                (constraints.min.y - margin.y).max(0.0),
+            ),
+            Vec2::new(
+                (constraints.max.x - margin.x).max(0.0),
+                (constraints.max.y - margin.y).max(0.0),
+            ),
+        );
+        let content = self.content.measure(content_constraints);
+        constraints.constrain(Vec2::new(content.x + margin.x, content.y + margin.y))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -90,16 +272,25 @@ impl Widget for FrameContainer {
             self.dirty = true;
         }
 
-        let content_rect = self.frame.content_rect_from_outer(new_bounds);
+        let rects = self.frame.layout_rects(new_bounds);
+        let content_rect = rects.content;
         let size = Vec2::new(
             (content_rect.width()).max(0.0),
             (content_rect.height()).max(0.0),
         );
-        self.content.layout(content_rect.min, size);
+        self.content.arrange(Rect::from_min_max(
+            content_rect.min,
+            content_rect.min + size,
+        ));
         if self.content_rect.min != content_rect.min || self.content_rect.max != content_rect.max {
             self.content_rect = content_rect;
             self.dirty = true;
         }
+        if self.fill_rect != rects.fill {
+            self.fill_rect = rects.fill;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -107,7 +298,7 @@ impl Widget for FrameContainer {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let fill_rect = self.frame.fill_rect(self.content_rect);
+        let fill_rect = self.fill_rect;
         let stroke = self
             .frame
             .stroke()
@@ -124,17 +315,94 @@ impl Widget for FrameContainer {
             None
         };
 
-        if self.frame.fill().is_some() || stroke.is_some() || shadow.is_some() {
+        if shadow.is_some() {
             renderer.draw_rounded_rect_with_shadow(
                 fill_rect,
                 self.frame.rounding(),
-                self.frame.fill(),
-                stroke,
+                None,
+                None,
                 shadow,
             );
         }
+        match self.frame.brush() {
+            FrameBrush::None => {}
+            FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
+                fill_rect,
+                self.frame.rounding(),
+                Some(fill),
+                None,
+                None,
+            ),
+            FrameBrush::NineSlice(brush) => {
+                if let Some(info) = renderer.image_info(brush.image) {
+                    renderer.draw_nine_slice(
+                        fill_rect,
+                        &info,
+                        brush.slice,
+                        brush.tint,
+                        false,
+                        false,
+                    );
+                }
+            }
+            FrameBrush::SdfNineSlice(brush) => {
+                if let Some(info) = renderer.image_info(brush.image) {
+                    let range = if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
+                        brush.distance_range
+                    } else {
+                        info.sdf_distance_range.unwrap_or(1.0)
+                    };
+                    if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
+                        renderer.draw_sdf_glow_nine_slice(
+                            fill_rect,
+                            &info,
+                            brush.slice,
+                            range,
+                            glow.width,
+                            glow.color,
+                        );
+                    }
+                    renderer.draw_sdf_fill_nine_slice(
+                        fill_rect,
+                        &info,
+                        brush.slice,
+                        range,
+                        brush.fill,
+                    );
+                    if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
+                        renderer.draw_sdf_stroke_nine_slice(
+                            fill_rect,
+                            &info,
+                            brush.slice,
+                            range,
+                            stroke,
+                        );
+                    }
+                }
+            }
+        }
+        if stroke.is_some() {
+            renderer.draw_rounded_rect_with_shadow(
+                fill_rect,
+                self.frame.rounding(),
+                None,
+                stroke,
+                None,
+            );
+        }
 
+        let clip = match self.clip {
+            FrameClip::None => None,
+            FrameClip::ContentRect => Some(self.content_rect),
+            FrameClip::FillRect => Some(self.fill_rect),
+        };
+        if let Some(clip) = clip {
+            renderer.push_clip(clip);
+        }
         renderer.render_widget(self.content.as_ref());
+        if clip.is_some() {
+            renderer.pop_clip();
+        }
     }
 
     fn is_dirty(&self) -> bool {
@@ -145,8 +413,10 @@ impl Widget for FrameContainer {
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             crate::widgets::widget::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
         } else {
             crate::widgets::widget::WidgetInvalidation::Clean
         }
@@ -154,6 +424,7 @@ impl Widget for FrameContainer {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.content.mark_clean();
     }
 
@@ -165,11 +436,163 @@ impl Widget for FrameContainer {
         visitor(self.content.as_mut());
     }
 
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
+        if let Some(role) = self.role {
+            self.apply_frame(self.overrides.apply(Frame::from_role(role, theme)));
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::{Label, Typography, TypographyEllipsis, WidgetInvalidation};
+    use crate::{FontAtlas, NineSlice, NineSliceBrush, SdfBrush, SdfGlow, UiTextureAtlas};
+
+    #[test]
+    fn paint_only_frame_changes_do_not_request_layout() {
+        let mut frame = FrameContainer::new(Frame::none(), Box::new(Label::new("content")));
+        frame.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        frame.mark_clean();
+
+        frame.set_fill(Some(Color32::from_rgb(20, 30, 40)));
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Paint);
+        frame.mark_clean();
+
+        frame.set_inner_margin(Margin::same(8.0));
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Layout);
+    }
+
+    #[test]
+    fn constrained_frame_keeps_child_and_fill_rectangles_valid() {
+        let mut frame = FrameContainer::new(
+            Frame::none()
+                .with_inner_margin(Margin::same(20.0))
+                .with_outer_margin(Margin::same(20.0)),
+            Box::new(Label::new("content")),
+        );
+        frame.layout(Vec2::ZERO, Vec2::new(10.0, 6.0));
+
+        assert!(frame.content_rect.min.x <= frame.content_rect.max.x);
+        assert!(frame.content_rect.min.y <= frame.content_rect.max.y);
+        assert!(frame.fill_rect.min.x <= frame.fill_rect.max.x);
+        assert!(frame.fill_rect.min.y <= frame.fill_rect.max.y);
+    }
+
+    #[test]
+    fn frame_measure_tracks_expanded_wrapped_typography_height() {
+        let mut paragraph = Typography::paragraph(
+            "Expanded typography must reflow the owning frame instead of painting outside it. \
+             Width-aware measurement keeps every wrapped line inside the parent container.",
+        );
+        paragraph.set_ellipsis(Some(TypographyEllipsis {
+            rows: 1,
+            expandable: true,
+            collapsible: true,
+            ..TypographyEllipsis::default()
+        }));
+
+        let mut frame = FrameContainer::new(
+            Frame::none().with_inner_margin(Margin::same(8.0)),
+            Box::new(paragraph),
+        );
+        let constraints = LayoutConstraints::loose(Vec2::new(220.0, f32::INFINITY));
+        let collapsed = frame.measure(constraints);
+
+        frame
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<Typography>()
+            .unwrap()
+            .set_expanded(true);
+        let expanded = frame.measure(constraints);
+        assert!(expanded.y > collapsed.y);
+
+        frame.layout(Vec2::ZERO, expanded);
+        let child_bounds = frame.content().bounds();
+        assert!(child_bounds.max.x <= frame.content_rect.max.x + 0.5);
+        assert!(child_bounds.max.y <= frame.content_rect.max.y + 0.5);
+    }
+
+    #[test]
+    fn managed_frame_tracks_theme_and_preserves_explicit_overrides() {
+        let mut frame = FrameContainer::themed(FrameRole::Surface, Box::new(Label::new("content")));
+        let custom_fill = Color32::from_rgb(10, 20, 30);
+        frame.set_fill(Some(custom_fill));
+        frame.apply_theme(&Theme::light());
+
+        assert_eq!(frame.role(), Some(FrameRole::Surface));
+        assert_eq!(frame.frame().fill(), Some(custom_fill));
+    }
+
+    #[test]
+    fn clip_changes_are_paint_only() {
+        let mut frame = FrameContainer::new(Frame::none(), Box::new(Label::new("content")));
+        frame.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
+        frame.mark_clean();
+        frame.set_clip(FrameClip::FillRect);
+
+        assert_eq!(frame.invalidation(), WidgetInvalidation::Paint);
+    }
+
+    #[test]
+    fn nine_slice_frame_uses_the_shared_grid_path() {
+        let mut atlas = UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_rgba8(16, 16, &[255; 16 * 16 * 4]);
+        let brush = FrameBrush::NineSlice(NineSliceBrush {
+            image: handle,
+            slice: NineSlice::new(4.0, 4.0, 4.0, 4.0),
+            tint: Color32::white(),
+        });
+        let mut frame =
+            FrameContainer::new(Frame::none().with_brush(brush), Box::new(Label::new("")));
+        frame.layout(Vec2::ZERO, Vec2::new(100.0, 60.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, Some(&atlas));
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.vertices.len(), 16);
+        assert_eq!(mesh.indices.len(), 54);
+    }
+
+    #[test]
+    fn sdf_frame_emits_fill_stroke_and_glow_grid_modes() {
+        let mut atlas = UiTextureAtlas::new(32, 32);
+        let handle = atlas.insert_sdf_rgba8(16, 16, &[128; 16 * 16 * 4], 12.0);
+        let brush = FrameBrush::SdfNineSlice(SdfBrush {
+            image: handle,
+            slice: NineSlice::new(4.0, 4.0, 4.0, 4.0),
+            distance_range: 0.0,
+            fill: Color32::white(),
+            stroke: Some(Stroke::new(2.0, Color32::from_rgb(20, 30, 40))),
+            glow: Some(SdfGlow {
+                color: Color32::from_rgba_unmultiplied(30, 60, 90, 120),
+                width: 6.0,
+            }),
+        });
+        let mut frame =
+            FrameContainer::new(Frame::none().with_brush(brush), Box::new(Label::new("")));
+        frame.layout(Vec2::ZERO, Vec2::new(100.0, 60.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, Some(&atlas));
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.vertices.len(), 48);
+        assert_eq!(mesh.indices.len(), 162);
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 6.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 7.0));
+        assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 8.0));
+        assert!(mesh.vertices.iter().all(|vertex| vertex.data[0] == 12.0));
     }
 }

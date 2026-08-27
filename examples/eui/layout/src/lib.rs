@@ -4,10 +4,15 @@
 //! Cargo package under `examples/eui/layout`. UI structure and visual styling
 //! are declared in `ui/layout_demo.eui.xml` and `ui/layout_demo.eui.css`.
 
-pub mod runtime;
 pub mod ui;
+
+use crate::ui::LayoutDemo;
+use eui_winit::{WindowSpec, run_app};
 
 /// Launch the windowed layout example.
 pub fn run() -> anyhow::Result<()> {
-    runtime::run()
+    run_app::<LayoutDemo>(
+        WindowSpec::new("EUI Layout Example · Declarative XML/CSS", (1280, 800))
+            .with_min_size(900, 640),
+    )
 }

@@ -8,8 +8,9 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    layout::metrics,
     renderer::Renderer,
-    widgets::widget::{Widget, WidgetId, WidgetRef},
+    widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
 pub struct GridChild {
@@ -110,19 +111,38 @@ impl GridPanel {
     }
 
     pub fn children_mut(&mut self) -> GridChildrenMut<'_> {
+        self.dirty = true;
         GridChildrenMut {
             iter: self.children.iter_mut(),
         }
     }
 
     pub fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.dirty = true;
         self.children
             .iter_mut()
             .find(|child| child.widget.id() == id)
             .map(|child| child.widget.as_mut())
     }
 
+    pub fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
+        let index = self
+            .children
+            .iter()
+            .position(|child| child.widget.id() == id)?;
+        self.dirty = true;
+        Some(self.children.remove(index).widget)
+    }
+
+    pub fn clear(&mut self) {
+        if !self.children.is_empty() {
+            self.children.clear();
+            self.dirty = true;
+        }
+    }
+
     pub fn set_padding(&mut self, padding: Vec2) {
+        let padding = metrics::size(padding);
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
         {
@@ -132,6 +152,7 @@ impl GridPanel {
     }
 
     pub fn set_spacing(&mut self, spacing: Vec2) {
+        let spacing = metrics::size(spacing);
         if (self.spacing.x - spacing.x).abs() > f32::EPSILON
             || (self.spacing.y - spacing.y).abs() > f32::EPSILON
         {
@@ -143,11 +164,18 @@ impl GridPanel {
     fn row_column_count(&self) -> (usize, usize) {
         let mut max_row = 0usize;
         let mut max_col = 0usize;
+        let mut count = 0usize;
         for child in &self.children {
+            if !child.widget.visibility().participates_in_layout()
+                || child.widget.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
             max_row = max_row.max(child.row);
             max_col = max_col.max(child.column);
+            count += 1;
         }
-        if self.children.is_empty() {
+        if count == 0 {
             (0, 0)
         } else {
             (max_row + 1, max_col + 1)
@@ -167,16 +195,26 @@ impl Widget for GridPanel {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         let (rows, columns) = self.row_column_count();
         if rows == 0 || columns == 0 {
-            return Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0);
+            return constraints.constrain(Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0));
         }
+        let content = constraints.deflate(self.padding);
 
         let mut column_widths = vec![0.0_f32; columns];
         let mut row_heights = vec![0.0_f32; rows];
 
         for child in &self.children {
-            let pref = child.widget.preferred_size();
+            if !child.widget.visibility().participates_in_layout()
+                || child.widget.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let pref = child.widget.measure(LayoutConstraints::loose(content.max));
             column_widths[child.column] = column_widths[child.column].max(pref.x);
             row_heights[child.row] = row_heights[child.row].max(pref.y);
         }
@@ -187,10 +225,11 @@ impl Widget for GridPanel {
         let height: f32 = row_heights.iter().sum::<f32>()
             + self.spacing.y * (rows.saturating_sub(1) as f32)
             + self.padding.y * 2.0;
-        Vec2::new(width, height)
+        constraints.constrain(Vec2::new(width, height))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let max_size = metrics::size(max_size);
         let (rows, columns) = self.row_column_count();
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
         let content_size = Vec2::new(
@@ -202,7 +241,12 @@ impl Widget for GridPanel {
         let mut row_heights = vec![0.0_f32; rows.max(1)];
 
         for child in &self.children {
-            let pref = child.widget.preferred_size();
+            if !child.widget.visibility().participates_in_layout()
+                || child.widget.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let pref = child.widget.measure(LayoutConstraints::loose(content_size));
             if !column_widths.is_empty() {
                 column_widths[child.column] = column_widths[child.column].max(pref.x);
             }
@@ -211,26 +255,33 @@ impl Widget for GridPanel {
             }
         }
 
-        let total_pref_width: f32 = column_widths.iter().sum::<f32>()
-            + if columns > 0 {
-                self.spacing.x * (columns - 1) as f32
-            } else {
-                0.0
-            };
-        let total_pref_height: f32 = row_heights.iter().sum::<f32>()
-            + if rows > 0 {
-                self.spacing.y * (rows - 1) as f32
-            } else {
-                0.0
-            };
+        let horizontal_gaps = columns.saturating_sub(1) as f32;
+        let vertical_gaps = rows.saturating_sub(1) as f32;
+        let effective_spacing_x = if horizontal_gaps > 0.0 {
+            self.spacing.x.min(content_size.x / horizontal_gaps)
+        } else {
+            0.0
+        };
+        let effective_spacing_y = if vertical_gaps > 0.0 {
+            self.spacing.y.min(content_size.y / vertical_gaps)
+        } else {
+            0.0
+        };
+        let horizontal_spacing = effective_spacing_x * horizontal_gaps;
+        let vertical_spacing = effective_spacing_y * vertical_gaps;
+        let total_pref_width: f32 = column_widths.iter().sum();
+        let total_pref_height: f32 = row_heights.iter().sum();
+        let available_track_width = (content_size.x - horizontal_spacing).max(0.0);
+        let available_track_height = (content_size.y - vertical_spacing).max(0.0);
 
-        let width_scale = if total_pref_width > content_size.x && total_pref_width > 0.0 {
-            content_size.x / total_pref_width
+        let width_scale = if total_pref_width > available_track_width && total_pref_width > 0.0 {
+            available_track_width / total_pref_width
         } else {
             1.0
         };
-        let height_scale = if total_pref_height > content_size.y && total_pref_height > 0.0 {
-            content_size.y / total_pref_height
+        let height_scale = if total_pref_height > available_track_height && total_pref_height > 0.0
+        {
+            available_track_height / total_pref_height
         } else {
             1.0
         };
@@ -246,7 +297,7 @@ impl Widget for GridPanel {
         let mut acc = 0.0;
         for (index, width) in column_widths.iter().enumerate() {
             if index > 0 {
-                acc += self.spacing.x;
+                acc += effective_spacing_x;
             }
             column_offsets.push(acc);
             acc += *width;
@@ -256,7 +307,7 @@ impl Widget for GridPanel {
         let mut acc_y = 0.0;
         for (index, height) in row_heights.iter().enumerate() {
             if index > 0 {
-                acc_y += self.spacing.y;
+                acc_y += effective_spacing_y;
             }
             row_offsets.push(acc_y);
             acc_y += *height;
@@ -266,6 +317,15 @@ impl Widget for GridPanel {
         let mut max_y = content_origin.y;
 
         for child in &mut self.children {
+            if !child.widget.visibility().participates_in_layout() {
+                continue;
+            }
+            if child.widget.layout_participation() == LayoutParticipation::Overlay {
+                child
+                    .widget
+                    .arrange(Rect::from_min_max(origin, origin + max_size));
+                continue;
+            }
             if columns == 0 || rows == 0 {
                 continue;
             }
@@ -273,7 +333,9 @@ impl Widget for GridPanel {
             let offset_y = row_offsets[child.row];
             let size = Vec2::new(column_widths[child.column], row_heights[child.row]);
             let position = Vec2::new(content_origin.x + offset_x, content_origin.y + offset_y);
-            child.widget.layout(position, size);
+            child
+                .widget
+                .arrange(Rect::from_min_max(position, position + size));
             let bounds = child.widget.bounds();
             max_x = max_x.max(bounds.max.x);
             max_y = max_y.max(bounds.max.y);
@@ -300,7 +362,16 @@ impl Widget for GridPanel {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        for child in &self.children {
+        for child in self.children.iter().filter(|child| {
+            child.widget.visibility().is_visible()
+                && child.widget.layout_participation() == LayoutParticipation::Flow
+        }) {
+            renderer.render_widget(child.widget.as_ref());
+        }
+        for child in self.children.iter().filter(|child| {
+            child.widget.visibility().is_visible()
+                && child.widget.layout_participation() == LayoutParticipation::Overlay
+        }) {
             renderer.render_widget(child.widget.as_ref());
         }
     }
@@ -345,5 +416,26 @@ impl Widget for GridPanel {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::Label;
+
+    #[test]
+    fn spacing_larger_than_the_viewport_never_creates_negative_cells() {
+        let mut grid = GridPanel::new();
+        grid.set_padding(Vec2::ZERO);
+        grid.set_spacing(Vec2::splat(100.0));
+        grid.add_child(Label::new("A"), 0, 0);
+        grid.add_child(Label::new("B"), 0, 1);
+        grid.layout(Vec2::ZERO, Vec2::new(40.0, 30.0));
+
+        for child in &grid.children {
+            assert!(child.widget.bounds().width() >= 0.0);
+            assert!(child.widget.bounds().height() >= 0.0);
+        }
     }
 }

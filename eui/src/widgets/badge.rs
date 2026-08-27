@@ -407,7 +407,7 @@ impl Widget for Badge {
                 preferred.x.min(max_size.x.max(0.0)),
                 preferred.y.min(max_size.y.max(0.0)),
             );
-            content.layout(origin, size);
+            content.arrange(Rect::from_min_max(origin, origin + size));
             content.bounds()
         } else {
             let preferred = self.standalone_preferred_size();
@@ -788,7 +788,8 @@ impl Widget for BadgeRibbon {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.content.layout(origin, max_size);
+        self.content
+            .arrange(Rect::from_min_max(origin, origin + max_size));
         let new_bounds = self.content.bounds();
         if self.bounds != new_bounds {
             self.bounds = new_bounds;

@@ -33,7 +33,8 @@ flowchart LR
 - 提供只包含展示数据的 ViewModel；
 - 统一 Cell 应用之间共享的工具型交互和默认视觉结构。
 
-当前公开组件为 `LogView`、`StatOverlay` 和 `EditorWorkspaceShell`。它们可以包含
+当前公开组件为 `LogView`、`StatOverlay`、`ConsoleDrawer` 和
+`EditorWorkspaceShell`。它们可以包含
 “日志”“统计”“工作区”等产品级展示概念，但不得直接持有领域服务或执行操作。
 
 允许依赖：
@@ -64,6 +65,9 @@ flowchart LR
 `arena/cell_eui_console` 因此保留 `StatController`、Console 会话、Control 请求和
 `ConsoleLine -> LogEntry` 适配；工作区壳、日志视图和统计展示已经迁入
 `eui_components`。
+
+跨越 Control 与宿主帧策略的注册逻辑位于独立的 `eui_control`。它不包含 Widget，也不让
+`eui` 或 `render` 反向依赖 Core；应用把 `UiFrameControl::policy()` 交给平台宿主。
 
 ## 组件进入本层的判定
 

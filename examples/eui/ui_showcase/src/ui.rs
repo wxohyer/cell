@@ -283,7 +283,16 @@ impl UiShowcase {
         if self.theme_mode == mode && self.density == density {
             return false;
         }
+        // The platform host injects the window's Retina/device scale only at
+        // startup and on actual scale-factor changes. Appearance rebuilding
+        // replaces the FontAtlas, so carry that host-owned value into the new
+        // runtime before any glyphs are rasterized.
+        let font_atlas = self.declarative.runtime().font_atlas();
+        let scale_factor = font_atlas.borrow().scale_factor();
         *self = Self::build_with_appearance(mode, density);
+        self.declarative
+            .runtime_mut()
+            .set_scale_factor(scale_factor);
         self.set_status(format!("Theme::Changed · {}", self.appearance_label()));
         true
     }
@@ -1867,6 +1876,25 @@ mod tests {
             showcase.declarative.view_model().get("runtime.appearance"),
             Some(&UiValue::Text("Light / Comfortable".into()))
         );
+    }
+
+    #[test]
+    fn appearance_rebuild_preserves_retina_font_scale() {
+        let mut showcase = UiShowcase::build();
+        assert!(showcase.declarative.runtime_mut().set_scale_factor(2.0));
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+            assert!(showcase.set_appearance(mode, ThemeDensity::Compact));
+            assert_eq!(
+                showcase
+                    .declarative
+                    .runtime()
+                    .font_atlas()
+                    .borrow()
+                    .scale_factor(),
+                2.0
+            );
+        }
     }
 
     #[test]

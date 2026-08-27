@@ -21,7 +21,7 @@
 | `eui_components` | `eui`、`math` |
 | `eui_control` | `cell_core`、`render` |
 | `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
-| `editor` | `cell_core`、`blueprint`、`math` |
+| `editor` | `cell_core`、`cell_id`、`cell_semantics`、`blueprint`、`math` |
 | `input` | `cell_core`、`math` |
 | `render` | `cell_core`、`math`、`eui`、`input` |
 | `animation` | `cell_core`、`math`；可选 glTF 资产导入不改变内部 crate 依赖 |

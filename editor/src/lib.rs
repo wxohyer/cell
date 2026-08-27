@@ -5,9 +5,14 @@
 //! front-ends can share exactly the same editor behaviour.
 
 mod model;
+mod semantics;
 
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, CanvasView, CompileError,
     CompiledBlueprint, ConnectionError, NodeCategory, NodeId, NodeProperty, NodeTemplate,
     PinDefinition, PinDirection, PinType, PrintStringColor, PrintStringProperty, RunState,
+};
+pub use semantics::{
+    BlueprintNodeDefinition, BlueprintNodeRegistry, BlueprintPortDefinition,
+    BlueprintSemanticAdapter, NodeIntent,
 };

@@ -5,5 +5,7 @@ edition = "2024"
 
 [dependencies]
 cell_core = { workspace = true }
+cell_id = { workspace = true }
+cell_semantics = { workspace = true }
 blueprint = { path = "../blueprint" }
 math = { path = "../math" }

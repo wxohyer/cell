@@ -1,0 +1,1044 @@
+use std::collections::BTreeMap;
+
+use cell_id::CellId;
+use cell_semantics::{
+    ActionRisk, ActionStatus, SemanticActionDescriptor, SemanticActionRequest,
+    SemanticActionResult, SemanticDiagnostic, SemanticDiff, SemanticName, SemanticNode,
+    SemanticOrigin, SemanticParameter, SemanticPath, SemanticProperty, SemanticProvider,
+    SemanticProviderError, SemanticQuery, SemanticRef, SemanticRelation, SemanticSeverity,
+    SemanticSnapshot, SemanticState, SemanticValue, SemanticValueKind, SemanticValueSchema,
+};
+
+use crate::{
+    BlueprintEditor, BlueprintNode, NodeCategory, NodeId, NodeProperty, NodeTemplate, PinDirection,
+    PinType, RunState,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeIntent {
+    Trigger,
+    Decide,
+    Provide,
+    Transform,
+    Wait,
+    Communicate,
+}
+
+impl NodeIntent {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Trigger => "当……发生",
+            Self::Decide => "判断",
+            Self::Provide => "获取或提供",
+            Self::Transform => "计算或转换",
+            Self::Wait => "等待",
+            Self::Communicate => "显示或通知",
+        }
+    }
+
+    fn semantic_name(self) -> SemanticName {
+        semantic_name(match self {
+            Self::Trigger => "blueprint.intent.trigger",
+            Self::Decide => "blueprint.intent.decide",
+            Self::Provide => "blueprint.intent.provide",
+            Self::Transform => "blueprint.intent.transform",
+            Self::Wait => "blueprint.intent.wait",
+            Self::Communicate => "blueprint.intent.communicate",
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlueprintPortDefinition {
+    pub key: String,
+    pub label: String,
+    pub data_type: PinType,
+    pub direction: PinDirection,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BlueprintNodeDefinition {
+    pub template: NodeTemplate,
+    pub kind: SemanticName,
+    pub intent: NodeIntent,
+    pub category: NodeCategory,
+    pub label: String,
+    pub description: String,
+    pub aliases: Vec<String>,
+    pub ports: Vec<BlueprintPortDefinition>,
+}
+
+/// Deterministic semantic catalog for every Blueprint node currently exposed
+/// by the visual editor.
+#[derive(Clone, Debug)]
+pub struct BlueprintNodeRegistry {
+    definitions: Vec<BlueprintNodeDefinition>,
+}
+
+impl Default for BlueprintNodeRegistry {
+    fn default() -> Self {
+        let definitions = NodeTemplate::ALL.into_iter().map(node_definition).collect();
+        Self { definitions }
+    }
+}
+
+impl BlueprintNodeRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn definitions(&self) -> &[BlueprintNodeDefinition] {
+        &self.definitions
+    }
+
+    pub fn definition(&self, template: NodeTemplate) -> &BlueprintNodeDefinition {
+        self.definitions
+            .iter()
+            .find(|definition| definition.template == template)
+            .expect("every NodeTemplate must have one semantic definition")
+    }
+
+    pub fn find_kind(&self, kind: &SemanticName) -> Option<&BlueprintNodeDefinition> {
+        self.definitions
+            .iter()
+            .find(|definition| &definition.kind == kind)
+    }
+}
+
+fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
+    let (kind, intent, aliases): (&str, NodeIntent, &[&str]) = match template {
+        NodeTemplate::BeginPlay => (
+            "blueprint.event.begin_play",
+            NodeIntent::Trigger,
+            &["开始", "程序启动"],
+        ),
+        NodeTemplate::Branch => (
+            "blueprint.flow.branch",
+            NodeIntent::Decide,
+            &["如果", "判断", "二选一"],
+        ),
+        NodeTemplate::Boolean => (
+            "blueprint.data.boolean",
+            NodeIntent::Provide,
+            &["真假", "开关"],
+        ),
+        NodeTemplate::Integer => (
+            "blueprint.data.integer",
+            NodeIntent::Provide,
+            &["整数", "计数"],
+        ),
+        NodeTemplate::Float => (
+            "blueprint.data.float",
+            NodeIntent::Provide,
+            &["小数", "数值"],
+        ),
+        NodeTemplate::String => (
+            "blueprint.data.string",
+            NodeIntent::Provide,
+            &["字符串", "字符"],
+        ),
+        NodeTemplate::Text => (
+            "blueprint.data.text",
+            NodeIntent::Provide,
+            &["文字", "本地化文本"],
+        ),
+        NodeTemplate::Name => (
+            "blueprint.data.name",
+            NodeIntent::Provide,
+            &["名称", "标识"],
+        ),
+        NodeTemplate::Color => (
+            "blueprint.data.color",
+            NodeIntent::Provide,
+            &["颜色", "RGBA"],
+        ),
+        NodeTemplate::Vector => (
+            "blueprint.data.vector",
+            NodeIntent::Provide,
+            &["坐标", "方向"],
+        ),
+        NodeTemplate::Object => (
+            "blueprint.data.object",
+            NodeIntent::Provide,
+            &["对象", "引用"],
+        ),
+        NodeTemplate::Add => (
+            "blueprint.math.add",
+            NodeIntent::Transform,
+            &["相加", "求和"],
+        ),
+        NodeTemplate::Multiply => (
+            "blueprint.math.multiply",
+            NodeIntent::Transform,
+            &["相乘", "乘法"],
+        ),
+        NodeTemplate::PrintString => (
+            "blueprint.output.print_string",
+            NodeIntent::Communicate,
+            &["显示文字", "输出日志", "通知"],
+        ),
+        NodeTemplate::Delay => (
+            "blueprint.flow.delay",
+            NodeIntent::Wait,
+            &["等待", "稍后继续"],
+        ),
+        NodeTemplate::FormatText => (
+            "blueprint.text.format",
+            NodeIntent::Transform,
+            &["格式化文字", "填入文本"],
+        ),
+        NodeTemplate::Append => (
+            "blueprint.text.append",
+            NodeIntent::Transform,
+            &["拼接", "连接文字"],
+        ),
+    };
+    BlueprintNodeDefinition {
+        template,
+        kind: semantic_name(kind),
+        intent,
+        category: template.category(),
+        label: template.title().to_owned(),
+        description: template.description().to_owned(),
+        aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+        ports: template
+            .pins()
+            .iter()
+            .map(|port| BlueprintPortDefinition {
+                key: port.id.to_owned(),
+                label: port.label.to_owned(),
+                data_type: port.data_type,
+                direction: port.direction,
+            })
+            .collect(),
+    }
+}
+
+/// Read-only semantic projection of the current visual Blueprint graph.
+///
+/// Mutating action descriptors are deliberately discoverable, but
+/// `apply_action` stays disabled until editor revisions and document
+/// transactions own the commit boundary.
+pub struct BlueprintSemanticAdapter<'a> {
+    document: CellId,
+    revision: u64,
+    editor: &'a BlueprintEditor,
+    registry: &'a BlueprintNodeRegistry,
+}
+
+impl<'a> BlueprintSemanticAdapter<'a> {
+    pub fn new(
+        document: CellId,
+        revision: u64,
+        editor: &'a BlueprintEditor,
+        registry: &'a BlueprintNodeRegistry,
+    ) -> Self {
+        Self {
+            document,
+            revision,
+            editor,
+            registry,
+        }
+    }
+
+    pub fn graph_ref(&self) -> SemanticRef {
+        document_ref(self.document, "graph/main", "blueprint.graph")
+    }
+
+    fn all_nodes(&self) -> Vec<SemanticNode> {
+        let graph_ref = self.graph_ref();
+        let mut nodes = vec![self.graph_node(graph_ref.clone())];
+        for node in &self.editor.nodes {
+            let node_ref = node_ref(self.document, node.id);
+            nodes.push(self.node_snapshot(node, graph_ref.clone(), node_ref.clone()));
+            for (index, port) in node.pins().into_iter().enumerate() {
+                nodes.push(self.port_snapshot(node, index, port, node_ref.clone()));
+            }
+        }
+        nodes
+    }
+
+    fn graph_node(&self, reference: SemanticRef) -> SemanticNode {
+        SemanticNode {
+            reference,
+            kind: semantic_name("blueprint.graph.main"),
+            label: "主蓝图".into(),
+            description: Some("当前可视图的语义快照".into()),
+            state: SemanticState {
+                enabled: true,
+                status: Some(run_status(&self.editor.run_state)),
+                ..SemanticState::default()
+            },
+            properties: BTreeMap::from([
+                property(
+                    "blueprint.node_count",
+                    self.editor.nodes.len() as i64,
+                    false,
+                ),
+                property(
+                    "blueprint.connection_count",
+                    self.editor.connections.len() as i64,
+                    false,
+                ),
+            ]),
+            relations: Vec::new(),
+            affordances: vec![create_node_action()],
+            origin: Some(SemanticOrigin {
+                source_kind: semantic_name("editor.blueprint_graph"),
+                document: Some(self.document),
+                path: Some("graph/main".into()),
+                span: None,
+            }),
+        }
+    }
+
+    fn node_snapshot(
+        &self,
+        node: &BlueprintNode,
+        graph_ref: SemanticRef,
+        reference: SemanticRef,
+    ) -> SemanticNode {
+        let definition = self.registry.definition(node.template);
+        let mut properties = BTreeMap::from([
+            property("blueprint.title", node.title.clone(), true),
+            property("blueprint.position_x", f64::from(node.position.x), true),
+            property("blueprint.position_y", f64::from(node.position.y), true),
+            property("blueprint.enabled", node.enabled, true),
+            property(
+                "blueprint.intent",
+                definition.intent.semantic_name().to_string(),
+                false,
+            ),
+            property(
+                "blueprint.category",
+                definition.category.label().to_owned(),
+                false,
+            ),
+        ]);
+        properties.insert(
+            semantic_name("blueprint.value"),
+            SemanticProperty {
+                value: node_property_value(&node.property),
+                mutable: !matches!(node.property, NodeProperty::None),
+                sensitive: false,
+            },
+        );
+        SemanticNode {
+            reference: reference.clone(),
+            kind: definition.kind.clone(),
+            label: node.title.clone(),
+            description: Some(definition.description.clone()),
+            state: SemanticState {
+                enabled: node.enabled,
+                selected: self.editor.selected_node == Some(node.id),
+                ..SemanticState::default()
+            },
+            properties,
+            relations: vec![SemanticRelation {
+                kind: semantic_name("semantic.contained_by"),
+                source: reference,
+                target: graph_ref,
+                label: None,
+            }],
+            affordances: vec![
+                explain_node_action(),
+                move_node_action(),
+                set_property_action(),
+            ],
+            origin: Some(SemanticOrigin {
+                source_kind: semantic_name("editor.blueprint_node"),
+                document: Some(self.document),
+                path: Some(format!("graph/main/node/{}", node.id)),
+                span: None,
+            }),
+        }
+    }
+
+    fn port_snapshot(
+        &self,
+        node: &BlueprintNode,
+        index: usize,
+        port: crate::PinDefinition,
+        parent: SemanticRef,
+    ) -> SemanticNode {
+        let reference = port_ref(self.document, node.id, port.id);
+        let mut relations = vec![SemanticRelation {
+            kind: semantic_name("semantic.contained_by"),
+            source: reference.clone(),
+            target: parent,
+            label: None,
+        }];
+        for connection in
+            self.editor.connections.iter().filter(|connection| {
+                connection.from_node == node.id && connection.from_pin == index
+            })
+        {
+            let target_node = self
+                .editor
+                .node(connection.to_node)
+                .expect("editor connections always reference existing nodes");
+            let target_port = target_node
+                .pin(connection.to_pin)
+                .expect("editor connections always reference existing pins");
+            relations.push(SemanticRelation {
+                kind: semantic_name("blueprint.connected_to"),
+                source: reference.clone(),
+                target: port_ref(self.document, connection.to_node, target_port.id),
+                label: None,
+            });
+        }
+        SemanticNode {
+            reference,
+            kind: pin_kind(port.data_type),
+            label: if port.label.is_empty() {
+                port.id.to_owned()
+            } else {
+                port.label.to_owned()
+            },
+            description: Some(format!(
+                "{} {} Pin",
+                port.data_type.label(),
+                match port.direction {
+                    PinDirection::Input => "输入",
+                    PinDirection::Output => "输出",
+                }
+            )),
+            state: SemanticState {
+                enabled: node.enabled,
+                ..SemanticState::default()
+            },
+            properties: BTreeMap::from([
+                property("blueprint.port_key", port.id.to_owned(), false),
+                property(
+                    "blueprint.port_direction",
+                    match port.direction {
+                        PinDirection::Input => "input",
+                        PinDirection::Output => "output",
+                    },
+                    false,
+                ),
+                property(
+                    "blueprint.port_type",
+                    port.data_type.label().to_owned(),
+                    false,
+                ),
+            ]),
+            relations,
+            affordances: if port.direction == PinDirection::Output {
+                vec![connect_port_action()]
+            } else {
+                Vec::new()
+            },
+            origin: Some(SemanticOrigin {
+                source_kind: semantic_name("editor.blueprint_pin"),
+                document: Some(self.document),
+                path: Some(format!("graph/main/node/{}/pin/{}", node.id, port.id)),
+                span: None,
+            }),
+        }
+    }
+
+    fn target_exists(&self, target: &SemanticRef) -> bool {
+        self.all_nodes()
+            .iter()
+            .any(|node| &node.reference == target)
+    }
+
+    fn target_affordances(&self, target: &SemanticRef) -> Vec<SemanticActionDescriptor> {
+        self.all_nodes()
+            .into_iter()
+            .find(|node| &node.reference == target)
+            .map(|node| node.affordances)
+            .unwrap_or_default()
+    }
+
+    fn result(
+        &self,
+        request: &SemanticActionRequest,
+        status: ActionStatus,
+        diagnostics: Vec<SemanticDiagnostic>,
+    ) -> SemanticActionResult {
+        SemanticActionResult {
+            request_id: request.request_id,
+            status,
+            revision: Some(self.revision),
+            diff: SemanticDiff::default(),
+            diagnostics,
+        }
+    }
+}
+
+impl SemanticProvider for BlueprintSemanticAdapter<'_> {
+    fn domain(&self) -> SemanticName {
+        semantic_name("cell.blueprint")
+    }
+
+    fn snapshot(&self, query: &SemanticQuery) -> Result<SemanticSnapshot, SemanticProviderError> {
+        let mut nodes = self.all_nodes();
+        if !query.kinds.is_empty() {
+            nodes.retain(|node| query.kinds.contains(&node.kind));
+        }
+        if let Some(scope) = &query.scope {
+            if !self.target_exists(scope) {
+                return Err(SemanticProviderError::TargetNotFound(scope.to_string()));
+            }
+            if !query.include_descendants {
+                nodes.retain(|node| &node.reference == scope);
+            } else if let Some(prefix) = reference_path(scope) {
+                nodes.retain(|node| {
+                    reference_path(&node.reference).is_some_and(|path| {
+                        path == prefix || path.starts_with(&format!("{prefix}/"))
+                    })
+                });
+            }
+        }
+        nodes.sort_by(|left, right| left.reference.cmp(&right.reference));
+        let offset = query
+            .cursor
+            .as_deref()
+            .unwrap_or("0")
+            .parse::<usize>()
+            .map_err(|_| SemanticProviderError::InvalidQuery("cursor must be an integer".into()))?;
+        let limit = query.limit.unwrap_or(256).clamp(1, 4096) as usize;
+        if offset > nodes.len() {
+            return Err(SemanticProviderError::InvalidQuery(
+                "cursor exceeds the available node count".into(),
+            ));
+        }
+        let end = (offset + limit).min(nodes.len());
+        let next_cursor = (end < nodes.len()).then(|| end.to_string());
+        let mut snapshot = SemanticSnapshot::new(self.domain(), self.revision);
+        snapshot.scope.clone_from(&query.scope);
+        snapshot.nodes = nodes[offset..end].to_vec();
+        snapshot.next_cursor = next_cursor;
+        snapshot.canonicalize();
+        Ok(snapshot)
+    }
+
+    fn validate_action(
+        &self,
+        request: &SemanticActionRequest,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        if request
+            .expected_revision
+            .is_some_and(|revision| revision != self.revision)
+        {
+            return Ok(self.result(
+                request,
+                ActionStatus::Conflict,
+                vec![diagnostic(
+                    "semantic.revision_conflict",
+                    "请求基于旧版本，请重新读取语义快照",
+                    vec![request.target.clone()],
+                )],
+            ));
+        }
+        if !self.target_exists(&request.target) {
+            return Err(SemanticProviderError::TargetNotFound(
+                request.target.to_string(),
+            ));
+        }
+        let descriptor = self
+            .target_affordances(&request.target)
+            .into_iter()
+            .find(|action| action.operation == request.operation);
+        let Some(descriptor) = descriptor else {
+            return Ok(self.result(
+                request,
+                ActionStatus::Rejected,
+                vec![diagnostic(
+                    "semantic.action_not_available",
+                    "目标在当前状态下不提供该操作",
+                    vec![request.target.clone()],
+                )],
+            ));
+        };
+        if let Some(message) = validate_arguments(&descriptor, &request.arguments) {
+            return Ok(self.result(
+                request,
+                ActionStatus::Rejected,
+                vec![diagnostic(
+                    "semantic.invalid_arguments",
+                    &message,
+                    vec![request.target.clone()],
+                )],
+            ));
+        }
+        Ok(self.result(request, ActionStatus::Validated, Vec::new()))
+    }
+
+    fn apply_action(
+        &mut self,
+        request: &SemanticActionRequest,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        let validation = self.validate_action(request)?;
+        if validation.status != ActionStatus::Validated {
+            return Ok(validation);
+        }
+        if request.dry_run {
+            return Ok(validation);
+        }
+        Ok(self.result(
+            request,
+            ActionStatus::Unsupported,
+            vec![diagnostic(
+                "semantic.prototype_read_only",
+                "Blueprint 语义原型尚未接入文档 Revision 和事务，因此不会修改图",
+                vec![request.target.clone()],
+            )],
+        ))
+    }
+}
+
+fn property(
+    name: &str,
+    value: impl IntoSemanticValue,
+    mutable: bool,
+) -> (SemanticName, SemanticProperty) {
+    (
+        semantic_name(name),
+        SemanticProperty {
+            value: value.into_semantic_value(),
+            mutable,
+            sensitive: false,
+        },
+    )
+}
+
+fn create_node_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.node_create",
+        "添加节点",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("blueprint.node_kind", "节点类型", SemanticValueKind::Text),
+            parameter("blueprint.position_x", "X", SemanticValueKind::Number),
+            parameter("blueprint.position_y", "Y", SemanticValueKind::Number),
+        ],
+    )
+}
+
+fn explain_node_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.node_explain",
+        "解释节点",
+        ActionRisk::ReadOnly,
+        false,
+        Vec::new(),
+    )
+}
+
+fn move_node_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.node_move",
+        "移动节点",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("blueprint.position_x", "X", SemanticValueKind::Number),
+            parameter("blueprint.position_y", "Y", SemanticValueKind::Number),
+        ],
+    )
+}
+
+fn set_property_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.property_set",
+        "修改属性",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("blueprint.property_name", "属性", SemanticValueKind::Text),
+            SemanticParameter {
+                name: semantic_name("blueprint.property_value"),
+                label: "值".into(),
+                description: None,
+                schema: SemanticValueSchema {
+                    required: true,
+                    ..SemanticValueSchema::default()
+                },
+            },
+        ],
+    )
+}
+
+fn connect_port_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.pin_connect",
+        "连接到输入",
+        ActionRisk::Reversible,
+        true,
+        vec![parameter(
+            "blueprint.target_pin",
+            "目标 Pin",
+            SemanticValueKind::Reference,
+        )],
+    )
+}
+
+fn action(
+    operation: &str,
+    label: &str,
+    risk: ActionRisk,
+    reversible: bool,
+    parameters: Vec<SemanticParameter>,
+) -> SemanticActionDescriptor {
+    SemanticActionDescriptor {
+        operation: semantic_name(operation),
+        label: label.into(),
+        description: None,
+        parameters,
+        permission: Some(semantic_name(if risk == ActionRisk::ReadOnly {
+            "blueprint.inspect"
+        } else {
+            "blueprint.edit_structure"
+        })),
+        risk,
+        reversible,
+    }
+}
+
+fn parameter(name: &str, label: &str, kind: SemanticValueKind) -> SemanticParameter {
+    SemanticParameter {
+        name: semantic_name(name),
+        label: label.into(),
+        description: None,
+        schema: SemanticValueSchema::of_kind(kind).required(),
+    }
+}
+
+fn diagnostic(code: &str, message: &str, related: Vec<SemanticRef>) -> SemanticDiagnostic {
+    SemanticDiagnostic {
+        code: semantic_name(code),
+        severity: SemanticSeverity::Error,
+        message: message.into(),
+        related,
+        suggested_actions: Vec::new(),
+        trace_id: None,
+    }
+}
+
+fn validate_arguments(
+    descriptor: &SemanticActionDescriptor,
+    arguments: &BTreeMap<SemanticName, SemanticValue>,
+) -> Option<String> {
+    for parameter in &descriptor.parameters {
+        let value = arguments.get(&parameter.name);
+        if parameter.schema.required && value.is_none() {
+            return Some(format!("缺少必需参数 {}", parameter.name));
+        }
+        let Some(value) = value else {
+            continue;
+        };
+        if parameter
+            .schema
+            .kind
+            .is_some_and(|expected| expected != value.kind())
+        {
+            return Some(format!(
+                "参数 {} 类型错误，收到 {:?}",
+                parameter.name,
+                value.kind()
+            ));
+        }
+        if !parameter.schema.allowed.is_empty() && !parameter.schema.allowed.contains(value) {
+            return Some(format!("参数 {} 不在允许值集合中", parameter.name));
+        }
+        let numeric = match value {
+            SemanticValue::Integer(value) => Some(*value as f64),
+            SemanticValue::Number(value) => Some(*value),
+            _ => None,
+        };
+        if let Some(value) = numeric {
+            if parameter
+                .schema
+                .minimum
+                .is_some_and(|minimum| value < minimum)
+            {
+                return Some(format!("参数 {} 小于最小值", parameter.name));
+            }
+            if parameter
+                .schema
+                .maximum
+                .is_some_and(|maximum| value > maximum)
+            {
+                return Some(format!("参数 {} 大于最大值", parameter.name));
+            }
+        }
+    }
+    if let Some(name) = arguments.keys().find(|name| {
+        !descriptor
+            .parameters
+            .iter()
+            .any(|parameter| &parameter.name == *name)
+    }) {
+        return Some(format!("未知参数 {name}"));
+    }
+    None
+}
+
+fn document_ref(document: CellId, path: &str, kind: &str) -> SemanticRef {
+    SemanticRef::document_path(
+        semantic_name(kind),
+        document,
+        SemanticPath::new(path).expect("built-in Blueprint semantic paths are valid"),
+    )
+}
+
+fn node_ref(document: CellId, node: NodeId) -> SemanticRef {
+    document_ref(
+        document,
+        &format!("graph/main/node/{node}"),
+        "blueprint.node",
+    )
+}
+
+fn port_ref(document: CellId, node: NodeId, port: &str) -> SemanticRef {
+    document_ref(
+        document,
+        &format!("graph/main/node/{node}/pin/{port}"),
+        "blueprint.pin",
+    )
+}
+
+fn reference_path(reference: &SemanticRef) -> Option<&str> {
+    match &reference.identity {
+        cell_semantics::SemanticIdentity::DocumentPath { path, .. } => Some(path.as_str()),
+        _ => None,
+    }
+}
+
+fn pin_kind(pin: PinType) -> SemanticName {
+    semantic_name(match pin {
+        PinType::Flow => "blueprint.pin.flow",
+        PinType::Boolean => "blueprint.pin.boolean",
+        PinType::Integer => "blueprint.pin.integer",
+        PinType::Number => "blueprint.pin.number",
+        PinType::String => "blueprint.pin.string",
+        PinType::Text => "blueprint.pin.text",
+        PinType::Color => "blueprint.pin.color",
+        PinType::Name => "blueprint.pin.name",
+        PinType::Vector => "blueprint.pin.vector",
+        PinType::Object => "blueprint.pin.object",
+        PinType::Any => "blueprint.pin.any",
+    })
+}
+
+fn run_status(state: &RunState) -> SemanticName {
+    semantic_name(match state {
+        RunState::Idle => "blueprint.run.idle",
+        RunState::Running => "blueprint.run.running",
+        RunState::Completed(_) => "blueprint.run.completed",
+        RunState::Failed(_) => "blueprint.run.failed",
+        RunState::Stopped => "blueprint.run.stopped",
+    })
+}
+
+fn node_property_value(property: &NodeProperty) -> SemanticValue {
+    match property {
+        NodeProperty::Float(value) | NodeProperty::Duration(value) => SemanticValue::Number(*value),
+        NodeProperty::Integer(value) => SemanticValue::Integer(*value),
+        NodeProperty::Text(value) | NodeProperty::Object(value) => {
+            SemanticValue::Text(value.clone())
+        }
+        NodeProperty::Boolean(value) => SemanticValue::Bool(*value),
+        NodeProperty::Color(value) => SemanticValue::List(
+            value
+                .iter()
+                .map(|component| SemanticValue::Number(f64::from(*component)))
+                .collect(),
+        ),
+        NodeProperty::Vector(value) => {
+            SemanticValue::List(value.iter().copied().map(SemanticValue::Number).collect())
+        }
+        NodeProperty::PrintString(settings) => SemanticValue::Object(BTreeMap::from([
+            (
+                semantic_name("blueprint.text"),
+                SemanticValue::Text(settings.text.clone()),
+            ),
+            (
+                semantic_name("blueprint.print_to_screen"),
+                SemanticValue::Bool(settings.print_to_screen),
+            ),
+            (
+                semantic_name("blueprint.print_to_log"),
+                SemanticValue::Bool(settings.print_to_log),
+            ),
+            (
+                semantic_name("blueprint.duration"),
+                SemanticValue::Number(settings.duration),
+            ),
+        ])),
+        NodeProperty::None => SemanticValue::Null,
+    }
+}
+
+fn semantic_name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("built-in Blueprint semantic names are valid")
+}
+
+trait IntoSemanticValue {
+    fn into_semantic_value(self) -> SemanticValue;
+}
+
+impl IntoSemanticValue for bool {
+    fn into_semantic_value(self) -> SemanticValue {
+        SemanticValue::Bool(self)
+    }
+}
+
+impl IntoSemanticValue for i64 {
+    fn into_semantic_value(self) -> SemanticValue {
+        SemanticValue::Integer(self)
+    }
+}
+
+impl IntoSemanticValue for f64 {
+    fn into_semantic_value(self) -> SemanticValue {
+        SemanticValue::Number(self)
+    }
+}
+
+impl IntoSemanticValue for String {
+    fn into_semantic_value(self) -> SemanticValue {
+        SemanticValue::Text(self)
+    }
+}
+
+impl IntoSemanticValue for &str {
+    fn into_semantic_value(self) -> SemanticValue {
+        SemanticValue::Text(self.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cell_id::{IdGenerator, SequenceIdGenerator};
+    use cell_semantics::{
+        ActionStatus, SemanticActionRequest, SemanticProvider, SemanticQuery, SemanticRequestId,
+    };
+    use math::Vec2;
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn document_id() -> CellId {
+        SequenceIdGenerator::default().next_raw()
+    }
+
+    fn request_id() -> SemanticRequestId {
+        let raw = SequenceIdGenerator::new(9).next_raw();
+        SemanticRequestId::from_raw(raw)
+    }
+
+    #[test]
+    fn registry_covers_every_template_with_unique_stable_kinds() {
+        let registry = BlueprintNodeRegistry::new();
+        let kinds = registry
+            .definitions()
+            .iter()
+            .map(|definition| definition.kind.clone())
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(registry.definitions().len(), NodeTemplate::ALL.len());
+        assert_eq!(kinds.len(), NodeTemplate::ALL.len());
+        for template in NodeTemplate::ALL {
+            let definition = registry.definition(template);
+            assert_eq!(definition.label, template.title());
+            assert_eq!(definition.description, template.description());
+            assert_eq!(definition.ports.len(), template.pins().len());
+        }
+    }
+
+    #[test]
+    fn snapshot_exposes_graph_nodes_pins_connections_and_affordances() {
+        let mut editor = BlueprintEditor::new();
+        let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::new(10.0, 20.0));
+        let print = editor.add_node(NodeTemplate::PrintString, Vec2::new(300.0, 20.0));
+        editor.connect(begin, 0, print, 0).unwrap();
+        let registry = BlueprintNodeRegistry::new();
+        let adapter = BlueprintSemanticAdapter::new(document_id(), 12, &editor, &registry);
+
+        let snapshot = adapter.snapshot(&SemanticQuery::default()).unwrap();
+
+        assert_eq!(snapshot.revision, 12);
+        assert_eq!(snapshot.nodes.len(), 1 + 2 + 1 + 8);
+        assert!(snapshot.nodes.iter().any(|node| {
+            node.kind == semantic_name("blueprint.event.begin_play")
+                && node
+                    .affordances
+                    .iter()
+                    .any(|action| action.operation == semantic_name("blueprint.node_move"))
+        }));
+        assert!(snapshot.nodes.iter().any(|node| {
+            node.relations
+                .iter()
+                .any(|relation| relation.kind == semantic_name("blueprint.connected_to"))
+        }));
+    }
+
+    #[test]
+    fn mutation_is_discoverable_and_validatable_but_read_only_prototype_never_applies() {
+        let editor = BlueprintEditor::new();
+        let registry = BlueprintNodeRegistry::new();
+        let mut adapter = BlueprintSemanticAdapter::new(document_id(), 4, &editor, &registry);
+        let request = SemanticActionRequest {
+            request_id: request_id(),
+            target: adapter.graph_ref(),
+            operation: semantic_name("blueprint.node_create"),
+            arguments: BTreeMap::from([
+                (
+                    semantic_name("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.flow.branch".into()),
+                ),
+                (
+                    semantic_name("blueprint.position_x"),
+                    SemanticValue::Number(100.0),
+                ),
+                (
+                    semantic_name("blueprint.position_y"),
+                    SemanticValue::Number(120.0),
+                ),
+            ]),
+            expected_revision: Some(4),
+            dry_run: true,
+        };
+
+        assert_eq!(
+            adapter.validate_action(&request).unwrap().status,
+            ActionStatus::Validated
+        );
+        let apply_request = SemanticActionRequest {
+            dry_run: false,
+            ..request
+        };
+        assert_eq!(
+            adapter.apply_action(&apply_request).unwrap().status,
+            ActionStatus::Unsupported
+        );
+        assert!(editor.nodes.is_empty());
+    }
+
+    #[test]
+    fn stale_revision_is_reported_as_conflict() {
+        let editor = BlueprintEditor::new();
+        let registry = BlueprintNodeRegistry::new();
+        let adapter = BlueprintSemanticAdapter::new(document_id(), 8, &editor, &registry);
+        let request = SemanticActionRequest {
+            request_id: request_id(),
+            target: adapter.graph_ref(),
+            operation: semantic_name("blueprint.node_create"),
+            arguments: BTreeMap::new(),
+            expected_revision: Some(7),
+            dry_run: true,
+        };
+
+        let result = adapter.validate_action(&request).unwrap();
+        assert_eq!(result.status, ActionStatus::Conflict);
+        assert_eq!(
+            result.diagnostics[0].code,
+            semantic_name("semantic.revision_conflict")
+        );
+    }
+}

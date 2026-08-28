@@ -56,6 +56,8 @@ pub struct TabPage {
     key: Option<String>,
     title: String,
     closable: bool,
+    pinned: bool,
+    preview: bool,
     content: WidgetRef,
 }
 
@@ -70,6 +72,8 @@ impl TabPage {
             key: None,
             title: title.into(),
             closable: false,
+            pinned: false,
+            preview: false,
             content,
         }
     }
@@ -107,12 +111,42 @@ impl TabPage {
         self.closable
     }
 
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+        if pinned {
+            self.preview = false;
+        }
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    pub fn set_preview(&mut self, preview: bool) {
+        self.preview = preview && !self.pinned;
+    }
+
+    pub fn is_preview(&self) -> bool {
+        self.preview
+    }
+
     pub fn content(&self) -> &dyn Widget {
         self.content.as_ref()
     }
 
     pub fn content_mut(&mut self) -> &mut dyn Widget {
         self.content.as_mut()
+    }
+
+    pub fn into_parts(self) -> (Option<String>, String, bool, bool, bool, WidgetRef) {
+        (
+            self.key,
+            self.title,
+            self.closable,
+            self.pinned,
+            self.preview,
+            self.content,
+        )
     }
 }
 
@@ -148,6 +182,8 @@ pub struct TabStyle {
     pub close_icon_color: Color32,
     pub close_icon_hover_color: Color32,
     pub close_icon_pressed_color: Color32,
+    pub pinned_indicator_color: Color32,
+    pub preview_indicator_color: Color32,
     pub content_padding: Vec2,
 }
 
@@ -183,6 +219,8 @@ impl TabStyle {
             close_icon_color: palette.muted,
             close_icon_hover_color: palette.text,
             close_icon_pressed_color: palette.accent,
+            pinned_indicator_color: palette.accent,
+            preview_indicator_color: palette.muted,
             content_padding: Vec2::new(12.0, 12.0),
         }
     }
@@ -274,6 +312,22 @@ impl TabView {
             self.active = Some(self.pages.len());
         }
         self.pages.push(page);
+        self.reset_transient_tab_state();
+        self.dirty = true;
+        id
+    }
+
+    pub fn insert_page(&mut self, index: usize, page: TabPage) -> TabId {
+        let id = page.id();
+        let index = index.min(self.pages.len());
+        if let Some(active) = self.active
+            && active >= index
+        {
+            self.active = Some(active + 1);
+        }
+        self.pages.insert(index, page);
+        self.active = Some(index);
+        self.reset_transient_tab_state();
         self.dirty = true;
         id
     }
@@ -297,6 +351,14 @@ impl TabView {
     pub fn pages_mut(&mut self) -> &mut [TabPage] {
         self.dirty = true;
         &mut self.pages
+    }
+
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
     }
 
     pub fn active(&self) -> Option<TabId> {
@@ -328,6 +390,10 @@ impl TabView {
     }
 
     pub fn remove(&mut self, id: TabId) -> Option<WidgetRef> {
+        self.take_page(id).map(|page| page.content)
+    }
+
+    pub fn take_page(&mut self, id: TabId) -> Option<TabPage> {
         if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
             let page = self.pages.remove(index);
             if let Some(active) = self.active {
@@ -341,39 +407,44 @@ impl TabView {
                     self.active = Some(active - 1);
                 }
             }
-            if let Some(hovered) = self.hovered_tab {
-                if hovered == index {
-                    self.hovered_tab = None;
-                } else if hovered > index {
-                    self.hovered_tab = Some(hovered - 1);
-                }
-            }
-            if let Some(pressed) = self.pressed_tab {
-                if pressed == index {
-                    self.pressed_tab = None;
-                } else if pressed > index {
-                    self.pressed_tab = Some(pressed - 1);
-                }
-            }
-            if let Some(hovered_close) = self.hovered_close {
-                if hovered_close == index {
-                    self.hovered_close = None;
-                } else if hovered_close > index {
-                    self.hovered_close = Some(hovered_close - 1);
-                }
-            }
-            if let Some(pressed_close) = self.pressed_close {
-                if pressed_close == index {
-                    self.pressed_close = None;
-                } else if pressed_close > index {
-                    self.pressed_close = Some(pressed_close - 1);
-                }
-            }
+            self.reset_transient_tab_state();
             self.layouts.truncate(self.pages.len());
             self.dirty = true;
-            return Some(page.content);
+            return Some(page);
         }
         None
+    }
+
+    pub fn tab_at(&self, position: Vec2) -> Option<(usize, TabId)> {
+        self.layouts
+            .iter()
+            .enumerate()
+            .find(|(_, layout)| rect_contains(layout.bounds, position))
+            .map(|(index, _)| (index, self.pages[index].id()))
+    }
+
+    pub fn close_button_at(&self, position: Vec2) -> Option<TabId> {
+        self.layouts.iter().enumerate().find_map(|(index, layout)| {
+            layout
+                .close_rect
+                .filter(|rect| rect_contains(*rect, position))
+                .map(|_| self.pages[index].id())
+        })
+    }
+
+    pub fn tab_bounds(&self, id: TabId) -> Option<Rect> {
+        self.pages
+            .iter()
+            .position(|page| page.id() == id)
+            .and_then(|index| self.layouts.get(index))
+            .map(|layout| layout.bounds)
+    }
+
+    fn reset_transient_tab_state(&mut self) {
+        self.hovered_tab = None;
+        self.pressed_tab = None;
+        self.hovered_close = None;
+        self.pressed_close = None;
     }
 
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut TabPage> {
@@ -543,7 +614,7 @@ impl Widget for TabView {
                 tab_height = tab_height
                     .max(label_size.y + self.style.tab_padding.y * 2.0)
                     .max(self.style.tab_bar_height);
-                let close_extra = if page.closable {
+                let close_extra = if page.closable && !page.pinned {
                     self.style.close_button_size.x + self.style.close_button_padding
                 } else {
                     0.0
@@ -619,7 +690,7 @@ impl Widget for TabView {
         cursor_x = self.tab_bar_bounds.min.x;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
             let label_size = label_sizes[index];
-            let close_extra = if page.closable {
+            let close_extra = if page.closable && !page.pinned {
                 self.style.close_button_size.x + self.style.close_button_padding
             } else {
                 0.0
@@ -633,7 +704,7 @@ impl Widget for TabView {
             );
             let text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
             let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
-            if page.closable {
+            if page.closable && !page.pinned {
                 text_area_max -= self.style.close_button_size.x + self.style.close_button_padding;
             }
             let available_width = (text_area_max - text_area_min).max(0.0);
@@ -743,6 +814,26 @@ impl Widget for TabView {
                 Some(color),
                 None,
             );
+
+            if page.pinned {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        layout.bounds.min,
+                        Vec2::new(layout.bounds.min.x + 3.0, layout.bounds.max.y),
+                    ),
+                    Some(self.style.pinned_indicator_color),
+                    None,
+                );
+            } else if page.preview {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(layout.bounds.min.x, layout.bounds.max.y - 1.0),
+                        layout.bounds.max,
+                    ),
+                    Some(self.style.preview_indicator_color),
+                    None,
+                );
+            }
 
             renderer.draw_text(
                 layout.text_origin,
@@ -915,6 +1006,24 @@ mod tests {
                 ..
             } if key == "search"
         ));
+    }
+
+    #[test]
+    fn take_and_insert_page_preserve_identity_key_and_content() {
+        let mut first = TabView::new();
+        let page = TabPage::new("Explorer", Label::new("files")).with_key("explorer");
+        let id = first.push_page(page);
+        let mut page = first.take_page(id).unwrap();
+        page.set_title("Moved Explorer");
+
+        let mut second = TabView::new();
+        let inserted = second.insert_page(0, page);
+
+        assert_eq!(inserted, id);
+        assert!(first.is_empty());
+        assert_eq!(second.len(), 1);
+        assert_eq!(second.active_key(), Some("explorer"));
+        assert_eq!(second.pages()[0].title(), "Moved Explorer");
     }
 
     #[test]

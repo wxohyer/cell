@@ -1482,6 +1482,22 @@ mod tests {
             .flatten()
             .unwrap();
         assert_eq!(page_count, 10);
+        let inspector_id = showcase
+            .declarative
+            .output()
+            .id("showcase-inspector")
+            .unwrap();
+        let inspector_state = scene
+            .with_widget(inspector_id, |widget| {
+                let inspector = widget.as_any().downcast_ref::<eui::Inspector>().unwrap();
+                (
+                    inspector.categories_len(),
+                    inspector.visible_property_count(),
+                    inspector.show_advanced(),
+                )
+            })
+            .unwrap();
+        assert_eq!(inspector_state, (2, 4, true));
         assert!(
             scene
                 .with_widget(showcase.ids.live_stat_overlay, |widget| {

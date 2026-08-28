@@ -13,6 +13,7 @@ uuid = { workspace = true, features = ["v4", "js"] }
 
 [dev-dependencies]
 criterion = { workspace = true }
+serde_json = { workspace = true }
 
 [[bench]]
 name = "log_view"

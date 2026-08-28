@@ -13,10 +13,12 @@ mod log_view;
 mod side_bar_host;
 mod stat_overlay;
 mod theme;
+mod view_grid;
+mod workbench;
 
 pub use activity_bar::{
-    ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityGroup, ActivityIcon,
-    ActivityItem,
+    ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityBarStylePatch,
+    ActivityGroup, ActivityIcon, ActivityItem,
 };
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
@@ -27,3 +29,12 @@ pub use editor_workspace::{
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
 pub use side_bar_host::{SideBarHost, SideBarHostStyle, SideBarPageInfo};
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
+pub use view_grid::{
+    ViewDropDirection, ViewGroupState, ViewLayoutState, ViewSplitAxis, ViewSplitState,
+    ViewTransferKind, ViewTransferRequest, WorkbenchSplitView, WorkbenchSplitViewStyle,
+    WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState, WorkbenchViewGridStyle,
+};
+pub use workbench::{
+    Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,
+    WorkbenchSide, WorkbenchStyle, WorkbenchStylePatch,
+};

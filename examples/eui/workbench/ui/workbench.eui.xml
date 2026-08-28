@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workbench id="workbench" class="wb-shell"
+           primary-side="left" panel-position="bottom"
+           primary-size="260" secondary-size="300" panel-size="220">
+  <ActivityBarSlot>
+    <ActivityBar class="wb-activity-bar" selected-key="explorer">
+      <ActivityItem key="explorer" label="Explorer" icon="E" keybinding="⇧⌘E"/>
+      <ActivityItem key="search" label="Search" icon="S" keybinding="⇧⌘F"/>
+      <ActivityItem key="source" label="Source Control" icon="G" badge="3"/>
+      <ActivityItem key="debug" label="Run and Debug" icon="D"/>
+      <ActivityItem key="extensions" label="Extensions" icon="X"/>
+      <ActivityItem key="accounts" label="Accounts" icon="A" group="global"/>
+      <ActivityItem key="settings" label="Manage" icon="⚙" group="global"/>
+    </ActivityBar>
+  </ActivityBarSlot>
+
+  <PrimarySideBar>
+    <SideBarHost selected-key="explorer">
+      <SideBarPage key="explorer" title="EXPLORER">
+        <Frame class="wb-sidebar-page">
+          <VBox class="wb-sidebar-content">
+            <Label class="wb-section-title">CELL WORKSPACE</Label>
+            <TreeView class="wb-tree">
+              <TreeNode label="eui_components" expanded="true">
+                <TreeNode label="workbench.rs"/>
+                <TreeNode label="activity_bar.rs"/>
+              </TreeNode>
+              <TreeNode label="examples/eui" expanded="true">
+                <TreeNode label="workbench"/>
+                <TreeNode label="ui_showcase"/>
+              </TreeNode>
+              <TreeNode label="docs"/>
+            </TreeView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="search" title="SEARCH">
+        <Frame class="wb-sidebar-page">
+          <VBox class="wb-sidebar-content">
+            <TextInput class="wb-search-field" placeholder="Search"/>
+            <Label class="wb-section-caption">3 results in 2 files</Label>
+            <ListView class="wb-list" selected="layout-state">
+              <ListItem key="layout-state" label="WorkbenchLayoutState" secondary="workbench.rs"/>
+              <ListItem key="panel-position" label="set_panel_position" secondary="workbench.rs"/>
+              <ListItem key="shell" label="wb-shell" secondary="workbench.eui.css"/>
+            </ListView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="source" title="SOURCE CONTROL">
+        <Frame class="wb-sidebar-page">
+          <VBox class="wb-sidebar-content">
+            <Label class="wb-section-title">CHANGES · 3</Label>
+            <ListView class="wb-list" selected="workbench-rs">
+              <ListItem key="workbench-rs" label="M  workbench.rs" secondary="eui_components"/>
+              <ListItem key="workbench-xml" label="M  workbench.eui.xml" secondary="example"/>
+              <ListItem key="workbench-css" label="M  workbench.eui.css" secondary="example"/>
+            </ListView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="debug" title="RUN AND DEBUG">
+        <Frame class="wb-sidebar-page"><Label class="wb-empty-hint">Run and Debug view slot</Label></Frame>
+      </SideBarPage>
+      <SideBarPage key="extensions" title="EXTENSIONS">
+        <Frame class="wb-sidebar-page"><Label class="wb-empty-hint">Extensions view slot</Label></Frame>
+      </SideBarPage>
+      <SideBarPage key="accounts" title="ACCOUNTS">
+        <Frame class="wb-sidebar-page"><Label class="wb-empty-hint">Accounts view slot</Label></Frame>
+      </SideBarPage>
+      <SideBarPage key="settings" title="MANAGE">
+        <Frame class="wb-sidebar-page"><Label class="wb-empty-hint">Manage view slot</Label></Frame>
+      </SideBarPage>
+    </SideBarHost>
+  </PrimarySideBar>
+
+  <EditorArea>
+    <DockPanel class="wb-editor-area">
+      <Top size="116" min-size="116">
+        <Frame class="wb-layout-toolbar">
+          <VBox class="wb-toolbar-rows">
+            <HBox class="wb-toolbar-row">
+              <Label class="wb-toolbar-label">Side Bars</Label>
+              <Button class="wb-toolbar-button" text="Primary" on-click="toggle-primary"/>
+              <Button class="wb-toolbar-button" text="Secondary" on-click="toggle-secondary"/>
+              <Button class="wb-toolbar-button" text="Move Primary" on-click="move-primary"/>
+              <Button class="wb-toolbar-button" text="Activity" on-click="toggle-activity"/>
+              <Label class="wb-toolbar-status" bind="workbench.status"/>
+            </HBox>
+            <HBox class="wb-toolbar-row">
+              <Label class="wb-toolbar-label">Panel</Label>
+              <Button class="wb-toolbar-button" text="Toggle" on-click="toggle-panel"/>
+              <Button class="wb-toolbar-button" text="Bottom" on-click="panel-bottom"/>
+              <Button class="wb-toolbar-button" text="Left" on-click="panel-left"/>
+              <Button class="wb-toolbar-button" text="Right" on-click="panel-right"/>
+              <Button class="wb-toolbar-button" text="Maximize" on-click="maximize-panel"/>
+              <Button class="wb-toolbar-button" text="Center" on-click="center-editor"/>
+              <Button class="wb-toolbar-button wb-primary-button" text="Reset" on-click="reset-layout"/>
+              <Button class="wb-toolbar-button" text="Reset Views" on-click="reset-view-layout"/>
+            </HBox>
+            <HBox class="wb-toolbar-row">
+              <Label class="wb-toolbar-label">Groups</Label>
+              <Button class="wb-toolbar-button" text="Max Main" on-click="maximize-main-group"/>
+              <Button class="wb-toolbar-button" text="Expand Main" on-click="expand-main-group"/>
+              <Button class="wb-toolbar-button" text="Split View" on-click="toggle-split-view"/>
+              <Button class="wb-toolbar-button" text="Split Axis" on-click="toggle-split-axis"/>
+              <Button class="wb-toolbar-button" text="Pin View" on-click="pin-workbench-view"/>
+            </HBox>
+          </VBox>
+        </Frame>
+      </Top>
+
+      <Center>
+        <WorkbenchViewGrid id="view-grid">
+          <ViewGroup key="main" selected-key="workbench-rs">
+            <View key="workbench-rs" title="workbench.rs" split-visible="true" split-axis="horizontal">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">eui_components  ›  workbench.rs  ›  Workbench</Label>
+                <Label class="wb-code-line">  1   pub struct Workbench {</Label>
+                <Label class="wb-code-line">  2       layout_state: WorkbenchLayoutState,</Label>
+                <Label class="wb-code-line">  3       primary_side_bar: WidgetRef,</Label>
+                <Label class="wb-code-line">  4       editor: WidgetRef,</Label>
+                <Label class="wb-code-line">  5       secondary_side_bar: WidgetRef,</Label>
+                <Label class="wb-code-line">  6       panel: WidgetRef,</Label>
+                <Label class="wb-code-line">  7   }</Label>
+              </VBox>
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">SPLIT IN GROUP · SECOND SIDE</Label>
+                <Label class="wb-code-line">  1   pub enum ViewLayoutState {</Label>
+                <Label class="wb-code-line">  2       Group { group: String },</Label>
+                <Label class="wb-code-line">  3       Split { axis, ratio, first, second },</Label>
+                <Label class="wb-code-line">  4   }</Label>
+              </VBox>
+            </View>
+            <View key="activity-rs" title="activity_bar.rs" pinned="true">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">eui_components  ›  activity_bar.rs</Label>
+                <Label class="wb-code-line">  1   pub struct ActivityBar {</Label>
+                <Label class="wb-code-line">  2       items: Vec&lt;ActivityItem&gt;,</Label>
+                <Label class="wb-code-line">  3       active_key: Option&lt;String&gt;,</Label>
+                <Label class="wb-code-line">  4   }</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
+
+          <ViewGroup key="right" target="main" placement="right" ratio="0.58" locked="true">
+            <View key="workbench-xml" title="workbench.eui.xml">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">examples  ›  eui  ›  workbench  ›  ui</Label>
+                <Label class="wb-code-line">  1   &lt;Workbench class=&quot;wb-shell&quot;&gt;</Label>
+                <Label class="wb-code-line">  2       &lt;WorkbenchViewGrid&gt;</Label>
+                <Label class="wb-code-line">  3           &lt;ViewGroup key=&quot;main&quot;&gt;...&lt;/ViewGroup&gt;</Label>
+                <Label class="wb-code-line">  4       &lt;/WorkbenchViewGrid&gt;</Label>
+                <Label class="wb-code-line">  5   &lt;/Workbench&gt;</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
+
+          <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.62">
+            <View key="layout-state" title="layout-state.json" preview="true">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">WORKBENCH VIEW GRID · PERSISTED LAYOUT</Label>
+                <Label class="wb-code-line">{</Label>
+                <Label class="wb-code-line">  &quot;axis&quot;: &quot;Horizontal&quot;,</Label>
+                <Label class="wb-code-line">  &quot;groups&quot;: [&quot;main&quot;, &quot;right&quot;, &quot;bottom&quot;]</Label>
+                <Label class="wb-code-line">}</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
+        </WorkbenchViewGrid>
+      </Center>
+    </DockPanel>
+  </EditorArea>
+
+  <SecondarySideBar>
+    <SideBarHost selected-key="outline">
+      <SideBarPage key="outline" title="OUTLINE">
+        <Frame class="wb-sidebar-page">
+          <VBox class="wb-sidebar-content">
+            <Label class="wb-section-title">WORKBENCH</Label>
+            <TreeView class="wb-tree">
+              <TreeNode label="impl Widget" expanded="true">
+                <TreeNode label="layout()"/>
+                <TreeNode label="render()"/>
+                <TreeNode label="handle_event()"/>
+              </TreeNode>
+              <TreeNode label="layout management" expanded="true">
+                <TreeNode label="snapshot()"/>
+                <TreeNode label="restore()"/>
+                <TreeNode label="reset_layout()"/>
+              </TreeNode>
+            </TreeView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+    </SideBarHost>
+  </SecondarySideBar>
+
+  <PanelRegion>
+    <TabView id="panel-tabs" class="wb-panel-tabs" selected="0">
+      <Tab title="PROBLEMS">
+        <Frame class="wb-panel-page"><Label class="wb-panel-text">No problems detected in the workspace.</Label></Frame>
+      </Tab>
+      <Tab title="OUTPUT">
+        <Frame class="wb-panel-page">
+          <VBox class="wb-output-lines">
+            <Label class="wb-panel-text">[workbench] layout restored</Label>
+            <Label class="wb-panel-text">[workbench] theme-aware style patch active</Label>
+          </VBox>
+        </Frame>
+      </Tab>
+      <Tab title="TERMINAL">
+        <Frame class="wb-panel-page wb-terminal-page">
+          <VBox class="wb-output-lines">
+            <Label class="wb-terminal-text">Cell % cargo run -p eui_workbench</Label>
+            <Label class="wb-terminal-text">Cell Workbench · ready</Label>
+          </VBox>
+        </Frame>
+      </Tab>
+    </TabView>
+  </PanelRegion>
+</Workbench>

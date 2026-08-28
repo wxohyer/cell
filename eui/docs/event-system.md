@@ -20,6 +20,10 @@ Primary/Secondary button 以及 Down、Move、Up 和 Cancel；Cancel 表示指�
 在焦点所有权改变时分别沿旧路径和新路径传播。所有类型共享 Capture、Target、Bubble
 与停止传播语义，Wheel 被停止后不会继续执行控件滚动回退。
 
+PointerEvent 同时携带当前 `UiModifiers` 快照，因此拖动组件可以区分 Alt/Option Copy、
+Shift 约束等语义，而不读取 Winit 原始事件。修饰键从 `UiInputFrame` 进入 Scene，并对
+Down/Move/Up/Cancel 及边界 Enter/Leave 保持同一帧快照。
+
 所有控件统一从 `Widget::handle_event` 进入；Widget 默认实现把单个路由事件归一为
 `EventState` 并调用组件状态机。需要 Capture/Bubble、次键或专用键盘语义的控件直接覆盖
 `handle_event`。Scene 不含 `WidgetEventMode` 或 Legacy 分发分支，也不再每帧向整棵树广播

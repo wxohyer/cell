@@ -1,0 +1,1920 @@
+use eui::{
+    CursorIcon, EventContext, EventState, PointerButton, PointerEventKind, Renderer, StrokeStyle,
+    Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate,
+};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{ActivityBar, SideBarHost};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum WorkbenchSide {
+    Left,
+    Right,
+}
+
+impl WorkbenchSide {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum WorkbenchPanelPosition {
+    Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkbenchRegion {
+    ActivityBar,
+    PrimarySideBar,
+    Editor,
+    SecondarySideBar,
+    Panel,
+    TitleBar,
+    StatusBar,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WorkbenchLayoutState {
+    pub primary_side: WorkbenchSide,
+    pub panel_position: WorkbenchPanelPosition,
+    pub title_bar_visible: bool,
+    pub activity_bar_visible: bool,
+    pub primary_side_bar_visible: bool,
+    pub secondary_side_bar_visible: bool,
+    pub panel_visible: bool,
+    pub panel_maximized: bool,
+    pub status_bar_visible: bool,
+    pub layout_controls_visible: bool,
+    pub centered_layout: bool,
+    pub primary_side_bar_size: f32,
+    pub secondary_side_bar_size: f32,
+    pub panel_size: f32,
+    pub centered_editor_width: f32,
+}
+
+impl Default for WorkbenchLayoutState {
+    fn default() -> Self {
+        Self {
+            primary_side: WorkbenchSide::Left,
+            panel_position: WorkbenchPanelPosition::Bottom,
+            title_bar_visible: true,
+            activity_bar_visible: true,
+            primary_side_bar_visible: true,
+            secondary_side_bar_visible: true,
+            panel_visible: true,
+            panel_maximized: false,
+            status_bar_visible: true,
+            layout_controls_visible: true,
+            centered_layout: false,
+            primary_side_bar_size: 260.0,
+            secondary_side_bar_size: 300.0,
+            panel_size: 220.0,
+            centered_editor_width: 880.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkbenchChrome {
+    pub application_name: String,
+    pub command_center_text: String,
+    pub status_left: String,
+    pub status_right: String,
+}
+
+impl Default for WorkbenchChrome {
+    fn default() -> Self {
+        Self {
+            application_name: "Cell Workbench".to_owned(),
+            command_center_text: "Search".to_owned(),
+            status_left: String::new(),
+            status_right: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkbenchStyle {
+    pub preferred_size: Vec2,
+    pub title_bar_height: f32,
+    pub activity_bar_width: f32,
+    pub status_bar_height: f32,
+    pub primary_min_size: f32,
+    pub primary_max_size: f32,
+    pub secondary_min_size: f32,
+    pub secondary_max_size: f32,
+    pub panel_min_size: f32,
+    pub panel_max_size: f32,
+    pub editor_min_width: f32,
+    pub editor_min_height: f32,
+    pub splitter_size: f32,
+    pub splitter_hit_extend: f32,
+    pub background: Color32,
+    pub title_background: Color32,
+    pub activity_background: Color32,
+    pub side_bar_background: Color32,
+    pub editor_background: Color32,
+    pub panel_background: Color32,
+    pub status_background: Color32,
+    pub border: Color32,
+    pub splitter_hover: Color32,
+    pub splitter_active: Color32,
+    pub text: Color32,
+    pub muted_text: Color32,
+    pub command_center_background: Color32,
+    pub layout_control_hover_background: Color32,
+    pub layout_control_icon: Color32,
+    pub layout_control_width: f32,
+    pub layout_control_gap: f32,
+    pub layout_control_inset: f32,
+    pub layout_control_corner_radius: f32,
+}
+
+impl WorkbenchStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            preferred_size: Vec2::new(1440.0, 900.0),
+            title_bar_height: 35.0,
+            activity_bar_width: 48.0,
+            status_bar_height: 22.0,
+            primary_min_size: 170.0,
+            primary_max_size: 520.0,
+            secondary_min_size: 200.0,
+            secondary_max_size: 560.0,
+            panel_min_size: 120.0,
+            panel_max_size: 640.0,
+            editor_min_width: 320.0,
+            editor_min_height: 180.0,
+            splitter_size: 1.0,
+            splitter_hit_extend: 4.0,
+            background: theme.palette.canvas,
+            title_background: theme.palette.surface,
+            activity_background: theme.palette.surface,
+            side_bar_background: theme.palette.surface,
+            editor_background: theme.palette.canvas,
+            panel_background: theme.palette.surface,
+            status_background: theme.palette.surface,
+            border: theme.palette.border,
+            splitter_hover: theme.palette.accent,
+            splitter_active: theme.palette.accent,
+            text: theme.palette.text,
+            muted_text: theme.palette.muted,
+            command_center_background: theme.palette.field,
+            layout_control_hover_background: theme.palette.elevated,
+            layout_control_icon: theme.palette.muted,
+            layout_control_width: 26.0,
+            layout_control_gap: 2.0,
+            layout_control_inset: 6.0,
+            layout_control_corner_radius: theme.metrics.corner_radius.min(4.0),
+        }
+    }
+
+    fn apply_patch(&mut self, patch: &WorkbenchStylePatch) {
+        macro_rules! apply {
+            ($($field:ident),+ $(,)?) => {
+                $(if let Some(value) = patch.$field { self.$field = value; })+
+            };
+        }
+        apply!(
+            preferred_size,
+            title_bar_height,
+            activity_bar_width,
+            status_bar_height,
+            primary_min_size,
+            primary_max_size,
+            secondary_min_size,
+            secondary_max_size,
+            panel_min_size,
+            panel_max_size,
+            editor_min_width,
+            editor_min_height,
+            splitter_size,
+            splitter_hit_extend,
+            background,
+            title_background,
+            activity_background,
+            side_bar_background,
+            editor_background,
+            panel_background,
+            status_background,
+            border,
+            splitter_hover,
+            splitter_active,
+            text,
+            muted_text,
+            command_center_background,
+            layout_control_hover_background,
+            layout_control_icon,
+            layout_control_width,
+            layout_control_gap,
+            layout_control_inset,
+            layout_control_corner_radius,
+        );
+    }
+}
+
+impl Default for WorkbenchStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+/// Field-level Workbench style overrides that continue to inherit unspecified Theme roles.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorkbenchStylePatch {
+    pub preferred_size: Option<Vec2>,
+    pub title_bar_height: Option<f32>,
+    pub activity_bar_width: Option<f32>,
+    pub status_bar_height: Option<f32>,
+    pub primary_min_size: Option<f32>,
+    pub primary_max_size: Option<f32>,
+    pub secondary_min_size: Option<f32>,
+    pub secondary_max_size: Option<f32>,
+    pub panel_min_size: Option<f32>,
+    pub panel_max_size: Option<f32>,
+    pub editor_min_width: Option<f32>,
+    pub editor_min_height: Option<f32>,
+    pub splitter_size: Option<f32>,
+    pub splitter_hit_extend: Option<f32>,
+    pub background: Option<Color32>,
+    pub title_background: Option<Color32>,
+    pub activity_background: Option<Color32>,
+    pub side_bar_background: Option<Color32>,
+    pub editor_background: Option<Color32>,
+    pub panel_background: Option<Color32>,
+    pub status_background: Option<Color32>,
+    pub border: Option<Color32>,
+    pub splitter_hover: Option<Color32>,
+    pub splitter_active: Option<Color32>,
+    pub text: Option<Color32>,
+    pub muted_text: Option<Color32>,
+    pub command_center_background: Option<Color32>,
+    pub layout_control_hover_background: Option<Color32>,
+    pub layout_control_icon: Option<Color32>,
+    pub layout_control_width: Option<f32>,
+    pub layout_control_gap: Option<f32>,
+    pub layout_control_inset: Option<f32>,
+    pub layout_control_corner_radius: Option<f32>,
+}
+
+impl WorkbenchStylePatch {
+    fn merge(&mut self, newer: Self) {
+        macro_rules! merge {
+            ($($field:ident),+ $(,)?) => {
+                $(if newer.$field.is_some() { self.$field = newer.$field; })+
+            };
+        }
+        merge!(
+            preferred_size,
+            title_bar_height,
+            activity_bar_width,
+            status_bar_height,
+            primary_min_size,
+            primary_max_size,
+            secondary_min_size,
+            secondary_max_size,
+            panel_min_size,
+            panel_max_size,
+            editor_min_width,
+            editor_min_height,
+            splitter_size,
+            splitter_hit_extend,
+            background,
+            title_background,
+            activity_background,
+            side_bar_background,
+            editor_background,
+            panel_background,
+            status_background,
+            border,
+            splitter_hover,
+            splitter_active,
+            text,
+            muted_text,
+            command_center_background,
+            layout_control_hover_background,
+            layout_control_icon,
+            layout_control_width,
+            layout_control_gap,
+            layout_control_inset,
+            layout_control_corner_radius,
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WorkbenchGeometry {
+    title_bar: Rect,
+    activity_bar: Rect,
+    primary_side_bar: Rect,
+    editor: Rect,
+    secondary_side_bar: Rect,
+    panel: Rect,
+    status_bar: Rect,
+}
+
+impl Default for WorkbenchGeometry {
+    fn default() -> Self {
+        Self {
+            title_bar: zero_rect(),
+            activity_bar: zero_rect(),
+            primary_side_bar: zero_rect(),
+            editor: zero_rect(),
+            secondary_side_bar: zero_rect(),
+            panel: zero_rect(),
+            status_bar: zero_rect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SplitterKind {
+    Primary,
+    Secondary,
+    Panel,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WorkbenchSplitter {
+    kind: SplitterKind,
+    visual: Rect,
+    hit: Rect,
+    cursor: CursorIcon,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SplitterDrag {
+    kind: SplitterKind,
+    pointer_start: Vec2,
+    size_start: f32,
+}
+
+/// A reusable, business-neutral application workbench inspired by VS Code's layout model.
+///
+/// The workbench owns only spatial state and Widget slots. Applications own view registration,
+/// commands, persistence, editor documents, terminal sessions, and every other domain service.
+pub struct Workbench {
+    id: WidgetId,
+    bounds: Rect,
+    style: WorkbenchStyle,
+    style_patch: WorkbenchStylePatch,
+    chrome: WorkbenchChrome,
+    layout_state: WorkbenchLayoutState,
+    activity_bar: Option<WidgetRef>,
+    primary_side_bar: WidgetRef,
+    editor: WidgetRef,
+    secondary_side_bar: WidgetRef,
+    panel: WidgetRef,
+    title_action: Option<WidgetRef>,
+    status_accessory: Option<WidgetRef>,
+    overlay: Option<WidgetRef>,
+    modal: Option<WidgetRef>,
+    geometry: WorkbenchGeometry,
+    layout_control_bounds: [Rect; 3],
+    hovered_layout_control: Option<usize>,
+    pressed_layout_control: Option<usize>,
+    splitters: Vec<WorkbenchSplitter>,
+    hovered_splitter: Option<SplitterKind>,
+    dragging_splitter: Option<SplitterDrag>,
+    theme_managed: bool,
+    dirty: bool,
+}
+
+impl Workbench {
+    pub fn new(
+        primary_side_bar: WidgetRef,
+        editor: WidgetRef,
+        secondary_side_bar: WidgetRef,
+        panel: WidgetRef,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: zero_rect(),
+            style: WorkbenchStyle::default(),
+            style_patch: WorkbenchStylePatch::default(),
+            chrome: WorkbenchChrome::default(),
+            layout_state: WorkbenchLayoutState::default(),
+            activity_bar: None,
+            primary_side_bar,
+            editor,
+            secondary_side_bar,
+            panel,
+            title_action: None,
+            status_accessory: None,
+            overlay: None,
+            modal: None,
+            geometry: WorkbenchGeometry::default(),
+            layout_control_bounds: [zero_rect(); 3],
+            hovered_layout_control: None,
+            pressed_layout_control: None,
+            splitters: Vec::new(),
+            hovered_splitter: None,
+            dragging_splitter: None,
+            theme_managed: true,
+            dirty: true,
+        }
+    }
+
+    pub fn with_style(mut self, style: WorkbenchStyle) -> Self {
+        self.style = style;
+        self.style_patch = WorkbenchStylePatch::default();
+        self.theme_managed = false;
+        self.normalize_layout_state();
+        self
+    }
+
+    pub fn with_chrome(mut self, chrome: WorkbenchChrome) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
+        self.activity_bar = activity_bar;
+        self.sync_activity_from_layout();
+        self.dirty = true;
+    }
+
+    pub fn set_title_action(&mut self, action: Option<WidgetRef>) {
+        self.title_action = action;
+        self.dirty = true;
+    }
+
+    pub fn set_status_accessory(&mut self, accessory: Option<WidgetRef>) {
+        self.status_accessory = accessory;
+        self.dirty = true;
+    }
+
+    pub fn set_overlay(&mut self, overlay: Option<WidgetRef>) {
+        self.overlay = overlay;
+        self.dirty = true;
+    }
+
+    pub fn set_modal(&mut self, modal: Option<WidgetRef>) {
+        self.modal = modal;
+        self.dirty = true;
+    }
+
+    pub fn chrome(&self) -> &WorkbenchChrome {
+        &self.chrome
+    }
+
+    pub fn chrome_mut(&mut self) -> &mut WorkbenchChrome {
+        self.dirty = true;
+        &mut self.chrome
+    }
+
+    pub fn style(&self) -> &WorkbenchStyle {
+        &self.style
+    }
+
+    pub fn style_mut(&mut self) -> &mut WorkbenchStyle {
+        self.theme_managed = false;
+        self.dirty = true;
+        &mut self.style
+    }
+
+    /// Applies explicit fields without freezing the remaining Theme-managed style.
+    pub fn apply_style_patch(&mut self, patch: WorkbenchStylePatch) {
+        self.style_patch.merge(patch);
+        self.style.apply_patch(&patch);
+        self.normalize_layout_state();
+        self.dirty = true;
+    }
+
+    pub fn style_patch(&self) -> &WorkbenchStylePatch {
+        &self.style_patch
+    }
+
+    pub fn layout_state(&self) -> &WorkbenchLayoutState {
+        &self.layout_state
+    }
+
+    pub fn snapshot(&self) -> WorkbenchLayoutState {
+        self.layout_state.clone()
+    }
+
+    pub fn restore(&mut self, state: &WorkbenchLayoutState) {
+        self.layout_state = state.clone();
+        self.normalize_layout_state();
+        self.sync_activity_from_layout();
+        self.dirty = true;
+    }
+
+    pub fn reset_layout(&mut self) {
+        self.restore(&WorkbenchLayoutState::default());
+    }
+
+    pub fn set_primary_side(&mut self, side: WorkbenchSide) {
+        if self.layout_state.primary_side != side {
+            self.layout_state.primary_side = side;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_panel_position(&mut self, position: WorkbenchPanelPosition) {
+        if self.layout_state.panel_position != position {
+            self.layout_state.panel_position = position;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_region_visible(&mut self, region: WorkbenchRegion, visible: bool) {
+        let target = match region {
+            WorkbenchRegion::ActivityBar => &mut self.layout_state.activity_bar_visible,
+            WorkbenchRegion::PrimarySideBar => &mut self.layout_state.primary_side_bar_visible,
+            WorkbenchRegion::SecondarySideBar => &mut self.layout_state.secondary_side_bar_visible,
+            WorkbenchRegion::Panel => &mut self.layout_state.panel_visible,
+            WorkbenchRegion::TitleBar => &mut self.layout_state.title_bar_visible,
+            WorkbenchRegion::StatusBar => &mut self.layout_state.status_bar_visible,
+            WorkbenchRegion::Editor => return,
+        };
+        if *target != visible {
+            *target = visible;
+            if region == WorkbenchRegion::PrimarySideBar {
+                self.sync_activity_from_layout();
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn toggle_primary_side_bar(&mut self) {
+        let visible = !self.layout_state.primary_side_bar_visible;
+        self.set_region_visible(WorkbenchRegion::PrimarySideBar, visible);
+    }
+
+    pub fn toggle_secondary_side_bar(&mut self) {
+        let visible = !self.layout_state.secondary_side_bar_visible;
+        self.set_region_visible(WorkbenchRegion::SecondarySideBar, visible);
+    }
+
+    pub fn toggle_panel(&mut self) {
+        let visible = !self.layout_state.panel_visible;
+        self.set_region_visible(WorkbenchRegion::Panel, visible);
+    }
+
+    pub fn set_panel_maximized(&mut self, maximized: bool) {
+        if self.layout_state.panel_maximized != maximized {
+            self.layout_state.panel_maximized = maximized;
+            if maximized {
+                self.layout_state.panel_visible = true;
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_centered_layout(&mut self, centered: bool) {
+        if self.layout_state.centered_layout != centered {
+            self.layout_state.centered_layout = centered;
+            self.dirty = true;
+        }
+    }
+
+    pub fn primary_side_bar(&self) -> &dyn Widget {
+        self.primary_side_bar.as_ref()
+    }
+
+    pub fn activity_bar(&self) -> Option<&dyn Widget> {
+        self.activity_bar.as_deref()
+    }
+
+    pub fn activity_bar_mut(&mut self) -> Option<&mut dyn Widget> {
+        self.dirty = true;
+        self.activity_bar
+            .as_mut()
+            .map(|widget| widget.as_mut() as &mut dyn Widget)
+    }
+
+    pub fn primary_side_bar_mut(&mut self) -> &mut dyn Widget {
+        self.dirty = true;
+        self.primary_side_bar.as_mut()
+    }
+
+    pub fn editor(&self) -> &dyn Widget {
+        self.editor.as_ref()
+    }
+
+    pub fn editor_mut(&mut self) -> &mut dyn Widget {
+        self.dirty = true;
+        self.editor.as_mut()
+    }
+
+    pub fn secondary_side_bar(&self) -> &dyn Widget {
+        self.secondary_side_bar.as_ref()
+    }
+
+    pub fn secondary_side_bar_mut(&mut self) -> &mut dyn Widget {
+        self.dirty = true;
+        self.secondary_side_bar.as_mut()
+    }
+
+    pub fn panel(&self) -> &dyn Widget {
+        self.panel.as_ref()
+    }
+
+    pub fn panel_mut(&mut self) -> &mut dyn Widget {
+        self.dirty = true;
+        self.panel.as_mut()
+    }
+
+    pub fn region_bounds(&self, region: WorkbenchRegion) -> Rect {
+        match region {
+            WorkbenchRegion::ActivityBar => self.geometry.activity_bar,
+            WorkbenchRegion::PrimarySideBar => self.geometry.primary_side_bar,
+            WorkbenchRegion::Editor => self.geometry.editor,
+            WorkbenchRegion::SecondarySideBar => self.geometry.secondary_side_bar,
+            WorkbenchRegion::Panel => self.geometry.panel,
+            WorkbenchRegion::TitleBar => self.geometry.title_bar,
+            WorkbenchRegion::StatusBar => self.geometry.status_bar,
+        }
+    }
+
+    fn normalize_layout_state(&mut self) {
+        self.layout_state.primary_side_bar_size = self
+            .layout_state
+            .primary_side_bar_size
+            .clamp(self.style.primary_min_size, self.style.primary_max_size);
+        self.layout_state.secondary_side_bar_size = self
+            .layout_state
+            .secondary_side_bar_size
+            .clamp(self.style.secondary_min_size, self.style.secondary_max_size);
+        self.layout_state.panel_size = self
+            .layout_state
+            .panel_size
+            .clamp(self.style.panel_min_size, self.style.panel_max_size);
+        self.layout_state.centered_editor_width = self
+            .layout_state
+            .centered_editor_width
+            .max(self.style.editor_min_width);
+    }
+
+    fn sync_activity_from_layout(&mut self) {
+        if let Some(activity) = self
+            .activity_bar
+            .as_mut()
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+        {
+            activity.set_sidebar_visible(self.layout_state.primary_side_bar_visible);
+        }
+    }
+
+    fn sync_layout_from_activity(&mut self) -> bool {
+        let Some(activity) = self
+            .activity_bar
+            .as_ref()
+            .and_then(|widget| widget.as_any().downcast_ref::<ActivityBar>())
+        else {
+            return false;
+        };
+        let active_key = activity.active_key().map(str::to_owned);
+        let visible = activity.sidebar_visible();
+        let mut changed = self.layout_state.primary_side_bar_visible != visible;
+        self.layout_state.primary_side_bar_visible = visible;
+        if let Some(sidebar) = self
+            .primary_side_bar
+            .as_any_mut()
+            .downcast_mut::<SideBarHost>()
+        {
+            changed |= sidebar.is_visible() != visible;
+            sidebar.set_visible(visible);
+            if let Some(key) = active_key {
+                changed |= sidebar.active_key() != Some(key.as_str());
+                sidebar.set_active_key(&key);
+            }
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
+    }
+
+    fn compute_side_sizes(&self, content_width: f32) -> (f32, f32, f32) {
+        let activity_width =
+            if self.layout_state.activity_bar_visible && self.activity_bar.is_some() {
+                self.style.activity_bar_width
+            } else {
+                0.0
+            };
+        let mut primary = if self.layout_state.primary_side_bar_visible {
+            self.layout_state.primary_side_bar_size
+        } else {
+            0.0
+        };
+        let mut secondary = if self.layout_state.secondary_side_bar_visible {
+            self.layout_state.secondary_side_bar_size
+        } else {
+            0.0
+        };
+        let splitter_count = usize::from(primary > 0.0) + usize::from(secondary > 0.0);
+        let max_sides = (content_width
+            - activity_width
+            - self.style.editor_min_width
+            - self.style.splitter_size * splitter_count as f32)
+            .max(0.0);
+        let overflow = (primary + secondary - max_sides).max(0.0);
+        if overflow > 0.0 {
+            let secondary_floor = if secondary > 0.0 {
+                self.style.secondary_min_size.min(max_sides)
+            } else {
+                0.0
+            };
+            let secondary_reduction = overflow.min((secondary - secondary_floor).max(0.0));
+            secondary -= secondary_reduction;
+            let remaining = overflow - secondary_reduction;
+            let primary_floor = if primary > 0.0 {
+                self.style
+                    .primary_min_size
+                    .min((max_sides - secondary).max(0.0))
+            } else {
+                0.0
+            };
+            primary -= remaining.min((primary - primary_floor).max(0.0));
+        }
+        if primary + secondary > max_sides {
+            let scale = if primary + secondary > 0.0 {
+                max_sides / (primary + secondary)
+            } else {
+                0.0
+            };
+            primary *= scale;
+            secondary *= scale;
+        }
+        (activity_width, primary.max(0.0), secondary.max(0.0))
+    }
+
+    fn arrange_content(&mut self, content: Rect) {
+        self.splitters.clear();
+        let (activity_width, primary_width, secondary_width) =
+            self.compute_side_sizes(content.width());
+        let splitter = self.style.splitter_size;
+        let primary_side = self.layout_state.primary_side;
+        let secondary_side = primary_side.opposite();
+        let mut main = content;
+
+        let (activity_rect, primary_rect, primary_splitter) = if primary_side == WorkbenchSide::Left
+        {
+            let activity = rect_xywh(
+                content.min.x,
+                content.min.y,
+                activity_width,
+                content.height(),
+            );
+            let primary = rect_xywh(
+                activity.max.x,
+                content.min.y,
+                primary_width,
+                content.height(),
+            );
+            let sash = if primary_width > 0.0 {
+                vertical_splitter(primary.max.x, content, splitter)
+            } else {
+                zero_rect()
+            };
+            main.min.x = sash.max.x.max(primary.max.x);
+            (activity, primary, sash)
+        } else {
+            let activity = rect_xywh(
+                content.max.x - activity_width,
+                content.min.y,
+                activity_width,
+                content.height(),
+            );
+            let primary = rect_xywh(
+                activity.min.x - primary_width,
+                content.min.y,
+                primary_width,
+                content.height(),
+            );
+            let sash = if primary_width > 0.0 {
+                vertical_splitter(primary.min.x - splitter, content, splitter)
+            } else {
+                zero_rect()
+            };
+            main.max.x = sash.min.x.min(primary.min.x);
+            (activity, primary, sash)
+        };
+
+        let (secondary_rect, secondary_splitter) = if secondary_side == WorkbenchSide::Left {
+            let secondary = rect_xywh(main.min.x, content.min.y, secondary_width, content.height());
+            let sash = if secondary_width > 0.0 {
+                vertical_splitter(secondary.max.x, content, splitter)
+            } else {
+                zero_rect()
+            };
+            main.min.x = sash.max.x.max(secondary.max.x);
+            (secondary, sash)
+        } else {
+            let secondary = rect_xywh(
+                main.max.x - secondary_width,
+                content.min.y,
+                secondary_width,
+                content.height(),
+            );
+            let sash = if secondary_width > 0.0 {
+                vertical_splitter(secondary.min.x - splitter, content, splitter)
+            } else {
+                zero_rect()
+            };
+            main.max.x = sash.min.x.min(secondary.min.x);
+            (secondary, sash)
+        };
+
+        self.geometry.activity_bar = activity_rect;
+        self.geometry.primary_side_bar = primary_rect;
+        self.geometry.secondary_side_bar = secondary_rect;
+        if primary_width > 0.0 {
+            self.push_splitter(
+                SplitterKind::Primary,
+                primary_splitter,
+                CursorIcon::EwResize,
+            );
+        }
+        if secondary_width > 0.0 {
+            self.push_splitter(
+                SplitterKind::Secondary,
+                secondary_splitter,
+                CursorIcon::EwResize,
+            );
+        }
+
+        self.arrange_editor_and_panel(main);
+    }
+
+    fn arrange_editor_and_panel(&mut self, main: Rect) {
+        if !self.layout_state.panel_visible {
+            self.geometry.panel = zero_at(main.max);
+            self.geometry.editor = self.centered_editor_rect(main);
+            return;
+        }
+        if self.layout_state.panel_maximized {
+            self.geometry.panel = main;
+            self.geometry.editor = zero_at(main.min);
+            return;
+        }
+
+        let splitter = self.style.splitter_size;
+        match self.layout_state.panel_position {
+            WorkbenchPanelPosition::Bottom => {
+                let max_panel = (main.height() - self.style.editor_min_height - splitter).max(0.0);
+                let panel_size = self
+                    .layout_state
+                    .panel_size
+                    .min(self.style.panel_max_size)
+                    .min(max_panel)
+                    .max(0.0);
+                let panel = rect_xywh(
+                    main.min.x,
+                    main.max.y - panel_size,
+                    main.width(),
+                    panel_size,
+                );
+                let sash = horizontal_splitter(panel.min.y - splitter, main, splitter);
+                let editor = Rect::from_min_max(main.min, Vec2::new(main.max.x, sash.min.y));
+                self.geometry.panel = panel;
+                self.geometry.editor = self.centered_editor_rect(editor);
+                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::NsResize);
+            }
+            WorkbenchPanelPosition::Left => {
+                let max_panel = (main.width() - self.style.editor_min_width - splitter).max(0.0);
+                let panel_size = self
+                    .layout_state
+                    .panel_size
+                    .min(self.style.panel_max_size)
+                    .min(max_panel)
+                    .max(0.0);
+                let panel = rect_xywh(main.min.x, main.min.y, panel_size, main.height());
+                let sash = vertical_splitter(panel.max.x, main, splitter);
+                let editor = Rect::from_min_max(Vec2::new(sash.max.x, main.min.y), main.max);
+                self.geometry.panel = panel;
+                self.geometry.editor = self.centered_editor_rect(editor);
+                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::EwResize);
+            }
+            WorkbenchPanelPosition::Right => {
+                let max_panel = (main.width() - self.style.editor_min_width - splitter).max(0.0);
+                let panel_size = self
+                    .layout_state
+                    .panel_size
+                    .min(self.style.panel_max_size)
+                    .min(max_panel)
+                    .max(0.0);
+                let panel = rect_xywh(
+                    main.max.x - panel_size,
+                    main.min.y,
+                    panel_size,
+                    main.height(),
+                );
+                let sash = vertical_splitter(panel.min.x - splitter, main, splitter);
+                let editor = Rect::from_min_max(main.min, Vec2::new(sash.min.x, main.max.y));
+                self.geometry.panel = panel;
+                self.geometry.editor = self.centered_editor_rect(editor);
+                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::EwResize);
+            }
+        }
+    }
+
+    fn centered_editor_rect(&self, editor: Rect) -> Rect {
+        if !self.layout_state.centered_layout
+            || editor.width() <= self.layout_state.centered_editor_width
+        {
+            return editor;
+        }
+        let width = self
+            .layout_state
+            .centered_editor_width
+            .max(self.style.editor_min_width);
+        let left = editor.min.x + (editor.width() - width) * 0.5;
+        rect_xywh(left, editor.min.y, width, editor.height())
+    }
+
+    fn push_splitter(&mut self, kind: SplitterKind, visual: Rect, cursor: CursorIcon) {
+        let extension = self.style.splitter_hit_extend.max(0.0);
+        let hit = match cursor {
+            CursorIcon::EwResize => Rect::from_min_max(
+                Vec2::new(visual.min.x - extension, visual.min.y),
+                Vec2::new(visual.max.x + extension, visual.max.y),
+            ),
+            CursorIcon::NsResize => Rect::from_min_max(
+                Vec2::new(visual.min.x, visual.min.y - extension),
+                Vec2::new(visual.max.x, visual.max.y + extension),
+            ),
+            _ => visual,
+        };
+        self.splitters.push(WorkbenchSplitter {
+            kind,
+            visual,
+            hit,
+            cursor,
+        });
+    }
+
+    fn update_splitters(&mut self, interaction: EventState) -> WidgetUpdate {
+        let Some(pointer) = interaction.pointer else {
+            let changed =
+                self.hovered_splitter.take().is_some() || self.dragging_splitter.take().is_some();
+            if changed {
+                self.dirty = true;
+            }
+            return WidgetUpdate::default();
+        };
+        let hovered = self
+            .splitters
+            .iter()
+            .find(|splitter| rect_contains(splitter.hit, pointer.position))
+            .map(|splitter| splitter.kind);
+        if self.hovered_splitter != hovered {
+            self.hovered_splitter = hovered;
+            self.dirty = true;
+        }
+        if pointer.pressed
+            && self.dragging_splitter.is_none()
+            && let Some(kind) = hovered
+        {
+            self.dragging_splitter = Some(SplitterDrag {
+                kind,
+                pointer_start: pointer.position,
+                size_start: self.size_for_splitter(kind),
+            });
+            self.dirty = true;
+        }
+
+        let mut output = WidgetUpdate::default();
+        if let Some(drag) = self.dragging_splitter
+            && pointer.pressed
+        {
+            let delta = pointer.position - drag.pointer_start;
+            let next = self.dragged_size(drag, delta);
+            if self.set_splitter_size(drag.kind, next) {
+                output.layout_requested = true;
+                output
+                    .actions
+                    .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                        UiActionValue::DockSize {
+                            region: self.ui_region_for_splitter(drag.kind),
+                            size: next,
+                        },
+                    ));
+            }
+        }
+        if pointer.released && self.dragging_splitter.take().is_some() {
+            self.dirty = true;
+        }
+        if let Some(splitter) = self.splitters.iter().find(|splitter| {
+            Some(splitter.kind) == self.hovered_splitter
+                || self
+                    .dragging_splitter
+                    .is_some_and(|drag| drag.kind == splitter.kind)
+        }) {
+            output.cursor_icon = Some(splitter.cursor);
+        }
+        output
+    }
+
+    fn update_layout_controls(&mut self, interaction: EventState) -> WidgetUpdate {
+        let Some(pointer) = interaction.pointer else {
+            if self.hovered_layout_control.take().is_some()
+                || self.pressed_layout_control.take().is_some()
+            {
+                self.dirty = true;
+            }
+            return WidgetUpdate::default();
+        };
+        let hovered = self
+            .layout_control_bounds
+            .iter()
+            .position(|bounds| rect_contains(*bounds, pointer.position));
+        if self.hovered_layout_control != hovered {
+            self.hovered_layout_control = hovered;
+            self.dirty = true;
+        }
+        if pointer.pressed && self.pressed_layout_control.is_none() {
+            self.pressed_layout_control = hovered;
+            if hovered.is_some() {
+                self.dirty = true;
+            }
+        }
+        let mut output = WidgetUpdate::default();
+        if pointer.released {
+            let pressed = self.pressed_layout_control.take();
+            if let Some(index) = pressed
+                && Some(index) == hovered
+            {
+                let (key, visible) = match index {
+                    0 => {
+                        self.toggle_primary_side_bar();
+                        (
+                            "primary-side-bar",
+                            self.layout_state.primary_side_bar_visible,
+                        )
+                    }
+                    1 => {
+                        self.toggle_panel();
+                        ("panel", self.layout_state.panel_visible)
+                    }
+                    2 => {
+                        self.toggle_secondary_side_bar();
+                        (
+                            "secondary-side-bar",
+                            self.layout_state.secondary_side_bar_visible,
+                        )
+                    }
+                    _ => unreachable!("layout control index"),
+                };
+                output.layout_requested = true;
+                output.actions.push(
+                    UiAction::new(self.id, UiActionKind::ViewChanged)
+                        .with_value(UiActionValue::Text(format!("{key}:{visible}"))),
+                );
+            }
+            self.dirty = true;
+        }
+        output
+    }
+
+    fn size_for_splitter(&self, kind: SplitterKind) -> f32 {
+        match kind {
+            SplitterKind::Primary => self.layout_state.primary_side_bar_size,
+            SplitterKind::Secondary => self.layout_state.secondary_side_bar_size,
+            SplitterKind::Panel => self.layout_state.panel_size,
+        }
+    }
+
+    fn dragged_size(&self, drag: SplitterDrag, delta: Vec2) -> f32 {
+        match drag.kind {
+            SplitterKind::Primary => match self.layout_state.primary_side {
+                WorkbenchSide::Left => drag.size_start + delta.x,
+                WorkbenchSide::Right => drag.size_start - delta.x,
+            },
+            SplitterKind::Secondary => match self.layout_state.primary_side.opposite() {
+                WorkbenchSide::Left => drag.size_start + delta.x,
+                WorkbenchSide::Right => drag.size_start - delta.x,
+            },
+            SplitterKind::Panel => match self.layout_state.panel_position {
+                WorkbenchPanelPosition::Bottom => drag.size_start - delta.y,
+                WorkbenchPanelPosition::Left => drag.size_start + delta.x,
+                WorkbenchPanelPosition::Right => drag.size_start - delta.x,
+            },
+        }
+    }
+
+    fn set_splitter_size(&mut self, kind: SplitterKind, size: f32) -> bool {
+        let (target, min, max) = match kind {
+            SplitterKind::Primary => (
+                &mut self.layout_state.primary_side_bar_size,
+                self.style.primary_min_size,
+                self.style.primary_max_size,
+            ),
+            SplitterKind::Secondary => (
+                &mut self.layout_state.secondary_side_bar_size,
+                self.style.secondary_min_size,
+                self.style.secondary_max_size,
+            ),
+            SplitterKind::Panel => (
+                &mut self.layout_state.panel_size,
+                self.style.panel_min_size,
+                self.style.panel_max_size,
+            ),
+        };
+        let next = size.clamp(min, max);
+        if (*target - next).abs() <= f32::EPSILON {
+            return false;
+        }
+        *target = next;
+        self.dirty = true;
+        true
+    }
+
+    fn ui_region_for_splitter(&self, kind: SplitterKind) -> UiDockRegion {
+        let side = match kind {
+            SplitterKind::Primary => self.layout_state.primary_side,
+            SplitterKind::Secondary => self.layout_state.primary_side.opposite(),
+            SplitterKind::Panel => {
+                return match self.layout_state.panel_position {
+                    WorkbenchPanelPosition::Bottom => UiDockRegion::Bottom,
+                    WorkbenchPanelPosition::Left => UiDockRegion::Left,
+                    WorkbenchPanelPosition::Right => UiDockRegion::Right,
+                };
+            }
+        };
+        match side {
+            WorkbenchSide::Left => UiDockRegion::Left,
+            WorkbenchSide::Right => UiDockRegion::Right,
+        }
+    }
+
+    fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(child) = &self.activity_bar {
+            visitor(child.as_ref());
+        }
+        visitor(self.primary_side_bar.as_ref());
+        visitor(self.editor.as_ref());
+        visitor(self.secondary_side_bar.as_ref());
+        visitor(self.panel.as_ref());
+        if let Some(child) = &self.title_action {
+            visitor(child.as_ref());
+        }
+        if let Some(child) = &self.status_accessory {
+            visitor(child.as_ref());
+        }
+        if let Some(child) = &self.overlay {
+            visitor(child.as_ref());
+        }
+        if let Some(child) = &self.modal {
+            visitor(child.as_ref());
+        }
+    }
+
+    fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(child) = &mut self.activity_bar {
+            visitor(child.as_mut());
+        }
+        visitor(self.primary_side_bar.as_mut());
+        visitor(self.editor.as_mut());
+        visitor(self.secondary_side_bar.as_mut());
+        visitor(self.panel.as_mut());
+        if let Some(child) = &mut self.title_action {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = &mut self.status_accessory {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = &mut self.overlay {
+            visitor(child.as_mut());
+        }
+        if let Some(child) = &mut self.modal {
+            visitor(child.as_mut());
+        }
+    }
+}
+
+impl Widget for Workbench {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.style.preferred_size
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+        self.normalize_layout_state();
+        let title_height = if self.layout_state.title_bar_visible {
+            self.style.title_bar_height.min(max_size.y)
+        } else {
+            0.0
+        };
+        let status_height = if self.layout_state.status_bar_visible {
+            self.style
+                .status_bar_height
+                .min((max_size.y - title_height).max(0.0))
+        } else {
+            0.0
+        };
+        self.geometry.title_bar = rect_xywh(origin.x, origin.y, max_size.x, title_height);
+        self.geometry.status_bar = rect_xywh(
+            origin.x,
+            origin.y + max_size.y - status_height,
+            max_size.x,
+            status_height,
+        );
+        self.layout_control_bounds =
+            if self.layout_state.layout_controls_visible && title_height > 0.0 {
+                let width = self.style.layout_control_width.max(1.0);
+                let gap = self.style.layout_control_gap.max(0.0);
+                let y = self.geometry.title_bar.min.y + 5.0;
+                let height = (title_height - 10.0).max(0.0);
+                let right = self.geometry.title_bar.max.x - 8.0;
+                [
+                    rect_xywh(right - width * 3.0 - gap * 2.0, y, width, height),
+                    rect_xywh(right - width * 2.0 - gap, y, width, height),
+                    rect_xywh(right - width, y, width, height),
+                ]
+            } else {
+                [zero_rect(); 3]
+            };
+        let content = Rect::from_min_max(
+            Vec2::new(origin.x, origin.y + title_height),
+            Vec2::new(origin.x + max_size.x, origin.y + max_size.y - status_height),
+        );
+        self.arrange_content(content);
+
+        if let Some(activity) = &mut self.activity_bar {
+            activity.layout(
+                self.geometry.activity_bar.min,
+                self.geometry.activity_bar.size(),
+            );
+        }
+        self.primary_side_bar.layout(
+            self.geometry.primary_side_bar.min,
+            self.geometry.primary_side_bar.size(),
+        );
+        self.editor
+            .layout(self.geometry.editor.min, self.geometry.editor.size());
+        self.secondary_side_bar.layout(
+            self.geometry.secondary_side_bar.min,
+            self.geometry.secondary_side_bar.size(),
+        );
+        self.panel
+            .layout(self.geometry.panel.min, self.geometry.panel.size());
+        if let Some(action) = &mut self.title_action {
+            let preferred = action.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min(132.0),
+                preferred.y.min(title_height.max(0.0)),
+            );
+            action.layout(
+                Vec2::new(
+                    self.geometry.title_bar.max.x
+                        - size.x
+                        - if self.layout_state.layout_controls_visible {
+                            self.style.layout_control_width.max(1.0) * 3.0
+                                + self.style.layout_control_gap.max(0.0) * 2.0
+                                + 18.0
+                        } else {
+                            10.0
+                        },
+                    self.geometry.title_bar.min.y + (title_height - size.y).max(0.0) * 0.5,
+                ),
+                size,
+            );
+        }
+        if let Some(accessory) = &mut self.status_accessory {
+            let preferred = accessory.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min(max_size.x * 0.5),
+                preferred.y.min(status_height),
+            );
+            accessory.layout(
+                Vec2::new(
+                    self.geometry.status_bar.max.x - size.x - 8.0,
+                    self.geometry.status_bar.min.y,
+                ),
+                size,
+            );
+        }
+        if let Some(overlay) = &mut self.overlay {
+            let preferred = overlay.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min(max_size.x.max(0.0)),
+                preferred.y.min(max_size.y.max(0.0)),
+            );
+            overlay.layout(
+                Vec2::new(
+                    origin.x + max_size.x - size.x - 12.0,
+                    origin.y + title_height + 12.0,
+                ),
+                size,
+            );
+        }
+        if let Some(modal) = &mut self.modal {
+            modal.layout(origin, max_size);
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        for (rect, color) in [
+            (self.geometry.title_bar, self.style.title_background),
+            (self.geometry.activity_bar, self.style.activity_background),
+            (
+                self.geometry.primary_side_bar,
+                self.style.side_bar_background,
+            ),
+            (self.geometry.editor, self.style.editor_background),
+            (
+                self.geometry.secondary_side_bar,
+                self.style.side_bar_background,
+            ),
+            (self.geometry.panel, self.style.panel_background),
+            (self.geometry.status_bar, self.style.status_background),
+        ] {
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                renderer.draw_rect(
+                    rect,
+                    Some(color),
+                    Some(StrokeStyle::new(self.style.border, 1.0)),
+                );
+            }
+        }
+        if self.geometry.title_bar.height() > 0.0 {
+            renderer.draw_text(
+                self.geometry.title_bar.min + Vec2::new(12.0, 11.0),
+                &self.chrome.application_name,
+                self.style.muted_text,
+                10.5,
+                None,
+            );
+            let command_width = (self.geometry.title_bar.width() * 0.34).clamp(220.0, 480.0);
+            let command = rect_xywh(
+                self.geometry.title_bar.min.x
+                    + (self.geometry.title_bar.width() - command_width) * 0.5,
+                self.geometry.title_bar.min.y + 6.0,
+                command_width,
+                (self.geometry.title_bar.height() - 12.0).max(0.0),
+            );
+            renderer.draw_rounded_rect(
+                command,
+                CornerRadii::same(5.0),
+                Some(self.style.command_center_background),
+                Some(StrokeStyle::new(self.style.border, 1.0)),
+            );
+            renderer.draw_text(
+                command.min + Vec2::new(22.0, 7.0),
+                &self.chrome.command_center_text,
+                self.style.muted_text,
+                10.5,
+                None,
+            );
+            for (index, bounds) in self.layout_control_bounds.iter().enumerate() {
+                if bounds.width() <= 0.0 {
+                    continue;
+                }
+                if self.hovered_layout_control == Some(index)
+                    || self.pressed_layout_control == Some(index)
+                {
+                    renderer.draw_rounded_rect(
+                        *bounds,
+                        CornerRadii::same(self.style.layout_control_corner_radius.max(0.0)),
+                        Some(self.style.layout_control_hover_background),
+                        None,
+                    );
+                }
+                let inset = self.style.layout_control_inset.max(0.0);
+                let icon = Rect::from_min_max(
+                    bounds.min + Vec2::splat(inset),
+                    bounds.max - Vec2::splat(inset),
+                );
+                renderer.draw_rect(
+                    icon,
+                    None,
+                    Some(StrokeStyle::new(self.style.layout_control_icon, 1.0)),
+                );
+                match index {
+                    0 => renderer.draw_rect(
+                        rect_xywh(icon.min.x, icon.min.y, 3.0, icon.height()),
+                        Some(self.style.layout_control_icon),
+                        None,
+                    ),
+                    1 => renderer.draw_rect(
+                        rect_xywh(icon.min.x, icon.max.y - 3.0, icon.width(), 3.0),
+                        Some(self.style.layout_control_icon),
+                        None,
+                    ),
+                    2 => renderer.draw_rect(
+                        rect_xywh(icon.max.x - 3.0, icon.min.y, 3.0, icon.height()),
+                        Some(self.style.layout_control_icon),
+                        None,
+                    ),
+                    _ => unreachable!("layout control index"),
+                }
+            }
+        }
+        if self.geometry.status_bar.height() > 0.0 {
+            renderer.draw_text(
+                self.geometry.status_bar.min + Vec2::new(10.0, 6.0),
+                &self.chrome.status_left,
+                self.style.muted_text,
+                9.5,
+                None,
+            );
+            renderer.draw_text(
+                Vec2::new(
+                    self.geometry.status_bar.max.x - 178.0,
+                    self.geometry.status_bar.min.y + 6.0,
+                ),
+                &self.chrome.status_right,
+                self.style.muted_text,
+                9.5,
+                None,
+            );
+        }
+        for splitter in &self.splitters {
+            let active = self
+                .dragging_splitter
+                .is_some_and(|drag| drag.kind == splitter.kind);
+            let hovered = self.hovered_splitter == Some(splitter.kind);
+            let color = if active {
+                self.style.splitter_active
+            } else if hovered {
+                self.style.splitter_hover
+            } else {
+                self.style.border
+            };
+            renderer.draw_rect(splitter.visual, Some(color), None);
+        }
+
+        if let Some(child) = &self.activity_bar {
+            renderer.render_widget(child.as_ref());
+        }
+        renderer.render_widget(self.primary_side_bar.as_ref());
+        renderer.render_widget(self.editor.as_ref());
+        renderer.render_widget(self.secondary_side_bar.as_ref());
+        renderer.render_widget(self.panel.as_ref());
+        if let Some(child) = &self.title_action {
+            renderer.render_widget(child.as_ref());
+        }
+        if let Some(child) = &self.status_accessory {
+            renderer.render_widget(child.as_ref());
+        }
+        if let Some(child) = &self.overlay {
+            renderer.render_widget(child.as_ref());
+        }
+        if let Some(child) = &self.modal {
+            renderer.render_widget(child.as_ref());
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+            if let Some(interaction) =
+                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            {
+                let over_layout_control = self
+                    .layout_control_bounds
+                    .iter()
+                    .any(|bounds| rect_contains(*bounds, pointer.position));
+                let update = if over_layout_control || self.pressed_layout_control.is_some() {
+                    self.update_layout_controls(interaction)
+                } else {
+                    self.update_splitters(interaction)
+                };
+                ctx.apply_widget_update(update);
+            }
+        } else if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
+            ctx.request_layout();
+        }
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.splitters
+            .iter()
+            .any(|splitter| rect_contains(splitter.hit, position))
+            || self
+                .layout_control_bounds
+                .iter()
+                .any(|bounds| rect_contains(*bounds, position))
+    }
+
+    fn is_dirty(&self) -> bool {
+        if self.dirty {
+            return true;
+        }
+        let mut dirty = false;
+        self.children(&mut |child| dirty |= child.is_dirty());
+        dirty
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Layout
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.children_mut(&mut |child| child.mark_clean());
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.children(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.children_mut(visitor);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            let mut style = WorkbenchStyle::from_theme(theme);
+            style.apply_patch(&self.style_patch);
+            self.style = style;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_min_max(
+        Vec2::new(x, y),
+        Vec2::new(x + width.max(0.0), y + height.max(0.0)),
+    )
+}
+
+fn vertical_splitter(x: f32, bounds: Rect, width: f32) -> Rect {
+    rect_xywh(x, bounds.min.y, width, bounds.height())
+}
+
+fn horizontal_splitter(y: f32, bounds: Rect, height: f32) -> Rect {
+    rect_xywh(bounds.min.x, y, bounds.width(), height)
+}
+
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
+fn zero_at(point: Vec2) -> Rect {
+    Rect::from_min_max(point, point)
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use eui::{Label, PointerState, UiInput, UiScene};
+
+    use super::*;
+    use crate::{ActivityIcon, ActivityItem};
+
+    fn workbench() -> Workbench {
+        Workbench::new(
+            Box::new(Label::new("primary")),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(Label::new("panel")),
+        )
+    }
+
+    #[test]
+    fn default_layout_places_activity_primary_editor_secondary_and_bottom_panel() {
+        let mut workbench = workbench();
+        workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        workbench.layout(Vec2::ZERO, Vec2::new(1440.0, 900.0));
+
+        assert_eq!(
+            workbench.region_bounds(WorkbenchRegion::TitleBar).height(),
+            35.0
+        );
+        assert_eq!(
+            workbench
+                .region_bounds(WorkbenchRegion::ActivityBar)
+                .width(),
+            48.0
+        );
+        assert_eq!(
+            workbench
+                .region_bounds(WorkbenchRegion::PrimarySideBar)
+                .width(),
+            260.0
+        );
+        assert_eq!(
+            workbench
+                .region_bounds(WorkbenchRegion::SecondarySideBar)
+                .width(),
+            300.0
+        );
+        assert_eq!(
+            workbench.region_bounds(WorkbenchRegion::Panel).height(),
+            220.0
+        );
+        assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
+    }
+
+    #[test]
+    fn moving_primary_right_moves_activity_to_outer_right_and_secondary_left() {
+        let mut workbench = workbench();
+        workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        workbench.set_primary_side(WorkbenchSide::Right);
+        workbench.layout(Vec2::ZERO, Vec2::new(1440.0, 900.0));
+
+        let activity = workbench.region_bounds(WorkbenchRegion::ActivityBar);
+        let primary = workbench.region_bounds(WorkbenchRegion::PrimarySideBar);
+        let secondary = workbench.region_bounds(WorkbenchRegion::SecondarySideBar);
+        let editor = workbench.region_bounds(WorkbenchRegion::Editor);
+        assert_eq!(activity.max.x, 1440.0);
+        assert_eq!(primary.max.x, activity.min.x);
+        assert!(secondary.max.x < editor.min.x);
+    }
+
+    #[test]
+    fn panel_can_move_to_each_editor_edge_and_maximize() {
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        let bottom = workbench.region_bounds(WorkbenchRegion::Panel);
+        assert!(bottom.width() > bottom.height());
+
+        workbench.set_panel_position(WorkbenchPanelPosition::Left);
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        let left = workbench.region_bounds(WorkbenchRegion::Panel);
+        assert!(left.height() > left.width());
+        assert!(left.max.x < workbench.region_bounds(WorkbenchRegion::Editor).min.x);
+
+        workbench.set_panel_maximized(true);
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        assert_eq!(
+            workbench.region_bounds(WorkbenchRegion::Editor).size(),
+            Vec2::ZERO
+        );
+        assert!(workbench.region_bounds(WorkbenchRegion::Panel).width() > 320.0);
+    }
+
+    #[test]
+    fn snapshot_restore_round_trips_layout_without_touching_children() {
+        let mut workbench = workbench();
+        let primary_id = workbench.primary_side_bar().id();
+        workbench.set_primary_side(WorkbenchSide::Right);
+        workbench.set_panel_position(WorkbenchPanelPosition::Right);
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+        workbench.set_centered_layout(true);
+        let snapshot = workbench.snapshot();
+
+        workbench.reset_layout();
+        assert_ne!(workbench.layout_state(), &snapshot);
+        workbench.restore(&snapshot);
+        assert_eq!(workbench.layout_state(), &snapshot);
+        assert_eq!(workbench.primary_side_bar().id(), primary_id);
+    }
+
+    #[test]
+    fn layout_snapshot_round_trips_through_application_owned_json() {
+        let mut workbench = workbench();
+        workbench.set_primary_side(WorkbenchSide::Right);
+        workbench.set_panel_position(WorkbenchPanelPosition::Left);
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+        let snapshot = workbench.snapshot();
+
+        let json = serde_json::to_string(&snapshot).unwrap();
+        let restored: WorkbenchLayoutState = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, snapshot);
+    }
+
+    #[test]
+    fn theme_managed_style_tracks_light_theme_without_dark_chrome_residue() {
+        let light = Theme::light();
+        let mut workbench = workbench();
+        workbench.apply_theme(&light);
+
+        assert_eq!(workbench.style().background, light.palette.canvas);
+        assert_eq!(workbench.style().title_background, light.palette.surface);
+        assert_eq!(workbench.style().activity_background, light.palette.surface);
+        assert_eq!(workbench.style().status_background, light.palette.surface);
+        assert_eq!(
+            workbench.style().layout_control_hover_background,
+            light.palette.elevated
+        );
+    }
+
+    #[test]
+    fn style_patch_survives_theme_changes_while_unspecified_fields_inherit() {
+        let custom_title = Color32::from_rgb(12, 34, 56);
+        let mut workbench = workbench();
+        workbench.apply_style_patch(WorkbenchStylePatch {
+            title_background: Some(custom_title),
+            splitter_size: Some(3.0),
+            ..WorkbenchStylePatch::default()
+        });
+        let light = Theme::light();
+        workbench.apply_theme(&light);
+
+        assert_eq!(workbench.style().title_background, custom_title);
+        assert_eq!(workbench.style().splitter_size, 3.0);
+        assert_eq!(workbench.style().background, light.palette.canvas);
+        assert_eq!(workbench.style().muted_text, light.palette.muted);
+    }
+
+    #[test]
+    fn activity_selection_drives_primary_sidebar_without_domain_services() {
+        let mut sidebar = SideBarHost::new();
+        sidebar.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        sidebar.add_page("search", "SEARCH", Box::new(Label::new("results")));
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new(
+            "explorer",
+            "Explorer",
+            ActivityIcon::glyph("E"),
+        ));
+        activity.add_item(ActivityItem::new(
+            "search",
+            "Search",
+            ActivityIcon::glyph("S"),
+        ));
+        activity.set_active_key(Some("search"));
+        activity.set_sidebar_visible(false);
+        let mut workbench = Workbench::new(
+            Box::new(sidebar),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(Label::new("panel")),
+        );
+        workbench.set_activity_bar(Some(Box::new(activity)));
+        workbench
+            .activity_bar_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<ActivityBar>()
+            .unwrap()
+            .set_sidebar_visible(false);
+
+        assert!(workbench.sync_layout_from_activity());
+        assert!(!workbench.layout_state.primary_side_bar_visible);
+        let sidebar = workbench
+            .primary_side_bar()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        assert_eq!(sidebar.active_key(), Some("search"));
+    }
+
+    #[test]
+    fn dragging_primary_splitter_changes_state_and_emits_resize_action() {
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, Vec2::new(1400.0, 900.0));
+        let splitter = workbench
+            .splitters
+            .iter()
+            .find(|splitter| splitter.kind == SplitterKind::Primary)
+            .unwrap()
+            .visual;
+        let start = (splitter.min + splitter.max) * 0.5;
+        workbench.update_splitters(EventState {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+        let output = workbench.update_splitters(EventState {
+            pointer: Some(PointerState {
+                position: start + Vec2::new(80.0, 0.0),
+                pressed: true,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+
+        assert_eq!(workbench.layout_state.primary_side_bar_size, 340.0);
+        assert_eq!(output.actions[0].kind, UiActionKind::Resized);
+        assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
+    }
+
+    #[test]
+    fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        let center =
+            (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max) * 0.5;
+        workbench.update_layout_controls(EventState {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: true,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+        let output = workbench.update_layout_controls(EventState {
+            pointer: Some(PointerState {
+                position: center,
+                pressed: false,
+                released: true,
+            }),
+            ..EventState::default()
+        });
+
+        assert!(!workbench.layout_state.primary_side_bar_visible);
+        assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
+        assert!(output.layout_requested);
+    }
+
+    #[test]
+    fn scene_routes_title_layout_control_click_to_workbench_action() {
+        let workbench = workbench();
+        let id = workbench.id();
+        let size = Vec2::new(1200.0, 800.0);
+        let mut scene = UiScene::new(workbench);
+        scene.update(size, UiInput::default());
+        let position = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max)
+                    * 0.5
+            })
+            .unwrap();
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(frame.actions.iter().any(|action| {
+            action.source == id
+                && action.kind == UiActionKind::ViewChanged
+                && action.value == UiActionValue::Text("primary-side-bar:false".to_owned())
+        }));
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .layout_state()
+                    .primary_side_bar_visible
+            }),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn narrow_windows_preserve_editor_before_requested_side_sizes() {
+        let mut workbench = workbench();
+        workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        workbench.layout(Vec2::ZERO, Vec2::new(760.0, 600.0));
+
+        assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
+    }
+}

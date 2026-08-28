@@ -1099,6 +1099,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(40.0, 40.0),
                 pressed: false,
+                modifiers: Default::default(),
             }),
             target: child_id,
         };
@@ -1122,6 +1123,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(118.0, 40.0),
                 pressed: false,
+                modifiers: Default::default(),
             }),
             target: view.id,
         };

@@ -667,6 +667,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(100.0, 100.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: canvas.id(),
         };
@@ -680,6 +681,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(80.0, 120.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: canvas.id(),
         };
@@ -703,6 +705,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(100.0, 100.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: canvas_id,
         };
@@ -716,6 +719,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(900.0, 900.0),
                 pressed: false,
+                modifiers: Default::default(),
             }),
             target: canvas_id,
         };
@@ -742,6 +746,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(150.0, 150.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: canvas.id(),
         };
@@ -754,6 +759,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(100.0, 150.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: canvas.id(),
         };

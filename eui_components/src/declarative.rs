@@ -2,11 +2,14 @@ use eui::{
     BindingProperty, DeclarativeError, UiAction, UiActionKind, UiActionValue, UiElement, UiValue,
     Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
+use math::Color32;
 
 use crate::{
-    ActiveStatGroups, ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem,
-    CommandInput, CommandSuggestion, ConsoleDrawer, EditorWorkspaceShell, LogView, SideBarHost,
-    StatOverlay, WorkspacePane,
+    ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
+    ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
+    EditorWorkspaceShell, LogView, SideBarHost, StatOverlay, ViewDropDirection, Workbench,
+    WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
+    WorkbenchView, WorkbenchViewGrid, WorkspacePane,
 };
 
 pub fn register_declarative_factories(
@@ -31,21 +34,17 @@ pub fn register_declarative_factories(
     activity_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
     registry.register_composite_descriptor(activity_descriptor, |_context, element, style| {
         let mut bar = ActivityBar::new();
-        if ["width", "item-height", "icon-size"]
-            .iter()
-            .any(|name| property(element, style, name).is_some())
-        {
-            let target = bar.style_mut();
-            if let Some(value) = property(element, style, "width") {
-                target.width = number(value, element, "width")?.max(1.0);
-            }
-            if let Some(value) = property(element, style, "item-height") {
-                target.item_height = number(value, element, "item-height")?.max(1.0);
-            }
-            if let Some(value) = property(element, style, "icon-size") {
-                target.icon_size = number(value, element, "icon-size")?.max(1.0);
-            }
+        let mut style_patch = ActivityBarStylePatch::default();
+        if let Some(value) = property(element, style, "width") {
+            style_patch.width = Some(number(value, element, "width")?.max(1.0));
         }
+        if let Some(value) = property(element, style, "item-height") {
+            style_patch.item_height = Some(number(value, element, "item-height")?.max(1.0));
+        }
+        if let Some(value) = property(element, style, "icon-size") {
+            style_patch.icon_size = Some(number(value, element, "icon-size")?.max(1.0));
+        }
+        bar.apply_style_patch(style_patch);
         for child in &element.children {
             if child.tag != "ActivityItem" {
                 return Err(build_error(
@@ -313,6 +312,386 @@ pub fn register_declarative_factories(
         let left = panes.pop().unwrap();
         Ok(Box::new(EditorWorkspaceShell::new(left, center, right)))
     })?;
+
+    let mut workbench_descriptor = WidgetDescriptor::custom("Workbench");
+    workbench_descriptor.properties = [
+        "primary-side",
+        "panel-position",
+        "title-bar-visible",
+        "activity-bar-visible",
+        "primary-visible",
+        "secondary-visible",
+        "panel-visible",
+        "panel-maximized",
+        "status-bar-visible",
+        "layout-controls-visible",
+        "centered-layout",
+        "primary-size",
+        "secondary-size",
+        "panel-size",
+        "centered-editor-width",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    workbench_descriptor.actions = [UiActionKind::Resized, UiActionKind::ViewChanged].to_vec();
+    workbench_descriptor.style_properties = [
+        "title-bar-height",
+        "activity-bar-width",
+        "status-bar-height",
+        "primary-min-size",
+        "primary-max-size",
+        "secondary-min-size",
+        "secondary-max-size",
+        "panel-min-size",
+        "panel-max-size",
+        "editor-min-width",
+        "editor-min-height",
+        "splitter-size",
+        "splitter-hit-extend",
+        "background",
+        "title-background",
+        "activity-background",
+        "side-bar-background",
+        "editor-background",
+        "panel-background",
+        "status-background",
+        "border-color",
+        "splitter-hover-color",
+        "splitter-active-color",
+        "color",
+        "muted-color",
+        "command-center-background",
+        "layout-control-hover-background",
+        "layout-control-icon-color",
+        "layout-control-width",
+        "layout-control-gap",
+        "layout-control-inset",
+        "layout-control-corner-radius",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    workbench_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
+    registry.register_composite_descriptor(workbench_descriptor, |context, element, style| {
+        let mut activity = None;
+        let mut primary = None;
+        let mut editor = None;
+        let mut secondary = None;
+        let mut panel = None;
+        for child in &element.children {
+            let target = match child.tag.as_str() {
+                "ActivityBarSlot" => &mut activity,
+                "PrimarySideBar" => &mut primary,
+                "EditorArea" => &mut editor,
+                "SecondarySideBar" => &mut secondary,
+                "PanelRegion" => &mut panel,
+                other => {
+                    return Err(build_error(
+                        child,
+                        format!(
+                            "Workbench child must be ActivityBarSlot, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
+                        ),
+                    ));
+                }
+            };
+            if child.children.len() != 1 {
+                return Err(build_error(
+                    child,
+                    format!("{} requires exactly one content child", child.tag),
+                ));
+            }
+            if target.is_some() {
+                return Err(build_error(
+                    child,
+                    format!("Workbench contains duplicate {}", child.tag),
+                ));
+            }
+            *target = Some(context.build_widget(&child.children[0])?);
+        }
+        let required_slot = |slot: Option<_>, name: &str| {
+            slot.ok_or_else(|| build_error(element, format!("Workbench requires {name}")))
+        };
+        let mut workbench = Workbench::new(
+            required_slot(primary, "PrimarySideBar")?,
+            required_slot(editor, "EditorArea")?,
+            required_slot(secondary, "SecondarySideBar")?,
+            required_slot(panel, "PanelRegion")?,
+        );
+        let mut style_patch = WorkbenchStylePatch::default();
+        macro_rules! style_number {
+            ($field:ident, $name:literal) => {
+                if let Some(value) = property(element, style, $name) {
+                    style_patch.$field = Some(number(value, element, $name)?);
+                }
+            };
+        }
+        macro_rules! style_color {
+            ($field:ident, $name:literal) => {
+                if let Some(value) = property(element, style, $name) {
+                    style_patch.$field = Some(parse_color(value, element, $name)?);
+                }
+            };
+        }
+        style_number!(title_bar_height, "title-bar-height");
+        style_number!(activity_bar_width, "activity-bar-width");
+        style_number!(status_bar_height, "status-bar-height");
+        style_number!(primary_min_size, "primary-min-size");
+        style_number!(primary_max_size, "primary-max-size");
+        style_number!(secondary_min_size, "secondary-min-size");
+        style_number!(secondary_max_size, "secondary-max-size");
+        style_number!(panel_min_size, "panel-min-size");
+        style_number!(panel_max_size, "panel-max-size");
+        style_number!(editor_min_width, "editor-min-width");
+        style_number!(editor_min_height, "editor-min-height");
+        style_number!(splitter_size, "splitter-size");
+        style_number!(splitter_hit_extend, "splitter-hit-extend");
+        style_number!(layout_control_width, "layout-control-width");
+        style_number!(layout_control_gap, "layout-control-gap");
+        style_number!(layout_control_inset, "layout-control-inset");
+        style_number!(layout_control_corner_radius, "layout-control-corner-radius");
+        style_color!(background, "background");
+        style_color!(title_background, "title-background");
+        style_color!(activity_background, "activity-background");
+        style_color!(side_bar_background, "side-bar-background");
+        style_color!(editor_background, "editor-background");
+        style_color!(panel_background, "panel-background");
+        style_color!(status_background, "status-background");
+        style_color!(border, "border-color");
+        style_color!(splitter_hover, "splitter-hover-color");
+        style_color!(splitter_active, "splitter-active-color");
+        style_color!(text, "color");
+        style_color!(muted_text, "muted-color");
+        style_color!(command_center_background, "command-center-background");
+        style_color!(
+            layout_control_hover_background,
+            "layout-control-hover-background"
+        );
+        style_color!(layout_control_icon, "layout-control-icon-color");
+        workbench.apply_style_patch(style_patch);
+        let mut state = WorkbenchLayoutState::default();
+        state.primary_side = match element.attribute("primary-side").unwrap_or("left") {
+            "left" => WorkbenchSide::Left,
+            "right" => WorkbenchSide::Right,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("primary-side must be left or right, got '{value}'"),
+                ));
+            }
+        };
+        state.panel_position = match element.attribute("panel-position").unwrap_or("bottom") {
+            "bottom" => WorkbenchPanelPosition::Bottom,
+            "left" => WorkbenchPanelPosition::Left,
+            "right" => WorkbenchPanelPosition::Right,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("panel-position must be bottom, left, or right, got '{value}'"),
+                ));
+            }
+        };
+        state.title_bar_visible = boolean(
+            element.attribute("title-bar-visible"),
+            state.title_bar_visible,
+            element,
+            "title-bar-visible",
+        )?;
+        state.activity_bar_visible = boolean(
+            element.attribute("activity-bar-visible"),
+            state.activity_bar_visible,
+            element,
+            "activity-bar-visible",
+        )?;
+        state.primary_side_bar_visible = boolean(
+            element.attribute("primary-visible"),
+            state.primary_side_bar_visible,
+            element,
+            "primary-visible",
+        )?;
+        state.secondary_side_bar_visible = boolean(
+            element.attribute("secondary-visible"),
+            state.secondary_side_bar_visible,
+            element,
+            "secondary-visible",
+        )?;
+        state.panel_visible = boolean(
+            element.attribute("panel-visible"),
+            state.panel_visible,
+            element,
+            "panel-visible",
+        )?;
+        state.panel_maximized = boolean(
+            element.attribute("panel-maximized"),
+            state.panel_maximized,
+            element,
+            "panel-maximized",
+        )?;
+        state.status_bar_visible = boolean(
+            element.attribute("status-bar-visible"),
+            state.status_bar_visible,
+            element,
+            "status-bar-visible",
+        )?;
+        state.layout_controls_visible = boolean(
+            element.attribute("layout-controls-visible"),
+            state.layout_controls_visible,
+            element,
+            "layout-controls-visible",
+        )?;
+        state.centered_layout = boolean(
+            element.attribute("centered-layout"),
+            state.centered_layout,
+            element,
+            "centered-layout",
+        )?;
+        for (name, target) in [
+            ("primary-size", &mut state.primary_side_bar_size),
+            ("secondary-size", &mut state.secondary_side_bar_size),
+            ("panel-size", &mut state.panel_size),
+            ("centered-editor-width", &mut state.centered_editor_width),
+        ] {
+            if let Some(value) = element.attribute(name) {
+                *target = number(value, element, name)?;
+            }
+        }
+        workbench.restore(&state);
+        workbench.set_activity_bar(activity);
+        Ok(Box::new(workbench))
+    })?;
+
+    let mut view_grid_descriptor = WidgetDescriptor::custom("WorkbenchViewGrid");
+    view_grid_descriptor.actions = [UiActionKind::Moved, UiActionKind::Resized].to_vec();
+    view_grid_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
+    registry.register_composite_descriptor(view_grid_descriptor, |context, element, _style| {
+        let mut grid = WorkbenchViewGrid::new();
+        for (group_index, group) in element.children.iter().enumerate() {
+            if group.tag != "ViewGroup" {
+                return Err(build_error(
+                    group,
+                    "WorkbenchViewGrid only accepts ViewGroup children",
+                ));
+            }
+            let key = required(group, "key")?;
+            if group_index == 0 {
+                if !grid.add_group(key) {
+                    return Err(build_error(group, format!("invalid root ViewGroup '{key}'")));
+                }
+            } else {
+                let target = required(group, "target")?;
+                let direction = match group.attribute("placement").unwrap_or("right") {
+                    "left" => ViewDropDirection::Left,
+                    "right" => ViewDropDirection::Right,
+                    "top" => ViewDropDirection::Top,
+                    "bottom" => ViewDropDirection::Bottom,
+                    value => {
+                        return Err(build_error(
+                            group,
+                            format!(
+                                "ViewGroup placement must be left, right, top, or bottom, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                let ratio = group
+                    .attribute("ratio")
+                    .map(|value| number(value, group, "ratio"))
+                    .transpose()?
+                    .unwrap_or(0.5);
+                if !grid.split_group(target, key, direction, ratio) {
+                    return Err(build_error(
+                        group,
+                        format!("cannot split ViewGroup '{target}' with '{key}'"),
+                    ));
+                }
+            }
+            grid.set_group_locked(
+                key,
+                boolean(group.attribute("locked"), false, group, "locked")?,
+            );
+            for view in &group.children {
+                if view.tag != "View" || !(1..=2).contains(&view.children.len()) {
+                    return Err(build_error(
+                        view,
+                        "ViewGroup children must be View with one content child and optional split content",
+                    ));
+                }
+                let view_key = required(view, "key")?;
+                let title = view.attribute("title").unwrap_or(view_key);
+                let content = context.build_widget(&view.children[0])?;
+                let split_content = view
+                    .children
+                    .get(1)
+                    .map(|child| context.build_widget(child))
+                    .transpose()?;
+                let has_split = split_content.is_some();
+                let split_axis = match view.attribute("split-axis").unwrap_or("horizontal") {
+                    "horizontal" => crate::ViewSplitAxis::Horizontal,
+                    "vertical" => crate::ViewSplitAxis::Vertical,
+                    value => {
+                        return Err(build_error(
+                            view,
+                            format!(
+                                "View split-axis must be horizontal or vertical, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                let mut built_view = WorkbenchView::new(view_key, title, content).closable(boolean(
+                    view.attribute("closable"),
+                    false,
+                    view,
+                    "closable",
+                )?)
+                .pinned(boolean(
+                    view.attribute("pinned"),
+                    false,
+                    view,
+                    "pinned",
+                )?)
+                .preview(boolean(
+                    view.attribute("preview"),
+                    false,
+                    view,
+                    "preview",
+                )?);
+                if let Some(split_content) = split_content {
+                    built_view = built_view.split_with(split_content, split_axis);
+                }
+                if !grid.add_view(key, built_view) {
+                    return Err(build_error(
+                        group,
+                        format!("duplicate or invalid View key '{view_key}'"),
+                    ));
+                }
+                if has_split
+                    && boolean(
+                        view.attribute("split-visible"),
+                        false,
+                        view,
+                        "split-visible",
+                    )?
+                {
+                    grid.set_split_in_group(view_key, true);
+                }
+            }
+            if let Some(selected) = group.attribute("selected-key")
+                && !grid.set_active_view(key, selected)
+            {
+                return Err(build_error(
+                    group,
+                    format!("selected-key '{selected}' does not name a View"),
+                ));
+            }
+        }
+        if element.children.is_empty() {
+            return Err(build_error(
+                element,
+                "WorkbenchViewGrid requires at least one ViewGroup",
+            ));
+        }
+        Ok(Box::new(grid))
+    })?;
     Ok(())
 }
 
@@ -376,6 +755,15 @@ fn integer(value: &str, element: &UiElement, name: &str) -> Result<i32, Declarat
     value
         .parse::<i32>()
         .map_err(|_| build_error(element, format!("'{name}' must be an integer")))
+}
+
+fn parse_color(value: &str, element: &UiElement, name: &str) -> Result<Color32, DeclarativeError> {
+    Color32::from_hex_str(value).map_err(|_| {
+        build_error(
+            element,
+            format!("'{name}' expects #RGB, #RGBA, #RRGGBB, or #RRGGBBAA"),
+        )
+    })
 }
 
 fn boolean(
@@ -464,6 +852,8 @@ mod tests {
             "LogView",
             "SideBarHost",
             "StatOverlay",
+            "Workbench",
+            "WorkbenchViewGrid",
         ] {
             assert!(
                 registry.contains(tag),
@@ -479,5 +869,119 @@ mod tests {
         let root = output.take_root();
         let command = root.as_any().downcast_ref::<CommandInput>().unwrap();
         assert_eq!(command.suggestions().len(), 1);
+    }
+
+    #[test]
+    fn registered_factory_builds_a_configurable_workbench() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"
+            <Workbench id="workbench" primary-side="right" panel-position="left"
+                       secondary-visible="false" panel-size="240">
+              <ActivityBarSlot>
+                <ActivityBar selected-key="explorer">
+                  <ActivityItem key="explorer" label="Explorer" icon="E"/>
+                </ActivityBar>
+              </ActivityBarSlot>
+              <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
+              <EditorArea><Label text="Editor"/></EditorArea>
+              <SecondarySideBar><Label text="Secondary"/></SecondarySideBar>
+              <PanelRegion><Label text="Panel"/></PanelRegion>
+            </Workbench>
+            "#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        assert!(output.id("workbench").is_some());
+        let root = output.take_root();
+        let workbench = root.as_any().downcast_ref::<Workbench>().unwrap();
+        assert_eq!(workbench.layout_state().primary_side, WorkbenchSide::Right);
+        assert_eq!(
+            workbench.layout_state().panel_position,
+            WorkbenchPanelPosition::Left
+        );
+        assert!(!workbench.layout_state().secondary_side_bar_visible);
+        assert_eq!(workbench.layout_state().panel_size, 240.0);
+        assert!(workbench.activity_bar().is_some());
+    }
+
+    #[test]
+    fn workbench_css_patch_resolves_theme_tokens_without_freezing_other_roles() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"
+            <Workbench class="styled-workbench">
+              <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
+              <EditorArea><Label text="Editor"/></EditorArea>
+              <SecondarySideBar><Label text="Secondary"/></SecondarySideBar>
+              <PanelRegion><Label text="Panel"/></PanelRegion>
+            </Workbench>
+            "#,
+        )
+        .unwrap();
+        let styles = StyleSheet::parse(
+            r#"
+            .styled-workbench {
+              title-background: token(color.elevated);
+              splitter-hover-color: token(color.accent);
+              splitter-size: 3;
+              layout-control-width: 30;
+            }
+            "#,
+        )
+        .unwrap();
+        let light = eui::Theme::light();
+        let mut output = document
+            .build_with_theme(&styles, &registry, &light)
+            .unwrap();
+        let mut root = output.take_root();
+        root.apply_theme(&light);
+        let workbench = root.as_any().downcast_ref::<Workbench>().unwrap();
+
+        assert_eq!(workbench.style().title_background, light.palette.elevated);
+        assert_eq!(workbench.style().splitter_hover, light.palette.accent);
+        assert_eq!(workbench.style().splitter_size, 3.0);
+        assert_eq!(workbench.style().layout_control_width, 30.0);
+        assert_eq!(workbench.style().background, light.palette.canvas);
+    }
+
+    #[test]
+    fn workbench_view_grid_builds_nested_groups_and_views() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"
+            <WorkbenchViewGrid id="grid">
+              <ViewGroup key="main" selected-key="rust">
+                <View key="rust" title="workbench.rs" pinned="true" split-visible="true" split-axis="vertical">
+                  <Label text="Rust"/><Label text="Rust Split"/>
+                </View>
+                <View key="xml" title="workbench.xml" preview="true"><Label text="XML"/></View>
+              </ViewGroup>
+              <ViewGroup key="right" target="main" placement="right" ratio="0.6" locked="true">
+                <View key="preview" title="Preview"><Label text="Preview"/></View>
+              </ViewGroup>
+              <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.65">
+                <View key="output" title="Output"><Label text="Output"/></View>
+              </ViewGroup>
+            </WorkbenchViewGrid>
+            "#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        assert!(output.id("grid").is_some());
+        let root = output.take_root();
+        let grid = root.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+        assert_eq!(grid.group_count(), 3);
+        assert_eq!(grid.group_view_keys("main").unwrap(), vec!["rust", "xml"]);
+        assert_eq!(grid.is_group_locked("right"), Some(true));
+        assert_eq!(grid.is_view_pinned("rust"), Some(true));
+        assert!(grid.split_in_group_state("rust").unwrap().visible);
+        assert_eq!(
+            grid.snapshot().groups[0].preview_view.as_deref(),
+            Some("xml")
+        );
     }
 }

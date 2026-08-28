@@ -60,8 +60,8 @@ pub use frame::{
 pub use image::{
     ImageHandle, ImageInfo, NineSlice, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas,
 };
-/// Canonical platform-independent input frame consumed by [`UiRuntime`].
-pub use input::UiInputFrame;
+/// Canonical platform-independent input frame and modifier snapshot consumed by [`UiRuntime`].
+pub use input::{UiInputFrame, UiModifiers};
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。

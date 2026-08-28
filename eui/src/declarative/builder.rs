@@ -23,15 +23,16 @@ use crate::{
         Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger,
         ColorFormat, ColorPicker, ContextMenu, DatePicker, DateValue, Divider, DividerOrientation,
         Drawer, DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip,
-        FrameContainer, Icon, Image, ImageSource, InputNumber, Inspector, InspectorStyle, Label,
-        LabelStyle, ListItem, ListView, ListViewStyle, Menu, MenuEntry,
-        MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
-        ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu, Popconfirm,
-        Popover, ProgressBar, RadioButton, RetainerPanel, ScrollView, SegmentedControl, Select,
-        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
-        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
-        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
-        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
+        FrameContainer, Icon, Image, ImageSource, InputNumber, Inspector, InspectorCategory,
+        InspectorProperty, InspectorStyle, InspectorValue, Label, LabelStyle, ListItem, ListView,
+        ListViewStyle, Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message,
+        MessageConfig, MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem,
+        NavigationSubMenu, Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel,
+        ScrollView, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
+        TabPage, TabView, Text, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
+        TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
+        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
+        Widget, WidgetId, WidgetRef, Window,
     },
 };
 
@@ -906,17 +907,48 @@ impl WidgetFactoryRegistry {
             KeyedMultiple
         );
         for tag in ["Inspector", "DetailsPanel"] {
-            self.add_builtin(
-                builtin_descriptor(
-                    tag,
-                    None,
-                    &["properties", "search", "categories"],
-                    &[ValueChanged],
-                    KeyedMultiple,
-                ),
+            let mut descriptor = builtin_descriptor(
+                tag,
                 None,
-                |builder, element, style| Ok(Box::new(builder.build_inspector(element, style)?)),
+                &[
+                    "title",
+                    "subtitle",
+                    "empty-message",
+                    "search",
+                    "filter",
+                    "show-advanced",
+                    "locked",
+                ],
+                &[ValueChanged, Submitted, Expanded, Collapsed],
+                KeyedMultiple,
             );
+            descriptor.style_properties.extend(
+                [
+                    "min-size",
+                    "header-height",
+                    "category-height",
+                    "row-height",
+                    "row-spacing",
+                    "label-width",
+                    "description-height",
+                    "action-button-size",
+                    "header-background",
+                    "category-background",
+                    "row-background",
+                    "title-color",
+                    "label-color",
+                    "value-color",
+                    "muted-color",
+                    "accent-color",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+            descriptor.style_properties.sort();
+            descriptor.style_properties.dedup();
+            self.add_builtin(descriptor, None, |builder, element, style| {
+                Ok(Box::new(builder.build_inspector(element, style)?))
+            });
         }
         builtin!(
             "TabView",
@@ -3145,6 +3177,27 @@ impl Builder<'_> {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<Inspector, DeclarativeError> {
+        let visual_properties = [
+            "min-size",
+            "padding",
+            "header-height",
+            "category-height",
+            "row-height",
+            "row-spacing",
+            "label-width",
+            "description-height",
+            "action-button-size",
+            "background",
+            "header-background",
+            "category-background",
+            "row-background",
+            "border-color",
+            "title-color",
+            "label-color",
+            "value-color",
+            "muted-color",
+            "accent-color",
+        ];
         let mut target = InspectorStyle::default();
         if let Some(value) = vector(element, style, "min-size")? {
             target.min_size = value;
@@ -3155,11 +3208,23 @@ impl Builder<'_> {
         if let Some(value) = number(element, style, "header-height")? {
             target.header_height = value;
         }
+        if let Some(value) = number(element, style, "category-height")? {
+            target.category_height = value;
+        }
         if let Some(value) = number(element, style, "row-height")? {
             target.row_height = value;
         }
+        if let Some(value) = number(element, style, "row-spacing")? {
+            target.row_spacing = value;
+        }
         if let Some(value) = number(element, style, "label-width")? {
             target.label_width = value;
+        }
+        if let Some(value) = number(element, style, "description-height")? {
+            target.description_height = value;
+        }
+        if let Some(value) = vector(element, style, "action-button-size")? {
+            target.action_button_size = value;
         }
         for (name, slot) in [
             ("background", &mut target.background),
@@ -3177,13 +3242,63 @@ impl Builder<'_> {
                 *slot = value;
             }
         }
-        let mut inspector =
-            Inspector::with_style(element.attribute("title").unwrap_or("Inspector"), target);
+        let mut inspector = if has_any_property(element, style, &visual_properties) {
+            Inspector::with_style(element.attribute("title").unwrap_or("Inspector"), target)
+        } else {
+            Inspector::new(element.attribute("title").unwrap_or("Inspector"))
+        };
         if let Some(subtitle) = element.attribute("subtitle") {
             inspector.set_subtitle(subtitle);
         }
         if let Some(message) = element.attribute("empty-message") {
             inspector.set_empty_message(message);
+        }
+        if let Some(search) = element.attribute("search") {
+            inspector.set_search_query(search);
+        }
+        if let Some(filter) = element.attribute("filter") {
+            inspector.set_filter(match filter {
+                "all" => crate::widgets::InspectorFilter::All,
+                "modified" => crate::widgets::InspectorFilter::Modified,
+                "favorites" => crate::widgets::InspectorFilter::Favorites,
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!(
+                            "Inspector filter must be all, modified or favorites, got '{value}'"
+                        ),
+                    ));
+                }
+            });
+        }
+        if let Some(show) = bool_attribute(element, "show-advanced")? {
+            inspector.set_show_advanced(show);
+        }
+        let locked = bool_attribute(element, "locked")?;
+        let mut category_keys = HashSet::new();
+        let mut property_keys = HashSet::new();
+        let mut categories = Vec::new();
+        for child in &element.children {
+            if child.tag != "InspectorCategory" && child.tag != "Category" {
+                return Err(build_error(
+                    child,
+                    "Inspector only accepts InspectorCategory children",
+                ));
+            }
+            let category = build_inspector_category(child, &mut property_keys)?;
+            if !category_keys.insert(category.key.clone()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate Inspector category key '{}'", category.key),
+                ));
+            }
+            categories.push(category);
+        }
+        if !categories.is_empty() {
+            inspector.set_categories(categories);
+        }
+        if let Some(locked) = locked {
+            inspector.set_locked(locked);
         }
         Ok(inspector)
     }
@@ -5229,6 +5344,176 @@ fn validate_child_count(
     ))
 }
 
+fn build_inspector_category(
+    element: &UiElement,
+    property_keys: &mut HashSet<String>,
+) -> Result<InspectorCategory, DeclarativeError> {
+    let key = element
+        .attribute("key")
+        .ok_or_else(|| build_error(element, "InspectorCategory requires a key"))?;
+    let label = element.attribute("label").unwrap_or(key);
+    let mut category = InspectorCategory::new(key, label)
+        .with_expanded(bool_attribute(element, "expanded")?.unwrap_or(true));
+    for child in &element.children {
+        if child.tag != "InspectorProperty" && child.tag != "Property" {
+            return Err(build_error(
+                child,
+                "InspectorCategory only accepts InspectorProperty children",
+            ));
+        }
+        let property = build_inspector_property(child)?;
+        if !property_keys.insert(property.key.clone()) {
+            return Err(build_error(
+                child,
+                format!("duplicate Inspector property key '{}'", property.key),
+            ));
+        }
+        category.properties.push(property);
+    }
+    Ok(category)
+}
+
+fn build_inspector_property(element: &UiElement) -> Result<InspectorProperty, DeclarativeError> {
+    let key = element
+        .attribute("key")
+        .ok_or_else(|| build_error(element, "InspectorProperty requires a key"))?;
+    let label = element.attribute("label").unwrap_or(key);
+    let value_type = element.attribute("type").unwrap_or("text");
+    let options = element
+        .attribute("options")
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let raw_value = element
+        .attribute("value")
+        .unwrap_or_else(|| element.text.trim());
+    let value = parse_inspector_value(value_type, raw_value, &options, element)?;
+    let mut property = InspectorProperty::new(key, label, value);
+    if let Some(description) = element.attribute("description") {
+        property = property.with_description(description);
+    }
+    if let Some(default) = element.attribute("default") {
+        property = property.with_default(parse_inspector_value(
+            value_type, default, &options, element,
+        )?);
+    }
+    property = property
+        .with_range(
+            element
+                .attribute("min")
+                .map(|value| parse_inspector_number(value, element, "min"))
+                .transpose()?,
+            element
+                .attribute("max")
+                .map(|value| parse_inspector_number(value, element, "max"))
+                .transpose()?,
+        )
+        .with_step(
+            element
+                .attribute("step")
+                .map(|value| parse_inspector_number(value, element, "step"))
+                .transpose()?
+                .unwrap_or(1.0),
+        )
+        .with_favorite(bool_attribute(element, "favorite")?.unwrap_or(false))
+        .with_advanced(bool_attribute(element, "advanced")?.unwrap_or(false))
+        .with_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
+    Ok(property)
+}
+
+fn parse_inspector_value(
+    value_type: &str,
+    raw: &str,
+    options: &[String],
+    element: &UiElement,
+) -> Result<InspectorValue, DeclarativeError> {
+    match value_type {
+        "text" => Ok(InspectorValue::Text(raw.to_owned())),
+        "readonly" => Ok(InspectorValue::ReadOnly(raw.to_owned())),
+        "number" => Ok(InspectorValue::Number(parse_inspector_number(
+            raw, element, "value",
+        )?)),
+        "boolean" => Ok(InspectorValue::Boolean(parse_bool(raw, element, "value")?)),
+        "vector2" => {
+            let values = parse_inspector_numbers(raw, element, 2)?;
+            Ok(InspectorValue::Vector2([values[0], values[1]]))
+        }
+        "vector3" => {
+            let values = parse_inspector_numbers(raw, element, 3)?;
+            Ok(InspectorValue::Vector3([values[0], values[1], values[2]]))
+        }
+        "choice" => {
+            if options.is_empty() {
+                return Err(build_error(
+                    element,
+                    "choice InspectorProperty requires comma-separated options",
+                ));
+            }
+            let selected = raw.parse::<usize>().map_err(|_| {
+                build_error(element, "choice InspectorProperty value must be an index")
+            })?;
+            if selected >= options.len() {
+                return Err(build_error(
+                    element,
+                    "choice InspectorProperty value exceeds its options",
+                ));
+            }
+            Ok(InspectorValue::Choice {
+                selected,
+                options: options.to_vec(),
+            })
+        }
+        value => Err(build_error(
+            element,
+            format!(
+                "InspectorProperty type must be text, readonly, number, boolean, vector2, vector3 or choice, got '{value}'"
+            ),
+        )),
+    }
+}
+
+fn parse_inspector_number(
+    raw: &str,
+    element: &UiElement,
+    name: &str,
+) -> Result<f64, DeclarativeError> {
+    let value = raw
+        .parse::<f64>()
+        .map_err(|_| build_error(element, format!("'{name}' must be a finite number")))?;
+    if !value.is_finite() {
+        return Err(build_error(
+            element,
+            format!("'{name}' must be a finite number"),
+        ));
+    }
+    Ok(value)
+}
+
+fn parse_inspector_numbers(
+    raw: &str,
+    element: &UiElement,
+    expected: usize,
+) -> Result<Vec<f64>, DeclarativeError> {
+    let values = raw
+        .split([',', ' '])
+        .filter(|value| !value.is_empty())
+        .map(|value| parse_inspector_number(value, element, "value"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if values.len() != expected {
+        return Err(build_error(
+            element,
+            format!("InspectorProperty value requires {expected} numbers"),
+        ));
+    }
+    Ok(values)
+}
+
 fn build_dock_item(element: &UiElement, widget: WidgetRef) -> Result<DockItem, DeclarativeError> {
     let size = match element.attribute("size").unwrap_or("auto") {
         "auto" => DockSize::Pixels(widget.preferred_size().x.max(widget.preferred_size().y)),
@@ -6657,7 +6942,14 @@ mod tests {
                 </TreeView>
               </Left>
               <Center>
-                <Inspector id="details" title="Inspector" subtitle="Selected widget"/>
+                <Inspector id="details" title="Inspector" subtitle="Selected widget"
+                           search="layout" filter="favorites"
+                           show-advanced="true" locked="true">
+                  <InspectorCategory key="layout" label="布局">
+                    <InspectorProperty key="layout.position" label="位置"
+                      type="vector2" value="12 24" default="0 0" favorite="true"/>
+                  </InspectorCategory>
+                </Inspector>
               </Center>
             </DockPanel>
             "#,
@@ -6673,14 +6965,21 @@ mod tests {
             .unwrap();
         assert_eq!(tree.roots().len(), 1);
         assert_eq!(tree.roots()[0].children.len(), 1);
-        assert!(
-            scene
-                .widget(details)
-                .unwrap()
-                .as_any()
-                .downcast_ref::<Inspector>()
-                .is_some()
+        let inspector = scene
+            .widget(details)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Inspector>()
+            .unwrap();
+        assert_eq!(inspector.search_query(), "layout");
+        assert_eq!(
+            inspector.filter(),
+            crate::widgets::InspectorFilter::Favorites
         );
+        assert!(inspector.show_advanced());
+        assert!(inspector.is_locked());
+        assert_eq!(inspector.categories_len(), 1);
+        assert_eq!(inspector.visible_property_count(), 1);
     }
 
     #[test]

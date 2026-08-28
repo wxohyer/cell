@@ -30,6 +30,7 @@ members = [
     "arena/main_frame",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
+    "examples/eui/workbench",
     "examples/eui/widgets",
 ]
 resolver = "3"

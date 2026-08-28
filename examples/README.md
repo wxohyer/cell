@@ -6,7 +6,7 @@
 
 ## 目录约定
 
-- 每个案例保持独立 Cargo workspace，避免向根工作区新增 member。
+- 每个案例保持独立 Cargo package，并纳入根 workspace 统一检查。
 - UI 示例默认使用 EUI 的 XML/CSS 声明式构建；Rust 只负责窗口装配、绑定和事件响应。
 - 案例自己的 README 必须说明运行命令、验证方式，以及当前覆盖的范围。
 
@@ -14,3 +14,5 @@
 
 - [EUI 布局组件](eui/layout/README.md)：验证 `Panel`、`DockPanel`、`VBox`、`HBox`、
   `GridPanel`、`UniformGridPanel`、`SizeBox`、`Canvas` 与 `TabView` 的声明式组合。
+- [EUI Workbench](eui/workbench/README.md)：验证 VS Code 风格工作台的区域布局、显隐、
+  换位、拖动和状态恢复。

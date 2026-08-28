@@ -1375,6 +1375,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::ZERO,
                 pressed: false,
+                modifiers: Default::default(),
             }),
             target: body_id,
         };

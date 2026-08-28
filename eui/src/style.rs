@@ -93,6 +93,7 @@ pub struct ThemePaletteDefinition {
     pub text: SrgbColor,
     pub muted: SrgbColor,
     pub accent: SrgbColor,
+    pub on_accent: SrgbColor,
     pub success: SrgbColor,
     pub warning: SrgbColor,
     pub danger: SrgbColor,
@@ -109,6 +110,7 @@ impl ThemePaletteDefinition {
             text: self.text.resolve(),
             muted: self.muted.resolve(),
             accent: self.accent.resolve(),
+            on_accent: self.on_accent.resolve(),
             success: self.success.resolve(),
             warning: self.warning.resolve(),
             danger: self.danger.resolve(),
@@ -128,6 +130,7 @@ pub struct ThemePalette {
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    pub on_accent: Color32,
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
@@ -250,6 +253,7 @@ impl ThemeDefinition {
                 text: SrgbColor::rgb(0xe7, 0xed, 0xf5),
                 muted: SrgbColor::rgb(0x93, 0xa0, 0xb2),
                 accent: SrgbColor::rgb(0x3f, 0xb2, 0xff),
+                on_accent: SrgbColor::rgb(0x0f, 0x13, 0x18),
                 success: SrgbColor::rgb(0x58, 0xd8, 0x8b),
                 warning: SrgbColor::rgb(0xf2, 0xb8, 0x4b),
                 danger: SrgbColor::rgb(0xeb, 0x5d, 0x64),
@@ -273,6 +277,7 @@ impl ThemeDefinition {
                 text: SrgbColor::rgb(0x1b, 0x24, 0x2e),
                 muted: SrgbColor::rgb(0x62, 0x70, 0x80),
                 accent: SrgbColor::rgb(0x00, 0x78, 0xd4),
+                on_accent: SrgbColor::rgb(0xff, 0xff, 0xff),
                 success: SrgbColor::rgb(0x1f, 0x91, 0x55),
                 warning: SrgbColor::rgb(0xb7, 0x6e, 0x00),
                 danger: SrgbColor::rgb(0xc4, 0x2b, 0x34),
@@ -477,6 +482,7 @@ impl Theme {
             ("text", self.palette.text),
             ("muted", self.palette.muted),
             ("accent", self.palette.accent),
+            ("on_accent", self.palette.on_accent),
             ("success", self.palette.success),
             ("warning", self.palette.warning),
             ("danger", self.palette.danger),
@@ -490,11 +496,12 @@ impl Theme {
             ("text_on_surface", self.palette.text, 4.5),
             ("muted_on_surface", self.palette.muted, 4.5),
             ("text_on_canvas", self.palette.text, 4.5),
+            ("on_accent", self.palette.on_accent, 4.5),
         ] {
-            let background = if role == "text_on_canvas" {
-                self.palette.canvas
-            } else {
-                self.palette.surface
+            let background = match role {
+                "text_on_canvas" => self.palette.canvas,
+                "on_accent" => self.palette.accent,
+                _ => self.palette.surface,
             };
             let actual = contrast_ratio(foreground, background);
             if actual < required {
@@ -726,6 +733,8 @@ mod tests {
         dark.validate().unwrap();
         light.validate().unwrap();
         assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
+        assert!(contrast_ratio(dark.palette.on_accent, dark.palette.accent) >= 4.5);
+        assert!(contrast_ratio(light.palette.on_accent, light.palette.accent) >= 4.5);
     }
 
     #[test]
@@ -780,6 +789,16 @@ mod tests {
         assert!(matches!(
             theme.validate(),
             Err(ThemeValidationError::InsufficientContrast { .. })
+        ));
+
+        let mut theme = Theme::dark();
+        theme.palette.on_accent = theme.palette.accent;
+        assert!(matches!(
+            theme.validate(),
+            Err(ThemeValidationError::InsufficientContrast {
+                role: "on_accent",
+                ..
+            })
         ));
 
         let mut theme = Theme::dark();

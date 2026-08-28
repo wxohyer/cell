@@ -54,6 +54,8 @@ Accent，不能通过加粗整个面板边框模拟命中状态。外层 Workben
 - 布局状态由调用方决定是否持久化；Workbench 只提供可序列化快照和恢复接口。
 - 宽度不足时优先保留 Editor Area，再压缩 Secondary、Primary；不静默改变用户的显隐状态。
 - 所有子内容都保留在 Widget Tree 中，隐藏区域使用布局显隐而不是销毁后重建。
+- Editor Area 内部使用可嵌套 View Split Tree；Tab Bar Center Drop 负责移动/排序，内容四边
+  Drop Zone 负责创建 Left/Right/Top/Bottom Group，布局反馈使用透明 Accent 面。
 
 ## 非目标
 

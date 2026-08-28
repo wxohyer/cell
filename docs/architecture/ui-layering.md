@@ -58,6 +58,11 @@ flowchart LR
 Style Patch。只设置一个颜色或尺寸不得冻结该组件的其它主题字段。`Workbench` 的
 `WorkbenchStylePatch` 是这一协议在工作台组件上的实现。
 
+编辑区布局由 `eui_components::WorkbenchViewGrid` 管理。它持有 Widget 形式的 View、
+Group Tab 宿主和可序列化 Split Tree，但不知道文件、文档或终端类型；应用负责创建内容并
+持久化快照。通用 `TabView` 提供页签身份、绘制和页面状态，ViewGrid 只增加跨组拖放、
+Drop Zone、树分割和 Group sash。
+
 ## app 与 arena
 
 应用和实验组合根负责：

@@ -274,6 +274,22 @@ impl TabView {
             self.active = Some(self.pages.len());
         }
         self.pages.push(page);
+        self.reset_transient_tab_state();
+        self.dirty = true;
+        id
+    }
+
+    pub fn insert_page(&mut self, index: usize, page: TabPage) -> TabId {
+        let id = page.id();
+        let index = index.min(self.pages.len());
+        if let Some(active) = self.active
+            && active >= index
+        {
+            self.active = Some(active + 1);
+        }
+        self.pages.insert(index, page);
+        self.active = Some(index);
+        self.reset_transient_tab_state();
         self.dirty = true;
         id
     }
@@ -297,6 +313,14 @@ impl TabView {
     pub fn pages_mut(&mut self) -> &mut [TabPage] {
         self.dirty = true;
         &mut self.pages
+    }
+
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
     }
 
     pub fn active(&self) -> Option<TabId> {
@@ -328,6 +352,10 @@ impl TabView {
     }
 
     pub fn remove(&mut self, id: TabId) -> Option<WidgetRef> {
+        self.take_page(id).map(|page| page.content)
+    }
+
+    pub fn take_page(&mut self, id: TabId) -> Option<TabPage> {
         if let Some(index) = self.pages.iter().position(|page| page.id() == id) {
             let page = self.pages.remove(index);
             if let Some(active) = self.active {
@@ -341,39 +369,44 @@ impl TabView {
                     self.active = Some(active - 1);
                 }
             }
-            if let Some(hovered) = self.hovered_tab {
-                if hovered == index {
-                    self.hovered_tab = None;
-                } else if hovered > index {
-                    self.hovered_tab = Some(hovered - 1);
-                }
-            }
-            if let Some(pressed) = self.pressed_tab {
-                if pressed == index {
-                    self.pressed_tab = None;
-                } else if pressed > index {
-                    self.pressed_tab = Some(pressed - 1);
-                }
-            }
-            if let Some(hovered_close) = self.hovered_close {
-                if hovered_close == index {
-                    self.hovered_close = None;
-                } else if hovered_close > index {
-                    self.hovered_close = Some(hovered_close - 1);
-                }
-            }
-            if let Some(pressed_close) = self.pressed_close {
-                if pressed_close == index {
-                    self.pressed_close = None;
-                } else if pressed_close > index {
-                    self.pressed_close = Some(pressed_close - 1);
-                }
-            }
+            self.reset_transient_tab_state();
             self.layouts.truncate(self.pages.len());
             self.dirty = true;
-            return Some(page.content);
+            return Some(page);
         }
         None
+    }
+
+    pub fn tab_at(&self, position: Vec2) -> Option<(usize, TabId)> {
+        self.layouts
+            .iter()
+            .enumerate()
+            .find(|(_, layout)| rect_contains(layout.bounds, position))
+            .map(|(index, _)| (index, self.pages[index].id()))
+    }
+
+    pub fn close_button_at(&self, position: Vec2) -> Option<TabId> {
+        self.layouts.iter().enumerate().find_map(|(index, layout)| {
+            layout
+                .close_rect
+                .filter(|rect| rect_contains(*rect, position))
+                .map(|_| self.pages[index].id())
+        })
+    }
+
+    pub fn tab_bounds(&self, id: TabId) -> Option<Rect> {
+        self.pages
+            .iter()
+            .position(|page| page.id() == id)
+            .and_then(|index| self.layouts.get(index))
+            .map(|layout| layout.bounds)
+    }
+
+    fn reset_transient_tab_state(&mut self) {
+        self.hovered_tab = None;
+        self.pressed_tab = None;
+        self.hovered_close = None;
+        self.pressed_close = None;
     }
 
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut TabPage> {
@@ -915,6 +948,24 @@ mod tests {
                 ..
             } if key == "search"
         ));
+    }
+
+    #[test]
+    fn take_and_insert_page_preserve_identity_key_and_content() {
+        let mut first = TabView::new();
+        let page = TabPage::new("Explorer", Label::new("files")).with_key("explorer");
+        let id = first.push_page(page);
+        let mut page = first.take_page(id).unwrap();
+        page.set_title("Moved Explorer");
+
+        let mut second = TabView::new();
+        let inserted = second.insert_page(0, page);
+
+        assert_eq!(inserted, id);
+        assert!(first.is_empty());
+        assert_eq!(second.len(), 1);
+        assert_eq!(second.active_key(), Some("explorer"));
+        assert_eq!(second.pages()[0].title(), "Moved Explorer");
     }
 
     #[test]

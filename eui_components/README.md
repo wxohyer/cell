@@ -17,6 +17,8 @@
 - `Workbench`：VS Code 风格、与业务无关的完整工作台布局；包含可换侧的 Primary Side Bar、
   对侧 Secondary Side Bar、Bottom/Left/Right Panel、弹性 Editor Area、标题栏布局控制、
   可拖动分割线和可序列化布局状态。它与 `EditorWorkspaceShell` 是两个独立组件。
+- `WorkbenchViewGrid`：编辑区 View/Group 管理器；使用可嵌套 Split Tree，支持组内排序、
+  跨组移动、拖到四边创建 Group、Drop Zone、Group sash、锁定和布局快照恢复。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，使用隐藏页签栏的 `TabView` 保留页面状态。
@@ -118,6 +120,32 @@ workbench.restore(&saved);
 声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前
 Theme，并生成字段级 Patch，不会因为一条 CSS 属性冻结整份默认样式。
+
+### Editor View Grid
+
+`WorkbenchViewGrid` 只管理 View Widget 和 Group 布局，不解释文件、代码编辑器、预览或
+终端语义。布局是一棵 `ViewLayoutState::{Group, Split}` 二叉树，因此可以表达“右侧 Group
+贯穿全高、左侧再上下分组”等非规则网格。Tab 拖到目标 Tab Bar 会组内排序或跨组移动；
+拖到内容的 Left/Right/Top/Bottom Drop Zone 会创建相邻 Group。空来源 Group 自动折叠，
+splitter 比例、View 顺序、活动 View、活动 Group 和 Locked 状态进入
+`WorkbenchViewGridState`。
+
+```xml
+<WorkbenchViewGrid id="view-grid">
+  <ViewGroup key="main" selected-key="rust">
+    <View key="rust" title="workbench.rs"><CodePreview/></View>
+  </ViewGroup>
+  <ViewGroup key="right" target="main" placement="right" ratio="0.6" locked="true">
+    <View key="preview" title="Preview"><Preview/></View>
+  </ViewGroup>
+  <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.65">
+    <View key="output" title="Output"><Output/></View>
+  </ViewGroup>
+</WorkbenchViewGrid>
+```
+
+`target + placement` 按声明顺序对已有 Group 继续分割；运行时调用 `snapshot()` / `restore()`
+保存或恢复用户手工布局。完整拖放场景见 [`examples/eui/workbench`](../examples/eui/workbench/README.md)。
 
 ## LogView 示例
 

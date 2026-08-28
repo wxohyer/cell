@@ -40,11 +40,15 @@ trunk serve
 - Secondary Side Bar 显隐；
 - Panel 的 Bottom / Left / Right、显隐与最大化；
 - Primary、Secondary、Panel 和 Editor Group 分割线拖动；
+- View Tab 组内排序、跨 Group 移动、拖到上下左右 Drop Zone 创建新 Group；
+- 可嵌套 Split Tree、非规则跨行/跨列布局、Group Lock 和 Reset Views；
 - Centered Editor Layout；
 - 可序列化布局快照、恢复与 Reset Layout；
 - 900 × 620 最小窗口下优先保留 Editor Area。
 
 顶部两行控制按钮用于构造布局状态；工作区内部内容仅作为空间占位和交互演示。
+编辑区初始为三个 Group：右侧 Locked Group 贯穿全高，左上包含两个可拖 View，左下为布局
+状态 View。拖动任意 Tab 时会显示半透明 Drop Zone；`Reset Views` 恢复初始树与 Tab 顺序。
 
 ## 验证
 

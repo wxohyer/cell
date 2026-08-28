@@ -4,8 +4,10 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Theme, ThemeDefinition, UiActionKind,
     UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
+#[cfg(test)]
+use eui_components::WorkbenchViewGrid;
 use eui_components::{
-    Workbench, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide,
+    Workbench, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide, WorkbenchViewGridState,
     register_declarative_factories,
 };
 use eui_winit::{EuiApplication, FrameOutput};
@@ -19,13 +21,14 @@ const INITIAL_SIZE: Vec2 = Vec2::new(1440.0, 900.0);
 #[derive(Clone, Copy)]
 struct WorkbenchIds {
     workbench: WidgetId,
-    editor_groups: WidgetId,
+    view_grid: WidgetId,
     panel_tabs: WidgetId,
 }
 
 pub struct WorkbenchDemo {
     declarative: DeclarativeUi,
     ids: WorkbenchIds,
+    initial_view_grid: WorkbenchViewGridState,
 }
 
 impl WorkbenchDemo {
@@ -52,7 +55,22 @@ impl WorkbenchDemo {
         .expect("failed to build Workbench example");
         let ids = WorkbenchIds::from_output(declarative.output())
             .expect("Workbench example is missing required ids");
-        let mut demo = Self { declarative, ids };
+        let initial_view_grid = declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.view_grid, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                    .expect("view-grid id must reference WorkbenchViewGrid")
+                    .snapshot()
+            })
+            .expect("Workbench view grid must exist in the scene");
+        let mut demo = Self {
+            declarative,
+            ids,
+            initial_view_grid,
+        };
         demo.with_workbench(|workbench| {
             let chrome = workbench.chrome_mut();
             chrome.application_name = "Cell Workbench".into();
@@ -86,7 +104,37 @@ impl WorkbenchDemo {
             .insert("workbench.status".into(), UiValue::Text(message.into()));
     }
 
+    fn with_view_grid(
+        &mut self,
+        apply: impl FnOnce(&mut eui_components::WorkbenchViewGrid),
+    ) -> bool {
+        let mut changed = false;
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.view_grid, |widget| {
+                if let Some(grid) = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                {
+                    apply(grid);
+                    changed = true;
+                }
+            });
+        changed
+    }
+
     fn execute(&mut self, command: &str) -> bool {
+        if command == "reset-view-layout" {
+            let state = self.initial_view_grid.clone();
+            let reset = self.with_view_grid(|grid| {
+                grid.restore(&state);
+            });
+            if reset {
+                self.set_status("Editor View groups reset");
+            }
+            return reset;
+        }
         let mut message = None;
         let changed = self.with_workbench(|workbench| match command {
             "toggle-primary" => {
@@ -226,6 +274,9 @@ impl EuiApplication for WorkbenchDemo {
             } else if action.kind == UiActionKind::Resized && action.source == self.ids.workbench {
                 self.set_status(format!("Workbench region resized: {:?}", action.value));
                 changed = true;
+            } else if action.kind == UiActionKind::Moved && action.source == self.ids.view_grid {
+                self.set_status("View moved · layout state updated");
+                changed = true;
             }
         }
         let mesh_changed = changed || frame.mesh_changed;
@@ -266,7 +317,7 @@ impl WorkbenchIds {
         };
         Ok(Self {
             workbench: id("workbench")?,
-            editor_groups: id("editor-groups")?,
+            view_grid: id("view-grid")?,
             panel_tabs: id("panel-tabs")?,
         })
     }
@@ -284,13 +335,13 @@ mod tests {
     }
 
     #[test]
-    fn example_builds_workbench_editor_groups_and_panel_tabs() {
+    fn example_builds_workbench_view_grid_and_panel_tabs() {
         let demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
         let scene = demo.declarative.runtime().scene();
         assert!(has_widget_type::<Workbench>(scene, demo.ids.workbench));
-        assert!(has_widget_type::<eui::DockPanel>(
+        assert!(has_widget_type::<WorkbenchViewGrid>(
             scene,
-            demo.ids.editor_groups
+            demo.ids.view_grid
         ));
         assert!(has_widget_type::<eui::TabView>(scene, demo.ids.panel_tabs));
     }
@@ -329,6 +380,28 @@ mod tests {
         let state = state.unwrap();
         assert_eq!(state.primary_side, WorkbenchSide::Right);
         assert_eq!(state.panel_position, WorkbenchPanelPosition::Right);
+    }
+
+    #[test]
+    fn reset_view_layout_restores_group_tree_and_tab_order() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.with_view_grid(|grid| {
+            assert!(grid.move_view("activity-rs", "right", 0));
+        });
+        assert!(demo.execute("reset-view-layout"));
+        let restored = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.view_grid, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .snapshot()
+            })
+            .unwrap();
+        assert_eq!(restored, demo.initial_view_grid);
     }
 
     #[test]

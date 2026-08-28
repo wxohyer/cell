@@ -113,8 +113,7 @@ Label {
 }
 
 /* Shared sash contract for every nested workbench DockPanel. */
-.wb-editor-area,
-.wb-editor-groups {
+.wb-editor-area {
   padding: 0;
   background: token(color.canvas);
   splitter-size: 1;
@@ -181,28 +180,6 @@ Label {
   hover-background: token(color.accent);
   border-color: token(color.accent);
   color: token(color.on-accent);
-}
-
-/* Editor groups now use the formal TabView component. */
-.wb-editor-tabs {
-  outer-padding: 0;
-  content-padding: 0;
-  tab-padding: 8 12;
-  tab-spacing: 0;
-  tab-min-width: 150;
-  tab-bar-height: 35;
-  bar-content-gap: 0;
-  bar-background: token(color.surface);
-  active-tab-color: token(color.canvas);
-  inactive-tab-color: token(color.surface);
-  hover-tab-color: token(color.elevated);
-  active-text-color: token(color.text);
-  inactive-text-color: token(color.muted);
-  hover-text-color: token(color.text);
-  background: token(color.canvas);
-  border-color: token(color.border);
-  border-width: 1;
-  font-size: 11;
 }
 
 .wb-code-area {

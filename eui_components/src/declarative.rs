@@ -7,8 +7,9 @@ use math::Color32;
 use crate::{
     ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
     ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
-    EditorWorkspaceShell, LogView, SideBarHost, StatOverlay, Workbench, WorkbenchLayoutState,
-    WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch, WorkspacePane,
+    EditorWorkspaceShell, LogView, SideBarHost, StatOverlay, ViewDropDirection, Workbench,
+    WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
+    WorkbenchView, WorkbenchViewGrid, WorkspacePane,
 };
 
 pub fn register_declarative_factories(
@@ -558,6 +559,96 @@ pub fn register_declarative_factories(
         workbench.set_activity_bar(activity);
         Ok(Box::new(workbench))
     })?;
+
+    let mut view_grid_descriptor = WidgetDescriptor::custom("WorkbenchViewGrid");
+    view_grid_descriptor.actions = [UiActionKind::Moved, UiActionKind::Resized].to_vec();
+    view_grid_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
+    registry.register_composite_descriptor(view_grid_descriptor, |context, element, _style| {
+        let mut grid = WorkbenchViewGrid::new();
+        for (group_index, group) in element.children.iter().enumerate() {
+            if group.tag != "ViewGroup" {
+                return Err(build_error(
+                    group,
+                    "WorkbenchViewGrid only accepts ViewGroup children",
+                ));
+            }
+            let key = required(group, "key")?;
+            if group_index == 0 {
+                if !grid.add_group(key) {
+                    return Err(build_error(group, format!("invalid root ViewGroup '{key}'")));
+                }
+            } else {
+                let target = required(group, "target")?;
+                let direction = match group.attribute("placement").unwrap_or("right") {
+                    "left" => ViewDropDirection::Left,
+                    "right" => ViewDropDirection::Right,
+                    "top" => ViewDropDirection::Top,
+                    "bottom" => ViewDropDirection::Bottom,
+                    value => {
+                        return Err(build_error(
+                            group,
+                            format!(
+                                "ViewGroup placement must be left, right, top, or bottom, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                let ratio = group
+                    .attribute("ratio")
+                    .map(|value| number(value, group, "ratio"))
+                    .transpose()?
+                    .unwrap_or(0.5);
+                if !grid.split_group(target, key, direction, ratio) {
+                    return Err(build_error(
+                        group,
+                        format!("cannot split ViewGroup '{target}' with '{key}'"),
+                    ));
+                }
+            }
+            grid.set_group_locked(
+                key,
+                boolean(group.attribute("locked"), false, group, "locked")?,
+            );
+            for view in &group.children {
+                if view.tag != "View" || view.children.len() != 1 {
+                    return Err(build_error(
+                        view,
+                        "ViewGroup children must be View with exactly one content child",
+                    ));
+                }
+                let view_key = required(view, "key")?;
+                let title = view.attribute("title").unwrap_or(view_key);
+                let content = context.build_widget(&view.children[0])?;
+                let view = WorkbenchView::new(view_key, title, content).closable(boolean(
+                    view.attribute("closable"),
+                    false,
+                    view,
+                    "closable",
+                )?);
+                if !grid.add_view(key, view) {
+                    return Err(build_error(
+                        group,
+                        format!("duplicate or invalid View key '{view_key}'"),
+                    ));
+                }
+            }
+            if let Some(selected) = group.attribute("selected-key")
+                && !grid.set_active_view(key, selected)
+            {
+                return Err(build_error(
+                    group,
+                    format!("selected-key '{selected}' does not name a View"),
+                ));
+            }
+        }
+        if element.children.is_empty() {
+            return Err(build_error(
+                element,
+                "WorkbenchViewGrid requires at least one ViewGroup",
+            ));
+        }
+        Ok(Box::new(grid))
+    })?;
     Ok(())
 }
 
@@ -719,6 +810,7 @@ mod tests {
             "SideBarHost",
             "StatOverlay",
             "Workbench",
+            "WorkbenchViewGrid",
         ] {
             assert!(
                 registry.contains(tag),
@@ -810,5 +902,35 @@ mod tests {
         assert_eq!(workbench.style().splitter_size, 3.0);
         assert_eq!(workbench.style().layout_control_width, 30.0);
         assert_eq!(workbench.style().background, light.palette.canvas);
+    }
+
+    #[test]
+    fn workbench_view_grid_builds_nested_groups_and_views() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"
+            <WorkbenchViewGrid id="grid">
+              <ViewGroup key="main" selected-key="rust">
+                <View key="rust" title="workbench.rs"><Label text="Rust"/></View>
+                <View key="xml" title="workbench.xml"><Label text="XML"/></View>
+              </ViewGroup>
+              <ViewGroup key="right" target="main" placement="right" ratio="0.6" locked="true">
+                <View key="preview" title="Preview"><Label text="Preview"/></View>
+              </ViewGroup>
+              <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.65">
+                <View key="output" title="Output"><Label text="Output"/></View>
+              </ViewGroup>
+            </WorkbenchViewGrid>
+            "#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        assert!(output.id("grid").is_some());
+        let root = output.take_root();
+        let grid = root.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+        assert_eq!(grid.group_count(), 3);
+        assert_eq!(grid.group_view_keys("main").unwrap(), vec!["rust", "xml"]);
+        assert_eq!(grid.is_group_locked("right"), Some(true));
     }
 }

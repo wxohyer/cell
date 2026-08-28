@@ -99,46 +99,63 @@
               <Button class="wb-toolbar-button" text="Maximize" on-click="maximize-panel"/>
               <Button class="wb-toolbar-button" text="Center" on-click="center-editor"/>
               <Button class="wb-toolbar-button wb-primary-button" text="Reset" on-click="reset-layout"/>
+              <Button class="wb-toolbar-button" text="Reset Views" on-click="reset-view-layout"/>
             </HBox>
           </VBox>
         </Frame>
       </Top>
 
       <Center>
-        <DockPanel id="editor-groups" class="wb-editor-groups">
-          <Left size="420" min-size="260" max-size="760" resizable="true">
-            <TabView class="wb-editor-tabs" selected="0">
-              <Tab title="workbench.rs">
-                <VBox class="wb-code-area">
-                  <Label class="wb-breadcrumb">eui_components  ›  workbench.rs  ›  Workbench</Label>
-                  <Label class="wb-code-line">  1   pub struct Workbench {</Label>
-                  <Label class="wb-code-line">  2       layout_state: WorkbenchLayoutState,</Label>
-                  <Label class="wb-code-line">  3       primary_side_bar: WidgetRef,</Label>
-                  <Label class="wb-code-line">  4       editor: WidgetRef,</Label>
-                  <Label class="wb-code-line">  5       secondary_side_bar: WidgetRef,</Label>
-                  <Label class="wb-code-line">  6       panel: WidgetRef,</Label>
-                  <Label class="wb-code-line">  7   }</Label>
-                </VBox>
-              </Tab>
-            </TabView>
-          </Left>
+        <WorkbenchViewGrid id="view-grid">
+          <ViewGroup key="main" selected-key="workbench-rs">
+            <View key="workbench-rs" title="workbench.rs">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">eui_components  ›  workbench.rs  ›  Workbench</Label>
+                <Label class="wb-code-line">  1   pub struct Workbench {</Label>
+                <Label class="wb-code-line">  2       layout_state: WorkbenchLayoutState,</Label>
+                <Label class="wb-code-line">  3       primary_side_bar: WidgetRef,</Label>
+                <Label class="wb-code-line">  4       editor: WidgetRef,</Label>
+                <Label class="wb-code-line">  5       secondary_side_bar: WidgetRef,</Label>
+                <Label class="wb-code-line">  6       panel: WidgetRef,</Label>
+                <Label class="wb-code-line">  7   }</Label>
+              </VBox>
+            </View>
+            <View key="activity-rs" title="activity_bar.rs">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">eui_components  ›  activity_bar.rs</Label>
+                <Label class="wb-code-line">  1   pub struct ActivityBar {</Label>
+                <Label class="wb-code-line">  2       items: Vec&lt;ActivityItem&gt;,</Label>
+                <Label class="wb-code-line">  3       active_key: Option&lt;String&gt;,</Label>
+                <Label class="wb-code-line">  4   }</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
 
-          <Center>
-            <TabView class="wb-editor-tabs" selected="0">
-              <Tab title="workbench.eui.xml">
-                <VBox class="wb-code-area">
-                  <Label class="wb-breadcrumb">examples  ›  eui  ›  workbench  ›  ui</Label>
-                  <Label class="wb-code-line">  1   &lt;Workbench class=&quot;wb-shell&quot;&gt;</Label>
-                  <Label class="wb-code-line">  2       &lt;PrimarySideBar&gt;...&lt;/PrimarySideBar&gt;</Label>
-                  <Label class="wb-code-line">  3       &lt;EditorArea&gt;...&lt;/EditorArea&gt;</Label>
-                  <Label class="wb-code-line">  4       &lt;SecondarySideBar&gt;...&lt;/SecondarySideBar&gt;</Label>
-                  <Label class="wb-code-line">  5       &lt;PanelRegion&gt;...&lt;/PanelRegion&gt;</Label>
-                  <Label class="wb-code-line">  6   &lt;/Workbench&gt;</Label>
-                </VBox>
-              </Tab>
-            </TabView>
-          </Center>
-        </DockPanel>
+          <ViewGroup key="right" target="main" placement="right" ratio="0.58" locked="true">
+            <View key="workbench-xml" title="workbench.eui.xml">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">examples  ›  eui  ›  workbench  ›  ui</Label>
+                <Label class="wb-code-line">  1   &lt;Workbench class=&quot;wb-shell&quot;&gt;</Label>
+                <Label class="wb-code-line">  2       &lt;WorkbenchViewGrid&gt;</Label>
+                <Label class="wb-code-line">  3           &lt;ViewGroup key=&quot;main&quot;&gt;...&lt;/ViewGroup&gt;</Label>
+                <Label class="wb-code-line">  4       &lt;/WorkbenchViewGrid&gt;</Label>
+                <Label class="wb-code-line">  5   &lt;/Workbench&gt;</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
+
+          <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.62">
+            <View key="layout-state" title="layout-state.json">
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">WORKBENCH VIEW GRID · PERSISTED LAYOUT</Label>
+                <Label class="wb-code-line">{</Label>
+                <Label class="wb-code-line">  &quot;axis&quot;: &quot;Horizontal&quot;,</Label>
+                <Label class="wb-code-line">  &quot;groups&quot;: [&quot;main&quot;, &quot;right&quot;, &quot;bottom&quot;]</Label>
+                <Label class="wb-code-line">}</Label>
+              </VBox>
+            </View>
+          </ViewGroup>
+        </WorkbenchViewGrid>
       </Center>
     </DockPanel>
   </EditorArea>

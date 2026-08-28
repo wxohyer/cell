@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Theme, ThemeDefinition, UiActionKind,
-    UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Label, Theme, ThemeDefinition,
+    UiActionKind, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 #[cfg(test)]
 use eui_components::WorkbenchViewGrid;
 use eui_components::{
-    Workbench, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide, WorkbenchViewGridState,
-    register_declarative_factories,
+    ViewTransferKind, Workbench, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide,
+    WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::Vec2;
@@ -29,6 +29,7 @@ pub struct WorkbenchDemo {
     declarative: DeclarativeUi,
     ids: WorkbenchIds,
     initial_view_grid: WorkbenchViewGridState,
+    copy_sequence: u64,
 }
 
 impl WorkbenchDemo {
@@ -70,6 +71,7 @@ impl WorkbenchDemo {
             declarative,
             ids,
             initial_view_grid,
+            copy_sequence: 1,
         };
         demo.with_workbench(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -125,6 +127,47 @@ impl WorkbenchDemo {
     }
 
     fn execute(&mut self, command: &str) -> bool {
+        if matches!(
+            command,
+            "maximize-main-group"
+                | "expand-main-group"
+                | "toggle-split-view"
+                | "toggle-split-axis"
+                | "pin-workbench-view"
+        ) {
+            let mut status = String::new();
+            let changed = self.with_view_grid(|grid| match command {
+                "maximize-main-group" => {
+                    grid.toggle_maximize_group("main");
+                    status = format!("Main Group maximized: {}", grid.maximized_group().is_some());
+                }
+                "expand-main-group" => {
+                    grid.toggle_expand_group("main");
+                    status = format!("Main Group expanded: {}", grid.expanded_group().is_some());
+                }
+                "toggle-split-view" => {
+                    let visible = grid
+                        .split_in_group_state("workbench-rs")
+                        .is_some_and(|split| split.visible);
+                    grid.set_split_in_group("workbench-rs", !visible);
+                    status = format!("Split in Group: {}", !visible);
+                }
+                "toggle-split-axis" => {
+                    grid.toggle_split_in_group_axis("workbench-rs");
+                    status = "Split in Group axis toggled".to_owned();
+                }
+                "pin-workbench-view" => {
+                    let pinned = grid.is_view_pinned("workbench-rs").unwrap_or(false);
+                    grid.pin_view("workbench-rs", !pinned);
+                    status = format!("workbench.rs pinned: {}", !pinned);
+                }
+                _ => unreachable!("view command was matched"),
+            });
+            if changed {
+                self.set_status(status);
+            }
+            return changed;
+        }
         if command == "reset-view-layout" {
             let state = self.initial_view_grid.clone();
             let reset = self.with_view_grid(|grid| {
@@ -234,6 +277,39 @@ impl WorkbenchDemo {
         }
         changed
     }
+
+    fn handle_view_transfer_request(&mut self) -> bool {
+        let mut request = None;
+        self.with_view_grid(|grid| request = grid.take_transfer_request());
+        let Some(request) = request else {
+            return false;
+        };
+        match request.kind {
+            ViewTransferKind::Copy => {
+                let key = format!("{}-copy-{}", request.view, self.copy_sequence);
+                self.copy_sequence += 1;
+                let title = format!("{} (copy)", request.view);
+                let content = Box::new(Label::new(format!(
+                    "Application-created copy of {}",
+                    request.view
+                )));
+                let view = WorkbenchView::new(key, title, content).closable(true);
+                let mut completed = false;
+                self.with_view_grid(|grid| completed = grid.complete_copy(&request, view));
+                if completed {
+                    self.set_status("Alt drag copy completed by application");
+                }
+                completed
+            }
+            ViewTransferKind::Float => {
+                self.set_status(format!(
+                    "Floating Window requested for {} · awaiting host",
+                    request.view
+                ));
+                true
+            }
+        }
+    }
 }
 
 impl Default for WorkbenchDemo {
@@ -277,6 +353,8 @@ impl EuiApplication for WorkbenchDemo {
             } else if action.kind == UiActionKind::Moved && action.source == self.ids.view_grid {
                 self.set_status("View moved · layout state updated");
                 changed = true;
+            } else if action.kind == UiActionKind::Custom && action.source == self.ids.view_grid {
+                changed |= self.handle_view_transfer_request();
             }
         }
         let mesh_changed = changed || frame.mesh_changed;
@@ -402,6 +480,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(restored, demo.initial_view_grid);
+    }
+
+    #[test]
+    fn second_stage_commands_update_group_split_and_pin_state() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        assert!(demo.execute("maximize-main-group"));
+        assert!(demo.execute("toggle-split-axis"));
+        assert!(demo.execute("pin-workbench-view"));
+        let state = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.view_grid, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                (
+                    grid.maximized_group().map(str::to_owned),
+                    grid.split_in_group_state("workbench-rs").unwrap(),
+                    grid.is_view_pinned("workbench-rs"),
+                )
+            })
+            .unwrap();
+        assert_eq!(state.0.as_deref(), Some("main"));
+        assert_eq!(state.1.axis, eui_components::ViewSplitAxis::Vertical);
+        assert_eq!(state.2, Some(true));
     }
 
     #[test]

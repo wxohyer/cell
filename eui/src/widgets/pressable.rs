@@ -226,6 +226,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(20.0, 20.0),
                 pressed: true,
+                modifiers: Default::default(),
             }),
             target: id,
         };
@@ -242,6 +243,7 @@ mod tests {
                 button: Default::default(),
                 position: Vec2::new(200.0, 20.0),
                 pressed: false,
+                modifiers: Default::default(),
             }),
             target: id,
         };

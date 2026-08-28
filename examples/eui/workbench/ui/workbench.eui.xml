@@ -79,7 +79,7 @@
 
   <EditorArea>
     <DockPanel class="wb-editor-area">
-      <Top size="82" min-size="82">
+      <Top size="116" min-size="116">
         <Frame class="wb-layout-toolbar">
           <VBox class="wb-toolbar-rows">
             <HBox class="wb-toolbar-row">
@@ -101,6 +101,14 @@
               <Button class="wb-toolbar-button wb-primary-button" text="Reset" on-click="reset-layout"/>
               <Button class="wb-toolbar-button" text="Reset Views" on-click="reset-view-layout"/>
             </HBox>
+            <HBox class="wb-toolbar-row">
+              <Label class="wb-toolbar-label">Groups</Label>
+              <Button class="wb-toolbar-button" text="Max Main" on-click="maximize-main-group"/>
+              <Button class="wb-toolbar-button" text="Expand Main" on-click="expand-main-group"/>
+              <Button class="wb-toolbar-button" text="Split View" on-click="toggle-split-view"/>
+              <Button class="wb-toolbar-button" text="Split Axis" on-click="toggle-split-axis"/>
+              <Button class="wb-toolbar-button" text="Pin View" on-click="pin-workbench-view"/>
+            </HBox>
           </VBox>
         </Frame>
       </Top>
@@ -108,7 +116,7 @@
       <Center>
         <WorkbenchViewGrid id="view-grid">
           <ViewGroup key="main" selected-key="workbench-rs">
-            <View key="workbench-rs" title="workbench.rs">
+            <View key="workbench-rs" title="workbench.rs" split-visible="true" split-axis="horizontal">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">eui_components  ›  workbench.rs  ›  Workbench</Label>
                 <Label class="wb-code-line">  1   pub struct Workbench {</Label>
@@ -119,8 +127,15 @@
                 <Label class="wb-code-line">  6       panel: WidgetRef,</Label>
                 <Label class="wb-code-line">  7   }</Label>
               </VBox>
+              <VBox class="wb-code-area">
+                <Label class="wb-breadcrumb">SPLIT IN GROUP · SECOND SIDE</Label>
+                <Label class="wb-code-line">  1   pub enum ViewLayoutState {</Label>
+                <Label class="wb-code-line">  2       Group { group: String },</Label>
+                <Label class="wb-code-line">  3       Split { axis, ratio, first, second },</Label>
+                <Label class="wb-code-line">  4   }</Label>
+              </VBox>
             </View>
-            <View key="activity-rs" title="activity_bar.rs">
+            <View key="activity-rs" title="activity_bar.rs" pinned="true">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">eui_components  ›  activity_bar.rs</Label>
                 <Label class="wb-code-line">  1   pub struct ActivityBar {</Label>
@@ -145,7 +160,7 @@
           </ViewGroup>
 
           <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.62">
-            <View key="layout-state" title="layout-state.json">
+            <View key="layout-state" title="layout-state.json" preview="true">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">WORKBENCH VIEW GRID · PERSISTED LAYOUT</Label>
                 <Label class="wb-code-line">{</Label>

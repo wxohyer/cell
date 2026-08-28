@@ -56,6 +56,8 @@ pub struct TabPage {
     key: Option<String>,
     title: String,
     closable: bool,
+    pinned: bool,
+    preview: bool,
     content: WidgetRef,
 }
 
@@ -70,6 +72,8 @@ impl TabPage {
             key: None,
             title: title.into(),
             closable: false,
+            pinned: false,
+            preview: false,
             content,
         }
     }
@@ -107,12 +111,42 @@ impl TabPage {
         self.closable
     }
 
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+        if pinned {
+            self.preview = false;
+        }
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    pub fn set_preview(&mut self, preview: bool) {
+        self.preview = preview && !self.pinned;
+    }
+
+    pub fn is_preview(&self) -> bool {
+        self.preview
+    }
+
     pub fn content(&self) -> &dyn Widget {
         self.content.as_ref()
     }
 
     pub fn content_mut(&mut self) -> &mut dyn Widget {
         self.content.as_mut()
+    }
+
+    pub fn into_parts(self) -> (Option<String>, String, bool, bool, bool, WidgetRef) {
+        (
+            self.key,
+            self.title,
+            self.closable,
+            self.pinned,
+            self.preview,
+            self.content,
+        )
     }
 }
 
@@ -148,6 +182,8 @@ pub struct TabStyle {
     pub close_icon_color: Color32,
     pub close_icon_hover_color: Color32,
     pub close_icon_pressed_color: Color32,
+    pub pinned_indicator_color: Color32,
+    pub preview_indicator_color: Color32,
     pub content_padding: Vec2,
 }
 
@@ -183,6 +219,8 @@ impl TabStyle {
             close_icon_color: palette.muted,
             close_icon_hover_color: palette.text,
             close_icon_pressed_color: palette.accent,
+            pinned_indicator_color: palette.accent,
+            preview_indicator_color: palette.muted,
             content_padding: Vec2::new(12.0, 12.0),
         }
     }
@@ -576,7 +614,7 @@ impl Widget for TabView {
                 tab_height = tab_height
                     .max(label_size.y + self.style.tab_padding.y * 2.0)
                     .max(self.style.tab_bar_height);
-                let close_extra = if page.closable {
+                let close_extra = if page.closable && !page.pinned {
                     self.style.close_button_size.x + self.style.close_button_padding
                 } else {
                     0.0
@@ -652,7 +690,7 @@ impl Widget for TabView {
         cursor_x = self.tab_bar_bounds.min.x;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
             let label_size = label_sizes[index];
-            let close_extra = if page.closable {
+            let close_extra = if page.closable && !page.pinned {
                 self.style.close_button_size.x + self.style.close_button_padding
             } else {
                 0.0
@@ -666,7 +704,7 @@ impl Widget for TabView {
             );
             let text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
             let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
-            if page.closable {
+            if page.closable && !page.pinned {
                 text_area_max -= self.style.close_button_size.x + self.style.close_button_padding;
             }
             let available_width = (text_area_max - text_area_min).max(0.0);
@@ -776,6 +814,26 @@ impl Widget for TabView {
                 Some(color),
                 None,
             );
+
+            if page.pinned {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        layout.bounds.min,
+                        Vec2::new(layout.bounds.min.x + 3.0, layout.bounds.max.y),
+                    ),
+                    Some(self.style.pinned_indicator_color),
+                    None,
+                );
+            } else if page.preview {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(layout.bounds.min.x, layout.bounds.max.y - 1.0),
+                        layout.bounds.max,
+                    ),
+                    Some(self.style.preview_indicator_color),
+                    None,
+                );
+            }
 
             renderer.draw_text(
                 layout.text_origin,

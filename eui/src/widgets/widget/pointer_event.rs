@@ -1,3 +1,4 @@
+use input::UiModifiers;
 use math::Vec2;
 
 /// 指针事件的具体类型。
@@ -28,4 +29,5 @@ pub struct PointerEvent {
     pub button: PointerButton,
     pub position: Vec2,
     pub pressed: bool,
+    pub modifiers: UiModifiers,
 }

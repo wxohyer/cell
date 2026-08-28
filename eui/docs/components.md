@@ -190,6 +190,11 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 Activity Bar、Navigation Rail 或业务路由驱动的保状态页面容器。没有 `key` 的旧用法仍保留
 随机 `TabId`，Selection Action 在存在 key 时输出 `UiSelectionKey::Text`。
 
+`TabPage` 还提供 Pinned/Preview 标记：Pinned 页签隐藏关闭入口并由上层容器固定在左侧；
+Preview 用于“每组一个”的临时打开策略。`take_page` / `insert_page` 会保留 TabId、key、标题、
+标记和 Widget 内容，供 `eui_components::WorkbenchViewGrid` 在 Group 之间移动页面，而不重建
+业务 Widget。
+
 ```xml
 <TabView tab-bar="hidden" selected-key="explorer">
   <Tab key="explorer" title="Explorer"><Panel/></Tab>

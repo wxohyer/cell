@@ -30,8 +30,9 @@ pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
 pub use side_bar_host::{SideBarHost, SideBarHostStyle, SideBarPageInfo};
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
 pub use view_grid::{
-    ViewDropDirection, ViewGroupState, ViewLayoutState, ViewSplitAxis, WorkbenchView,
-    WorkbenchViewGrid, WorkbenchViewGridState, WorkbenchViewGridStyle,
+    ViewDropDirection, ViewGroupState, ViewLayoutState, ViewSplitAxis, ViewSplitState,
+    ViewTransferKind, ViewTransferRequest, WorkbenchSplitView, WorkbenchSplitViewStyle,
+    WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState, WorkbenchViewGridStyle,
 };
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,

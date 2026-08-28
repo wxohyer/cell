@@ -56,6 +56,9 @@ Accent，不能通过加粗整个面板边框模拟命中状态。外层 Workben
 - 所有子内容都保留在 Widget Tree 中，隐藏区域使用布局显隐而不是销毁后重建。
 - Editor Area 内部使用可嵌套 View Split Tree；Tab Bar Center Drop 负责移动/排序，内容四边
   Drop Zone 负责创建 Left/Right/Top/Bottom Group，布局反馈使用透明 Accent 面。
+- 高级编辑区状态包括 Group Maximize/Expand、左侧 Pinned Tab、单一 Preview Tab 和
+  Split-in-Group 双 Pane；Alt Drag 与窗口外 Drop 使用宿主请求，不在组件层复制业务 Widget
+  或创建平台窗口。
 
 ## 非目标
 

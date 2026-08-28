@@ -856,6 +856,7 @@ impl UiScene {
                 &previous_hover_path,
                 &hover_path,
                 pointer,
+                input.modifiers,
                 &mut frame,
             );
             self.pointer_hover_path = hover_path.clone();
@@ -869,6 +870,7 @@ impl UiScene {
                     PointerButton::Primary,
                     PointerEventKind::Down,
                     &path,
+                    input.modifiers,
                     &mut frame,
                 );
                 self.pointer_capture = match frame.pointer_capture_request.take() {
@@ -887,6 +889,7 @@ impl UiScene {
                     PointerButton::Primary,
                     PointerEventKind::Up,
                     &path,
+                    input.modifiers,
                     &mut frame,
                 );
                 // Pointer capture never survives the matching pointer-up.
@@ -907,6 +910,7 @@ impl UiScene {
                     PointerButton::Primary,
                     PointerEventKind::Move,
                     &path,
+                    input.modifiers,
                     &mut frame,
                 );
                 if let Some(request) = frame.pointer_capture_request.take() {
@@ -920,6 +924,7 @@ impl UiScene {
                     PointerButton::Secondary,
                     PointerEventKind::Down,
                     &hover_path,
+                    input.modifiers,
                     &mut frame,
                 );
             }
@@ -930,6 +935,7 @@ impl UiScene {
                     PointerButton::Secondary,
                     PointerEventKind::Up,
                     &hover_path,
+                    input.modifiers,
                     &mut frame,
                 );
             }
@@ -952,6 +958,7 @@ impl UiScene {
                     PointerButton::Primary,
                     PointerEventKind::Cancel,
                     &path,
+                    input.modifiers,
                     &mut frame,
                 );
                 frame.pointer_capture_request = None;
@@ -968,6 +975,7 @@ impl UiScene {
                     &previous_hover_path,
                     &[],
                     pointer,
+                    input.modifiers,
                     &mut frame,
                 );
             }
@@ -1711,6 +1719,7 @@ fn dispatch_pointer_event_on_path(
     button: PointerButton,
     kind: PointerEventKind,
     path: &[WidgetId],
+    modifiers: UiModifiers,
     frame: &mut UiFrame,
 ) {
     let event = UiEvent {
@@ -1719,6 +1728,7 @@ fn dispatch_pointer_event_on_path(
             button,
             position: pointer.position,
             pressed: pointer.pressed,
+            modifiers,
         }),
         target: *path.last().expect("pointer path always contains the root"),
     };
@@ -1731,6 +1741,7 @@ fn dispatch_pointer_boundary_events(
     previous: &[WidgetId],
     current: &[WidgetId],
     pointer: PointerState,
+    modifiers: UiModifiers,
     frame: &mut UiFrame,
 ) {
     let shared = previous
@@ -1746,6 +1757,7 @@ fn dispatch_pointer_boundary_events(
             PointerButton::Primary,
             PointerEventKind::Leave,
             &previous[..=depth],
+            modifiers,
             frame,
         );
     }
@@ -1756,6 +1768,7 @@ fn dispatch_pointer_boundary_events(
             PointerButton::Primary,
             PointerEventKind::Enter,
             &current[..=depth],
+            modifiers,
             frame,
         );
     }

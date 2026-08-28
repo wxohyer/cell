@@ -1195,6 +1195,7 @@ mod tests {
                 button: PointerButton::Primary,
                 position,
                 pressed: kind == PointerEventKind::Down,
+                modifiers: Default::default(),
             }),
             target: id,
         }

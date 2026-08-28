@@ -610,26 +610,69 @@ pub fn register_declarative_factories(
                 boolean(group.attribute("locked"), false, group, "locked")?,
             );
             for view in &group.children {
-                if view.tag != "View" || view.children.len() != 1 {
+                if view.tag != "View" || !(1..=2).contains(&view.children.len()) {
                     return Err(build_error(
                         view,
-                        "ViewGroup children must be View with exactly one content child",
+                        "ViewGroup children must be View with one content child and optional split content",
                     ));
                 }
                 let view_key = required(view, "key")?;
                 let title = view.attribute("title").unwrap_or(view_key);
                 let content = context.build_widget(&view.children[0])?;
-                let view = WorkbenchView::new(view_key, title, content).closable(boolean(
+                let split_content = view
+                    .children
+                    .get(1)
+                    .map(|child| context.build_widget(child))
+                    .transpose()?;
+                let has_split = split_content.is_some();
+                let split_axis = match view.attribute("split-axis").unwrap_or("horizontal") {
+                    "horizontal" => crate::ViewSplitAxis::Horizontal,
+                    "vertical" => crate::ViewSplitAxis::Vertical,
+                    value => {
+                        return Err(build_error(
+                            view,
+                            format!(
+                                "View split-axis must be horizontal or vertical, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                let mut built_view = WorkbenchView::new(view_key, title, content).closable(boolean(
                     view.attribute("closable"),
                     false,
                     view,
                     "closable",
+                )?)
+                .pinned(boolean(
+                    view.attribute("pinned"),
+                    false,
+                    view,
+                    "pinned",
+                )?)
+                .preview(boolean(
+                    view.attribute("preview"),
+                    false,
+                    view,
+                    "preview",
                 )?);
-                if !grid.add_view(key, view) {
+                if let Some(split_content) = split_content {
+                    built_view = built_view.split_with(split_content, split_axis);
+                }
+                if !grid.add_view(key, built_view) {
                     return Err(build_error(
                         group,
                         format!("duplicate or invalid View key '{view_key}'"),
                     ));
+                }
+                if has_split
+                    && boolean(
+                        view.attribute("split-visible"),
+                        false,
+                        view,
+                        "split-visible",
+                    )?
+                {
+                    grid.set_split_in_group(view_key, true);
                 }
             }
             if let Some(selected) = group.attribute("selected-key")
@@ -912,8 +955,10 @@ mod tests {
             r#"
             <WorkbenchViewGrid id="grid">
               <ViewGroup key="main" selected-key="rust">
-                <View key="rust" title="workbench.rs"><Label text="Rust"/></View>
-                <View key="xml" title="workbench.xml"><Label text="XML"/></View>
+                <View key="rust" title="workbench.rs" pinned="true" split-visible="true" split-axis="vertical">
+                  <Label text="Rust"/><Label text="Rust Split"/>
+                </View>
+                <View key="xml" title="workbench.xml" preview="true"><Label text="XML"/></View>
               </ViewGroup>
               <ViewGroup key="right" target="main" placement="right" ratio="0.6" locked="true">
                 <View key="preview" title="Preview"><Label text="Preview"/></View>
@@ -932,5 +977,11 @@ mod tests {
         assert_eq!(grid.group_count(), 3);
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["rust", "xml"]);
         assert_eq!(grid.is_group_locked("right"), Some(true));
+        assert_eq!(grid.is_view_pinned("rust"), Some(true));
+        assert!(grid.split_in_group_state("rust").unwrap().visible);
+        assert_eq!(
+            grid.snapshot().groups[0].preview_view.as_deref(),
+            Some("xml")
+        );
     }
 }

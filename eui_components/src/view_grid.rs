@@ -23,6 +23,22 @@ pub enum ViewDropDirection {
     Bottom,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ViewTransferKind {
+    Copy,
+    Float,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ViewTransferRequest {
+    pub kind: ViewTransferKind,
+    pub view: String,
+    pub source_group: String,
+    pub target_group: Option<String>,
+    pub direction: ViewDropDirection,
+    pub index: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum ViewLayoutState {
     Group {
@@ -36,12 +52,26 @@ pub enum ViewLayoutState {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ViewGroupState {
     pub key: String,
     pub active_view: Option<String>,
     pub view_order: Vec<String>,
+    #[serde(default)]
+    pub pinned_views: Vec<String>,
+    #[serde(default)]
+    pub preview_view: Option<String>,
+    #[serde(default)]
+    pub split_views: Vec<ViewSplitState>,
     pub locked: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ViewSplitState {
+    pub view: String,
+    pub visible: bool,
+    pub axis: ViewSplitAxis,
+    pub ratio: f32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -49,13 +79,23 @@ pub struct WorkbenchViewGridState {
     pub layout: Option<ViewLayoutState>,
     pub groups: Vec<ViewGroupState>,
     pub active_group: Option<String>,
+    #[serde(default)]
+    pub maximized_group: Option<String>,
+    #[serde(default)]
+    pub expanded_group: Option<String>,
+    #[serde(default)]
+    pub expanded_restore: Option<ViewLayoutState>,
 }
 
 pub struct WorkbenchView {
     pub key: String,
     pub title: String,
     pub closable: bool,
+    pub pinned: bool,
+    pub preview: bool,
     content: WidgetRef,
+    split_content: Option<WidgetRef>,
+    split_axis: ViewSplitAxis,
 }
 
 impl WorkbenchView {
@@ -64,7 +104,11 @@ impl WorkbenchView {
             key: key.into(),
             title: title.into(),
             closable: false,
+            pinned: false,
+            preview: false,
             content,
+            split_content: None,
+            split_axis: ViewSplitAxis::Horizontal,
         }
     }
 
@@ -73,10 +117,342 @@ impl WorkbenchView {
         self
     }
 
+    pub fn pinned(mut self, pinned: bool) -> Self {
+        self.pinned = pinned;
+        if pinned {
+            self.preview = false;
+        }
+        self
+    }
+
+    pub fn preview(mut self, preview: bool) -> Self {
+        self.preview = preview && !self.pinned;
+        self
+    }
+
+    pub fn split_with(mut self, content: WidgetRef, axis: ViewSplitAxis) -> Self {
+        self.split_content = Some(content);
+        self.split_axis = axis;
+        self
+    }
+
     fn into_page(self) -> TabPage {
-        let mut page = TabPage::with_widget(self.title, self.content).with_key(self.key);
+        let content = if let Some(secondary) = self.split_content {
+            Box::new(WorkbenchSplitView::new(
+                self.content,
+                secondary,
+                self.split_axis,
+            )) as WidgetRef
+        } else {
+            self.content
+        };
+        let mut page = TabPage::with_widget(self.title, content).with_key(self.key);
         page.set_closable(self.closable);
+        page.set_pinned(self.pinned);
+        page.set_preview(self.preview);
         page
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkbenchSplitViewStyle {
+    pub preferred_size: Vec2,
+    pub min_pane_size: f32,
+    pub splitter_size: f32,
+    pub splitter_hit_extend: f32,
+    pub background: Color32,
+    pub border: Color32,
+    pub splitter_hover: Color32,
+    pub splitter_active: Color32,
+}
+
+impl WorkbenchSplitViewStyle {
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self {
+            preferred_size: Vec2::new(600.0, 400.0),
+            min_pane_size: 80.0,
+            splitter_size: 1.0,
+            splitter_hit_extend: 4.0,
+            background: theme.palette.canvas,
+            border: theme.palette.border,
+            splitter_hover: theme.palette.accent,
+            splitter_active: theme.palette.accent,
+        }
+    }
+}
+
+impl Default for WorkbenchSplitViewStyle {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+pub struct WorkbenchSplitView {
+    id: WidgetId,
+    bounds: Rect,
+    primary: WidgetRef,
+    secondary: WidgetRef,
+    axis: ViewSplitAxis,
+    ratio: f32,
+    split_visible: bool,
+    splitter: Rect,
+    splitter_hit: Rect,
+    splitter_hovered: bool,
+    splitter_dragging: bool,
+    style: WorkbenchSplitViewStyle,
+    theme_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl WorkbenchSplitView {
+    pub fn new(primary: WidgetRef, secondary: WidgetRef, axis: ViewSplitAxis) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: zero_rect(),
+            primary,
+            secondary,
+            axis,
+            ratio: 0.5,
+            split_visible: false,
+            splitter: zero_rect(),
+            splitter_hit: zero_rect(),
+            splitter_hovered: false,
+            splitter_dragging: false,
+            style: WorkbenchSplitViewStyle::default(),
+            theme_managed: true,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn set_split_visible(&mut self, visible: bool) {
+        if self.split_visible != visible {
+            self.split_visible = visible;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_split_visible(&self) -> bool {
+        self.split_visible
+    }
+
+    pub fn set_axis(&mut self, axis: ViewSplitAxis) {
+        if self.axis != axis {
+            self.axis = axis;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn axis(&self) -> ViewSplitAxis {
+        self.axis
+    }
+
+    pub fn set_ratio(&mut self, ratio: f32) {
+        let ratio = normalize_ratio(ratio);
+        if (self.ratio - ratio).abs() > f32::EPSILON {
+            self.ratio = ratio;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn ratio(&self) -> f32 {
+        self.ratio
+    }
+
+    fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.primary.as_ref());
+        visitor(self.secondary.as_ref());
+    }
+
+    fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.primary.as_mut());
+        visitor(self.secondary.as_mut());
+    }
+}
+
+impl Widget for WorkbenchSplitView {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.style.preferred_size
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        if !self.split_visible {
+            self.primary.layout(origin, max_size);
+            self.secondary.layout(origin, Vec2::ZERO);
+            self.splitter = zero_rect();
+            self.splitter_hit = zero_rect();
+        } else {
+            let size = self.style.splitter_size.max(0.0);
+            match self.axis {
+                ViewSplitAxis::Horizontal => {
+                    let available = (max_size.x - size).max(0.0);
+                    let first = available * self.ratio;
+                    self.splitter = Rect::from_min_max(
+                        Vec2::new(origin.x + first, origin.y),
+                        Vec2::new(origin.x + first + size, origin.y + max_size.y),
+                    );
+                    self.splitter_hit =
+                        expand_horizontal(self.splitter, self.style.splitter_hit_extend);
+                    self.primary.layout(origin, Vec2::new(first, max_size.y));
+                    self.secondary.layout(
+                        Vec2::new(self.splitter.max.x, origin.y),
+                        Vec2::new((available - first).max(0.0), max_size.y),
+                    );
+                }
+                ViewSplitAxis::Vertical => {
+                    let available = (max_size.y - size).max(0.0);
+                    let first = available * self.ratio;
+                    self.splitter = Rect::from_min_max(
+                        Vec2::new(origin.x, origin.y + first),
+                        Vec2::new(origin.x + max_size.x, origin.y + first + size),
+                    );
+                    self.splitter_hit =
+                        expand_vertical(self.splitter, self.style.splitter_hit_extend);
+                    self.primary.layout(origin, Vec2::new(max_size.x, first));
+                    self.secondary.layout(
+                        Vec2::new(origin.x, self.splitter.max.y),
+                        Vec2::new(max_size.x, (available - first).max(0.0)),
+                    );
+                }
+            }
+        }
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        renderer.render_widget(self.primary.as_ref());
+        if self.split_visible {
+            renderer.render_widget(self.secondary.as_ref());
+            renderer.draw_rect(
+                self.splitter,
+                Some(if self.splitter_dragging {
+                    self.style.splitter_active
+                } else if self.splitter_hovered {
+                    self.style.splitter_hover
+                } else {
+                    self.style.border
+                }),
+                None,
+            );
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target || !self.split_visible {
+            return;
+        }
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        if pointer.button != PointerButton::Primary {
+            return;
+        }
+        let hit = rect_contains(self.splitter_hit, pointer.position);
+        self.splitter_hovered = hit;
+        match pointer.kind {
+            PointerEventKind::Down if hit => {
+                self.splitter_dragging = true;
+                ctx.capture_pointer();
+            }
+            PointerEventKind::Move if self.splitter_dragging => {
+                let available = match self.axis {
+                    ViewSplitAxis::Horizontal => self.bounds.width(),
+                    ViewSplitAxis::Vertical => self.bounds.height(),
+                }
+                .max(1.0);
+                let offset = match self.axis {
+                    ViewSplitAxis::Horizontal => pointer.position.x - self.bounds.min.x,
+                    ViewSplitAxis::Vertical => pointer.position.y - self.bounds.min.y,
+                };
+                let min_ratio = (self.style.min_pane_size / available).clamp(0.05, 0.45);
+                self.ratio = (offset / available).clamp(min_ratio, 1.0 - min_ratio);
+                self.layout_dirty = true;
+                self.dirty = true;
+                ctx.request_layout();
+                ctx.emit_action_value(
+                    UiActionKind::Resized,
+                    UiActionValue::Number(self.ratio as f64),
+                );
+            }
+            PointerEventKind::Up | PointerEventKind::Cancel => {
+                self.splitter_dragging = false;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+            PointerEventKind::Enter
+            | PointerEventKind::Leave
+            | PointerEventKind::Down
+            | PointerEventKind::Move => {
+                ctx.request_paint();
+            }
+        }
+        ctx.set_cursor_icon(match self.axis {
+            ViewSplitAxis::Horizontal => CursorIcon::EwResize,
+            ViewSplitAxis::Vertical => CursorIcon::NsResize,
+        });
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.split_visible && (self.splitter_dragging || rect_contains(self.splitter_hit, position))
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.primary.is_dirty() || self.secondary.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.primary.mark_clean();
+        self.secondary.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.children(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.children_mut(visitor);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.theme_managed {
+            self.style = WorkbenchSplitViewStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 
@@ -244,6 +620,13 @@ struct ViewDropTarget {
     bounds: Rect,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ViewDragOutcome {
+    None,
+    Moved,
+    TransferRequested,
+}
+
 pub struct WorkbenchViewGrid {
     id: WidgetId,
     bounds: Rect,
@@ -251,12 +634,16 @@ pub struct WorkbenchViewGrid {
     root: Option<ViewLayoutNode>,
     groups: Vec<ViewGroup>,
     active_group: Option<String>,
+    maximized_group: Option<String>,
+    expanded_group: Option<String>,
+    expanded_restore: Option<ViewLayoutState>,
     splitters: Vec<ViewSplitter>,
     hovered_splitter: Option<u64>,
     split_drag: Option<SplitDrag>,
     view_drag_candidate: Option<ViewDragCandidate>,
     view_drag: Option<ViewDrag>,
     drop_target: Option<ViewDropTarget>,
+    pending_transfer: Option<ViewTransferRequest>,
     next_split_id: u64,
     next_group_id: u64,
     theme_managed: bool,
@@ -281,12 +668,16 @@ impl WorkbenchViewGrid {
             root: None,
             groups: Vec::new(),
             active_group: None,
+            maximized_group: None,
+            expanded_group: None,
+            expanded_restore: None,
             splitters: Vec::new(),
             hovered_splitter: None,
             split_drag: None,
             view_drag_candidate: None,
             view_drag: None,
             drop_target: None,
+            pending_transfer: None,
             next_split_id: 1,
             next_group_id: 1,
             theme_managed,
@@ -333,6 +724,7 @@ impl WorkbenchViewGrid {
         if new_group.is_empty() || self.group_index(&new_group).is_some() {
             return false;
         }
+        self.clear_group_emphasis();
         let id = self.allocate_split_id();
         let ratio = normalize_ratio(ratio);
         let Some(root) = self.root.as_mut() else {
@@ -355,7 +747,29 @@ impl WorkbenchViewGrid {
         let Some(index) = self.group_index(group) else {
             return false;
         };
-        self.groups[index].tabs.push_page(view.into_page());
+        let page = view.into_page();
+        if page.is_preview() {
+            let existing = self.groups[index]
+                .tabs
+                .pages()
+                .iter()
+                .find(|page| page.is_preview())
+                .map(TabPage::id);
+            if let Some(existing) = existing {
+                self.groups[index].tabs.take_page(existing);
+            }
+        }
+        let insert = if page.is_pinned() {
+            self.groups[index]
+                .tabs
+                .pages()
+                .iter()
+                .take_while(|page| page.is_pinned())
+                .count()
+        } else {
+            self.groups[index].tabs.len()
+        };
+        self.groups[index].tabs.insert_page(insert, page);
         self.active_group = Some(group.to_owned());
         self.invalidate_layout();
         true
@@ -389,6 +803,93 @@ impl WorkbenchViewGrid {
         true
     }
 
+    pub fn pin_view(&mut self, view: &str, pinned: bool) -> bool {
+        let Some((group_index, tab_id)) = self.view_location(view) else {
+            return false;
+        };
+        let Some(mut page) = self.groups[group_index].tabs.take_page(tab_id) else {
+            return false;
+        };
+        page.set_pinned(pinned);
+        let insert = if pinned {
+            self.groups[group_index]
+                .tabs
+                .pages()
+                .iter()
+                .take_while(|page| page.is_pinned())
+                .count()
+        } else {
+            self.groups[group_index]
+                .tabs
+                .pages()
+                .iter()
+                .take_while(|page| page.is_pinned())
+                .count()
+        };
+        self.groups[group_index].tabs.insert_page(insert, page);
+        self.invalidate_layout();
+        true
+    }
+
+    pub fn set_split_in_group(&mut self, view: &str, visible: bool) -> bool {
+        let Some(split) = self.split_view_mut(view) else {
+            return false;
+        };
+        split.set_split_visible(visible);
+        self.invalidate_layout();
+        true
+    }
+
+    pub fn toggle_split_in_group_axis(&mut self, view: &str) -> bool {
+        let Some(split) = self.split_view_mut(view) else {
+            return false;
+        };
+        split.set_axis(match split.axis() {
+            ViewSplitAxis::Horizontal => ViewSplitAxis::Vertical,
+            ViewSplitAxis::Vertical => ViewSplitAxis::Horizontal,
+        });
+        self.invalidate_layout();
+        true
+    }
+
+    pub fn split_in_group_state(&self, view: &str) -> Option<ViewSplitState> {
+        let (group_index, tab_id) = self.view_location(view)?;
+        let split = self.groups[group_index]
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == tab_id)?
+            .content()
+            .as_any()
+            .downcast_ref::<WorkbenchSplitView>()?;
+        Some(ViewSplitState {
+            view: view.to_owned(),
+            visible: split.is_split_visible(),
+            axis: split.axis(),
+            ratio: split.ratio(),
+        })
+    }
+
+    pub fn is_view_pinned(&self, view: &str) -> Option<bool> {
+        let (group_index, tab_id) = self.view_location(view)?;
+        self.groups[group_index]
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == tab_id)
+            .map(TabPage::is_pinned)
+    }
+
+    fn split_view_mut(&mut self, view: &str) -> Option<&mut WorkbenchSplitView> {
+        let (group_index, tab_id) = self.view_location(view)?;
+        self.groups[group_index]
+            .tabs
+            .tab_mut(tab_id)?
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<WorkbenchSplitView>()
+    }
+
     pub fn move_view(&mut self, view: &str, target_group: &str, index: usize) -> bool {
         self.move_view_internal(view, target_group, index, true)
     }
@@ -400,6 +901,9 @@ impl WorkbenchViewGrid {
         index: usize,
         remove_empty: bool,
     ) -> bool {
+        if remove_empty {
+            self.clear_group_emphasis();
+        }
         let Some((source_index, tab_id)) = self.view_location(view) else {
             return false;
         };
@@ -451,10 +955,45 @@ impl WorkbenchViewGrid {
                         .iter()
                         .filter_map(|page| page.key().map(str::to_owned))
                         .collect(),
+                    pinned_views: group
+                        .tabs
+                        .pages()
+                        .iter()
+                        .filter(|page| page.is_pinned())
+                        .filter_map(|page| page.key().map(str::to_owned))
+                        .collect(),
+                    preview_view: group
+                        .tabs
+                        .pages()
+                        .iter()
+                        .find(|page| page.is_preview())
+                        .and_then(TabPage::key)
+                        .map(str::to_owned),
+                    split_views: group
+                        .tabs
+                        .pages()
+                        .iter()
+                        .filter_map(|page| {
+                            let key = page.key()?;
+                            let split = page
+                                .content()
+                                .as_any()
+                                .downcast_ref::<WorkbenchSplitView>()?;
+                            Some(ViewSplitState {
+                                view: key.to_owned(),
+                                visible: split.is_split_visible(),
+                                axis: split.axis(),
+                                ratio: split.ratio(),
+                            })
+                        })
+                        .collect(),
                     locked: group.locked,
                 })
                 .collect(),
             active_group: self.active_group.clone(),
+            maximized_group: self.maximized_group.clone(),
+            expanded_group: self.expanded_group.clone(),
+            expanded_restore: self.expanded_restore.clone(),
         }
     }
 
@@ -493,6 +1032,24 @@ impl WorkbenchViewGrid {
             if let Some(active) = &group_state.active_view {
                 self.groups[index].tabs.set_active_key(active);
             }
+            for page in self.groups[index].tabs.pages_mut() {
+                let key = page.key().unwrap_or_default().to_owned();
+                page.set_pinned(group_state.pinned_views.iter().any(|pinned| pinned == &key));
+                page.set_preview(group_state.preview_view.as_deref() == Some(key.as_str()));
+                if let Some(split_state) = group_state
+                    .split_views
+                    .iter()
+                    .find(|split| split.view == key)
+                    && let Some(split) = page
+                        .content_mut()
+                        .as_any_mut()
+                        .downcast_mut::<WorkbenchSplitView>()
+                {
+                    split.set_split_visible(split_state.visible);
+                    split.set_axis(split_state.axis);
+                    split.set_ratio(split_state.ratio);
+                }
+            }
             self.groups[index].locked = group_state.locked;
         }
         self.root = Some(root);
@@ -502,6 +1059,17 @@ impl WorkbenchViewGrid {
             .as_ref()
             .filter(|key| self.group_index(key).is_some())
             .cloned();
+        self.maximized_group = state
+            .maximized_group
+            .as_ref()
+            .filter(|key| self.group_index(key).is_some())
+            .cloned();
+        self.expanded_group = state
+            .expanded_group
+            .as_ref()
+            .filter(|key| self.group_index(key).is_some())
+            .cloned();
+        self.expanded_restore = state.expanded_restore.clone();
         self.invalidate_layout();
         true
     }
@@ -523,6 +1091,107 @@ impl WorkbenchViewGrid {
                 .iter()
                 .filter_map(|page| page.key().map(str::to_owned))
                 .collect()
+        })
+    }
+
+    pub fn toggle_maximize_group(&mut self, group: &str) -> bool {
+        if self.group_index(group).is_none() {
+            return false;
+        }
+        self.maximized_group = if self.maximized_group.as_deref() == Some(group) {
+            None
+        } else {
+            Some(group.to_owned())
+        };
+        self.invalidate_layout();
+        true
+    }
+
+    pub fn maximized_group(&self) -> Option<&str> {
+        self.maximized_group.as_deref()
+    }
+
+    pub fn toggle_expand_group(&mut self, group: &str) -> bool {
+        if self.group_index(group).is_none() {
+            return false;
+        }
+        self.maximized_group = None;
+        if self.expanded_group.as_deref() == Some(group) {
+            if let Some(state) = self.expanded_restore.take() {
+                let mut next = self.next_split_id;
+                self.root = Some(internal_layout_from_state(&state, &mut next));
+                self.next_split_id = next;
+            }
+            self.expanded_group = None;
+            self.invalidate_layout();
+            return true;
+        }
+        if let Some(state) = self.expanded_restore.take() {
+            let mut next = self.next_split_id;
+            self.root = Some(internal_layout_from_state(&state, &mut next));
+            self.next_split_id = next;
+        }
+        let Some(root) = self.root.as_ref() else {
+            return false;
+        };
+        self.expanded_restore = Some(root.snapshot());
+        if let Some(root) = self.root.as_mut() {
+            expand_group_path(root, group, 0.82);
+        }
+        self.expanded_group = Some(group.to_owned());
+        self.invalidate_layout();
+        true
+    }
+
+    pub fn expanded_group(&self) -> Option<&str> {
+        self.expanded_group.as_deref()
+    }
+
+    pub fn take_transfer_request(&mut self) -> Option<ViewTransferRequest> {
+        self.pending_transfer.take()
+    }
+
+    pub fn complete_copy(&mut self, request: &ViewTransferRequest, view: WorkbenchView) -> bool {
+        if request.kind != ViewTransferKind::Copy || self.view_location(&request.view).is_none() {
+            return false;
+        }
+        let Some(target) = request.target_group.as_deref() else {
+            return false;
+        };
+        let view_key = view.key.clone();
+        if request.direction == ViewDropDirection::Center {
+            if !self.add_view(target, view) {
+                return false;
+            }
+            return self.move_view(&view_key, target, request.index);
+        }
+        let group = self.allocate_group_key();
+        if !self.split_group(target, &group, request.direction, 0.5) {
+            return false;
+        }
+        self.add_view(&group, view)
+    }
+
+    /// Detaches a View only after a host accepts a floating-window transfer request.
+    pub fn detach_view(&mut self, view: &str) -> Option<WorkbenchView> {
+        self.clear_group_emphasis();
+        let (group_index, tab_id) = self.view_location(view)?;
+        let source_group = self.groups[group_index].key.clone();
+        let page = self.groups[group_index].tabs.take_page(tab_id)?;
+        let (key, title, closable, pinned, preview, content) = page.into_parts();
+        if self.groups[group_index].tabs.is_empty() && self.groups.len() > 1 {
+            self.remove_empty_group(&source_group);
+        }
+        self.invalidate_layout();
+        Some(WorkbenchView {
+            key: key.unwrap_or_else(|| view.to_owned()),
+            title,
+            closable,
+            pinned,
+            preview,
+            content,
+            split_content: None,
+            split_axis: ViewSplitAxis::Horizontal,
         })
     }
 
@@ -566,6 +1235,16 @@ impl WorkbenchViewGrid {
         }
         if let Some(index) = self.group_index(key) {
             self.groups.remove(index);
+        }
+    }
+
+    fn clear_group_emphasis(&mut self) {
+        self.maximized_group = None;
+        self.expanded_group = None;
+        if let Some(state) = self.expanded_restore.take() {
+            let mut next = self.next_split_id;
+            self.root = Some(internal_layout_from_state(&state, &mut next));
+            self.next_split_id = next;
         }
     }
 
@@ -630,21 +1309,22 @@ impl WorkbenchViewGrid {
         target: WidgetId,
         kind: PointerEventKind,
         position: Vec2,
-    ) -> bool {
+        copy: bool,
+    ) -> ViewDragOutcome {
         match kind {
             PointerEventKind::Down => {
                 let Some(group_index) = self.group_index_by_tabs(target) else {
-                    return false;
+                    return ViewDragOutcome::None;
                 };
                 if self.groups[group_index]
                     .tabs
                     .close_button_at(position)
                     .is_some()
                 {
-                    return false;
+                    return ViewDragOutcome::None;
                 }
                 let Some((_, tab)) = self.groups[group_index].tabs.tab_at(position) else {
-                    return false;
+                    return ViewDragOutcome::None;
                 };
                 self.active_group = Some(self.groups[group_index].key.clone());
                 self.view_drag_candidate = Some(ViewDragCandidate {
@@ -652,7 +1332,7 @@ impl WorkbenchViewGrid {
                     tab,
                     origin: position,
                 });
-                false
+                ViewDragOutcome::None
             }
             PointerEventKind::Move => {
                 if self.view_drag.is_none()
@@ -669,29 +1349,75 @@ impl WorkbenchViewGrid {
                     self.drop_target = self.drop_target_at(position);
                     self.dirty = true;
                 }
-                false
+                ViewDragOutcome::None
             }
             PointerEventKind::Up => {
-                let moved = if let (Some(drag), Some(target)) =
-                    (self.view_drag.take(), self.drop_target.take())
-                {
-                    self.perform_drop(drag, target)
-                } else {
-                    false
+                let drag = self.view_drag.take();
+                let target = self.drop_target.take();
+                let outcome = match (drag, target) {
+                    (Some(drag), Some(target)) if copy => {
+                        if let Some(view) = self.view_key_for_tab(&drag.group, drag.tab) {
+                            self.pending_transfer = Some(ViewTransferRequest {
+                                kind: ViewTransferKind::Copy,
+                                view,
+                                source_group: drag.group,
+                                target_group: Some(target.group),
+                                direction: target.direction,
+                                index: target.index,
+                            });
+                            ViewDragOutcome::TransferRequested
+                        } else {
+                            ViewDragOutcome::None
+                        }
+                    }
+                    (Some(drag), Some(target)) => {
+                        if self.perform_drop(drag, target) {
+                            ViewDragOutcome::Moved
+                        } else {
+                            ViewDragOutcome::None
+                        }
+                    }
+                    (Some(drag), None) if !rect_contains(self.bounds, position) => {
+                        if let Some(view) = self.view_key_for_tab(&drag.group, drag.tab) {
+                            self.pending_transfer = Some(ViewTransferRequest {
+                                kind: ViewTransferKind::Float,
+                                view,
+                                source_group: drag.group,
+                                target_group: None,
+                                direction: ViewDropDirection::Center,
+                                index: 0,
+                            });
+                            ViewDragOutcome::TransferRequested
+                        } else {
+                            ViewDragOutcome::None
+                        }
+                    }
+                    _ => ViewDragOutcome::None,
                 };
                 self.view_drag_candidate = None;
                 self.dirty = true;
-                moved
+                outcome
             }
             PointerEventKind::Cancel => {
                 self.view_drag_candidate = None;
                 self.view_drag = None;
                 self.drop_target = None;
                 self.dirty = true;
-                false
+                ViewDragOutcome::None
             }
-            PointerEventKind::Enter | PointerEventKind::Leave => false,
+            PointerEventKind::Enter | PointerEventKind::Leave => ViewDragOutcome::None,
         }
+    }
+
+    fn view_key_for_tab(&self, group: &str, tab: TabId) -> Option<String> {
+        let index = self.group_index(group)?;
+        self.groups[index]
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == tab)
+            .and_then(TabPage::key)
+            .map(str::to_owned)
     }
 
     fn drop_target_at(&self, position: Vec2) -> Option<ViewDropTarget> {
@@ -822,8 +1548,14 @@ impl Widget for WorkbenchViewGrid {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
         self.splitters.clear();
+        for group in &mut self.groups {
+            group.bounds = zero_rect();
+            group.tabs.layout(origin, Vec2::ZERO);
+        }
         let mut placements = Vec::new();
-        if let Some(root) = &self.root {
+        if let Some(group) = &self.maximized_group {
+            placements.push((group.clone(), self.bounds));
+        } else if let Some(root) = &self.root {
             compute_layout(
                 root,
                 self.bounds,
@@ -944,16 +1676,33 @@ impl Widget for WorkbenchViewGrid {
                 },
             );
         } else if ctx.phase() == UiEventPhase::Bubble {
-            let moved = self.update_view_drag(ctx.target(), pointer.kind, pointer.position);
-            if moved {
-                ctx.request_layout();
-                let value = self
-                    .active_group
-                    .clone()
-                    .unwrap_or_else(|| "unknown".to_owned());
-                ctx.emit_action_value(UiActionKind::Moved, UiActionValue::Text(value));
-            } else if self.view_drag.is_some() || self.view_drag_candidate.is_some() {
-                ctx.request_paint();
+            match self.update_view_drag(
+                ctx.target(),
+                pointer.kind,
+                pointer.position,
+                pointer.modifiers.alt,
+            ) {
+                ViewDragOutcome::Moved => {
+                    ctx.request_layout();
+                    let value = self
+                        .active_group
+                        .clone()
+                        .unwrap_or_else(|| "unknown".to_owned());
+                    ctx.emit_action_value(UiActionKind::Moved, UiActionValue::Text(value));
+                }
+                ViewDragOutcome::TransferRequested => {
+                    ctx.request_paint();
+                    ctx.emit_action_value(
+                        UiActionKind::Custom,
+                        UiActionValue::Text("view-transfer-requested".to_owned()),
+                    );
+                }
+                ViewDragOutcome::None
+                    if self.view_drag.is_some() || self.view_drag_candidate.is_some() =>
+                {
+                    ctx.request_paint();
+                }
+                ViewDragOutcome::None => {}
             }
         }
     }
@@ -1168,6 +1917,37 @@ fn set_split_ratio(node: &mut ViewLayoutNode, split_id: u64, ratio: f32) -> bool
     }
 }
 
+fn expand_group_path(node: &mut ViewLayoutNode, group: &str, amount: f32) -> bool {
+    match node {
+        ViewLayoutNode::Group(key) => key == group,
+        ViewLayoutNode::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } => {
+            if layout_contains_group(first, group) {
+                *ratio = amount;
+                expand_group_path(first, group, amount)
+            } else if layout_contains_group(second, group) {
+                *ratio = 1.0 - amount;
+                expand_group_path(second, group, amount)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn layout_contains_group(node: &ViewLayoutNode, group: &str) -> bool {
+    match node {
+        ViewLayoutNode::Group(key) => key == group,
+        ViewLayoutNode::Split { first, second, .. } => {
+            layout_contains_group(first, group) || layout_contains_group(second, group)
+        }
+    }
+}
+
 fn internal_layout_from_state(state: &ViewLayoutState, next_id: &mut u64) -> ViewLayoutNode {
     match state {
         ViewLayoutState::Group { group } => ViewLayoutNode::Group(group.clone()),
@@ -1313,6 +2093,89 @@ mod tests {
     }
 
     #[test]
+    fn pinned_tabs_stay_left_and_preview_open_replaces_previous_preview() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view("main", view("regular"));
+        grid.add_view("main", view("pinned").pinned(true));
+        grid.add_view("main", view("preview-a").preview(true));
+        grid.add_view("main", view("preview-b").preview(true));
+
+        assert_eq!(
+            grid.group_view_keys("main").unwrap(),
+            vec!["pinned", "regular", "preview-b"]
+        );
+        assert!(grid.pin_view("regular", true));
+        assert_eq!(
+            grid.group_view_keys("main").unwrap(),
+            vec!["pinned", "regular", "preview-b"]
+        );
+        let state = grid.snapshot();
+        assert_eq!(state.groups[0].pinned_views, vec!["pinned", "regular"]);
+        assert_eq!(state.groups[0].preview_view.as_deref(), Some("preview-b"));
+    }
+
+    #[test]
+    fn group_maximize_hides_siblings_without_destroying_the_split_tree() {
+        let mut grid = two_group_grid();
+        let before = grid.snapshot().layout;
+        grid.toggle_maximize_group("main");
+        grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+
+        assert_eq!(
+            grid.group_bounds("main").unwrap().size(),
+            Vec2::new(900.0, 600.0)
+        );
+        assert_eq!(grid.group_bounds("right").unwrap().size(), Vec2::ZERO);
+        assert!(grid.splitters.is_empty());
+
+        grid.toggle_maximize_group("main");
+        grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+        assert_eq!(grid.snapshot().layout, before);
+        assert!(grid.group_bounds("right").unwrap().width() > 0.0);
+    }
+
+    #[test]
+    fn group_expand_biases_ancestor_ratios_and_toggles_back_exactly() {
+        let mut grid = two_group_grid();
+        grid.split_group("main", "bottom", ViewDropDirection::Bottom, 0.6);
+        grid.add_view("bottom", view("d"));
+        let before = grid.snapshot().layout;
+        grid.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+        let original = grid.group_bounds("main").unwrap();
+
+        grid.toggle_expand_group("main");
+        grid.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
+        let expanded = grid.group_bounds("main").unwrap();
+        assert!(expanded.width() > original.width());
+        assert!(expanded.height() > original.height());
+
+        grid.toggle_expand_group("main");
+        assert_eq!(grid.snapshot().layout, before);
+    }
+
+    #[test]
+    fn split_in_group_toggles_visibility_axis_ratio_and_restores_state() {
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        grid.add_view(
+            "main",
+            view("split").split_with(Box::new(Label::new("secondary")), ViewSplitAxis::Horizontal),
+        );
+        assert!(grid.set_split_in_group("split", true));
+        assert!(grid.toggle_split_in_group_axis("split"));
+        let state = grid.snapshot();
+        let split = grid.split_in_group_state("split").unwrap();
+        assert!(split.visible);
+        assert_eq!(split.axis, ViewSplitAxis::Vertical);
+
+        grid.set_split_in_group("split", false);
+        assert!(grid.restore(&state));
+        assert!(grid.split_in_group_state("split").unwrap().visible);
+        assert_eq!(grid.snapshot(), state);
+    }
+
+    #[test]
     fn managed_view_grid_and_internal_tabs_follow_light_theme() {
         let mut grid = two_group_grid();
         let light = Theme::light();
@@ -1338,6 +2201,19 @@ mod tests {
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
         assert_eq!(grid.is_group_locked("right"), Some(true));
         assert_eq!(grid.snapshot(), state);
+    }
+
+    #[test]
+    fn legacy_layout_json_defaults_second_stage_fields() {
+        let json = r#"{
+          "layout":{"Group":{"group":"main"}},
+          "groups":[{"key":"main","active_view":"a","view_order":["a"],"locked":false}],
+          "active_group":"main"
+        }"#;
+        let state: WorkbenchViewGridState = serde_json::from_str(json).unwrap();
+        assert!(state.maximized_group.is_none());
+        assert!(state.groups[0].pinned_views.is_empty());
+        assert!(state.groups[0].split_views.is_empty());
     }
 
     #[test]
@@ -1426,8 +2302,8 @@ mod tests {
             (source.tabs.id(), (tab.min + tab.max) * 0.5)
         };
         let target = grid.group_bounds("right").unwrap().max - Vec2::splat(4.0);
-        grid.update_view_drag(tabs_id, PointerEventKind::Down, start);
-        grid.update_view_drag(tabs_id, PointerEventKind::Move, target);
+        grid.update_view_drag(tabs_id, PointerEventKind::Down, start, false);
+        grid.update_view_drag(tabs_id, PointerEventKind::Move, target, false);
         assert!(grid.drop_target.is_some());
 
         grid.cancel_interactions();
@@ -1436,5 +2312,179 @@ mod tests {
         assert!(grid.view_drag.is_none());
         assert_eq!(grid.group_count(), 2);
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn alt_drag_emits_copy_request_and_application_completes_with_new_content() {
+        let grid = two_group_grid();
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        let size = Vec2::new(900.0, 600.0);
+        scene.update(size, UiInput::default());
+        let (tab, target) = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let tab = source
+                    .tabs
+                    .tab_bounds(source.view_id("a").unwrap())
+                    .unwrap();
+                let target = grid.group_bounds("right").unwrap();
+                ((tab.min + tab.max) * 0.5, (target.min + target.max) * 0.5)
+            })
+            .unwrap();
+        let alt = eui::UiModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: tab,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                modifiers: alt,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                modifiers: alt,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                modifiers: alt,
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| { action.source == id && action.kind == UiActionKind::Custom })
+        );
+        let request = scene
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .take_transfer_request()
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(request.kind, ViewTransferKind::Copy);
+        assert_eq!(request.view, "a");
+        scene.with_widget_mut(id, |widget| {
+            let grid = widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchViewGrid>()
+                .unwrap();
+            assert!(grid.complete_copy(&request, view("a-copy")));
+            assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
+            assert_eq!(grid.group_view_keys("right").unwrap(), vec!["c", "a-copy"]);
+        });
+    }
+
+    #[test]
+    fn dragging_outside_requests_floating_window_without_detaching_content() {
+        let grid = two_group_grid();
+        let id = grid.id();
+        let mut scene = UiScene::new(grid);
+        let size = Vec2::new(900.0, 600.0);
+        scene.update(size, UiInput::default());
+        let tab = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let bounds = source
+                    .tabs
+                    .tab_bounds(source.view_id("a").unwrap())
+                    .unwrap();
+                (bounds.min + bounds.max) * 0.5
+            })
+            .unwrap();
+        let outside = Vec2::new(980.0, 650.0);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: tab,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: outside,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: outside,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        let request = scene
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .take_transfer_request()
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(request.kind, ViewTransferKind::Float);
+        assert_eq!(request.view, "a");
+        assert_eq!(
+            scene.with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .group_view_keys("main")
+                .unwrap()),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+        scene.with_widget_mut(id, |widget| {
+            let grid = widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchViewGrid>()
+                .unwrap();
+            let detached = grid.detach_view("a").unwrap();
+            assert_eq!(detached.key, "a");
+            assert_eq!(grid.group_view_keys("main").unwrap(), vec!["b"]);
+        });
     }
 }

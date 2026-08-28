@@ -63,6 +63,10 @@ Group Tab 宿主和可序列化 Split Tree，但不知道文件、文档或终�
 持久化快照。通用 `TabView` 提供页签身份、绘制和页面状态，ViewGrid 只增加跨组拖放、
 Drop Zone、树分割和 Group sash。
 
+View 复制和 Floating Window 是跨层操作：ViewGrid 生成带稳定 View/Group key 的
+`ViewTransferRequest`；应用负责提供复制内容，窗口宿主负责创建平台窗口。只有外部操作成功
+后才通过 `complete_copy` 或 `detach_view` 提交，避免组合控件依赖文档克隆或 winit 生命周期。
+
 ## app 与 arena
 
 应用和实验组合根负责：

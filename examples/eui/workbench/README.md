@@ -42,6 +42,8 @@ trunk serve
 - Primary、Secondary、Panel 和 Editor Group 分割线拖动；
 - View Tab 组内排序、跨 Group 移动、拖到上下左右 Drop Zone 创建新 Group；
 - 可嵌套 Split Tree、非规则跨行/跨列布局、Group Lock 和 Reset Views；
+- Group Maximize/Expand、Pinned/Preview Tab 和 Split-in-Group；
+- Alt/Option 拖动复制请求，以及拖出窗口的 Floating Host 请求；
 - Centered Editor Layout；
 - 可序列化布局快照、恢复与 Reset Layout；
 - 900 × 620 最小窗口下优先保留 Editor Area。
@@ -49,6 +51,10 @@ trunk serve
 顶部两行控制按钮用于构造布局状态；工作区内部内容仅作为空间占位和交互演示。
 编辑区初始为三个 Group：右侧 Locked Group 贯穿全高，左上包含两个可拖 View，左下为布局
 状态 View。拖动任意 Tab 时会显示半透明 Drop Zone；`Reset Views` 恢复初始树与 Tab 顺序。
+第三行按钮用于检查 Main Group Maximize/Expand、Split View、Split Axis 和 Pin View。
+
+当前 `eui_winit` 尚未提供多窗口创建 API，因此 Floating Window 在示例中只展示已验证的宿主
+请求，原 View 不会提前消失。真正创建 OS 窗口后，宿主应调用 `detach_view` 完成移交。
 
 ## 验证
 

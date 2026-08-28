@@ -147,6 +147,20 @@ splitter 比例、View 顺序、活动 View、活动 Group 和 Locked 状态进�
 `target + placement` 按声明顺序对已有 Group 继续分割；运行时调用 `snapshot()` / `restore()`
 保存或恢复用户手工布局。完整拖放场景见 [`examples/eui/workbench`](../examples/eui/workbench/README.md)。
 
+第二阶段高级状态：
+
+- `toggle_maximize_group` 临时让一个 Group 占满 Editor Area；兄弟 Group 只隐藏、不销毁；
+- `toggle_expand_group` 将目标路径上的比例偏置到 82%，再次切换精确恢复原布局；
+- Pinned View 固定在 Tab Bar 左侧且不显示关闭入口；每个 Group 最多保留一个 Preview View；
+- `WorkbenchView::split_with` 为同一 View 提供第二份 Widget，支持 Split-in-Group 显隐、
+  Horizontal/Vertical 切换、内部 sash 和状态恢复；
+- Alt/Option 拖动产生 `ViewTransferKind::Copy` 请求。Widget 不可任意克隆，应用创建新的
+  `WorkbenchView` 后调用 `complete_copy`；
+- 拖出 ViewGrid 产生 `ViewTransferKind::Float` 请求。组件在宿主接受前保留原内容；宿主成功
+  创建窗口后调用 `detach_view`，再把返回的 View 放入新窗口的 ViewGrid。
+
+Copy/Floating 使用两阶段协议，避免组件假装拥有业务内容工厂或平台窗口生命周期。
+
 ## LogView 示例
 
 ```rust

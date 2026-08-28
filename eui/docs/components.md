@@ -172,6 +172,38 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 `Inspector` 是编辑器属性控件，`DetailsPanel` 是其 UE 风格别名。属性使用稳定 key，
 业务层消费 `InspectorEvent` 后写回自己的领域模型。控件不直接持有编辑器对象。
 
+当前实现是组合控件，不再自行绘制分类和编辑器：
+
+- `Collapse` 负责分类、展开动画与 active keys；
+- `Typography` 负责标题、说明、属性名和只读值；
+- `TextInput`、`InputNumber`、`Switch`、`Select` 分别编辑对应属性类型；
+- `ScrollView` 提供稳定视口与滚动条；
+- `Button` 提供收藏和恢复默认值操作；
+- `SegmentedControl` 与 `Checkbox` 提供全部/已修改/收藏、高级属性和锁定选择过滤。
+
+`InspectorProperty` 可声明说明、默认值、收藏、高级标记和 enabled/edit-condition 结果。
+默认值存在时，属性行会计算 modified 状态并允许恢复；搜索匹配稳定 key、显示名和说明。
+`set_locked(true)` 后外部选择变化不会替换当前分类，但属性仍可编辑，符合 Details Panel
+锁定当前对象的语义。
+
+```rust
+let property = InspectorProperty::new(
+    "node.enabled",
+    "启用",
+    InspectorValue::Boolean(false),
+)
+.with_description("禁用后编译器会跳过该节点")
+.with_default(InspectorValue::Boolean(true))
+.with_favorite(true);
+```
+
+Scene 中的 Inspector 让真实子 Widget 参与焦点、IME、Overlay 和 Semantics；自绘画布宿主可
+继续调用 `update_interaction`、`render` 和 `render_overlay`，两条入口共享同一组子控件状态。
+结构参考 Epic 官方的
+[Blueprint Editor Details Panel](https://dev.epicgames.com/documentation/en-us/unreal-engine/details-panel-in-the-blueprints-visual-scriting-editor-for-unreal-engine)、
+[Level Editor Details Panel](https://dev.epicgames.com/documentation/en-us/unreal-engine/level-editor-details-panel-in-unreal-engine)
+和 [Details Panel Customizations](https://dev.epicgames.com/documentation/en-us/unreal-engine/details-panel-customizations-in-unreal-engine)。
+
 ## ListView
 
 `ListView` 用于稳定顺序的单选列表。每个 `ListItem` 提供稳定 key、主文字、可选辅助文字和

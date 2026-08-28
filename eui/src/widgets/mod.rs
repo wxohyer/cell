@@ -21,6 +21,7 @@ pub mod icon;
 pub mod image;
 pub mod input_number;
 pub mod inspector;
+mod inspector_composite;
 pub mod label;
 pub mod list;
 pub mod menu;
@@ -88,7 +89,7 @@ pub use image::{
 };
 pub use input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
 pub use inspector::{
-    DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorProperty,
+    DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorFilter, InspectorProperty,
     InspectorResponse, InspectorStyle, InspectorValue,
 };
 pub use label::{Label, LabelStyle};

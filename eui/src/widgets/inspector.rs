@@ -1,25 +1,24 @@
-//! UE 风格的对象属性检查器基础控件。
+//! Composed UE-style Details/Inspector panel.
 //!
-//! `Inspector` 负责分类、属性名/编辑器双列布局和编辑事件；业务层只需要把当前
-//! 选中对象转换成带稳定 key 的 [`InspectorCategory`]，再消费 [`InspectorEvent`]。
+//! Categories reuse [`Collapse`], value editors reuse standard EUI controls,
+//! and labels/read-only values reuse [`Typography`]. Applications keep model
+//! ownership and exchange changes through stable property keys.
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use std::collections::{BTreeMap, BTreeSet};
+
+use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::input_number::{InputNumber, InputNumberEvent, InputNumberStyle};
-use super::switch::{Switch, SwitchEvent, SwitchStyle};
-use super::text_input::{TextInput, TextInputStyle};
 use super::{
-    UiAction, UiActionKind, UiActionValue, UiPropertyValue,
+    Collapse, CollapseItem, CollapseSize, CollapseStyle, ScrollView, Typography, TypographyStyle,
+    TypographyTone, UiAction, UiActionKind, UiActionValue, UiPropertyValue, VBox,
+    inspector_composite::{HeaderUpdate, InspectorHeader, InspectorPropertyRow, RowUpdate},
     widget::{
-        EventState, SemanticsRole, TextEditState, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+        EventContext, EventState, LayoutConstraints, SemanticsRole, UiEvent, UiEventPhase, Widget,
+        WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
-use crate::{
-    motion::MotionTheme,
-    renderer::{Renderer, StrokeStyle},
-    style::Theme,
-};
+use crate::{renderer::Renderer, style::Theme};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorValue {
@@ -39,10 +38,15 @@ pub enum InspectorValue {
 pub struct InspectorProperty {
     pub key: String,
     pub label: String,
+    pub description: Option<String>,
     pub value: InspectorValue,
+    pub default_value: Option<InspectorValue>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub step: f64,
+    pub favorite: bool,
+    pub advanced: bool,
+    pub enabled: bool,
 }
 
 impl InspectorProperty {
@@ -50,11 +54,26 @@ impl InspectorProperty {
         Self {
             key: key.into(),
             label: label.into(),
+            description: None,
             value,
+            default_value: None,
             min: None,
             max: None,
             step: 1.0,
+            favorite: false,
+            advanced: false,
+            enabled: true,
         }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_default(mut self, value: InspectorValue) -> Self {
+        self.default_value = Some(value);
+        self
     }
 
     pub fn with_range(mut self, min: Option<f64>, max: Option<f64>) -> Self {
@@ -68,6 +87,27 @@ impl InspectorProperty {
             self.step = step;
         }
         self
+    }
+
+    pub fn with_favorite(mut self, favorite: bool) -> Self {
+        self.favorite = favorite;
+        self
+    }
+
+    pub fn with_advanced(mut self, advanced: bool) -> Self {
+        self.advanced = advanced;
+        self
+    }
+
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn is_modified(&self) -> bool {
+        self.default_value
+            .as_ref()
+            .is_some_and(|default| default != &self.value)
     }
 }
 
@@ -100,6 +140,14 @@ impl InspectorCategory {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InspectorFilter {
+    #[default]
+    All,
+    Modified,
+    Favorites,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectorEvent {
     ValueChanged { key: String, value: InspectorValue },
@@ -118,65 +166,30 @@ impl InspectorResponse {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EditorFocus {
-    category: usize,
-    property: usize,
-    component: usize,
-}
-
-#[derive(Clone, Debug)]
-#[allow(clippy::large_enum_variant)]
-enum PropertyEditor {
-    Text(TextInput),
-    Number(InputNumber),
-    Boolean(Switch),
-    Vector2([InputNumber; 2]),
-    Vector3([InputNumber; 3]),
-    Choice {
-        selected: usize,
-        options: Vec<String>,
-        bounds: Rect,
-        hovered: bool,
-        pressed: bool,
-        dirty: bool,
-    },
-    ReadOnly,
-}
-
-#[derive(Clone, Debug)]
-struct PropertyRow {
-    property: InspectorProperty,
-    bounds: Rect,
-    editor: PropertyEditor,
-}
-
-#[derive(Clone, Debug)]
-struct CategoryState {
-    key: String,
-    label: String,
-    expanded: bool,
-    header_bounds: Rect,
-    rows: Vec<PropertyRow>,
-}
-
-#[derive(Clone, Debug)]
 pub struct Inspector {
     id: WidgetId,
     title: String,
     subtitle: String,
     empty_message: String,
-    categories: Vec<CategoryState>,
+    categories: Vec<InspectorCategory>,
     style: InspectorStyle,
-    bounds: Rect,
-    content_bounds: Rect,
-    active_editor: Option<EditorFocus>,
-    pressed_category: Option<usize>,
+    applied_style: InspectorStyle,
+    theme: Theme,
     theme_managed: bool,
+    header: InspectorHeader,
+    scroll: ScrollView,
+    empty: Typography,
+    empty_visible: bool,
+    search_query: String,
+    filter: InspectorFilter,
+    show_advanced: bool,
+    locked: bool,
+    active_editor: Option<(String, usize)>,
+    bounds: Rect,
     dirty: bool,
+    layout_dirty: bool,
 }
 
-/// 编辑器右侧面板采用 UE 的正式名称；底层实现仍是通用 Inspector。
 pub type DetailsPanel = Inspector;
 
 impl Inspector {
@@ -193,106 +206,227 @@ impl Inspector {
     }
 
     fn themed(title: String, style: InspectorStyle, theme_managed: bool) -> Self {
-        Self {
+        let theme = Theme::default();
+        let subtitle = "检查并编辑当前选择".to_owned();
+        let header = InspectorHeader::new(title.clone(), subtitle.clone(), style);
+        let mut scroll = ScrollView::with_content(Box::new(Collapse::new()));
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_allow_horizontal_scroll(false);
+        apply_scroll_style(&mut scroll, style);
+        let mut empty = Typography::paragraph("未选择对象");
+        empty.set_tone(TypographyTone::Secondary);
+        let mut inspector = Self {
             id: Uuid::new_v4(),
             title,
-            subtitle: "检查并编辑当前选择".into(),
+            subtitle,
             empty_message: "未选择对象".into(),
             categories: Vec::new(),
             style,
-            bounds: zero_rect(),
-            content_bounds: zero_rect(),
-            active_editor: None,
-            pressed_category: None,
+            applied_style: style,
+            theme,
             theme_managed,
+            header,
+            scroll,
+            empty,
+            empty_visible: true,
+            search_query: String::new(),
+            filter: InspectorFilter::All,
+            show_advanced: false,
+            locked: false,
+            active_editor: None,
+            bounds: zero_rect(),
             dirty: true,
-        }
+            layout_dirty: true,
+        };
+        inspector.apply_composite_style();
+        inspector.rebuild_body();
+        inspector
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = title.into();
+        self.header.set_title(self.title.clone());
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn subtitle(&self) -> &str {
+        &self.subtitle
     }
 
     pub fn set_subtitle(&mut self, subtitle: impl Into<String>) {
         self.subtitle = subtitle.into();
+        self.header.set_subtitle(self.subtitle.clone());
+        self.layout_dirty = true;
         self.dirty = true;
     }
 
     pub fn set_empty_message(&mut self, message: impl Into<String>) {
         self.empty_message = message.into();
+        self.empty.set_text(self.empty_message.clone());
+        self.layout_dirty = true;
         self.dirty = true;
     }
 
-    pub fn set_categories(&mut self, categories: Vec<InspectorCategory>) {
-        self.categories = categories
-            .into_iter()
-            .map(|category| CategoryState {
-                key: category.key,
-                label: category.label,
-                expanded: category.expanded,
-                header_bounds: zero_rect(),
-                rows: category
-                    .properties
-                    .into_iter()
-                    .map(|property| PropertyRow {
-                        editor: editor_for(&property, &self.style),
-                        property,
-                        bounds: zero_rect(),
-                    })
-                    .collect(),
-            })
-            .collect();
+    pub fn set_categories(&mut self, mut categories: Vec<InspectorCategory>) {
+        if self.locked {
+            return;
+        }
+        let expanded = self
+            .categories
+            .iter()
+            .map(|category| (category.key.clone(), category.expanded))
+            .collect::<BTreeMap<_, _>>();
+        let favorites = self
+            .categories
+            .iter()
+            .flat_map(|category| &category.properties)
+            .map(|property| (property.key.clone(), property.favorite))
+            .collect::<BTreeMap<_, _>>();
+        for category in &mut categories {
+            if let Some(previous) = expanded.get(&category.key) {
+                category.expanded = *previous;
+            }
+            for property in &mut category.properties {
+                if let Some(previous) = favorites.get(&property.key) {
+                    property.favorite = *previous;
+                }
+            }
+        }
+        self.categories = categories;
         self.active_editor = None;
-        self.pressed_category = None;
-        self.dirty = true;
+        self.rebuild_body();
+    }
+
+    pub fn categories(&self) -> &[InspectorCategory] {
+        &self.categories
     }
 
     pub fn clear(&mut self) {
-        self.set_categories(Vec::new());
+        self.categories.clear();
+        self.active_editor = None;
+        self.rebuild_body();
     }
 
     pub fn categories_len(&self) -> usize {
         self.categories.len()
     }
 
-    pub fn has_text_focus(&self) -> bool {
-        let Some(focus) = self.active_editor else {
+    pub fn visible_property_count(&self) -> usize {
+        self.categories
+            .iter()
+            .flat_map(|category| &category.properties)
+            .filter(|property| self.property_visible(property))
+            .count()
+    }
+
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
+    pub fn set_search_query(&mut self, query: impl Into<String>) {
+        let query = query.into();
+        if self.search_query != query {
+            self.search_query = query;
+            self.header.set_search_query(self.search_query.clone());
+            self.rebuild_body();
+        }
+    }
+
+    pub fn filter(&self) -> InspectorFilter {
+        self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: InspectorFilter) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.header.set_filter(filter);
+            self.rebuild_body();
+        }
+    }
+
+    pub fn show_advanced(&self) -> bool {
+        self.show_advanced
+    }
+
+    pub fn set_show_advanced(&mut self, show: bool) {
+        if self.show_advanced != show {
+            self.show_advanced = show;
+            self.header.set_show_advanced(show);
+            self.rebuild_body();
+        }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    pub fn set_locked(&mut self, locked: bool) {
+        if self.locked != locked {
+            self.locked = locked;
+            self.header.set_locked(locked);
+            self.dirty = true;
+        }
+    }
+
+    pub fn expand_all(&mut self) {
+        for category in &mut self.categories {
+            category.expanded = true;
+        }
+        self.rebuild_body();
+    }
+
+    pub fn collapse_all(&mut self) {
+        for category in &mut self.categories {
+            category.expanded = false;
+        }
+        self.rebuild_body();
+    }
+
+    pub fn set_property_value(&mut self, key: &str, value: InspectorValue) -> bool {
+        let Some(property) = self.find_property_mut(key) else {
             return false;
         };
-        self.categories
-            .get(focus.category)
-            .and_then(|category| category.rows.get(focus.property))
-            .is_some_and(|row| {
-                matches!(
-                    row.editor,
-                    PropertyEditor::Text(_)
-                        | PropertyEditor::Number(_)
-                        | PropertyEditor::Vector2(_)
-                        | PropertyEditor::Vector3(_)
-                )
-            })
+        if property.value == value {
+            return false;
+        }
+        property.value = value.clone();
+        self.for_each_row_mut(|row| {
+            if row.key() == key {
+                row.set_value(value.clone());
+            }
+        });
+        self.dirty = true;
+        true
+    }
+
+    pub fn has_text_focus(&self) -> bool {
+        self.header.has_text_focus()
+            || self
+                .active_editor
+                .as_ref()
+                .is_some_and(|(key, _)| self.row_has_text_focus(key))
     }
 
     pub fn clear_focus(&mut self) {
         let _ = self.blur();
     }
 
-    /// 结束当前编辑，并返回数值输入框在失焦时产生的提交事件。
     pub fn blur(&mut self) -> InspectorResponse {
+        self.header.clear_focus();
         self.active_editor = None;
-        self.dirty = true;
-        let mut response = InspectorResponse::default();
-        for (category_index, category) in self.categories.iter_mut().enumerate() {
-            for (property_index, row) in category.rows.iter_mut().enumerate() {
-                update_row(
-                    row,
-                    category_index,
-                    property_index,
-                    None,
-                    false,
-                    None,
-                    None,
-                    &mut response,
-                );
+        let mut pending = Vec::new();
+        self.for_each_row_mut(|row| {
+            let update = row.clear_focus();
+            if update.value.is_some() {
+                pending.push((row.key().to_owned(), update));
             }
-        }
-        response
+        });
+        self.apply_row_updates(pending)
     }
 
     pub fn style(&self) -> &InspectorStyle {
@@ -301,133 +435,391 @@ impl Inspector {
 
     pub fn style_mut(&mut self) -> &mut InspectorStyle {
         self.theme_managed = false;
+        self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> InspectorResponse {
+        self.sync_composite_style();
+        let header_update = self.header.manual_update(interaction.clone());
+        self.sync_header_state(header_update);
+        let body_interaction = self.body_interaction(interaction.clone());
+        let collapse_event = self
+            .collapse_mut()
+            .and_then(|collapse| collapse.update_interaction(body_interaction.clone()));
         let mut response = InspectorResponse::default();
-        let pointer = interaction.pointer;
-
-        if let Some(pointer) = pointer
+        if let Some(event) = collapse_event {
+            self.set_category_expanded(&event.key, event.expanded);
+            response.events.push(InspectorEvent::CategoryToggled {
+                key: event.key,
+                expanded: event.expanded,
+            });
+        }
+        if let Some(pointer) = body_interaction.pointer
             && pointer.pressed
         {
-            self.pressed_category = self
-                .categories
-                .iter()
-                .position(|category| rect_contains(category.header_bounds, pointer.position));
             self.active_editor = self.editor_at(pointer.position);
         }
+        let active = self.active_editor.clone();
+        let mut pending = Vec::new();
+        self.for_each_visible_row_mut(|row| {
+            let focused = active.as_ref().is_some_and(|(key, _)| key == row.key());
+            let update = row.manual_update(body_interaction.clone(), focused);
+            if update.value.is_some() || update.submitted || update.favorite_changed {
+                pending.push((row.key().to_owned(), update));
+            }
+        });
+        response
+            .events
+            .extend(self.apply_row_updates(pending).events);
+        response
+    }
 
-        if let Some(pointer) = pointer
-            && pointer.released
-            && let Some(index) = self.pressed_category.take()
-            && self
-                .categories
-                .get(index)
-                .is_some_and(|category| rect_contains(category.header_bounds, pointer.position))
+    fn body_interaction(&self, mut interaction: EventState) -> EventState {
+        if let Some(pointer) = &mut interaction.pointer
+            && contains(self.scroll.viewport_rect(), pointer.position)
         {
-            let category = &mut self.categories[index];
-            category.expanded = !category.expanded;
-            response.events.push(InspectorEvent::CategoryToggled {
-                key: category.key.clone(),
-                expanded: category.expanded,
-            });
+            pointer.position += self.scroll.scroll_offset();
+        }
+        interaction
+    }
+
+    fn sync_header_state(&mut self, update: HeaderUpdate) {
+        self.search_query = self.header.search_query().to_owned();
+        self.filter = self.header.filter();
+        self.show_advanced = self.header.show_advanced();
+        self.locked = self.header.locked();
+        if update.needs_rebuild() {
+            self.rebuild_body();
+        } else if update.locked_changed {
             self.dirty = true;
         }
+    }
 
-        for category_index in 0..self.categories.len() {
-            if !self.categories[category_index].expanded {
+    fn property_visible(&self, property: &InspectorProperty) -> bool {
+        if property.advanced && !self.show_advanced {
+            return false;
+        }
+        let filter_matches = match self.filter {
+            InspectorFilter::All => true,
+            InspectorFilter::Modified => property.is_modified(),
+            InspectorFilter::Favorites => property.favorite,
+        };
+        if !filter_matches {
+            return false;
+        }
+        let query = self.search_query.trim().to_lowercase();
+        query.is_empty()
+            || property.key.to_lowercase().contains(&query)
+            || property.label.to_lowercase().contains(&query)
+            || property
+                .description
+                .as_ref()
+                .is_some_and(|description| description.to_lowercase().contains(&query))
+    }
+
+    fn rebuild_body(&mut self) {
+        let mut collapse = Collapse::with_style(collapse_style(self.style));
+        collapse.set_size(CollapseSize::Small);
+        collapse.set_bordered(false);
+        collapse.set_ghost(false);
+        for category in &self.categories {
+            let visible = category
+                .properties
+                .iter()
+                .filter(|property| self.property_visible(property))
+                .cloned()
+                .collect::<Vec<_>>();
+            if visible.is_empty() {
                 continue;
             }
-            for property_index in 0..self.categories[category_index].rows.len() {
-                let focus = self.active_editor.filter(|focus| {
-                    focus.category == category_index && focus.property == property_index
-                });
-                let row = &mut self.categories[category_index].rows[property_index];
-                update_row(
-                    row,
-                    category_index,
-                    property_index,
-                    focus,
-                    interaction.focus_visible,
-                    pointer,
-                    interaction.text_edit.clone(),
-                    &mut response,
-                );
+            let mut rows = VBox::new();
+            rows.set_padding(Vec2::ZERO);
+            rows.set_spacing(self.style.row_spacing);
+            let visible_count = visible.len();
+            for property in visible {
+                rows.push(InspectorPropertyRow::new(property, self.style, &self.theme));
             }
+            let mut item = CollapseItem::new(&category.key, &category.label, rows)
+                .with_expanded(category.expanded);
+            item.set_extra(visible_count.to_string());
+            collapse
+                .add_item(item)
+                .expect("Inspector category keys must be non-empty and unique");
+        }
+        self.empty_visible = collapse.items().is_empty();
+        self.scroll.set_content(Box::new(collapse));
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    fn apply_composite_style(&mut self) {
+        self.header.apply_style(self.style, &self.theme);
+        apply_scroll_style(&mut self.scroll, self.style);
+        *self.empty.style_mut() = empty_style(self.style, &self.theme);
+        let collapse_style = collapse_style(self.style);
+        if let Some(collapse) = self.collapse_mut() {
+            *collapse.style_mut() = collapse_style;
+        }
+        let style = self.style;
+        let theme = self.theme;
+        self.for_each_row_mut(|row| row.apply_style(style, &theme));
+        self.applied_style = self.style;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    fn sync_composite_style(&mut self) {
+        if self.style != self.applied_style {
+            self.apply_composite_style();
+        }
+    }
+
+    fn collapse(&self) -> Option<&Collapse> {
+        self.scroll
+            .content()
+            .and_then(|content| content.as_any().downcast_ref::<Collapse>())
+    }
+
+    fn collapse_mut(&mut self) -> Option<&mut Collapse> {
+        self.scroll
+            .content_mut_untracked()
+            .and_then(|content| content.as_any_mut().downcast_mut::<Collapse>())
+    }
+
+    fn for_each_row(&self, mut visitor: impl FnMut(&InspectorPropertyRow)) {
+        let Some(collapse) = self.collapse() else {
+            return;
+        };
+        for item in collapse.items() {
+            let Some(rows) = item.content().as_any().downcast_ref::<VBox>() else {
+                continue;
+            };
+            for child in rows.children() {
+                if let Some(row) = child.as_any().downcast_ref::<InspectorPropertyRow>() {
+                    visitor(row);
+                }
+            }
+        }
+    }
+
+    fn for_each_row_mut(&mut self, mut visitor: impl FnMut(&mut InspectorPropertyRow)) {
+        let Some(collapse) = self.collapse_mut() else {
+            return;
+        };
+        for item in collapse.items_mut() {
+            let Some(rows) = item.content_mut().as_any_mut().downcast_mut::<VBox>() else {
+                continue;
+            };
+            for child in rows.children_mut() {
+                if let Some(row) = child.as_any_mut().downcast_mut::<InspectorPropertyRow>() {
+                    visitor(row);
+                }
+            }
+        }
+    }
+
+    fn for_each_visible_row_mut(&mut self, mut visitor: impl FnMut(&mut InspectorPropertyRow)) {
+        let Some(collapse) = self.collapse_mut() else {
+            return;
+        };
+        for item in collapse.items_mut() {
+            if !item.is_expanded() {
+                continue;
+            }
+            let Some(rows) = item.content_mut().as_any_mut().downcast_mut::<VBox>() else {
+                continue;
+            };
+            for child in rows.children_mut() {
+                if let Some(row) = child.as_any_mut().downcast_mut::<InspectorPropertyRow>() {
+                    visitor(row);
+                }
+            }
+        }
+    }
+
+    fn row_has_text_focus(&self, key: &str) -> bool {
+        let mut result = false;
+        self.for_each_row(|row| {
+            if row.key() == key {
+                result = row.has_text_focus();
+            }
+        });
+        result
+    }
+
+    fn editor_at(&self, position: Vec2) -> Option<(String, usize)> {
+        let mut result = None;
+        self.for_each_row(|row| {
+            if result.is_none()
+                && let Some(component) = row.editor_component_at(position)
+            {
+                result = Some((row.key().to_owned(), component));
+            }
+        });
+        result
+    }
+
+    fn find_property_mut(&mut self, key: &str) -> Option<&mut InspectorProperty> {
+        self.categories
+            .iter_mut()
+            .flat_map(|category| &mut category.properties)
+            .find(|property| property.key == key)
+    }
+
+    fn set_category_expanded(&mut self, key: &str, expanded: bool) {
+        if let Some(category) = self
+            .categories
+            .iter_mut()
+            .find(|category| category.key == key)
+        {
+            category.expanded = expanded;
+        }
+        if !expanded {
+            self.dismiss_category(key);
+        }
+    }
+
+    fn dismiss_category(&mut self, key: &str) {
+        let Some(collapse) = self.collapse_mut() else {
+            return;
+        };
+        let Some(item) = collapse.item_mut(key) else {
+            return;
+        };
+        let Some(rows) = item.content_mut().as_any_mut().downcast_mut::<VBox>() else {
+            return;
+        };
+        for child in rows.children_mut() {
+            if let Some(row) = child.as_any_mut().downcast_mut::<InspectorPropertyRow>() {
+                row.dismiss_transient();
+            }
+        }
+    }
+
+    fn sync_category_expansion(&mut self) -> Vec<InspectorEvent> {
+        let active = self
+            .collapse()
+            .map(|collapse| {
+                collapse
+                    .active_keys()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<BTreeSet<_>>()
+            })
+            .unwrap_or_default();
+        let mut events = Vec::new();
+        let mut collapsed = Vec::new();
+        for category in &mut self.categories {
+            let expanded = active.contains(&category.key);
+            if category.expanded != expanded {
+                category.expanded = expanded;
+                events.push(InspectorEvent::CategoryToggled {
+                    key: category.key.clone(),
+                    expanded,
+                });
+                if !expanded {
+                    collapsed.push(category.key.clone());
+                }
+            }
+        }
+        for key in collapsed {
+            self.dismiss_category(&key);
+        }
+        events
+    }
+
+    fn apply_row_updates(&mut self, updates: Vec<(String, RowUpdate)>) -> InspectorResponse {
+        let mut response = InspectorResponse::default();
+        let mut rebuild = false;
+        for (key, update) in updates {
+            if let Some(value) = update.value {
+                if let Some(property) = self.find_property_mut(&key) {
+                    property.value = value.clone();
+                }
+                response.events.push(InspectorEvent::ValueChanged {
+                    key: key.clone(),
+                    value,
+                });
+                rebuild |= self.filter == InspectorFilter::Modified;
+            }
+            if update.submitted {
+                response
+                    .events
+                    .push(InspectorEvent::Submitted { key: key.clone() });
+            }
+            if update.favorite_changed {
+                let mut favorite = None;
+                self.for_each_row(|row| {
+                    if row.key() == key {
+                        favorite = Some(row.favorite());
+                    }
+                });
+                if let (Some(property), Some(favorite)) = (self.find_property_mut(&key), favorite) {
+                    property.favorite = favorite;
+                }
+                rebuild |= self.filter == InspectorFilter::Favorites;
+            }
+        }
+        if rebuild {
+            self.rebuild_body();
         }
         response
     }
 
-    fn editor_at(&self, position: Vec2) -> Option<EditorFocus> {
-        for (category, category_state) in self.categories.iter().enumerate() {
-            if !category_state.expanded {
-                continue;
+    fn sync_routed_children(&mut self, target: WidgetId, event: &UiEvent) -> InspectorResponse {
+        let header_update = HeaderUpdate {
+            search_changed: self.search_query != self.header.search_query(),
+            filter_changed: self.filter != self.header.filter(),
+            advanced_changed: self.show_advanced != self.header.show_advanced(),
+            locked_changed: self.locked != self.header.locked(),
+        };
+        self.sync_header_state(header_update);
+        let mut pending = Vec::new();
+        self.for_each_row_mut(|row| {
+            let update = row.sync_after_routed_event(target, event);
+            if update.value.is_some() || update.submitted || update.favorite_changed {
+                pending.push((row.key().to_owned(), update));
             }
-            for (property, row) in category_state.rows.iter().enumerate() {
-                match &row.editor {
-                    PropertyEditor::Text(editor) if rect_contains(editor.bounds(), position) => {
-                        return Some(EditorFocus {
-                            category,
-                            property,
-                            component: 0,
-                        });
-                    }
-                    PropertyEditor::Number(editor) if rect_contains(editor.bounds(), position) => {
-                        return Some(EditorFocus {
-                            category,
-                            property,
-                            component: 0,
-                        });
-                    }
-                    PropertyEditor::Boolean(editor) if rect_contains(editor.bounds(), position) => {
-                        return Some(EditorFocus {
-                            category,
-                            property,
-                            component: 0,
-                        });
-                    }
-                    PropertyEditor::Vector2(editors) => {
-                        if let Some(component) = editors
-                            .iter()
-                            .position(|editor| rect_contains(editor.bounds(), position))
-                        {
-                            return Some(EditorFocus {
-                                category,
-                                property,
-                                component,
-                            });
-                        }
-                    }
-                    PropertyEditor::Vector3(editors) => {
-                        if let Some(component) = editors
-                            .iter()
-                            .position(|editor| rect_contains(editor.bounds(), position))
-                        {
-                            return Some(EditorFocus {
-                                category,
-                                property,
-                                component,
-                            });
-                        }
-                    }
-                    PropertyEditor::Choice { bounds, .. } if rect_contains(*bounds, position) => {
-                        return Some(EditorFocus {
-                            category,
-                            property,
-                            component: 0,
-                        });
-                    }
-                    PropertyEditor::ReadOnly
-                    | PropertyEditor::Text(_)
-                    | PropertyEditor::Number(_)
-                    | PropertyEditor::Boolean(_)
-                    | PropertyEditor::Choice { .. } => {}
+        });
+        let mut response = self.apply_row_updates(pending);
+        response.events.extend(self.sync_category_expansion());
+        response
+    }
+
+    fn emit_response(&self, ctx: &mut EventContext<'_>, response: InspectorResponse) {
+        let active_keys = self
+            .categories
+            .iter()
+            .filter(|category| category.expanded)
+            .map(|category| category.key.clone())
+            .collect::<Vec<_>>();
+        for event in response.events {
+            match event {
+                InspectorEvent::ValueChanged { key, value } => ctx.emit_action_value(
+                    UiActionKind::ValueChanged,
+                    UiActionValue::Property {
+                        key,
+                        value: inspector_action_value(value),
+                    },
+                ),
+                InspectorEvent::CategoryToggled { key, expanded } => ctx.emit_action_value(
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                    UiActionValue::Expansion {
+                        key,
+                        active_keys: active_keys.clone(),
+                    },
+                ),
+                InspectorEvent::Submitted { key } => {
+                    ctx.emit_action_value(UiActionKind::Submitted, UiActionValue::Text(key));
                 }
             }
         }
-        None
     }
 }
 
@@ -436,109 +828,30 @@ impl Widget for Inspector {
         self.id
     }
 
-    fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
-    }
-
-    fn apply_event_state(
-        &mut self,
-        mut interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
-    ) -> WidgetUpdate {
-        interaction.focus |= self.has_text_focus();
-        let response = Inspector::update_interaction(self, interaction);
-        let layout_requested = response
-            .events
-            .iter()
-            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
-        let active_keys = self
-            .categories
-            .iter()
-            .filter(|category| category.expanded)
-            .map(|category| category.key.clone())
-            .collect::<Vec<_>>();
-        let actions = response
-            .events
-            .into_iter()
-            .map(|event| match event {
-                InspectorEvent::ValueChanged { key, value } => {
-                    UiAction::new(self.id, UiActionKind::ValueChanged).with_value(
-                        UiActionValue::Property {
-                            key,
-                            value: inspector_action_value(value),
-                        },
-                    )
-                }
-                InspectorEvent::CategoryToggled { key, expanded } => UiAction::new(
-                    self.id,
-                    if expanded {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Expansion {
-                    key,
-                    active_keys: active_keys.clone(),
-                }),
-                InspectorEvent::Submitted { key } => {
-                    UiAction::new(self.id, UiActionKind::Submitted)
-                        .with_value(UiActionValue::Text(key))
-                }
-            })
-            .collect();
-        WidgetUpdate {
-            actions,
-            layout_requested,
-            ..WidgetUpdate::default()
-        }
-    }
-
-    fn is_focusable(&self) -> bool {
-        true
-    }
-
     fn preferred_size(&self) -> Vec2 {
         self.style.min_size
     }
 
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.bounds = Rect::from_min_max(origin, origin + max_size);
-        let content_min = origin + Vec2::new(0.0, self.style.header_height);
-        self.content_bounds = Rect::from_min_max(content_min, self.bounds.max);
-        let mut y = content_min.y;
-        let editor_x = origin.x + self.style.label_width;
-        let editor_width = (max_size.x - self.style.label_width - self.style.padding.x).max(40.0);
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.preferred_size())
+    }
 
-        for category in &mut self.categories {
-            category.header_bounds = Rect::from_min_max(
-                Vec2::new(origin.x, y),
-                Vec2::new(self.bounds.max.x, y + self.style.category_height),
-            );
-            y += self.style.category_height;
-            if !category.expanded {
-                continue;
-            }
-            for row in &mut category.rows {
-                row.bounds = Rect::from_min_max(
-                    Vec2::new(origin.x, y),
-                    Vec2::new(self.bounds.max.x, y + self.style.row_height),
-                );
-                let editor_origin = Vec2::new(editor_x, y + self.style.editor_margin_y);
-                let editor_size = Vec2::new(
-                    editor_width,
-                    self.style.row_height - self.style.editor_margin_y * 2.0,
-                );
-                layout_editor(
-                    &mut row.editor,
-                    editor_origin,
-                    editor_size,
-                    self.style.vector_gap,
-                );
-                y += self.style.row_height;
-            }
-        }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.sync_composite_style();
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        let header_height = self.header.required_height(max_size.x).min(max_size.y);
+        self.header
+            .layout(origin, Vec2::new(max_size.x, header_height));
+        let body_origin = origin + Vec2::new(0.0, header_height);
+        let body_size = Vec2::new(max_size.x, (max_size.y - header_height).max(0.0));
+        self.scroll.layout(body_origin, body_size);
+        let available_bounds = self.bounds;
+        self.for_each_row_mut(|row| row.set_available_bounds(available_bounds));
+        self.empty.layout(
+            body_origin + Vec2::new(self.style.padding.x, 20.0),
+            Vec2::new((body_size.x - self.style.padding.x * 2.0).max(0.0), 80.0),
+        );
+        self.layout_dirty = false;
         self.dirty = true;
     }
 
@@ -548,125 +861,124 @@ impl Widget for Inspector {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        renderer.draw_rect(
-            Rect::from_min_max(
-                self.bounds.min,
-                Vec2::new(
-                    self.bounds.max.x,
-                    self.bounds.min.y + self.style.header_height,
-                ),
-            ),
-            Some(self.style.header_background),
-            Some(StrokeStyle::new(self.style.border_color, 1.0)),
-        );
-        renderer.draw_text(
-            self.bounds.min + self.style.title_offset,
-            &self.title,
-            self.style.title_color,
-            self.style.title_font_size,
-            Some(self.bounds.width() - self.style.padding.x * 2.0),
-        );
-        renderer.draw_text(
-            self.bounds.min + self.style.subtitle_offset,
-            &self.subtitle,
-            self.style.muted_color,
-            self.style.subtitle_font_size,
-            Some(self.bounds.width() - self.style.padding.x * 2.0),
-        );
-
-        renderer.push_clip(self.content_bounds);
-        if self.categories.is_empty() {
-            renderer.draw_rounded_rect(
-                Rect::from_min_max(
-                    self.content_bounds.min + Vec2::new(self.style.padding.x, 20.0),
-                    Vec2::new(
-                        self.content_bounds.max.x - self.style.padding.x,
-                        self.content_bounds.min.y + 104.0,
-                    ),
-                ),
-                CornerRadii::same(6.0),
-                Some(self.style.empty_background),
-                Some(StrokeStyle::new(self.style.border_color, 1.0)),
-            );
-            renderer.draw_text(
-                self.content_bounds.min + Vec2::new(self.style.padding.x + 14.0, 48.0),
-                &self.empty_message,
-                self.style.muted_color,
-                12.0,
-                Some(self.content_bounds.width() - self.style.padding.x * 2.0 - 28.0),
-            );
+        renderer.render_widget(&self.header);
+        renderer.render_widget(&self.scroll);
+        if self.empty_visible {
+            renderer.render_widget(&self.empty);
         }
+    }
 
-        for category in &self.categories {
-            renderer.draw_rect(
-                category.header_bounds,
-                Some(self.style.category_background),
-                Some(StrokeStyle::new(self.style.border_color, 1.0)),
-            );
-            renderer.draw_text(
-                category.header_bounds.min + Vec2::new(self.style.padding.x, 6.0),
-                if category.expanded { "▾" } else { "▸" },
-                self.style.muted_color,
-                11.0,
-                None,
-            );
-            renderer.draw_text(
-                category.header_bounds.min + Vec2::new(self.style.padding.x + 16.0, 6.0),
-                &category.label,
-                self.style.category_text_color,
-                11.5,
-                Some(category.header_bounds.width() - 36.0),
-            );
-            if !category.expanded {
-                continue;
-            }
-            for row in &category.rows {
-                renderer.draw_rect(
-                    row.bounds,
-                    Some(self.style.row_background),
-                    Some(StrokeStyle::new(self.style.row_separator, 1.0)),
-                );
-                renderer.draw_text(
-                    row.bounds.min + Vec2::new(self.style.padding.x, 9.0),
-                    &row.property.label,
-                    self.style.label_color,
-                    11.0,
-                    Some(self.style.label_width - self.style.padding.x * 2.0),
-                );
-                render_editor(renderer, row, &self.style);
-            }
-        }
-        renderer.pop_clip();
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.for_each_row(|row| row.render_overlay_content(renderer));
     }
 
     fn is_dirty(&self) -> bool {
         self.dirty
-            || self
-                .categories
-                .iter()
-                .any(|category| category.rows.iter().any(|row| editor_is_dirty(&row.editor)))
+            || self.header.is_dirty()
+            || self.scroll.is_dirty()
+            || (self.empty_visible && self.empty.is_dirty())
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty
+            || self.header.invalidation().needs_layout()
+            || self.scroll.invalidation().needs_layout()
+        {
+            WidgetInvalidation::Layout
+        } else if self.is_dirty() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
     }
 
     fn mark_clean(&mut self) {
         self.dirty = false;
-        for category in &mut self.categories {
-            for row in &mut category.rows {
-                mark_editor_clean(&mut row.editor);
-            }
+        self.layout_dirty = false;
+        self.header.mark_clean();
+        self.scroll.mark_clean();
+        self.empty.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.header);
+        visitor(&self.scroll);
+        if self.empty_visible {
+            visitor(&self.empty);
         }
     }
 
-    fn apply_theme(&mut self, theme: &Theme) {
-        if !self.theme_managed {
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.header);
+        visitor(&mut self.scroll);
+        if self.empty_visible {
+            visitor(&mut self.empty);
+        }
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.header);
+        visitor(&self.scroll);
+        visitor(&self.empty);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.header);
+        visitor(&mut self.scroll);
+        visitor(&mut self.empty);
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Properties")
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: crate::MotionTheme,
+    ) -> WidgetUpdate {
+        let response = self.update_interaction(interaction);
+        let layout_requested = response
+            .events
+            .iter()
+            .any(|event| matches!(event, InspectorEvent::CategoryToggled { .. }));
+        let actions = response
+            .events
+            .into_iter()
+            .map(|event| inspector_event_action(self.id, event, &self.categories))
+            .collect();
+        WidgetUpdate {
+            actions,
+            layout_requested,
+            ..WidgetUpdate::default()
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Bubble {
             return;
         }
-        self.style = InspectorStyle::from_theme(theme);
-        for category in &mut self.categories {
-            for row in &mut category.rows {
-                apply_editor_style(&mut row.editor, &self.style);
-            }
+        let before_layout = self.layout_dirty;
+        let response = self.sync_routed_children(ctx.target(), event);
+        self.emit_response(ctx, response);
+        if self.layout_dirty && !before_layout {
+            ctx.request_layout();
+        } else if self.dirty {
+            ctx.request_paint();
         }
-        self.dirty = true;
+    }
+
+    fn needs_frame(&self) -> bool {
+        self.collapse().is_some_and(Widget::needs_frame)
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
+        if self.theme_managed {
+            self.style = InspectorStyle::from_theme(theme);
+        }
+        self.apply_composite_style();
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -675,6 +987,40 @@ impl Widget for Inspector {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+fn inspector_event_action(
+    source: WidgetId,
+    event: InspectorEvent,
+    categories: &[InspectorCategory],
+) -> UiAction {
+    match event {
+        InspectorEvent::ValueChanged { key, value } => {
+            UiAction::new(source, UiActionKind::ValueChanged).with_value(UiActionValue::Property {
+                key,
+                value: inspector_action_value(value),
+            })
+        }
+        InspectorEvent::CategoryToggled { key, expanded } => UiAction::new(
+            source,
+            if expanded {
+                UiActionKind::Expanded
+            } else {
+                UiActionKind::Collapsed
+            },
+        )
+        .with_value(UiActionValue::Expansion {
+            key,
+            active_keys: categories
+                .iter()
+                .filter(|category| category.expanded)
+                .map(|category| category.key.clone())
+                .collect(),
+        }),
+        InspectorEvent::Submitted { key } => {
+            UiAction::new(source, UiActionKind::Submitted).with_value(UiActionValue::Text(key))
+        }
     }
 }
 
@@ -692,16 +1038,20 @@ fn inspector_action_value(value: InspectorValue) -> UiPropertyValue {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InspectorStyle {
     pub min_size: Vec2,
     pub padding: Vec2,
     pub header_height: f32,
     pub category_height: f32,
     pub row_height: f32,
+    pub row_spacing: f32,
     pub label_width: f32,
     pub editor_margin_y: f32,
     pub vector_gap: f32,
+    pub description_height: f32,
+    pub action_button_size: Vec2,
+    pub control_corner_radius: f32,
     pub background: Color32,
     pub header_background: Color32,
     pub category_background: Color32,
@@ -719,6 +1069,9 @@ pub struct InspectorStyle {
     pub subtitle_offset: Vec2,
     pub title_font_size: f32,
     pub subtitle_font_size: f32,
+    pub label_font_size: f32,
+    pub value_font_size: f32,
+    pub description_font_size: f32,
 }
 
 impl Default for InspectorStyle {
@@ -732,455 +1085,111 @@ impl InspectorStyle {
         let palette = theme.palette;
         Self {
             min_size: Vec2::new(280.0, 480.0),
-            padding: Vec2::new(12.0, 8.0),
-            header_height: 64.0,
-            category_height: 28.0,
-            row_height: 34.0,
-            label_width: 104.0,
-            editor_margin_y: 3.0,
+            padding: Vec2::new(10.0, 8.0),
+            header_height: 124.0,
+            category_height: 32.0,
+            row_height: 36.0,
+            row_spacing: 0.0,
+            label_width: 112.0,
+            editor_margin_y: 4.0,
             vector_gap: 3.0,
+            description_height: 16.0,
+            action_button_size: Vec2::new(24.0, 28.0),
+            control_corner_radius: theme.metrics.corner_radius.min(4.0),
             background: palette.surface,
             header_background: palette.surface,
             category_background: palette.elevated,
             row_background: palette.surface,
-            empty_background: palette.canvas,
+            empty_background: palette.field,
             border_color: palette.border,
-            row_separator: palette.border,
+            row_separator: multiply_alpha(palette.border, 0.72),
             title_color: palette.text,
             category_text_color: palette.text,
             label_color: palette.muted,
             value_color: palette.text,
             muted_color: palette.muted,
             accent_color: palette.accent,
-            title_offset: Vec2::new(14.0, 12.0),
-            subtitle_offset: Vec2::new(14.0, 38.0),
+            title_offset: Vec2::new(12.0, 8.0),
+            subtitle_offset: Vec2::new(12.0, 31.0),
             title_font_size: 15.0,
             subtitle_font_size: 10.5,
+            label_font_size: 11.0,
+            value_font_size: 11.0,
+            description_font_size: 9.5,
         }
     }
 }
 
-fn editor_for(property: &InspectorProperty, style: &InspectorStyle) -> PropertyEditor {
-    match &property.value {
-        InspectorValue::Text(value) => {
-            let mut editor = TextInput::with_style(text_style(style));
-            editor.set_text(value);
-            PropertyEditor::Text(editor)
-        }
-        InspectorValue::Number(value) => {
-            PropertyEditor::Number(number_editor(*value, property, style))
-        }
-        InspectorValue::Boolean(value) => {
-            let mut editor = Switch::with_style(switch_style(style));
-            editor.set_checked(*value);
-            PropertyEditor::Boolean(editor)
-        }
-        InspectorValue::Vector2(values) => PropertyEditor::Vector2([
-            number_editor(values[0], property, style),
-            number_editor(values[1], property, style),
-        ]),
-        InspectorValue::Vector3(values) => PropertyEditor::Vector3([
-            number_editor(values[0], property, style),
-            number_editor(values[1], property, style),
-            number_editor(values[2], property, style),
-        ]),
-        InspectorValue::Choice { selected, options } => PropertyEditor::Choice {
-            selected: (*selected).min(options.len().saturating_sub(1)),
-            options: options.clone(),
-            bounds: zero_rect(),
-            hovered: false,
-            pressed: false,
-            dirty: true,
-        },
-        InspectorValue::ReadOnly(_) => PropertyEditor::ReadOnly,
-    }
-}
-
-fn apply_editor_style(editor: &mut PropertyEditor, style: &InspectorStyle) {
-    match editor {
-        PropertyEditor::Text(editor) => *editor.style_mut() = text_style(style),
-        PropertyEditor::Number(editor) => *editor.style_mut() = number_style(style),
-        PropertyEditor::Boolean(editor) => *editor.style_mut() = switch_style(style),
-        PropertyEditor::Vector2(editors) => {
-            for editor in editors {
-                *editor.style_mut() = number_style(style);
-            }
-        }
-        PropertyEditor::Vector3(editors) => {
-            for editor in editors {
-                *editor.style_mut() = number_style(style);
-            }
-        }
-        PropertyEditor::Choice { dirty, .. } => *dirty = true,
-        PropertyEditor::ReadOnly => {}
-    }
-}
-
-fn number_editor(value: f64, property: &InspectorProperty, style: &InspectorStyle) -> InputNumber {
-    let mut editor = InputNumber::with_style(number_style(style));
-    editor.set_bounds(property.min, property.max);
-    editor.set_step(property.step);
-    editor.set_value(value);
-    editor
-}
-
-fn text_style(style: &InspectorStyle) -> TextInputStyle {
-    TextInputStyle {
-        font_size: 11.0,
-        padding: Vec2::new(7.0, 4.0),
-        min_size: Vec2::new(80.0, 28.0),
-        background: Color32::from_rgb(18, 20, 25),
-        background_hover: Color32::from_rgb(23, 26, 32),
-        background_focus: Color32::from_rgb(20, 25, 32),
-        border_color: Color32::from_rgb(55, 61, 71),
-        border_focus: style.accent_color,
+fn collapse_style(style: InspectorStyle) -> CollapseStyle {
+    CollapseStyle {
+        min_width: style.min_size.x,
+        header_height: style.category_height,
+        header_padding: Vec2::new(style.padding.x, 6.0),
+        body_padding: Vec2::ZERO,
+        font_size: 11.5,
+        extra_font_size: 9.5,
+        arrow_size: 11.0,
+        arrow_gap: 6.0,
+        icon_size: 14.0,
+        icon_gap: 6.0,
         border_width: 1.0,
-        corner_radii: CornerRadii::same(4.0),
-        text_color: style.value_color,
-        placeholder_color: style.muted_color,
-        caret_color: Color32::white(),
-        caret_width: 1.5,
-        selection_color: Color32::from_rgba_unmultiplied(46, 144, 205, 150),
-        ..TextInputStyle::default()
+        corner_radii: math::CornerRadii::ZERO,
+        background: style.background,
+        header_background: style.category_background,
+        header_hover_background: style.empty_background,
+        body_background: style.background,
+        border_color: style.border_color,
+        text_color: style.category_text_color,
+        disabled_text_color: style.muted_color,
+        extra_text_color: style.muted_color,
+        arrow_color: style.muted_color,
+        icon_color: style.accent_color,
+        focus_color: style.accent_color,
     }
 }
 
-fn number_style(style: &InspectorStyle) -> InputNumberStyle {
-    InputNumberStyle {
-        size: Vec2::new(80.0, 28.0),
-        padding: Vec2::new(6.0, 3.0),
-        font_size: 10.5,
-        background_color: Color32::from_rgb(18, 20, 25),
-        background_hover: Color32::from_rgb(18, 20, 25),
-        background_focus: Color32::from_rgb(18, 20, 25),
-        background_read_only: Color32::from_rgb(18, 20, 25),
-        background_disabled: Color32::from_rgb(18, 20, 25),
-        text_color: style.value_color,
-        text_read_only: Color32::from_rgb(130, 136, 149),
-        text_disabled: Color32::from_rgb(84, 88, 99),
-        border_color: Color32::from_rgb(55, 61, 71),
-        focused_border_color: style.accent_color,
-        border_error: Color32::from_rgb(232, 75, 75),
-        border_disabled: Color32::from_rgb(55, 61, 71),
-        focus_ring_color: style.accent_color,
-        focus_ring_width: 1.0,
-        focus_ring_gap: 2.0,
-        error_color: Color32::from_rgb(232, 75, 75),
-        error_font_size: 10.0,
-        error_gap: 4.0,
-        drag_sensitivity: 8.0,
-        drag_delta_color: style.value_color,
-        corner_radii: CornerRadii::same(4.0),
-        spinner_width: 18.0,
-        ..Default::default()
-    }
+fn apply_scroll_style(scroll: &mut ScrollView, style: InspectorStyle) {
+    let target = scroll.style_mut();
+    target.background = Some(style.background);
+    target.border_color = None;
+    target.border_width = 0.0;
+    target.corner_radii = math::CornerRadii::ZERO;
+    target.shadow = None;
+    target.scrollbar.thumb_pressed_color = style.accent_color;
 }
 
-fn switch_style(style: &InspectorStyle) -> SwitchStyle {
-    SwitchStyle {
-        size: Vec2::new(38.0, 20.0),
-        corner_radii: CornerRadii::same(10.0),
-        knob_size: 14.0,
-        knob_margin: 3.0,
-        background_on: style.accent_color,
-        background_on_hover: Color32::from_rgb(62, 162, 224),
-        background_off: Color32::from_rgb(67, 72, 82),
-        background_off_hover: Color32::from_rgb(79, 85, 96),
-        ..Default::default()
-    }
+fn empty_style(style: InspectorStyle, theme: &Theme) -> TypographyStyle {
+    let mut target = TypographyStyle::from_theme(
+        theme,
+        super::TypographyVariant::Paragraph,
+        TypographyTone::Secondary,
+    );
+    target.color = style.muted_color;
+    target.font_size = 11.0;
+    target.margin_top = 0.0;
+    target.margin_bottom = 0.0;
+    target.inline_padding = Vec2::new(14.0, 14.0);
+    target.code_background = style.empty_background;
+    target.code_border = style.border_color;
+    target
 }
 
-fn layout_editor(editor: &mut PropertyEditor, origin: Vec2, size: Vec2, gap: f32) {
-    match editor {
-        PropertyEditor::Text(editor) => editor.layout(origin, size),
-        PropertyEditor::Number(editor) => editor.layout(origin, size),
-        PropertyEditor::Boolean(editor) => {
-            let preferred = editor.preferred_size();
-            editor.layout(
-                Vec2::new(origin.x + size.x - preferred.x, origin.y + 2.0),
-                preferred,
-            );
-        }
-        PropertyEditor::Vector2(editors) => {
-            let width = ((size.x - gap) * 0.5).max(24.0);
-            for (index, editor) in editors.iter_mut().enumerate() {
-                editor.layout(
-                    Vec2::new(origin.x + index as f32 * (width + gap), origin.y),
-                    Vec2::new(width, size.y),
-                );
-            }
-        }
-        PropertyEditor::Vector3(editors) => {
-            let width = ((size.x - gap * 2.0) / 3.0).max(24.0);
-            for (index, editor) in editors.iter_mut().enumerate() {
-                editor.layout(
-                    Vec2::new(origin.x + index as f32 * (width + gap), origin.y),
-                    Vec2::new(width, size.y),
-                );
-            }
-        }
-        PropertyEditor::Choice { bounds, .. } => {
-            *bounds = Rect::from_min_max(origin, origin + size);
-        }
-        PropertyEditor::ReadOnly => {}
-    }
+fn multiply_alpha(color: Color32, alpha: f32) -> Color32 {
+    let [red, green, blue, source_alpha] = color.to_rgba();
+    Color32::from_rgba_unmultiplied(
+        red,
+        green,
+        blue,
+        (f32::from(source_alpha) * alpha.clamp(0.0, 1.0)).round() as u8,
+    )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_row(
-    row: &mut PropertyRow,
-    category: usize,
-    property: usize,
-    focus: Option<EditorFocus>,
-    focus_visible: bool,
-    pointer: Option<super::PointerState>,
-    text_edit: Option<TextEditState>,
-    response: &mut InspectorResponse,
-) {
-    let key = row.property.key.clone();
-    match &mut row.editor {
-        PropertyEditor::Text(editor) => {
-            let event = editor.update_interaction(EventState {
-                pointer,
-                focus: focus.is_some(),
-                focus_visible: focus.is_some() && focus_visible,
-                text_edit,
-                ..Default::default()
-            });
-            if event.changed {
-                let value = InspectorValue::Text(editor.text().to_owned());
-                row.property.value = value.clone();
-                response.events.push(InspectorEvent::ValueChanged {
-                    key: key.clone(),
-                    value,
-                });
-            }
-            if event.submitted {
-                response.events.push(InspectorEvent::Submitted { key });
-            }
-        }
-        PropertyEditor::Number(editor) => {
-            let event = editor.update_interaction(EventState {
-                pointer,
-                focus: focus.is_some(),
-                focus_visible: focus.is_some() && focus_visible,
-                text_edit,
-                ..Default::default()
-            });
-            if !matches!(event, InputNumberEvent::None) {
-                let value = InspectorValue::Number(editor.value());
-                row.property.value = value.clone();
-                response
-                    .events
-                    .push(InspectorEvent::ValueChanged { key, value });
-            }
-        }
-        PropertyEditor::Boolean(editor) => {
-            if let SwitchEvent::Toggled(value) = editor.update_interaction(EventState {
-                pointer,
-                focus: focus.is_some(),
-                focus_visible: focus.is_some() && focus_visible,
-                ..Default::default()
-            }) {
-                let value = InspectorValue::Boolean(value);
-                row.property.value = value.clone();
-                response
-                    .events
-                    .push(InspectorEvent::ValueChanged { key, value });
-            }
-        }
-        PropertyEditor::Vector2(editors) => {
-            let mut changed = false;
-            for (component, editor) in editors.iter_mut().enumerate() {
-                let active = focus.is_some_and(|focus| focus.component == component);
-                changed |= !matches!(
-                    editor.update_interaction(EventState {
-                        pointer,
-                        focus: active,
-                        focus_visible: active && focus_visible,
-                        text_edit: active.then(|| text_edit.clone()).flatten(),
-                        ..Default::default()
-                    }),
-                    InputNumberEvent::None
-                );
-            }
-            if changed {
-                let value = InspectorValue::Vector2([editors[0].value(), editors[1].value()]);
-                row.property.value = value.clone();
-                response
-                    .events
-                    .push(InspectorEvent::ValueChanged { key, value });
-            }
-        }
-        PropertyEditor::Vector3(editors) => {
-            let mut changed = false;
-            for (component, editor) in editors.iter_mut().enumerate() {
-                let active = focus.is_some_and(|focus| focus.component == component);
-                changed |= !matches!(
-                    editor.update_interaction(EventState {
-                        pointer,
-                        focus: active,
-                        focus_visible: active && focus_visible,
-                        text_edit: active.then(|| text_edit.clone()).flatten(),
-                        ..Default::default()
-                    }),
-                    InputNumberEvent::None
-                );
-            }
-            if changed {
-                let value = InspectorValue::Vector3([
-                    editors[0].value(),
-                    editors[1].value(),
-                    editors[2].value(),
-                ]);
-                row.property.value = value.clone();
-                response
-                    .events
-                    .push(InspectorEvent::ValueChanged { key, value });
-            }
-        }
-        PropertyEditor::Choice {
-            selected,
-            options,
-            bounds,
-            hovered,
-            pressed,
-            dirty,
-        } => {
-            let inside = pointer.is_some_and(|pointer| rect_contains(*bounds, pointer.position));
-            if *hovered != inside {
-                *hovered = inside;
-                *dirty = true;
-            }
-            if let Some(pointer) = pointer {
-                if pointer.pressed && inside {
-                    *pressed = true;
-                    *dirty = true;
-                }
-                if pointer.released {
-                    if *pressed && inside && !options.is_empty() {
-                        *selected = (*selected + 1) % options.len();
-                        let value = InspectorValue::Choice {
-                            selected: *selected,
-                            options: options.clone(),
-                        };
-                        row.property.value = value.clone();
-                        *dirty = true;
-                        response
-                            .events
-                            .push(InspectorEvent::ValueChanged { key, value });
-                    }
-                    *pressed = false;
-                    *dirty = true;
-                }
-            }
-        }
-        PropertyEditor::ReadOnly => {
-            let _ = (category, property);
-        }
-    }
-}
-
-fn render_editor(renderer: &mut Renderer<'_>, row: &PropertyRow, style: &InspectorStyle) {
-    match &row.editor {
-        PropertyEditor::Text(editor) => renderer.render_widget(editor),
-        PropertyEditor::Number(editor) => renderer.render_widget(editor),
-        PropertyEditor::Boolean(editor) => renderer.render_widget(editor),
-        PropertyEditor::Vector2(editors) => {
-            for editor in editors {
-                renderer.render_widget(editor);
-            }
-        }
-        PropertyEditor::Vector3(editors) => {
-            for editor in editors {
-                renderer.render_widget(editor);
-            }
-        }
-        PropertyEditor::Choice {
-            selected,
-            options,
-            bounds,
-            hovered,
-            ..
-        } => {
-            renderer.draw_rounded_rect(
-                *bounds,
-                CornerRadii::same(4.0),
-                Some(if *hovered {
-                    Color32::from_rgb(38, 43, 52)
-                } else {
-                    Color32::from_rgb(18, 20, 25)
-                }),
-                Some(StrokeStyle::new(style.border_color, 1.0)),
-            );
-            let value = options.get(*selected).map(String::as_str).unwrap_or("—");
-            renderer.draw_text(
-                bounds.min + Vec2::new(7.0, 7.0),
-                value,
-                style.value_color,
-                10.5,
-                Some(bounds.width() - 24.0),
-            );
-            renderer.draw_text(
-                Vec2::new(bounds.max.x - 16.0, bounds.min.y + 7.0),
-                "▾",
-                style.muted_color,
-                10.0,
-                None,
-            );
-        }
-        PropertyEditor::ReadOnly => {
-            if let InspectorValue::ReadOnly(value) = &row.property.value {
-                renderer.draw_text(
-                    Vec2::new(style.label_width + row.bounds.min.x, row.bounds.min.y + 9.0),
-                    value,
-                    style.muted_color,
-                    10.5,
-                    Some(row.bounds.width() - style.label_width - style.padding.x),
-                );
-            }
-        }
-    }
-}
-
-fn editor_is_dirty(editor: &PropertyEditor) -> bool {
-    match editor {
-        PropertyEditor::Text(editor) => editor.is_dirty(),
-        PropertyEditor::Number(editor) => editor.is_dirty(),
-        PropertyEditor::Boolean(editor) => editor.is_dirty(),
-        PropertyEditor::Vector2(editors) => editors.iter().any(Widget::is_dirty),
-        PropertyEditor::Vector3(editors) => editors.iter().any(Widget::is_dirty),
-        PropertyEditor::Choice { dirty, .. } => *dirty,
-        PropertyEditor::ReadOnly => false,
-    }
-}
-
-fn mark_editor_clean(editor: &mut PropertyEditor) {
-    match editor {
-        PropertyEditor::Text(editor) => editor.mark_clean(),
-        PropertyEditor::Number(editor) => editor.mark_clean(),
-        PropertyEditor::Boolean(editor) => editor.mark_clean(),
-        PropertyEditor::Vector2(editors) => {
-            for editor in editors {
-                editor.mark_clean();
-            }
-        }
-        PropertyEditor::Vector3(editors) => {
-            for editor in editors {
-                editor.mark_clean();
-            }
-        }
-        PropertyEditor::Choice { dirty, .. } => *dirty = false,
-        PropertyEditor::ReadOnly => {}
-    }
+fn contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[cfg(test)]
@@ -1188,118 +1197,139 @@ mod tests {
     use super::super::PointerState;
     use super::*;
     use crate::motion::MotionTheme;
+    use crate::widgets::{UiInput, UiScene};
 
-    fn click(inspector: &mut Inspector, position: Vec2) -> InspectorResponse {
+    fn basic_categories() -> Vec<InspectorCategory> {
+        vec![
+            InspectorCategory::new("node", "节点")
+                .with_property(
+                    InspectorProperty::new(
+                        "node.title",
+                        "标题",
+                        InspectorValue::Text("Add".into()),
+                    )
+                    .with_description("面向用户显示的节点名称")
+                    .with_default(InspectorValue::Text("Node".into())),
+                )
+                .with_property(
+                    InspectorProperty::new("node.enabled", "启用", InspectorValue::Boolean(true))
+                        .with_default(InspectorValue::Boolean(true))
+                        .with_favorite(true),
+                )
+                .with_property(
+                    InspectorProperty::new(
+                        "node.mode",
+                        "模式",
+                        InspectorValue::Choice {
+                            selected: 0,
+                            options: vec!["自动".into(), "手动".into()],
+                        },
+                    )
+                    .with_advanced(true),
+                ),
+        ]
+    }
+
+    #[test]
+    fn composed_inspector_uses_collapse_and_standard_editors() {
+        fn collect_types(widget: &dyn Widget, types: &mut BTreeSet<String>) {
+            types.insert(widget.type_name().to_owned());
+            widget.visit_all_children(&mut |child| collect_types(child, types));
+        }
+
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        inspector.layout(Vec2::ZERO, Vec2::new(320.0, 560.0));
+
+        assert_eq!(inspector.categories_len(), 1);
+        assert_eq!(inspector.visible_property_count(), 2);
+        assert_eq!(inspector.collapse().unwrap().items().len(), 1);
+        let mut types = BTreeSet::new();
+        collect_types(&inspector, &mut types);
+        assert!(types.iter().any(|name| name.ends_with("Collapse")));
+        assert!(types.iter().any(|name| name.ends_with("Typography")));
+        assert!(types.iter().any(|name| name.ends_with("TextInput")));
+        assert!(types.iter().any(|name| name.ends_with("Switch")));
+    }
+
+    #[test]
+    fn search_modified_favorites_and_advanced_filters_are_deterministic() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        assert_eq!(inspector.visible_property_count(), 2);
+
+        inspector.set_show_advanced(true);
+        assert_eq!(inspector.visible_property_count(), 3);
+        inspector.set_filter(InspectorFilter::Modified);
+        assert_eq!(inspector.visible_property_count(), 1);
+        inspector.set_filter(InspectorFilter::Favorites);
+        assert_eq!(inspector.visible_property_count(), 1);
+        inspector.set_filter(InspectorFilter::All);
+        inspector.set_search_query("模式");
+        assert_eq!(inspector.visible_property_count(), 1);
+    }
+
+    #[test]
+    fn locked_inspector_preserves_current_selection() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        inspector.set_locked(true);
+        inspector.set_categories(vec![InspectorCategory::new("other", "Other")]);
+
+        assert_eq!(inspector.categories()[0].key, "node");
+    }
+
+    #[test]
+    fn reset_emits_stable_property_value() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        inspector.layout(Vec2::ZERO, Vec2::new(320.0, 560.0));
+        let mut reset_position = None;
+        inspector.for_each_row(|row| {
+            if row.key() == "node.title" {
+                let bounds = row.reset_button_bounds();
+                reset_position = Some((bounds.min + bounds.max) * 0.5);
+            }
+        });
+        let position = reset_position.unwrap();
         inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: true,
                 released: false,
             }),
-            ..Default::default()
+            ..EventState::default()
         });
-        inspector.update_interaction(EventState {
+        let response = inspector.update_interaction(EventState {
             pointer: Some(PointerState {
                 position,
                 pressed: false,
                 released: true,
             }),
-            ..Default::default()
-        })
-    }
-
-    #[test]
-    fn category_and_typed_editors_build_and_layout() {
-        let mut inspector = Inspector::new("Details");
-        inspector.set_categories(vec![
-            InspectorCategory::new("node", "节点")
-                .with_property(InspectorProperty::new(
-                    "node.title",
-                    "标题",
-                    InspectorValue::Text("Add".into()),
-                ))
-                .with_property(InspectorProperty::new(
-                    "node.enabled",
-                    "启用",
-                    InspectorValue::Boolean(true),
-                )),
-        ]);
-        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
-        assert_eq!(inspector.categories_len(), 1);
-        assert!(inspector.categories[0].rows[0].bounds.height() > 0.0);
-    }
-
-    #[test]
-    fn theme_switch_preserves_editor_identity_value_and_focus() {
-        let mut inspector = Inspector::new("Details");
-        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
-            InspectorProperty::new(
-                "node.title",
-                "标题",
-                InspectorValue::Text("Original".into()),
-            ),
-        )]);
-        let focus = EditorFocus {
-            category: 0,
-            property: 0,
-            component: 0,
-        };
-        inspector.active_editor = Some(focus);
-        let original_id = match &mut inspector.categories[0].rows[0].editor {
-            PropertyEditor::Text(editor) => {
-                editor.set_text("正在编辑");
-                editor.id()
-            }
-            _ => unreachable!(),
-        };
-
-        inspector.apply_theme(&Theme::light());
-
-        assert_eq!(inspector.active_editor, Some(focus));
-        match &inspector.categories[0].rows[0].editor {
-            PropertyEditor::Text(editor) => {
-                assert_eq!(editor.id(), original_id);
-                assert_eq!(editor.text(), "正在编辑");
-                assert_eq!(editor.style().text_color, Theme::light().palette.text);
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn boolean_editor_emits_stable_property_key() {
-        let mut inspector = Inspector::new("Details");
-        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
-            InspectorProperty::new("node.enabled", "启用", InspectorValue::Boolean(true)),
-        )]);
-        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
-        let bounds = match &inspector.categories[0].rows[0].editor {
-            PropertyEditor::Boolean(editor) => editor.bounds(),
-            _ => panic!("expected boolean editor"),
-        };
-        let response = click(&mut inspector, bounds.min + bounds.size() * 0.5);
+            ..EventState::default()
+        });
         assert!(response.events.iter().any(|event| matches!(
             event,
             InspectorEvent::ValueChanged {
                 key,
-                value: InspectorValue::Boolean(false)
-            } if key == "node.enabled"
+                value: InspectorValue::Text(value)
+            } if key == "node.title" && value == "Node"
         )));
     }
 
     #[test]
     fn runtime_action_preserves_typed_property_value() {
         let mut inspector = Inspector::new("Details");
-        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
-            InspectorProperty::new("node.enabled", "启用", InspectorValue::Boolean(true)),
-        )]);
-        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
-        let bounds = match &inspector.categories[0].rows[0].editor {
-            PropertyEditor::Boolean(editor) => editor.bounds(),
-            _ => panic!("expected boolean editor"),
-        };
-        let position = bounds.min + bounds.size() * 0.5;
-
+        inspector.set_categories(basic_categories());
+        inspector.layout(Vec2::ZERO, Vec2::new(320.0, 560.0));
+        let mut switch_bounds = None;
+        inspector.for_each_row(|row| {
+            if row.key() == "node.enabled" {
+                switch_bounds = row.editor_bounds().first().copied();
+            }
+        });
+        let bounds = switch_bounds.unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
         Widget::apply_event_state(
             &mut inspector,
             EventState {
@@ -1308,7 +1338,7 @@ mod tests {
                     pressed: true,
                     released: false,
                 }),
-                ..Default::default()
+                ..EventState::default()
             },
             0.0,
             MotionTheme::default(),
@@ -1321,57 +1351,86 @@ mod tests {
                     pressed: false,
                     released: true,
                 }),
-                ..Default::default()
+                ..EventState::default()
             },
             0.0,
             MotionTheme::default(),
         );
-
-        assert_eq!(output.actions.len(), 1);
-        assert_eq!(output.actions[0].kind, UiActionKind::ValueChanged);
-        assert_eq!(
-            output.actions[0].value,
-            UiActionValue::Property {
-                key: "node.enabled".to_owned(),
-                value: UiPropertyValue::Boolean(false),
-            }
-        );
+        assert!(output.actions.iter().any(|action| {
+            action.kind == UiActionKind::ValueChanged
+                && action.value
+                    == UiActionValue::Property {
+                        key: "node.enabled".into(),
+                        value: UiPropertyValue::Boolean(false),
+                    }
+        }));
     }
 
     #[test]
-    fn text_editor_accepts_text_edit_state() {
+    fn theme_switch_preserves_values_filter_and_lock() {
         let mut inspector = Inspector::new("Details");
-        inspector.set_categories(vec![InspectorCategory::new("node", "节点").with_property(
-            InspectorProperty::new("node.title", "标题", InspectorValue::Text("Add".into())),
-        )]);
-        inspector.layout(Vec2::ZERO, Vec2::new(288.0, 600.0));
-        let bounds = match &inspector.categories[0].rows[0].editor {
-            PropertyEditor::Text(editor) => editor.bounds(),
-            _ => panic!("expected text editor"),
-        };
-        inspector.update_interaction(EventState {
-            pointer: Some(PointerState {
-                position: bounds.max - Vec2::new(4.0, bounds.height() * 0.5),
-                pressed: true,
-                released: false,
-            }),
-            ..Default::default()
-        });
-        let response = inspector.update_interaction(EventState {
-            focus: true,
-            focus_visible: true,
-            text_edit: Some(TextEditState {
-                insert: Some(" Node".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        assert!(response.events.iter().any(|event| matches!(
-            event,
-            InspectorEvent::ValueChanged {
-                key,
-                value: InspectorValue::Text(value)
-            } if key == "node.title" && value == "Add Node"
-        )));
+        inspector.set_categories(basic_categories());
+        inspector.set_search_query("node");
+        inspector.set_show_advanced(true);
+        inspector.set_locked(true);
+        inspector.apply_theme(&Theme::light());
+
+        assert_eq!(inspector.search_query(), "node");
+        assert!(inspector.show_advanced());
+        assert!(inspector.is_locked());
+        assert_eq!(inspector.style().value_color, Theme::light().palette.text);
+    }
+
+    #[test]
+    fn scene_maps_child_editor_change_to_inspector_property_action() {
+        fn find_switch(node: &crate::widgets::SemanticsNode) -> Option<WidgetId> {
+            if node.semantics.role == SemanticsRole::Switch {
+                return Some(node.id);
+            }
+            node.children.iter().find_map(find_switch)
+        }
+
+        let mut inspector = Inspector::new("Details");
+        let inspector_id = inspector.id();
+        inspector.set_categories(basic_categories());
+        let mut scene = UiScene::new(inspector);
+        let size = Vec2::new(320.0, 560.0);
+        scene.render(size);
+        let switch_id = find_switch(&scene.semantics_tree().unwrap()).unwrap();
+        let bounds = scene.with_widget(switch_id, Widget::bounds).unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(frame.actions.iter().any(|action| {
+            action.source == inspector_id
+                && action.kind == UiActionKind::ValueChanged
+                && action.value
+                    == UiActionValue::Property {
+                        key: "node.enabled".into(),
+                        value: UiPropertyValue::Boolean(false),
+                    }
+        }));
     }
 }

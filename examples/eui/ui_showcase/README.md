@@ -67,6 +67,10 @@ glow 和缩放边缘；它用于视觉验收，不代表普通 Frame 默认切�
 Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合控件和状态栏使用同一外观；
 该重建只属于组件实验室的样式矩阵切换，正式应用的普通 `set_theme` 仍原地保留 Widget 状态。
 
+Data Display 页的 Rust API 示例包含完整 Inspector：可搜索属性、Collapse 分类、收藏、
+已修改过滤、高级属性、默认值恢复，以及由标准 TextInput/Switch/Select/Number Widget
+组成的属性行。
+
 Frame CPU mesh 对比使用 `cargo bench -p eui --bench frame_render`，分别覆盖 1000 个
 analytic、NineSlice 和 SDF fill/stroke/glow Frame。
 

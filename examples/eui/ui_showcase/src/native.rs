@@ -1,10 +1,11 @@
 use eui::widgets::ScrollView;
 use eui::{
     Checkbox, ColorPicker, ContextMenu, ContextMenuStyle, DeclarativeError, Divider,
-    DividerOrientation, HBox, Image, ImageStyle, Label, LabelStyle, MenuItem, Modal, ModalStyle,
-    Panel, Popconfirm, Popover, PopoverStyle, ProgressBar, RadioButton, Renderer, Select,
-    SelectOption, StrokeStyle, Text, TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId,
-    WidgetInvalidation, WidgetRef, Window, WrapBox,
+    DividerOrientation, HBox, Image, ImageStyle, Inspector, InspectorCategory, InspectorProperty,
+    InspectorValue, Label, LabelStyle, MenuItem, Modal, ModalStyle, Panel, Popconfirm, Popover,
+    PopoverStyle, ProgressBar, RadioButton, Renderer, Select, SelectOption, StrokeStyle, Text,
+    TextStyle, VBox, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
+    Window, WrapBox,
 };
 use eui_components::{
     ActivityBadge, ActivityBar, ActivityGroup, ActivityIcon, ActivityItem, EditorWorkspaceShell,
@@ -172,6 +173,48 @@ fn build_data_display_native() -> WidgetRef {
     progress_card.push(progress);
     progress_card.push(caption("68% · determinate state"));
     root.push(progress_card);
+
+    let mut inspector = Inspector::new("Component Details");
+    inspector.set_subtitle("组合 Widget · 可搜索 / 收藏 / 重置");
+    inspector.set_categories(vec![
+        InspectorCategory::new("identity", "标识")
+            .with_property(
+                InspectorProperty::new(
+                    "component.name",
+                    "名称",
+                    InspectorValue::Text("PrimaryButton".into()),
+                )
+                .with_description("设计器和自动化使用的友好名称")
+                .with_default(InspectorValue::Text("Button".into()))
+                .with_favorite(true),
+            )
+            .with_property(
+                InspectorProperty::new("component.enabled", "启用", InspectorValue::Boolean(true))
+                    .with_default(InspectorValue::Boolean(true)),
+            ),
+        InspectorCategory::new("layout", "布局")
+            .with_property(
+                InspectorProperty::new(
+                    "layout.position",
+                    "位置",
+                    InspectorValue::Vector2([24.0, 48.0]),
+                )
+                .with_default(InspectorValue::Vector2([0.0, 0.0])),
+            )
+            .with_property(
+                InspectorProperty::new(
+                    "layout.mode",
+                    "模式",
+                    InspectorValue::Choice {
+                        selected: 0,
+                        options: vec!["自动".into(), "固定".into(), "填充".into()],
+                    },
+                )
+                .with_advanced(true),
+            ),
+    ]);
+    inspector.style_mut().min_size = Vec2::new(390.0, 420.0);
+    root.push(inspector);
 
     let mut note = card("Data display coverage");
     note.push(caption("Badge / ListView / TreeView"));

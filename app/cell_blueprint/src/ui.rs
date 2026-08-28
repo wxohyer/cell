@@ -648,6 +648,7 @@ impl BlueprintUi {
         self.draw_toolbar(&mut renderer, layout);
         self.draw_library(&mut renderer, layout);
         self.details_panel.render(&mut renderer);
+        self.details_panel.render_overlay(&mut renderer);
         self.draw_canvas_overlays(&mut renderer, layout);
         self.draw_message_overlay(&mut renderer, layout);
         self.draw_status_bar(&mut renderer, layout);
@@ -1397,21 +1398,33 @@ impl BlueprintUi {
 
 fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
     let node_category = InspectorCategory::new("node", "节点")
-        .with_property(InspectorProperty::new(
-            "node.type",
-            "类型",
-            InspectorValue::ReadOnly(node.template.title().into()),
-        ))
-        .with_property(InspectorProperty::new(
-            "node.title",
-            "标题",
-            InspectorValue::Text(node.title.clone()),
-        ))
-        .with_property(InspectorProperty::new(
-            "node.enabled",
-            "启用",
-            InspectorValue::Boolean(node.enabled),
-        ));
+        .with_property(
+            InspectorProperty::new(
+                "node.type",
+                "类型",
+                InspectorValue::ReadOnly(node.template.title().into()),
+            )
+            .with_favorite(true),
+        )
+        .with_property(
+            InspectorProperty::new(
+                "node.title",
+                "标题",
+                InspectorValue::Text(node.title.clone()),
+            )
+            .with_description("画布和搜索中显示的友好名称")
+            .with_default(InspectorValue::Text(node.template.title().into())),
+        )
+        .with_property(
+            InspectorProperty::new(
+                "node.enabled",
+                "启用",
+                InspectorValue::Boolean(node.enabled),
+            )
+            .with_description("禁用后编译器会跳过该节点")
+            .with_default(InspectorValue::Boolean(true))
+            .with_favorite(true),
+        );
 
     let transform_category = InspectorCategory::new("layout", "布局")
         .with_property(
@@ -1420,35 +1433,42 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
                 "位置",
                 InspectorValue::Vector2([node.position.x as f64, node.position.y as f64]),
             )
-            .with_step(1.0),
+            .with_step(1.0)
+            .with_description("节点在无限画布中的逻辑坐标")
+            .with_default(InspectorValue::Vector2([0.0, 0.0])),
         )
-        .with_property(InspectorProperty::new(
-            "node.size",
-            "尺寸",
-            InspectorValue::ReadOnly(format!("{:.0} × {:.0}", node.size.x, node.size.y)),
-        ));
+        .with_property(
+            InspectorProperty::new(
+                "node.size",
+                "尺寸",
+                InspectorValue::ReadOnly(format!("{:.0} × {:.0}", node.size.x, node.size.y)),
+            )
+            .with_advanced(true),
+        );
 
     let mut defaults = InspectorCategory::new("defaults", "默认属性");
     defaults.properties.extend(match &node.property {
         NodeProperty::Float(value) => vec![
             InspectorProperty::new("default.float", "值", InspectorValue::Number(*value))
-                .with_step(0.1),
+                .with_step(0.1)
+                .with_default(InspectorValue::Number(1.0)),
         ],
-        NodeProperty::Integer(value) => vec![InspectorProperty::new(
-            "default.integer",
-            "值",
-            InspectorValue::Number(*value as f64),
-        )],
-        NodeProperty::Text(value) => vec![InspectorProperty::new(
-            "default.text",
-            "文本",
-            InspectorValue::Text(value.clone()),
-        )],
-        NodeProperty::Boolean(value) => vec![InspectorProperty::new(
-            "default.boolean",
-            "值",
-            InspectorValue::Boolean(*value),
-        )],
+        NodeProperty::Integer(value) => vec![
+            InspectorProperty::new(
+                "default.integer",
+                "值",
+                InspectorValue::Number(*value as f64),
+            )
+            .with_default(InspectorValue::Number(1.0)),
+        ],
+        NodeProperty::Text(value) => vec![
+            InspectorProperty::new("default.text", "文本", InspectorValue::Text(value.clone()))
+                .with_default(InspectorValue::Text("Hello Cell".into())),
+        ],
+        NodeProperty::Boolean(value) => vec![
+            InspectorProperty::new("default.boolean", "值", InspectorValue::Boolean(*value))
+                .with_default(InspectorValue::Boolean(true)),
+        ],
         NodeProperty::Color(value) => vec![
             InspectorProperty::new(
                 "default.color",
@@ -1456,7 +1476,8 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
                 InspectorValue::Vector3([value[0] as f64, value[1] as f64, value[2] as f64]),
             )
             .with_range(Some(0.0), Some(1.0))
-            .with_step(0.05),
+            .with_step(0.05)
+            .with_default(InspectorValue::Vector3([1.0, 1.0, 1.0])),
         ],
         NodeProperty::Vector(value) => vec![
             InspectorProperty::new(
@@ -1464,7 +1485,8 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
                 "向量 XYZ",
                 InspectorValue::Vector3(*value),
             )
-            .with_step(0.1),
+            .with_step(0.1)
+            .with_default(InspectorValue::Vector3([0.0, 0.0, 0.0])),
         ],
         NodeProperty::Object(value) => vec![InspectorProperty::new(
             "default.object",
@@ -1478,31 +1500,38 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
                 InspectorValue::Number(*value),
             )
             .with_range(Some(0.0), None)
-            .with_step(0.1),
+            .with_step(0.1)
+            .with_default(InspectorValue::Number(0.2)),
         ],
         NodeProperty::PrintString(settings) => vec![
             InspectorProperty::new(
                 "print.text",
                 "文本",
                 InspectorValue::Text(settings.text.clone()),
-            ),
+            )
+            .with_default(InspectorValue::Text("Hello Cell".into()))
+            .with_favorite(true),
             InspectorProperty::new(
                 "print.screen",
                 "输出到屏幕",
                 InspectorValue::Boolean(settings.print_to_screen),
-            ),
+            )
+            .with_default(InspectorValue::Boolean(true)),
             InspectorProperty::new(
                 "print.log",
                 "输出到日志",
                 InspectorValue::Boolean(settings.print_to_log),
-            ),
+            )
+            .with_default(InspectorValue::Boolean(true)),
             InspectorProperty::new(
                 "print.duration",
                 "显示时间",
                 InspectorValue::Number(settings.duration),
             )
             .with_range(Some(0.0), None)
-            .with_step(0.1),
+            .with_step(0.1)
+            .with_default(InspectorValue::Number(2.0))
+            .with_advanced(true),
             InspectorProperty::new(
                 "print.color",
                 "文字颜色",
@@ -1515,12 +1544,15 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
                     },
                     options: vec!["青色".into(), "黄色".into(), "红色".into(), "白色".into()],
                 },
-            ),
+            )
+            .with_advanced(true),
             InspectorProperty::new(
                 "print.key",
                 "消息 Key",
                 InspectorValue::Text(settings.key.clone()),
-            ),
+            )
+            .with_default(InspectorValue::Text(String::new()))
+            .with_advanced(true),
         ],
         NodeProperty::None => vec![InspectorProperty::new(
             "default.none",
@@ -1531,11 +1563,14 @@ fn details_categories(node: &BlueprintNode) -> Vec<InspectorCategory> {
 
     let description = InspectorCategory::new("description", "说明")
         .with_expanded(false)
-        .with_property(InspectorProperty::new(
-            "node.description",
-            "用途",
-            InspectorValue::ReadOnly(node.template.description().into()),
-        ));
+        .with_property(
+            InspectorProperty::new(
+                "node.description",
+                "用途",
+                InspectorValue::ReadOnly(node.template.description().into()),
+            )
+            .with_advanced(true),
+        );
 
     vec![node_category, transform_category, defaults, description]
 }

@@ -123,7 +123,7 @@ Label { font-family: system-ui, sans-serif; }
 .data-grid { padding: 0; spacing: 12 12; }
 .demo-tree { background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; padding: 8; row-height: 26; row-spacing: 1; font-size: 12; color: token(color.text); hover-background: #3fb2ff14; selected-background: #3fb2ff1f; min-width: 260; }
 .demo-list { background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; padding: 6; row-height: 30; row-spacing: 0; font-size: 12; secondary-font-size: 10; color: token(color.text); secondary-color: token(color.muted); hover-background: #3fb2ff14; selected-background: #3fb2ff1f; selection-indicator-color: token(color.accent); min-width: 260; }
-.demo-inspector { background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; padding: 10; min-width: 260; min-height: 120; }
+.demo-inspector { min-size: 300 360; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; padding: 8; }
 .demo-collapse { min-width: 760; header-height: 40; header-padding: 9 14; body-padding: 10 14; background: token(color.surface); header-background: token(color.elevated); header-hover-background: #28364a; body-background: token(color.surface); border-color: #3a4b63; border-width: 1; corner-radius: 8; color: token(color.text); disabled-color: token(color.muted); extra-color: token(color.success); arrow-color: #91b9f2; focus-color: #6f9fe8; font-size: 13; }
 .collapse-body { padding: 0; spacing: 5; background: token(color.surface); border-color: none; }
 

@@ -33,8 +33,9 @@ flowchart LR
 - 提供只包含展示数据的 ViewModel；
 - 统一 Cell 应用之间共享的工具型交互和默认视觉结构。
 
-当前公开组件为 `LogView`、`StatOverlay`、`ConsoleDrawer` 和
-`EditorWorkspaceShell`。它们可以包含
+当前公开组件包括 `LogView`、`StatOverlay`、`ConsoleDrawer`、`EditorWorkspaceShell` 和
+`Workbench`。其中 `Workbench` 提供与业务无关的应用空间组织与布局状态，
+`EditorWorkspaceShell` 保留原有三栏产品壳契约；两者不互为别名或继承关系。它们可以包含
 “日志”“统计”“工作区”等产品级展示概念，但不得直接持有领域服务或执行操作。
 
 允许依赖：
@@ -52,6 +53,10 @@ flowchart LR
 如果组件需要业务数据，应定义最小 ViewModel，由调用方完成适配。例如
 `cell_console::ConsoleLine` 在应用层转换为 `eui_components::LogEntry`，而不是让
 `LogView` 依赖 `cell_console`。
+
+组合控件的声明式样式同样遵循字段级覆盖：Theme 提供语义基线，CSS 只形成显式
+Style Patch。只设置一个颜色或尺寸不得冻结该组件的其它主题字段。`Workbench` 的
+`WorkbenchStylePatch` 是这一协议在工作台组件上的实现。
 
 ## app 与 arena
 

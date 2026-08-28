@@ -203,6 +203,7 @@ fn resolve_theme_token(value: &str, theme: &Theme) -> Result<String, Declarative
         "color.text" => Some(palette.text),
         "color.muted" => Some(palette.muted),
         "color.accent" => Some(palette.accent),
+        "color.on-accent" => Some(palette.on_accent),
         "color.success" => Some(palette.success),
         "color.warning" => Some(palette.warning),
         "color.danger" => Some(palette.danger),
@@ -306,14 +307,14 @@ mod tests {
     #[test]
     fn resolves_semantic_color_and_metric_tokens_for_the_selected_theme() {
         let sheet = StyleSheet::parse(
-            "Label { color: token(color.text); font-size: token(typography.title-3-size); }",
+            "Label { color: token(color.on-accent); font-size: token(typography.title-3-size); }",
         )
         .unwrap();
         let document = UiDocument::parse("<Label/>").unwrap();
         let style = sheet
             .resolve_with_theme(&document.root, &Theme::light())
             .unwrap();
-        assert_eq!(style.get("color"), Some("#1B242E"));
+        assert_eq!(style.get("color"), Some("#FFFFFF"));
         assert_eq!(style.get("font-size"), Some("24"));
     }
 }

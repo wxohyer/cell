@@ -69,12 +69,15 @@ CSS 值可使用 `token(...)` 引用语义角色，例如：
 }
 ```
 
-支持 `color.canvas/surface/elevated/field/border/text/muted/accent/success/warning/danger`、
+支持 `color.canvas/surface/elevated/field/border/text/muted/accent/on-accent/success/warning/danger`、
 共享 `metric.*` 以及正文、段落、Title 1–5 的字号 Token。未知 Token 会在构建阶段作为 CSS
 错误返回，避免静默降级。`UiDocument::build_with_theme` 和
 `DeclarativeUi::new_with_theme`/`with_shared_resources_and_theme` 会用同一个 Theme 解析 CSS、
 构建组件并设置 Canvas；首帧不再依赖一份分离的背景色参数。旧构造器保留给需要显式背景
 色的嵌入场景。
+
+`on-accent` 是 Accent 表面上的语义前景色，并与 Accent 一起接受 4.5:1 对比度校验；按钮、
+Badge 和工作台主要操作不应再各自硬编码白色。
 
 Density 是 Theme 的正交轴：`ThemeDensity::Compact` 使用 28/32/40 px 控件高度与 8 px
 基础间距，`Comfortable` 使用 32/36/44 px 与 10 px。通过

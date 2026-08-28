@@ -1,0 +1,277 @@
+/* Typography */
+Label {
+  font-family: system-ui, sans-serif;
+}
+
+/* Workbench shell: Theme roles are resolved before the first frame. */
+.wb-shell {
+  background: token(color.canvas);
+  title-background: token(color.surface);
+  activity-background: token(color.surface);
+  side-bar-background: token(color.surface);
+  editor-background: token(color.canvas);
+  panel-background: token(color.surface);
+  status-background: token(color.surface);
+  command-center-background: token(color.field);
+  border-color: token(color.border);
+  color: token(color.text);
+  muted-color: token(color.muted);
+  splitter-hover-color: token(color.accent);
+  splitter-active-color: token(color.accent);
+  layout-control-hover-background: token(color.elevated);
+  layout-control-icon-color: token(color.muted);
+
+  title-bar-height: 35;
+  activity-bar-width: 48;
+  status-bar-height: 22;
+  editor-min-width: 320;
+  editor-min-height: 180;
+  splitter-size: 1;
+  splitter-hit-extend: 4;
+  layout-control-width: 26;
+  layout-control-gap: 2;
+  layout-control-inset: 6;
+  layout-control-corner-radius: token(metric.corner-radius);
+}
+
+.wb-activity-bar {
+  width: 48;
+  item-height: 48;
+  icon-size: 24;
+}
+
+/* Side bars */
+.wb-sidebar-page,
+.wb-sidebar-content {
+  background: token(color.surface);
+  border-color: none;
+}
+
+.wb-sidebar-page {
+  padding: 0;
+}
+
+.wb-sidebar-content {
+  padding: 10 12;
+  spacing: 8;
+}
+
+.wb-section-title {
+  color: token(color.text);
+  font-size: 11;
+  padding: 4 0;
+}
+
+.wb-section-caption,
+.wb-empty-hint {
+  color: token(color.muted);
+  font-size: 11;
+}
+
+.wb-section-caption {
+  padding: 4 0;
+}
+
+.wb-empty-hint {
+  padding: 18;
+}
+
+.wb-search-field {
+  min-size: 180 28;
+  background: token(color.field);
+  color: token(color.text);
+  placeholder-color: token(color.muted);
+  border-color: token(color.border);
+  focus-border-color: token(color.accent);
+  corner-radius: token(metric.corner-radius);
+}
+
+.wb-tree {
+  min-width: 180;
+  padding: 4;
+  row-height: 25;
+  row-spacing: 0;
+  background: token(color.surface);
+  color: token(color.text);
+  border-color: none;
+  hover-background: token(color.elevated);
+  selected-background: token(color.field);
+}
+
+.wb-list {
+  min-width: 180;
+  padding: 4;
+  row-height: 28;
+  row-spacing: 0;
+  background: token(color.surface);
+  color: token(color.text);
+  secondary-color: token(color.muted);
+  border-color: none;
+  hover-background: token(color.elevated);
+  selected-background: token(color.field);
+  selection-indicator-color: token(color.accent);
+}
+
+/* Shared sash contract for every nested workbench DockPanel. */
+.wb-editor-area,
+.wb-editor-groups {
+  padding: 0;
+  background: token(color.canvas);
+  splitter-size: 1;
+  splitter-highlight-size: 2;
+  splitter-hit-extend: 4;
+  splitter-color: token(color.border);
+  splitter-hover-color: token(color.accent);
+  splitter-active-color: token(color.accent);
+}
+
+/* Layout controls */
+.wb-layout-toolbar,
+.wb-toolbar-rows,
+.wb-toolbar-row {
+  background: token(color.surface);
+}
+
+.wb-layout-toolbar {
+  padding: 0;
+  border-color: token(color.border);
+  border-width: 1;
+}
+
+.wb-toolbar-rows {
+  padding: 7 10;
+  spacing: 6;
+  border-color: none;
+}
+
+.wb-toolbar-row {
+  padding: 0;
+  spacing: 6;
+  border-color: none;
+}
+
+.wb-toolbar-label {
+  min-width: 54;
+  padding: 4 5;
+  color: token(color.muted);
+  font-size: 10;
+}
+
+.wb-toolbar-status {
+  padding: 4 8;
+  color: token(color.muted);
+  font-size: 10;
+}
+
+.wb-toolbar-button {
+  min-size: 62 28;
+  padding: 4 8;
+  background: token(color.field);
+  hover-background: token(color.elevated);
+  pressed-background: token(color.border);
+  color: token(color.text);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: token(metric.corner-radius);
+  font-size: 10;
+}
+
+.wb-toolbar-button.wb-primary-button {
+  background: token(color.accent);
+  hover-background: token(color.accent);
+  border-color: token(color.accent);
+  color: token(color.on-accent);
+}
+
+/* Editor groups now use the formal TabView component. */
+.wb-editor-tabs {
+  outer-padding: 0;
+  content-padding: 0;
+  tab-padding: 8 12;
+  tab-spacing: 0;
+  tab-min-width: 150;
+  tab-bar-height: 35;
+  bar-content-gap: 0;
+  bar-background: token(color.surface);
+  active-tab-color: token(color.canvas);
+  inactive-tab-color: token(color.surface);
+  hover-tab-color: token(color.elevated);
+  active-text-color: token(color.text);
+  inactive-text-color: token(color.muted);
+  hover-text-color: token(color.text);
+  background: token(color.canvas);
+  border-color: token(color.border);
+  border-width: 1;
+  font-size: 11;
+}
+
+.wb-code-area {
+  padding: 10 12;
+  spacing: 7;
+  background: token(color.canvas);
+  border-color: none;
+}
+
+.wb-breadcrumb {
+  padding: 4 0;
+  color: token(color.muted);
+  font-size: 10;
+}
+
+.wb-code-line {
+  padding: 0;
+  color: token(color.text);
+  font-family: monospace;
+  font-size: 12;
+}
+
+/* Panel */
+.wb-panel-tabs {
+  outer-padding: 0;
+  content-padding: 0;
+  tab-padding: 8 12;
+  tab-spacing: 2;
+  tab-min-width: 76;
+  tab-bar-height: 35;
+  bar-content-gap: 0;
+  bar-background: token(color.surface);
+  active-tab-color: token(color.surface);
+  inactive-tab-color: token(color.surface);
+  hover-tab-color: token(color.elevated);
+  active-text-color: token(color.text);
+  inactive-text-color: token(color.muted);
+  hover-text-color: token(color.text);
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  font-size: 10;
+}
+
+.wb-panel-page {
+  padding: 14 16;
+  background: token(color.surface);
+  border-color: none;
+}
+
+.wb-terminal-page {
+  background: token(color.canvas);
+}
+
+.wb-output-lines {
+  padding: 0;
+  spacing: 7;
+  background: none;
+  border-color: none;
+}
+
+.wb-panel-text,
+.wb-terminal-text {
+  padding: 0;
+  color: token(color.text);
+  font-size: 11;
+}
+
+.wb-terminal-text {
+  font-family: monospace;
+  font-size: 12;
+}

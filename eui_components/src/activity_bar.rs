@@ -137,7 +137,7 @@ impl ActivityBarStyle {
             indicator: theme.palette.text,
             focus: theme.palette.accent,
             badge_background: theme.palette.accent,
-            badge_foreground: Color32::from_rgb(255, 255, 255),
+            badge_foreground: theme.palette.on_accent,
             popup_background: theme.palette.elevated,
             popup_hover: theme.palette.surface,
             popup_border: theme.palette.border,
@@ -152,6 +152,39 @@ impl Default for ActivityBarStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ActivityBarStylePatch {
+    pub width: Option<f32>,
+    pub item_height: Option<f32>,
+    pub icon_size: Option<f32>,
+}
+
+impl ActivityBarStylePatch {
+    fn apply_to(self, style: &mut ActivityBarStyle) {
+        if let Some(value) = self.width {
+            style.width = value;
+        }
+        if let Some(value) = self.item_height {
+            style.item_height = value;
+        }
+        if let Some(value) = self.icon_size {
+            style.icon_size = value;
+        }
+    }
+
+    fn merge(&mut self, newer: Self) {
+        if newer.width.is_some() {
+            self.width = newer.width;
+        }
+        if newer.item_height.is_some() {
+            self.item_height = newer.item_height;
+        }
+        if newer.icon_size.is_some() {
+            self.icon_size = newer.icon_size;
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum ActivityPopup {
     Overflow,
@@ -162,6 +195,7 @@ pub struct ActivityBar {
     id: WidgetId,
     items: Vec<ActivityItem>,
     style: ActivityBarStyle,
+    style_patch: ActivityBarStylePatch,
     bounds: Rect,
     item_bounds: Vec<Option<Rect>>,
     overflow_bounds: Option<Rect>,
@@ -198,6 +232,7 @@ impl ActivityBar {
             id: Uuid::new_v4(),
             items: Vec::new(),
             style,
+            style_patch: ActivityBarStylePatch::default(),
             bounds: zero,
             item_bounds: Vec::new(),
             overflow_bounds: None,
@@ -233,6 +268,13 @@ impl ActivityBar {
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
+    }
+
+    pub fn apply_style_patch(&mut self, patch: ActivityBarStylePatch) {
+        self.style_patch.merge(patch);
+        patch.apply_to(&mut self.style);
+        self.layout_dirty = true;
+        self.dirty = true;
     }
 
     pub fn add_item(&mut self, item: ActivityItem) -> bool {
@@ -1111,7 +1153,9 @@ impl Widget for ActivityBar {
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if self.theme_managed {
-            self.style = ActivityBarStyle::from_theme(theme);
+            let mut style = ActivityBarStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut style);
+            self.style = style;
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -1203,6 +1247,24 @@ mod tests {
         restored.restore_state(&state);
 
         assert_eq!(restored.state(), state);
+    }
+
+    #[test]
+    fn declarative_size_patch_keeps_activity_bar_theme_managed() {
+        let mut bar = ActivityBar::new();
+        bar.apply_style_patch(ActivityBarStylePatch {
+            width: Some(52.0),
+            item_height: Some(44.0),
+            icon_size: Some(22.0),
+        });
+        let light = eui::Theme::light();
+        bar.apply_theme(&light);
+
+        assert_eq!(bar.style().width, 52.0);
+        assert_eq!(bar.style().item_height, 44.0);
+        assert_eq!(bar.style().icon_size, 22.0);
+        assert_eq!(bar.style().background, light.palette.surface);
+        assert_eq!(bar.style().inactive_foreground, light.palette.muted);
     }
 
     #[test]

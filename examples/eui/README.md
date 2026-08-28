@@ -5,4 +5,5 @@
 
 - [layout](layout/README.md)：声明式布局组件展示与测试。
 - [ui_showcase](ui_showcase/README.md)：覆盖 `eui` 与 `eui_components` 的完整组件实验室。
+- [workbench](workbench/README.md)：VS Code 风格工作台布局、拖动与状态管理专项验证。
 - [widgets](widgets/README.md)：常用控件、绑定与事件处理示例。

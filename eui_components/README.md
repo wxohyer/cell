@@ -14,6 +14,9 @@
   输入；只接收展示模型，不执行命令；
 - `EditorWorkspaceShell`：菜单/工具栏、三栏工作区、页签、状态栏、附件、浮层和 Modal
   的应用工作区外壳。
+- `Workbench`：VS Code 风格、与业务无关的完整工作台布局；包含可换侧的 Primary Side Bar、
+  对侧 Secondary Side Bar、Bottom/Left/Right Panel、弹性 Editor Area、标题栏布局控制、
+  可拖动分割线和可序列化布局状态。它与 `EditorWorkspaceShell` 是两个独立组件。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，使用隐藏页签栏的 `TabView` 保留页面状态。
@@ -61,6 +64,9 @@ app/* 或 arena/* -> eui_components -> eui
 active 项优先保留，其余入口进入 Overflow。工作区组合保留 4 px VS Code 风格 splitter，
 可拖动调整 Side Bar 宽度并输出 `Resized` Action。
 
+声明式 `width`、`item-height` 和 `icon-size` 通过 `ActivityBarStylePatch` 覆盖，不再调用
+`style_mut` 接管整份样式；因此只调整尺寸后仍会随 Workbench 的 Light/Dark Theme 更新颜色。
+
 ```rust
 use eui_components::{ActivityBar, ActivityIcon, ActivityItem};
 
@@ -79,8 +85,39 @@ activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 
 状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
 
 声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
-`CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay` 和 `EditorWorkspaceShell`。业务页面
+`CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay`、`EditorWorkspaceShell` 和
+`Workbench`。业务页面
 仍通过共享 `WidgetBuildContext` 构建，因此页面内部的 ID、绑定和命令会进入同一份声明式索引。
+
+## Workbench
+
+`Workbench` 只管理空间，不注册文件、搜索、终端、Git、调试或编辑器服务。应用提供
+Primary Side Bar、Editor Area、Secondary Side Bar 和 Panel 四个 Widget，可选提供一条
+`ActivityBar`。`WorkbenchLayoutState` 记录位置、尺寸、显隐、Panel 最大化和 Centered
+Layout；应用可自行序列化 `snapshot()`，再通过 `restore()` 恢复。
+
+外观采用“Theme 基线 + `WorkbenchStylePatch` 字段覆盖”协议。默认颜色全部来自
+`Theme::palette`，Light/Dark 切换不会残留固定深色；调用 `apply_style_patch` 只接管显式字段，
+未设置字段继续继承后续 Theme。`with_style` / `style_mut` 仍表示调用方接管完整样式。
+
+```rust
+use eui_components::{Workbench, WorkbenchPanelPosition, WorkbenchSide};
+
+let mut workbench = Workbench::new(primary, editor, secondary, panel);
+workbench.set_primary_side(WorkbenchSide::Right);
+workbench.set_panel_position(WorkbenchPanelPosition::Bottom);
+let saved = workbench.snapshot();
+workbench.reset_layout();
+workbench.restore(&saved);
+```
+
+声明式根节点使用 `<Workbench>`，四个必需 Slot 为 `PrimarySideBar`、`EditorArea`、
+`SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot`。完整可运行组合见
+[`examples/eui/workbench`](../examples/eui/workbench/README.md)。
+
+声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
+边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前
+Theme，并生成字段级 Patch，不会因为一条 CSS 属性冻结整份默认样式。
 
 ## LogView 示例
 

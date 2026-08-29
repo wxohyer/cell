@@ -114,11 +114,10 @@ impl MultiWindowEuiApplication for WorkbenchHostApp {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    run_multi_window_app::<WorkbenchHostApp>(
-        WindowSpec::new("Cell Workbench · VS Code Layout Lab", (1440, 900))
-            .with_min_size(900, 620)
-            .with_title_bar_overlay(),
-    )
+    let spec = WindowSpec::new("Cell Workbench · VS Code Layout Lab", (1440, 900))
+        .with_min_size(900, 620)
+        .with_title_bar_overlay();
+    run_multi_window_app::<WorkbenchHostApp>(spec)
 }
 
 #[cfg(target_arch = "wasm32")]

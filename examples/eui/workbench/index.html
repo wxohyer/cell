@@ -5,12 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101216" />
   <title>Cell Workbench · VS Code Layout Lab</title>
-  <link data-trunk rel="rust" data-keep-debug data-wasm-opt="0" />
+  <script>
+    function showWorkbenchStartupError(reason) {
+      if (document.getElementById("workbench-startup-error")) return;
+      const panel = document.createElement("pre");
+      panel.id = "workbench-startup-error";
+      panel.style.cssText = "position:fixed;inset:24px;margin:0;padding:18px;border:1px solid #5b6575;border-radius:6px;background:#171a21;color:#d7dde8;white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace;z-index:9999";
+      panel.textContent = "Cell Workbench Web initialization failed\n\n" + String(reason);
+      document.body.appendChild(panel);
+    }
+    window.addEventListener("error", event => showWorkbenchStartupError(event.error || event.message));
+    window.addEventListener("unhandledrejection", event => showWorkbenchStartupError(event.reason));
+  </script>
+  <link data-trunk rel="rust" data-target-name="eui_workbench" data-wasm-opt="0" />
   <style>
     :root { color-scheme: dark; background: #101216; font-family: system-ui, sans-serif; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #101216; }
     canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
   </style>
 </head>
-<body><noscript>Cell Workbench 需要启用 JavaScript 和 WebAssembly。</noscript></body>
+<body>
+  <div id="workbench-startup-status" style="position:fixed;inset:24px;margin:0;padding:18px;border:1px solid #3f4856;border-radius:6px;background:#171a21;color:#d7dde8;font:13px/1.5 ui-monospace,monospace;z-index:9998">
+    Cell Workbench Web · loading WASM…
+  </div>
+  <noscript>Cell Workbench 需要启用 JavaScript 和 WebAssembly。</noscript>
+</body>
 </html>

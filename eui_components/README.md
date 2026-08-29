@@ -130,8 +130,9 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 1 px splitter，避免文档组之间出现粗分栏。
 
 外层 Primary/Secondary Side Bar、Editor 和 Panel 共用 `region-border-width` 与
-`region-corner-radius`；Activity Bar 和 Status Bar 保持无框。Editor 内每个 View Group 使用
-同样的 Theme border 和 5 px 小圆角，但不改变组间 1 px splitter。
+`region-corner-radius`；Activity Bar 和 Status Bar 保持无框。外框只由 Workbench 绘制一次，
+SideBarHost、Panel TabView 与 View Group 不重复描边；Editor Group 之间只保留单条 1 px
+splitter。
 
 当宿主使用透明 Overlay Title Bar 时，可通过声明式属性 `title-bar-leading-inset` 为 macOS
 交通灯或其它平台窗口按钮预留水平空间。该属性只移动 Workbench 标题文字，不改变命令中心

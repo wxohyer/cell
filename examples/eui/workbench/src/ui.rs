@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Label, Theme, ThemeDefinition,
-    UiActionKind, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
+    UiActionKind, UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue,
+    WidgetFactoryRegistry, WidgetId,
 };
 #[cfg(test)]
 use eui_components::WorkbenchViewGrid;
@@ -424,6 +425,18 @@ impl EuiApplication for WorkbenchDemo {
             {
                 self.set_status(format!("Quick Access submitted: {:?}", action.value));
                 changed = true;
+            } else if action.kind == UiActionKind::CloseRequested
+                && let UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(view)),
+                    ..
+                } = &action.value
+            {
+                let mut closed = false;
+                self.with_view_grid(|grid| closed = grid.close_view(view));
+                if closed {
+                    self.set_status(format!("View closed: {view}"));
+                    changed = true;
+                }
             } else if action.kind == UiActionKind::Moved && action.source == self.ids.view_grid {
                 self.set_status("View moved · layout state updated");
                 changed = true;
@@ -688,6 +701,36 @@ mod tests {
         assert_eq!(state.0.as_deref(), Some("main"));
         assert_eq!(state.1.axis, eui_components::ViewSplitAxis::Vertical);
         assert_eq!(state.2, Some(true));
+    }
+
+    #[test]
+    fn max_main_reflows_one_visible_group_without_destroying_siblings() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        assert!(demo.execute("maximize-main-group"));
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+
+        let (grid_bounds, main, right, bottom, state) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.view_grid, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                (
+                    grid.bounds(),
+                    grid.group_bounds("main").unwrap(),
+                    grid.group_bounds("right").unwrap(),
+                    grid.group_bounds("bottom").unwrap(),
+                    grid.snapshot(),
+                )
+            })
+            .unwrap();
+
+        assert_eq!(main, grid_bounds);
+        assert_eq!(right.size(), Vec2::ZERO);
+        assert_eq!(bottom.size(), Vec2::ZERO);
+        assert_eq!(state.maximized_group.as_deref(), Some("main"));
+        assert_eq!(state.groups.len(), 3);
     }
 
     #[test]

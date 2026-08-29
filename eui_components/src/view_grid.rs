@@ -474,8 +474,6 @@ impl Widget for WorkbenchSplitView {
 pub struct WorkbenchViewGridStyle {
     pub preferred_size: Vec2,
     pub min_group_size: f32,
-    pub group_border_width: f32,
-    pub group_corner_radius: f32,
     pub splitter_size: f32,
     pub splitter_hit_extend: f32,
     pub drag_threshold: f32,
@@ -494,16 +492,19 @@ impl WorkbenchViewGridStyle {
         tabs.container.background = Some(theme.palette.canvas);
         tabs.container.border_color = None;
         tabs.container.border_width = 0.0;
-        tabs.container.corner_radii = CornerRadii::same(5.0);
+        tabs.container.corner_radii = CornerRadii::ZERO;
         tabs.outer_padding = Vec2::ZERO;
         tabs.content_padding = Vec2::ZERO;
-        tabs.tab_padding = Vec2::new(12.0, 8.0);
-        tabs.tab_spacing = 0.0;
+        tabs.tab_padding = Vec2::new(9.0, 4.0);
+        tabs.tab_spacing = 2.0;
         tabs.bar_content_gap = 0.0;
-        tabs.font_size = 11.0;
-        tabs.tab_min_width = 132.0;
-        tabs.tab_bar_height = 35.0;
-        tabs.tab_corner_radii = CornerRadii::ZERO;
+        tabs.font_size = 10.5;
+        tabs.tab_min_width = 148.0;
+        tabs.tab_bar_height = 28.0;
+        tabs.tab_corner_radii = CornerRadii::same(4.0);
+        tabs.close_button_size = Vec2::new(14.0, 14.0);
+        tabs.close_button_padding = 4.0;
+        tabs.close_icon_thickness = 1.25;
         tabs.bar_background = theme.palette.surface;
         tabs.active_tab_color = theme.palette.canvas;
         tabs.inactive_tab_color = theme.palette.surface;
@@ -516,8 +517,6 @@ impl WorkbenchViewGridStyle {
         Self {
             preferred_size: Vec2::new(900.0, 600.0),
             min_group_size: 160.0,
-            group_border_width: 1.0,
-            group_corner_radius: 5.0,
             splitter_size: 1.0,
             splitter_hit_extend: 4.0,
             drag_threshold: 6.0,
@@ -1229,6 +1228,11 @@ impl WorkbenchViewGrid {
         })
     }
 
+    /// Closes a View and collapses its now-empty Group when other Groups remain.
+    pub fn close_view(&mut self, view: &str) -> bool {
+        self.detach_view(view).is_some()
+    }
+
     fn allocate_split_id(&mut self) -> u64 {
         let id = self.next_split_id;
         self.next_split_id += 1;
@@ -1544,11 +1548,27 @@ impl WorkbenchViewGrid {
 
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         for group in &self.groups {
-            visitor(&group.tabs);
+            if group.bounds.width() > 0.0 && group.bounds.height() > 0.0 {
+                visitor(&group.tabs);
+            }
         }
     }
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for group in &mut self.groups {
+            if group.bounds.width() > 0.0 && group.bounds.height() > 0.0 {
+                visitor(&mut group.tabs);
+            }
+        }
+    }
+
+    fn all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for group in &self.groups {
+            visitor(&group.tabs);
+        }
+    }
+
+    fn all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         for group in &mut self.groups {
             visitor(&mut group.tabs);
         }
@@ -1615,22 +1635,8 @@ impl Widget for WorkbenchViewGrid {
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
         for group in &self.groups {
-            renderer.render_widget(&group.tabs);
-        }
-        for group in &self.groups {
-            if group.bounds.width() > 0.0
-                && group.bounds.height() > 0.0
-                && self.style.group_border_width > 0.0
-            {
-                renderer.draw_rounded_rect(
-                    group.bounds,
-                    CornerRadii::same(self.style.group_corner_radius.max(0.0)),
-                    None,
-                    Some(StrokeStyle::new(
-                        self.style.border,
-                        self.style.group_border_width,
-                    )),
-                );
+            if group.bounds.width() > 0.0 && group.bounds.height() > 0.0 {
+                renderer.render_widget(&group.tabs);
             }
         }
         for splitter in &self.splitters {
@@ -1820,6 +1826,14 @@ impl Widget for WorkbenchViewGrid {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.children_mut(visitor);
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.all_children(visitor);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.all_children_mut(visitor);
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -2168,6 +2182,16 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_last_view_collapses_only_its_group() {
+        let mut grid = two_group_grid();
+
+        assert!(grid.close_view("c"));
+        assert_eq!(grid.group_count(), 1);
+        assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
+        assert!(!grid.close_view("missing"));
+    }
+
+    #[test]
     fn pinned_tabs_stay_left_and_preview_open_replaces_previous_preview() {
         let mut grid = WorkbenchViewGrid::new();
         grid.add_group("main");
@@ -2197,12 +2221,19 @@ mod tests {
         grid.toggle_maximize_group("main");
         grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
 
+        let mut visible_children = 0;
+        grid.visit_children(&mut |_| visible_children += 1);
+        let mut owned_children = 0;
+        grid.visit_all_children(&mut |_| owned_children += 1);
+
         assert_eq!(
             grid.group_bounds("main").unwrap().size(),
             Vec2::new(900.0, 600.0)
         );
         assert_eq!(grid.group_bounds("right").unwrap().size(), Vec2::ZERO);
         assert!(grid.splitters.is_empty());
+        assert_eq!(visible_children, 1);
+        assert_eq!(owned_children, 2);
 
         grid.toggle_maximize_group("main");
         grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
@@ -2257,9 +2288,10 @@ mod tests {
         grid.apply_theme(&light);
 
         assert_eq!(grid.style().splitter_size, 1.0);
-        assert_eq!(grid.style().group_border_width, 1.0);
-        assert_eq!(grid.style().group_corner_radius, 5.0);
         assert_eq!(grid.style().tabs.container.border_width, 0.0);
+        assert_eq!(grid.style().tabs.tab_bar_height, 28.0);
+        assert_eq!(grid.style().tabs.tab_min_width, 148.0);
+        assert_eq!(grid.style().tabs.tab_corner_radii, CornerRadii::same(4.0));
         assert_eq!(grid.style().background, light.palette.canvas);
         assert_eq!(grid.style().drop_border, light.palette.accent);
         assert!(grid.groups.iter().all(|group| {

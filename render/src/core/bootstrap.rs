@@ -37,7 +37,10 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
     let instance_descriptor = InstanceDescriptor::new_without_display_handle();
     #[cfg(target_arch = "wasm32")]
     let instance_descriptor = InstanceDescriptor {
-        backends: wgpu::Backends::BROWSER_WEBGPU,
+        // Some embedded Chromium views expose a non-presenting WebGPU shim.
+        // Only attempt BrowserWebGpu when Navigator really owns a `gpu`
+        // object; otherwise select WebGL2 directly.
+        backends: browser_backends(),
         ..InstanceDescriptor::new_without_display_handle()
     };
     let instance = Arc::new(Instance::new(instance_descriptor));
@@ -63,13 +66,6 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
             .map_err(|_| BootstrapError::RequestAdapter)?,
     };
 
-    #[cfg(target_arch = "wasm32")]
-    assert_eq!(
-        adapter.get_info().backend,
-        wgpu::Backend::BrowserWebGpu,
-        "render bootstrap requires the browser WebGPU backend"
-    );
-
     let adapter_info = adapter.get_info();
     let adapter_features = adapter.features();
     let mut required_features = wgpu::Features::empty();
@@ -77,7 +73,11 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         required_features |= wgpu::Features::POLYGON_MODE_LINE;
     }
 
-    let required_limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+    let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
+        wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+    } else {
+        wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
+    };
 
     let device_descriptor = DeviceDescriptor {
         label: Some("render.bootstrap.device"),
@@ -137,6 +137,28 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         config,
         adapter_info,
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_backends() -> wgpu::Backends {
+    let Some(window) = web_sys::window() else {
+        return wgpu::Backends::GL;
+    };
+    let query = window.location().search().unwrap_or_default();
+    if query.contains("backend=webgl") {
+        return wgpu::Backends::GL;
+    }
+    if query.contains("backend=webgpu") {
+        return wgpu::Backends::BROWSER_WEBGPU;
+    }
+    let navigator = window.navigator();
+    if js_sys::Reflect::get(navigator.as_ref(), &"gpu".into())
+        .is_ok_and(|gpu| !gpu.is_null() && !gpu.is_undefined())
+    {
+        wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL
+    } else {
+        wgpu::Backends::GL
+    }
 }
 
 /// Helper to update the surface configuration for a resized window.

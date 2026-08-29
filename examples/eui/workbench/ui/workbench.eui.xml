@@ -127,7 +127,8 @@
       <Center>
         <WorkbenchViewGrid id="view-grid">
           <ViewGroup key="main" selected-key="workbench-rs">
-            <View key="workbench-rs" title="workbench.rs" split-visible="true" split-axis="horizontal">
+            <View key="workbench-rs" title="workbench.rs" closable="true"
+                  split-visible="true" split-axis="horizontal">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">eui_components  ›  workbench.rs  ›  Workbench</Label>
                 <Label class="wb-code-line">  1   pub struct Workbench {</Label>
@@ -158,7 +159,7 @@
           </ViewGroup>
 
           <ViewGroup key="right" target="main" placement="right" ratio="0.58" locked="true">
-            <View key="workbench-xml" title="workbench.eui.xml">
+            <View key="workbench-xml" title="workbench.eui.xml" closable="true">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">examples  ›  eui  ›  workbench  ›  ui</Label>
                 <Label class="wb-code-line">  1   &lt;Workbench class=&quot;wb-shell&quot;&gt;</Label>
@@ -171,7 +172,7 @@
           </ViewGroup>
 
           <ViewGroup key="bottom" target="main" placement="bottom" ratio="0.62">
-            <View key="layout-state" title="layout-state.json" preview="true">
+            <View key="layout-state" title="layout-state.json" preview="true" closable="true">
               <VBox class="wb-code-area">
                 <Label class="wb-breadcrumb">WORKBENCH VIEW GRID · PERSISTED LAYOUT</Label>
                 <Label class="wb-code-line">{</Label>

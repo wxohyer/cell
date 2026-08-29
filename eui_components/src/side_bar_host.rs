@@ -1,8 +1,8 @@
 use eui::{
-    Renderer, StrokeStyle, TabBarVisibility, TabPage, TabView, Widget, WidgetId,
-    WidgetInvalidation, WidgetRef, WidgetVisibility,
+    Renderer, TabBarVisibility, TabPage, TabView, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+    WidgetVisibility,
 };
-use math::{Color32, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +62,10 @@ impl SideBarHost {
             style.outer_padding = Vec2::ZERO;
             style.content_padding = Vec2::ZERO;
             style.bar_content_gap = 0.0;
+            style.container.background = None;
+            style.container.border_color = None;
+            style.container.border_width = 0.0;
+            style.container.corner_radii = CornerRadii::ZERO;
         }
         Self {
             id: Uuid::new_v4(),
@@ -237,11 +241,7 @@ impl Widget for SideBarHost {
         if !self.visible {
             return;
         }
-        renderer.draw_rect(
-            self.bounds,
-            Some(self.style.background),
-            Some(StrokeStyle::new(self.style.border, 1.0)),
-        );
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
         let title_bounds = Rect::from_min_max(
             self.bounds.min,
             Vec2::new(
@@ -336,6 +336,8 @@ mod tests {
         assert!(host.set_active_key("search"));
         assert_eq!(host.active_key(), Some("search"));
         assert_eq!(host.tabs().tab_bar_visibility(), TabBarVisibility::Hidden);
+        assert_eq!(host.tabs().style().container.border_width, 0.0);
+        assert!(host.tabs().style().container.border_color.is_none());
     }
 
     #[test]

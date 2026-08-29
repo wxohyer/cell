@@ -1,5 +1,6 @@
 struct ScreenUniform {
     size: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -88,6 +89,13 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     // avoid paying for rounded-rectangle distance evaluation.
     let uv_footprint = fwidth(input.uv);
     let analytic_aa = max(max(uv_footprint.x, uv_footprint.y), 0.0001);
+    // WebGPU requires every derivative to execute in uniform control flow.
+    // Evaluate the SDF footprint for all fragments, then consume it only in
+    // the SDF modes below.
+    let sdf_sample = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
+    let sdf_distance_range = max(input.data.x, 0.0001);
+    let sdf_distance_px = (sdf_sample.a - 0.5) * 2.0 * sdf_distance_range;
+    let sdf_distance_aa = max(fwidth(sdf_distance_px), 0.5);
 
     if (
         input.screen_pos.x < input.clip_min.x || input.screen_pos.x > input.clip_max.x ||
@@ -119,21 +127,18 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode > 5.5) {
-        let sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
-        let distance_range = max(input.data.x, 0.0001);
-        let distance_px = (sampled.a - 0.5) * 2.0 * distance_range;
-        let distance_aa = max(fwidth(distance_px), 0.5);
-        var coverage = 1.0 - smoothstep(-distance_aa, distance_aa, distance_px);
+        var coverage = 1.0 - smoothstep(-sdf_distance_aa, sdf_distance_aa, sdf_distance_px);
         if (input.mode > 7.5) {
-            let glow_width = max(input.data.y, distance_aa);
-            let outside = smoothstep(-distance_aa, distance_aa, distance_px);
-            coverage = outside * (1.0 - smoothstep(0.0, glow_width, max(distance_px, 0.0)));
+            let glow_width = max(input.data.y, sdf_distance_aa);
+            let outside = smoothstep(-sdf_distance_aa, sdf_distance_aa, sdf_distance_px);
+            coverage = outside
+                * (1.0 - smoothstep(0.0, glow_width, max(sdf_distance_px, 0.0)));
         } else if (input.mode > 6.5) {
             let half_stroke = max(input.data.y * 0.5, 0.0);
             coverage = 1.0 - smoothstep(
-                max(half_stroke - distance_aa, 0.0),
-                half_stroke + distance_aa,
-                abs(distance_px),
+                max(half_stroke - sdf_distance_aa, 0.0),
+                half_stroke + sdf_distance_aa,
+                abs(sdf_distance_px),
             );
         }
         return vec4<f32>(input.color.rgb, input.color.a * coverage);

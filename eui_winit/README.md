@@ -59,6 +59,9 @@ Workbench Title Bar，因此示例仍为它保留系统标题栏。
 - `render` 负责 GPU surface 和 EUI mesh 提交；
 - `eui_winit` 只组合上述正式模块，不拥有应用业务状态；
 - Desktop 与 Web 共用相同 `FramePolicy` 语义；Web 由浏览器事件循环决定 Max 的实际上限。
+- Web 优先使用 Browser WebGPU；内嵌浏览器未暴露 `navigator.gpu` 时自动回退到 WebGL2。
+- Web QA 可用 `?backend=webgpu` / `?backend=webgl` 强制后端。WebGL2 使用专用 downlevel
+  limits，避免请求 WebGL2 不支持的 compute limits。
 
 ## 验证
 

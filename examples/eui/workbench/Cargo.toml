@@ -2,9 +2,14 @@
 name = "eui_workbench"
 version = "0.1.0"
 edition = "2024"
+default-run = "eui_workbench_desktop"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "eui_workbench_desktop"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }

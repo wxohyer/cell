@@ -115,6 +115,7 @@ fn linear_gpu_color(color: Color32) -> [f32; 4] {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ScreenUniform {
     size: [f32; 2],
+    _padding: [f32; 2],
 }
 
 #[repr(C)]
@@ -647,6 +648,7 @@ impl UiMeshRenderer {
         self.viewport = (width.max(1), height.max(1));
         let uniform = ScreenUniform {
             size: [self.viewport.0 as f32, self.viewport.1 as f32],
+            _padding: [0.0; 2],
         };
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));

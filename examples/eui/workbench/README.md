@@ -35,14 +35,18 @@ Web：
 
 ```bash
 cd examples/eui/workbench
-trunk serve
+NO_COLOR=false trunk serve --release
 ```
+
+默认优先 WebGPU；内嵌浏览器出现不可呈现的 WebGPU surface 时，可用
+`http://127.0.0.1:8080/?backend=webgl` 验证 WebGL2 后备。
 
 ## 覆盖范围
 
 - Activity Bar 与 Primary Side Bar 页面联动；
-- Activity Bar/Status Bar 无框，Primary/Secondary/Editor/Panel 和 Editor Group 使用统一的
-  1 px 小圆角区域轮廓；
+- Activity Bar/Status Bar 无框，Primary/Secondary/Editor/Panel 由 Workbench 统一绘制一次
+  1 px 小圆角外框；Editor Group 之间只使用单条直线 splitter；
+- Editor View Tab Bar 使用 28 px 紧凑高度、小圆角 Tab 和带悬停/按下高亮的关闭按钮；
 - Title Bar 的 Workspace Search 使用真实 AutoComplete，可聚焦、输入、显示候选并提交；
 - Primary Side Bar 左右换位，Activity Bar 始终位于外缘；
 - Secondary Side Bar 显隐；

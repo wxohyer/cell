@@ -182,6 +182,9 @@ pub struct TabStyle {
     pub close_icon_color: Color32,
     pub close_icon_hover_color: Color32,
     pub close_icon_pressed_color: Color32,
+    pub close_hover_background: Color32,
+    pub close_pressed_background: Color32,
+    pub close_corner_radius: f32,
     pub pinned_indicator_color: Color32,
     pub preview_indicator_color: Color32,
     pub content_padding: Vec2,
@@ -219,6 +222,9 @@ impl TabStyle {
             close_icon_color: palette.muted,
             close_icon_hover_color: palette.text,
             close_icon_pressed_color: palette.accent,
+            close_hover_background: palette.elevated,
+            close_pressed_background: palette.field,
+            close_corner_radius: 3.0,
             pinned_indicator_color: palette.accent,
             preview_indicator_color: palette.muted,
             content_padding: Vec2::new(12.0, 12.0),
@@ -847,12 +853,25 @@ impl Widget for TabView {
                 let mut icon_color = self.style.close_icon_color;
                 if self.pressed_close == Some(index) {
                     icon_color = self.style.close_icon_pressed_color;
+                    renderer.draw_rounded_rect(
+                        close_rect,
+                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                        Some(self.style.close_pressed_background),
+                        None,
+                    );
                 } else if self.hovered_close == Some(index) {
                     icon_color = self.style.close_icon_hover_color;
+                    renderer.draw_rounded_rect(
+                        close_rect,
+                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                        Some(self.style.close_hover_background),
+                        None,
+                    );
                 }
                 let stroke = StrokeStyle::new(icon_color, self.style.close_icon_thickness);
-                let min = close_rect.min;
-                let max = close_rect.max;
+                let icon_inset = close_rect.width().min(close_rect.height()) * 0.3;
+                let min = close_rect.min + Vec2::splat(icon_inset);
+                let max = close_rect.max - Vec2::splat(icon_inset);
                 renderer.draw_polyline(&[min, max], stroke, false);
                 renderer.draw_polyline(
                     &[Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)],
@@ -1032,5 +1051,30 @@ mod tests {
         tabs.apply_theme(&Theme::light());
         assert_eq!(tabs.style().bar_background, Theme::light().palette.surface);
         assert_eq!(tabs.style().active_text_color, Theme::light().palette.text);
+    }
+
+    #[test]
+    fn close_button_hover_uses_dedicated_highlight_background() {
+        let mut tabs = TabView::new();
+        let mut page = TabPage::new("Closable", Label::new("content"));
+        page.set_closable(true);
+        tabs.push_page(page);
+        tabs.layout(Vec2::ZERO, Vec2::new(240.0, 160.0));
+        let close = tabs.layouts[0].close_rect.unwrap();
+
+        tabs.update_interaction(EventState {
+            pointer: Some(super::super::widget::PointerState {
+                position: (close.min + close.max) * 0.5,
+                pressed: false,
+                released: false,
+            }),
+            ..EventState::default()
+        });
+
+        assert_eq!(tabs.hovered_close, Some(0));
+        assert_ne!(
+            tabs.style().close_hover_background,
+            tabs.style().bar_background
+        );
     }
 }

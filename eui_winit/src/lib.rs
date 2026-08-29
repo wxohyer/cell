@@ -642,6 +642,7 @@ mod web {
                 return;
             }
             self.initializing = true;
+            set_startup_status("WASM started · creating browser canvas…");
 
             let attributes = WindowAttributes::default()
                 .with_title(&self.spec.title)
@@ -657,12 +658,7 @@ mod web {
                     .expect("create EUI browser canvas"),
             );
             window.set_ime_allowed(true);
-            if let Some(canvas) = window.canvas() {
-                let scale = window.scale_factor();
-                let size = PhysicalSize::new(
-                    (canvas.client_width() as f64 * scale).round().max(1.0) as u32,
-                    (canvas.client_height() as f64 * scale).round().max(1.0) as u32,
-                );
+            if let Some(size) = browser_canvas_physical_size(&window) {
                 let _ = window.request_inner_size(size);
             }
 
@@ -677,7 +673,14 @@ mod web {
                 .await
                 {
                     Ok(mut state) => {
-                        state.resize(window.inner_size());
+                        let size = browser_canvas_physical_size(&window)
+                            .unwrap_or_else(|| window.inner_size());
+                        let _ = window.request_inner_size(size);
+                        state.resize(size);
+                        set_startup_status(&format!(
+                            "GPU ready ({:?}, {}×{}) · waiting for first frame…",
+                            state.bootstrap.adapter_info.backend, size.width, size.height
+                        ));
                         *slot.borrow_mut() = Some(state);
                         // Publish the initialized host before requesting the
                         // first browser frame. A redraw can be delivered
@@ -689,6 +692,7 @@ mod web {
                     }
                     Err(error) => {
                         log::error!("failed to initialize EUI browser host: {error}");
+                        show_startup_error(&error);
                     }
                 }
             });
@@ -731,7 +735,15 @@ mod web {
                     }
                     if self.scheduler.is_active() {
                         match state.render() {
-                            Ok(_) => {
+                            Ok(stats) => {
+                                publish_render_diagnostics(state, stats);
+                                if stats.ui.draw_calls > 0 && stats.ui.indices > 0 {
+                                    clear_startup_status();
+                                } else {
+                                    show_runtime_error(&format!(
+                                        "first frame submitted no visible UI batches\n\n{stats:?}"
+                                    ));
+                                }
                                 self.scheduler.set_frame_policy(state.app.frame_policy());
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
@@ -744,6 +756,7 @@ mod web {
                                 }
                                 SurfaceErrorAction::Report => {
                                     log::error!("render error: {error:?}");
+                                    show_runtime_error(&format!("render error: {error:?}"));
                                 }
                             },
                         }
@@ -767,6 +780,122 @@ mod web {
                 ControlFlow::Poll | ControlFlow::WaitUntil(_) => ControlFlow::Poll,
             };
             event_loop.set_control_flow(control_flow);
+        }
+    }
+
+    fn browser_canvas_physical_size(window: &Window) -> Option<PhysicalSize<u32>> {
+        let canvas = window.canvas()?;
+        let browser = web_sys::window();
+        let viewport_width = browser
+            .as_ref()
+            .and_then(|browser| browser.inner_width().ok())
+            .and_then(|width| width.as_f64())
+            .unwrap_or(1.0);
+        let viewport_height = browser
+            .as_ref()
+            .and_then(|browser| browser.inner_height().ok())
+            .and_then(|height| height.as_f64())
+            .unwrap_or(1.0);
+        let logical_width = if canvas.client_width() > 1 {
+            f64::from(canvas.client_width())
+        } else {
+            viewport_width
+        };
+        let logical_height = if canvas.client_height() > 1 {
+            f64::from(canvas.client_height())
+        } else {
+            viewport_height
+        };
+        let scale = window.scale_factor();
+        Some(PhysicalSize::new(
+            (logical_width * scale).round().max(1.0) as u32,
+            (logical_height * scale).round().max(1.0) as u32,
+        ))
+    }
+
+    fn show_startup_error(error: &anyhow::Error) {
+        show_runtime_error(&format!(
+            "Cell Workbench Web initialization failed\n\n{error}\n\n\
+             This browser must support WebGPU or WebGL2."
+        ));
+    }
+
+    fn publish_render_diagnostics<U: EuiApplication>(
+        state: &HostState<'_, U>,
+        stats: HostFrameStats,
+    ) {
+        let Some(body) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.body())
+        else {
+            return;
+        };
+        for (name, value) in [
+            (
+                "data-eui-backend",
+                format!("{:?}", state.bootstrap.adapter_info.backend),
+            ),
+            ("data-eui-draw-calls", stats.ui.draw_calls.to_string()),
+            ("data-eui-vertices", stats.ui.vertices.to_string()),
+            ("data-eui-indices", stats.ui.indices.to_string()),
+            (
+                "data-eui-logical-size",
+                format!("{}x{}", state.logical_size.x, state.logical_size.y),
+            ),
+            (
+                "data-eui-physical-size",
+                format!(
+                    "{}x{}",
+                    state.physical_size.width, state.physical_size.height
+                ),
+            ),
+            (
+                "data-eui-user-agent",
+                web_sys::window()
+                    .and_then(|window| window.navigator().user_agent().ok())
+                    .unwrap_or_else(|| "unknown".to_owned()),
+            ),
+        ] {
+            let _ = body.set_attribute(name, &value);
+        }
+    }
+
+    fn set_startup_status(message: &str) {
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        if let Some(status) = document.get_element_by_id("workbench-startup-status") {
+            status.set_text_content(Some(message));
+        }
+    }
+
+    fn clear_startup_status() {
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        if let Some(status) = document.get_element_by_id("workbench-startup-status") {
+            status.remove();
+        }
+    }
+
+    fn show_runtime_error(message: &str) {
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        clear_startup_status();
+        let Ok(panel) = document.create_element("pre") else {
+            return;
+        };
+        panel.set_id("workbench-startup-error");
+        let _ = panel.set_attribute(
+            "style",
+            "position:fixed;inset:24px;margin:0;padding:18px;border:1px solid #5b6575;\
+             border-radius:6px;background:#171a21;color:#d7dde8;white-space:pre-wrap;\
+             font:13px/1.5 ui-monospace,monospace;z-index:9999",
+        );
+        panel.set_text_content(Some(message));
+        if let Some(body) = document.body() {
+            let _ = body.append_child(&panel);
         }
     }
 

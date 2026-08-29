@@ -29,6 +29,8 @@ Label {
   editor-min-height: 180;
   splitter-size: 4;
   splitter-hit-extend: 3;
+  region-border-width: 1;
+  region-corner-radius: 5;
   layout-control-width: 26;
   layout-control-gap: 2;
   layout-control-inset: 6;
@@ -39,6 +41,21 @@ Label {
   width: 48;
   item-height: 48;
   icon-size: 24;
+}
+
+.wb-command-center-input {
+  min-size: 220 23;
+  background: token(color.field);
+  color: token(color.text);
+  placeholder-color: token(color.muted);
+  selection-color: token(color.accent);
+  caret-color: token(color.text);
+  border-color: token(color.border);
+  focus-border-color: token(color.accent);
+  border-width: 1;
+  corner-radius: 5;
+  padding: 3 12;
+  font-size: 10;
 }
 
 /* Side bars */
@@ -117,6 +134,7 @@ Label {
 .wb-editor-area {
   padding: 0;
   background: token(color.canvas);
+  border-color: none;
   splitter-size: 1;
   splitter-highlight-size: 2;
   splitter-hit-extend: 4;
@@ -220,8 +238,9 @@ Label {
   inactive-text-color: token(color.muted);
   hover-text-color: token(color.text);
   background: token(color.surface);
-  border-color: token(color.border);
-  border-width: 1;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 5;
   font-size: 10;
 }
 

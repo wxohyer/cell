@@ -474,6 +474,8 @@ impl Widget for WorkbenchSplitView {
 pub struct WorkbenchViewGridStyle {
     pub preferred_size: Vec2,
     pub min_group_size: f32,
+    pub group_border_width: f32,
+    pub group_corner_radius: f32,
     pub splitter_size: f32,
     pub splitter_hit_extend: f32,
     pub drag_threshold: f32,
@@ -490,9 +492,9 @@ impl WorkbenchViewGridStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let mut tabs = TabStyle::from_theme(theme);
         tabs.container.background = Some(theme.palette.canvas);
-        tabs.container.border_color = Some(theme.palette.border);
-        tabs.container.border_width = 1.0;
-        tabs.container.corner_radii = CornerRadii::ZERO;
+        tabs.container.border_color = None;
+        tabs.container.border_width = 0.0;
+        tabs.container.corner_radii = CornerRadii::same(5.0);
         tabs.outer_padding = Vec2::ZERO;
         tabs.content_padding = Vec2::ZERO;
         tabs.tab_padding = Vec2::new(12.0, 8.0);
@@ -514,6 +516,8 @@ impl WorkbenchViewGridStyle {
         Self {
             preferred_size: Vec2::new(900.0, 600.0),
             min_group_size: 160.0,
+            group_border_width: 1.0,
+            group_corner_radius: 5.0,
             splitter_size: 1.0,
             splitter_hit_extend: 4.0,
             drag_threshold: 6.0,
@@ -1613,6 +1617,22 @@ impl Widget for WorkbenchViewGrid {
         for group in &self.groups {
             renderer.render_widget(&group.tabs);
         }
+        for group in &self.groups {
+            if group.bounds.width() > 0.0
+                && group.bounds.height() > 0.0
+                && self.style.group_border_width > 0.0
+            {
+                renderer.draw_rounded_rect(
+                    group.bounds,
+                    CornerRadii::same(self.style.group_corner_radius.max(0.0)),
+                    None,
+                    Some(StrokeStyle::new(
+                        self.style.border,
+                        self.style.group_border_width,
+                    )),
+                );
+            }
+        }
         for splitter in &self.splitters {
             let color = if self
                 .split_drag
@@ -2237,7 +2257,9 @@ mod tests {
         grid.apply_theme(&light);
 
         assert_eq!(grid.style().splitter_size, 1.0);
-        assert_eq!(grid.style().tabs.container.border_width, 1.0);
+        assert_eq!(grid.style().group_border_width, 1.0);
+        assert_eq!(grid.style().group_corner_radius, 5.0);
+        assert_eq!(grid.style().tabs.container.border_width, 0.0);
         assert_eq!(grid.style().background, light.palette.canvas);
         assert_eq!(grid.style().drop_border, light.palette.accent);
         assert!(grid.groups.iter().all(|group| {

@@ -350,6 +350,8 @@ pub fn register_declarative_factories(
         "editor-min-height",
         "splitter-size",
         "splitter-hit-extend",
+        "region-border-width",
+        "region-corner-radius",
         "background",
         "title-background",
         "activity-background",
@@ -376,6 +378,7 @@ pub fn register_declarative_factories(
     workbench_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
     registry.register_composite_descriptor(workbench_descriptor, |context, element, style| {
         let mut activity = None;
+        let mut command_center = None;
         let mut primary = None;
         let mut editor = None;
         let mut secondary = None;
@@ -383,6 +386,7 @@ pub fn register_declarative_factories(
         for child in &element.children {
             let target = match child.tag.as_str() {
                 "ActivityBarSlot" => &mut activity,
+                "CommandCenter" => &mut command_center,
                 "PrimarySideBar" => &mut primary,
                 "EditorArea" => &mut editor,
                 "SecondarySideBar" => &mut secondary,
@@ -391,7 +395,7 @@ pub fn register_declarative_factories(
                     return Err(build_error(
                         child,
                         format!(
-                            "Workbench child must be ActivityBarSlot, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
+                            "Workbench child must be ActivityBarSlot, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
                         ),
                     ));
                 }
@@ -419,6 +423,7 @@ pub fn register_declarative_factories(
             required_slot(secondary, "SecondarySideBar")?,
             required_slot(panel, "PanelRegion")?,
         );
+        workbench.set_command_center(command_center);
         let mut style_patch = WorkbenchStylePatch::default();
         macro_rules! style_number {
             ($field:ident, $name:literal) => {
@@ -448,6 +453,8 @@ pub fn register_declarative_factories(
         style_number!(editor_min_height, "editor-min-height");
         style_number!(splitter_size, "splitter-size");
         style_number!(splitter_hit_extend, "splitter-hit-extend");
+        style_number!(region_border_width, "region-border-width");
+        style_number!(region_corner_radius, "region-corner-radius");
         style_number!(layout_control_width, "layout-control-width");
         style_number!(layout_control_gap, "layout-control-gap");
         style_number!(layout_control_inset, "layout-control-inset");
@@ -928,6 +935,8 @@ mod tests {
             .styled-workbench {
               title-background: token(color.elevated);
               title-bar-leading-inset: 78;
+              region-border-width: 1;
+              region-corner-radius: 7;
               splitter-hover-color: token(color.accent);
               splitter-size: 3;
               layout-control-width: 30;
@@ -945,6 +954,8 @@ mod tests {
 
         assert_eq!(workbench.style().title_background, light.palette.elevated);
         assert_eq!(workbench.style().title_bar_leading_inset, 78.0);
+        assert_eq!(workbench.style().region_border_width, 1.0);
+        assert_eq!(workbench.style().region_corner_radius, 7.0);
         assert_eq!(workbench.style().splitter_hover, light.palette.accent);
         assert_eq!(workbench.style().splitter_size, 3.0);
         assert_eq!(workbench.style().layout_control_width, 30.0);

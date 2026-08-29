@@ -119,6 +119,8 @@ pub struct WorkbenchStyle {
     pub editor_min_height: f32,
     pub splitter_size: f32,
     pub splitter_hit_extend: f32,
+    pub region_border_width: f32,
+    pub region_corner_radius: f32,
     pub background: Color32,
     pub title_background: Color32,
     pub activity_background: Color32,
@@ -161,6 +163,8 @@ impl WorkbenchStyle {
             // `WorkbenchViewGridStyle`.
             splitter_size: 4.0,
             splitter_hit_extend: 3.0,
+            region_border_width: 1.0,
+            region_corner_radius: 5.0,
             background: theme.palette.canvas,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,
@@ -205,6 +209,8 @@ impl WorkbenchStyle {
             editor_min_height,
             splitter_size,
             splitter_hit_extend,
+            region_border_width,
+            region_corner_radius,
             background,
             title_background,
             activity_background,
@@ -252,6 +258,8 @@ pub struct WorkbenchStylePatch {
     pub editor_min_height: Option<f32>,
     pub splitter_size: Option<f32>,
     pub splitter_hit_extend: Option<f32>,
+    pub region_border_width: Option<f32>,
+    pub region_corner_radius: Option<f32>,
     pub background: Option<Color32>,
     pub title_background: Option<Color32>,
     pub activity_background: Option<Color32>,
@@ -296,6 +304,8 @@ impl WorkbenchStylePatch {
             editor_min_height,
             splitter_size,
             splitter_hit_extend,
+            region_border_width,
+            region_corner_radius,
             background,
             title_background,
             activity_background,
@@ -382,6 +392,7 @@ pub struct Workbench {
     editor: WidgetRef,
     secondary_side_bar: WidgetRef,
     panel: WidgetRef,
+    command_center: Option<WidgetRef>,
     title_action: Option<WidgetRef>,
     status_accessory: Option<WidgetRef>,
     overlay: Option<WidgetRef>,
@@ -416,6 +427,7 @@ impl Workbench {
             editor,
             secondary_side_bar,
             panel,
+            command_center: None,
             title_action: None,
             status_accessory: None,
             overlay: None,
@@ -453,6 +465,11 @@ impl Workbench {
 
     pub fn set_title_action(&mut self, action: Option<WidgetRef>) {
         self.title_action = action;
+        self.dirty = true;
+    }
+
+    pub fn set_command_center(&mut self, command_center: Option<WidgetRef>) {
+        self.command_center = command_center;
         self.dirty = true;
     }
 
@@ -1207,6 +1224,9 @@ impl Workbench {
         visitor(self.editor.as_ref());
         visitor(self.secondary_side_bar.as_ref());
         visitor(self.panel.as_ref());
+        if let Some(child) = &self.command_center {
+            visitor(child.as_ref());
+        }
         if let Some(child) = &self.title_action {
             visitor(child.as_ref());
         }
@@ -1229,6 +1249,9 @@ impl Workbench {
         visitor(self.editor.as_mut());
         visitor(self.secondary_side_bar.as_mut());
         visitor(self.panel.as_mut());
+        if let Some(child) = &mut self.command_center {
+            visitor(child.as_mut());
+        }
         if let Some(child) = &mut self.title_action {
             visitor(child.as_mut());
         }
@@ -1318,6 +1341,10 @@ impl Widget for Workbench {
         );
         self.panel
             .layout(self.geometry.panel.min, self.geometry.panel.size());
+        let command_center_bounds = self.title_command_bounds();
+        if let Some(command_center) = &mut self.command_center {
+            command_center.layout(command_center_bounds.min, command_center_bounds.size());
+        }
         if let Some(action) = &mut self.title_action {
             let preferred = action.preferred_size();
             let size = Vec2::new(
@@ -1382,6 +1409,13 @@ impl Widget for Workbench {
         for (rect, color) in [
             (self.geometry.title_bar, self.style.title_background),
             (self.geometry.activity_bar, self.style.activity_background),
+            (self.geometry.status_bar, self.style.status_background),
+        ] {
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                renderer.draw_rect(rect, Some(color), None);
+            }
+        }
+        for (rect, color) in [
             (
                 self.geometry.primary_side_bar,
                 self.style.side_bar_background,
@@ -1392,10 +1426,14 @@ impl Widget for Workbench {
                 self.style.side_bar_background,
             ),
             (self.geometry.panel, self.style.panel_background),
-            (self.geometry.status_bar, self.style.status_background),
         ] {
             if rect.width() > 0.0 && rect.height() > 0.0 {
-                renderer.draw_rect(rect, Some(color), None);
+                renderer.draw_rounded_rect(
+                    rect,
+                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
+                    Some(color),
+                    None,
+                );
             }
         }
         if self.geometry.title_bar.height() > 0.0 {
@@ -1407,20 +1445,22 @@ impl Widget for Workbench {
                 10.5,
                 None,
             );
-            let command = self.title_command_bounds();
-            renderer.draw_rounded_rect(
-                command,
-                CornerRadii::same(5.0),
-                Some(self.style.command_center_background),
-                Some(StrokeStyle::new(self.style.border, 1.0)),
-            );
-            renderer.draw_text(
-                command.min + Vec2::new(22.0, 7.0),
-                &self.chrome.command_center_text,
-                self.style.muted_text,
-                10.5,
-                None,
-            );
+            if self.command_center.is_none() {
+                let command = self.title_command_bounds();
+                renderer.draw_rounded_rect(
+                    command,
+                    CornerRadii::same(5.0),
+                    Some(self.style.command_center_background),
+                    Some(StrokeStyle::new(self.style.border, 1.0)),
+                );
+                renderer.draw_text(
+                    command.min + Vec2::new(22.0, 7.0),
+                    &self.chrome.command_center_text,
+                    self.style.muted_text,
+                    10.5,
+                    None,
+                );
+            }
             for (index, bounds) in self.layout_control_bounds.iter().enumerate() {
                 if bounds.width() <= 0.0 {
                     continue;
@@ -1491,19 +1531,27 @@ impl Widget for Workbench {
         renderer.render_widget(self.editor.as_ref());
         renderer.render_widget(self.secondary_side_bar.as_ref());
         renderer.render_widget(self.panel.as_ref());
-        // Region outlines are chrome, not child content. Paint them after the
-        // slots so every surface keeps a crisp one-pixel boundary.
+        if let Some(child) = &self.command_center {
+            renderer.render_widget(child.as_ref());
+        }
+        // Activity Bar and Status Bar deliberately remain frameless. The four
+        // content surfaces use the compact rounded outline seen in VS Code.
         for rect in [
-            self.geometry.title_bar,
-            self.geometry.activity_bar,
             self.geometry.primary_side_bar,
             self.geometry.editor,
             self.geometry.secondary_side_bar,
             self.geometry.panel,
-            self.geometry.status_bar,
         ] {
-            if rect.width() > 0.0 && rect.height() > 0.0 {
-                renderer.draw_rect(rect, None, Some(StrokeStyle::new(self.style.border, 1.0)));
+            if rect.width() > 0.0 && rect.height() > 0.0 && self.style.region_border_width > 0.0 {
+                renderer.draw_rounded_rect(
+                    rect,
+                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
+                    None,
+                    Some(StrokeStyle::new(
+                        self.style.border,
+                        self.style.region_border_width,
+                    )),
+                );
             }
         }
         // Sashes stay above child backgrounds so the structural gutter and

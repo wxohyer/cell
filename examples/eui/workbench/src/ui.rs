@@ -21,6 +21,7 @@ const INITIAL_SIZE: Vec2 = Vec2::new(1440.0, 900.0);
 #[derive(Clone, Copy)]
 struct WorkbenchIds {
     workbench: WidgetId,
+    workspace_search: WidgetId,
     view_grid: WidgetId,
     panel_tabs: WidgetId,
 }
@@ -418,6 +419,11 @@ impl EuiApplication for WorkbenchDemo {
             } else if action.kind == UiActionKind::Resized && action.source == self.ids.workbench {
                 self.set_status(format!("Workbench region resized: {:?}", action.value));
                 changed = true;
+            } else if action.kind == UiActionKind::Submitted
+                && action.source == self.ids.workspace_search
+            {
+                self.set_status(format!("Quick Access submitted: {:?}", action.value));
+                changed = true;
             } else if action.kind == UiActionKind::Moved && action.source == self.ids.view_grid {
                 self.set_status("View moved · layout state updated");
                 changed = true;
@@ -437,10 +443,13 @@ impl EuiApplication for WorkbenchDemo {
 }
 
 fn default_view_model() -> BTreeMap<String, UiValue> {
-    BTreeMap::from([(
-        "workbench.status".into(),
-        UiValue::Text("Ready · drag any sash or use the layout controls".into()),
-    )])
+    BTreeMap::from([
+        (
+            "workbench.status".into(),
+            UiValue::Text("Ready · drag any sash or use the layout controls".into()),
+        ),
+        ("workbench.search".into(), UiValue::Text(String::new())),
+    ])
 }
 
 fn example_theme() -> Theme {
@@ -463,6 +472,7 @@ impl WorkbenchIds {
         };
         Ok(Self {
             workbench: id("workbench")?,
+            workspace_search: id("workspace-search")?,
             view_grid: id("view-grid")?,
             panel_tabs: id("panel-tabs")?,
         })
@@ -472,7 +482,7 @@ impl WorkbenchIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{UiScene, Widget};
+    use eui::{AutoComplete, PointerState, UiInput, UiScene, Widget};
 
     fn has_widget_type<T: 'static>(scene: &UiScene, id: WidgetId) -> bool {
         scene
@@ -485,11 +495,62 @@ mod tests {
         let demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
         let scene = demo.declarative.runtime().scene();
         assert!(has_widget_type::<Workbench>(scene, demo.ids.workbench));
+        assert!(has_widget_type::<AutoComplete>(
+            scene,
+            demo.ids.workspace_search
+        ));
         assert!(has_widget_type::<WorkbenchViewGrid>(
             scene,
             demo.ids.view_grid
         ));
         assert!(has_widget_type::<eui::TabView>(scene, demo.ids.panel_tabs));
+    }
+
+    #[test]
+    fn workspace_search_click_focuses_real_quick_access_input() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let (position, input_id) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workspace_search, |widget| {
+                let input = widget.as_any().downcast_ref::<AutoComplete>().unwrap();
+                (
+                    (widget.bounds().min + widget.bounds().max) * 0.5,
+                    input.input_id(),
+                )
+            })
+            .unwrap();
+
+        demo.declarative.runtime_mut().scene_mut().update(
+            INITIAL_SIZE,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        demo.declarative.runtime_mut().scene_mut().update(
+            INITIAL_SIZE,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert_eq!(
+            demo.declarative.runtime().scene().focused_widget(),
+            Some(input_id)
+        );
     }
 
     #[test]

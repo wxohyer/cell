@@ -41,6 +41,9 @@ trunk serve
 ## 覆盖范围
 
 - Activity Bar 与 Primary Side Bar 页面联动；
+- Activity Bar/Status Bar 无框，Primary/Secondary/Editor/Panel 和 Editor Group 使用统一的
+  1 px 小圆角区域轮廓；
+- Title Bar 的 Workspace Search 使用真实 AutoComplete，可聚焦、输入、显示候选并提交；
 - Primary Side Bar 左右换位，Activity Bar 始终位于外缘；
 - Secondary Side Bar 显隐；
 - Panel 的 Bottom / Left / Right、显隐与最大化；

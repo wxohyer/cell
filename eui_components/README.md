@@ -114,8 +114,11 @@ workbench.restore(&saved);
 ```
 
 声明式根节点使用 `<Workbench>`，四个必需 Slot 为 `PrimarySideBar`、`EditorArea`、
-`SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot`。完整可运行组合见
+`SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot` 与 `CommandCenter`。完整可运行组合见
 [`examples/eui/workbench`](../examples/eui/workbench/README.md)。
+
+标题栏还支持可选 `CommandCenter` Slot。应用可放入 `AutoComplete`、`CommandInput` 或其它真实
+Widget；Workbench 只负责尺寸和位置，不再用手绘文字冒充可交互搜索框。
 
 声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前
@@ -125,6 +128,10 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时
 整条 sash 使用 Accent 高亮。Editor View Group 属于内容内部切分，只使用无额外缝隙的
 1 px splitter，避免文档组之间出现粗分栏。
+
+外层 Primary/Secondary Side Bar、Editor 和 Panel 共用 `region-border-width` 与
+`region-corner-radius`；Activity Bar 和 Status Bar 保持无框。Editor 内每个 View Group 使用
+同样的 Theme border 和 5 px 小圆角，但不改变组间 1 px splitter。
 
 当宿主使用透明 Overlay Title Bar 时，可通过声明式属性 `title-bar-leading-inset` 为 macOS
 交通灯或其它平台窗口按钮预留水平空间。该属性只移动 Workbench 标题文字，不改变命令中心

@@ -67,6 +67,10 @@ app/* 或 arena/* -> eui_components -> eui
 active 项优先保留，其余入口进入 Overflow。工作区组合保留 4 px VS Code 风格 splitter，
 可拖动调整 Side Bar 宽度并输出 `Resized` Action。
 
+Primary Activity 入口支持按下拖动重排：越过 6 px 阈值后图标和标题跟随指针，目标插入位置
+显示 Accent 标记，释放只产生 `Moved`，不会误触发页面切换。Activity Bar 在 Pointer Down
+即捕获完整指针流，因此经过 Workbench splitter 时 splitter 不会收到 Down/Move。
+
 声明式 `width`、`item-height` 和 `icon-size` 通过 `ActivityBarStylePatch` 覆盖，不再调用
 `style_mut` 接管整份样式；因此只调整尺寸后仍会随 Workbench 的 Light/Dark Theme 更新颜色。
 
@@ -87,10 +91,15 @@ activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 
 
 状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
 
-`Workbench` 会把其中 `SideBarHost` 的页面标题切换为 35 px 紧凑单行 Tab Bar；其它宿主继续
-使用原有隐藏页签/单标题模式。`Workbench` 识别 Primary 与
-Secondary `SideBarHost` 的 Tab 拖拽：越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，
-可投放区域使用 Accent 覆盖和边框反馈；释放后把完整 Widget 内容移动到目标 Host，不重建页面。
+`SideBarPage` 同时携带稳定 key、标题、可选 SVG 图标和完整 Widget 内容。Workbench 中的
+Primary `SideBarHost` 使用单标题模式，并由 Activity Bar 显示页面图标；Secondary
+`SideBarHost` 使用 35 px 紧凑单行文字 Tab。页面在两侧移动时会自动切换这两种表现，不复制
+或重建内容。Secondary Tab 越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，可投放区域
+使用 Accent 覆盖和边框反馈；Primary 页面则可直接拖动对应 Activity 图标到 Secondary。
+一旦存在 Tab 拖拽候选，Workbench 会在 Capture/Target 阶段优先消费后续 Move；即使指针进入
+side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选择或其它按压交互。
+所有 Activity、Side Bar 和 Editor View 拖拽预览统一进入 EUI `DragPreview` 全局层，位于
+splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目标区域继续计算落点。
 
 声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
 `CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay`、`EditorWorkspaceShell` 和

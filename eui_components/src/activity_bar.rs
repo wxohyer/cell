@@ -20,11 +20,63 @@ pub enum ActivityGroup {
 pub enum ActivityIcon {
     Glyph(String),
     Svg(Arc<SvgIcon>),
+    SvgStroke { icon: Arc<SvgIcon>, width: f32 },
 }
 
 impl ActivityIcon {
     pub fn glyph(value: impl Into<String>) -> Self {
         Self::Glyph(value.into())
+    }
+
+    pub fn svg(icon: Arc<SvgIcon>) -> Self {
+        Self::Svg(icon)
+    }
+
+    pub fn svg_stroke(icon: Arc<SvgIcon>, width: f32) -> Self {
+        Self::SvgStroke {
+            icon,
+            width: width.max(0.1),
+        }
+    }
+
+    pub(crate) fn render(&self, renderer: &mut Renderer, rect: Rect, size: f32, color: Color32) {
+        let icon_rect = Rect::from_center_size((rect.min + rect.max) * 0.5, Vec2::splat(size));
+        match self {
+            Self::Glyph(symbol) => {
+                let mut layout = renderer.layout_text(symbol, size, Vec2::ZERO, None);
+                let offset = (icon_rect.min + icon_rect.max) * 0.5
+                    - (layout.bounds.min + layout.bounds.max) * 0.5;
+                for glyph in &mut layout.glyphs {
+                    glyph.rect =
+                        Rect::from_min_max(glyph.rect.min + offset, glyph.rect.max + offset);
+                }
+                layout.bounds =
+                    Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
+                renderer.draw_text_layout(&layout, color);
+            }
+            Self::Svg(svg) => {
+                let _ = renderer.draw_svg_icon(
+                    svg,
+                    icon_rect,
+                    SvgIconOptions {
+                        fill: Some(color),
+                        ..SvgIconOptions::default()
+                    },
+                );
+            }
+            Self::SvgStroke { icon, width } => {
+                let _ = renderer.draw_svg_icon(
+                    icon,
+                    icon_rect,
+                    SvgIconOptions {
+                        fill: None,
+                        stroke_color: Some(color),
+                        stroke_width: Some((*width).max(0.1)),
+                        ..SvgIconOptions::default()
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -191,6 +243,26 @@ enum ActivityPopup {
     Context { key: String },
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ActivityDragCandidate {
+    index: usize,
+    origin: Vec2,
+}
+
+#[derive(Clone, Debug)]
+struct ActivityDrag {
+    index: usize,
+    key: String,
+    label: String,
+    position: Vec2,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ActivityDropTarget {
+    index: usize,
+    marker_y: f32,
+}
+
 pub struct ActivityBar {
     id: WidgetId,
     items: Vec<ActivityItem>,
@@ -207,6 +279,9 @@ pub struct ActivityBar {
     hovered_popup_row: Option<usize>,
     pressed: Option<usize>,
     overflow_pressed: bool,
+    drag_candidate: Option<ActivityDragCandidate>,
+    drag: Option<ActivityDrag>,
+    drop_target: Option<ActivityDropTarget>,
     focused: Option<usize>,
     focus_visible: bool,
     active_key: Option<String>,
@@ -244,6 +319,9 @@ impl ActivityBar {
             hovered_popup_row: None,
             pressed: None,
             overflow_pressed: false,
+            drag_candidate: None,
+            drag: None,
+            drop_target: None,
             focused: None,
             focus_visible: false,
             active_key: None,
@@ -297,6 +375,24 @@ impl ActivityBar {
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.items
+    }
+
+    pub(crate) fn dragged_key(&self) -> Option<&str> {
+        self.drag.as_ref().map(|drag| drag.key.as_str())
+    }
+
+    pub fn item_bounds_for_key(&self, key: &str) -> Option<Rect> {
+        let index = self.items.iter().position(|item| item.key == key)?;
+        self.item_bounds.get(index).copied().flatten()
+    }
+
+    pub(crate) fn cancel_drag(&mut self) {
+        self.drag_candidate = None;
+        self.drag = None;
+        self.drop_target = None;
+        self.pressed = None;
+        self.overflow_pressed = false;
+        self.dirty = true;
     }
 
     pub fn active_key(&self) -> Option<&str> {
@@ -552,6 +648,110 @@ impl ActivityBar {
             })
     }
 
+    fn activity_drop_target_at(&self, position: Vec2, source: usize) -> Option<ActivityDropTarget> {
+        let group = self.items.get(source)?.group;
+        let candidates = self
+            .item_bounds
+            .iter()
+            .enumerate()
+            .filter_map(|(index, bounds)| {
+                (self.items[index].group == group).then_some((index, bounds.as_ref().copied()?))
+            })
+            .collect::<Vec<_>>();
+        let &(index, bounds) = candidates.iter().min_by(|(_, left), (_, right)| {
+            let left_distance = (position.y - (left.min.y + left.max.y) * 0.5).abs();
+            let right_distance = (position.y - (right.min.y + right.max.y) * 0.5).abs();
+            left_distance.total_cmp(&right_distance)
+        })?;
+        let marker_y = if index < source {
+            bounds.min.y
+        } else if index > source {
+            bounds.max.y
+        } else if position.y < (bounds.min.y + bounds.max.y) * 0.5 {
+            bounds.min.y
+        } else {
+            bounds.max.y
+        };
+        Some(ActivityDropTarget { index, marker_y })
+    }
+
+    fn update_activity_drag(&mut self, kind: PointerEventKind, position: Vec2) -> Option<UiAction> {
+        match kind {
+            PointerEventKind::Down => {
+                self.drag_candidate = self.item_at(position).map(|index| ActivityDragCandidate {
+                    index,
+                    origin: position,
+                });
+            }
+            PointerEventKind::Move => {
+                if self.drag.is_none()
+                    && let Some(candidate) = self.drag_candidate
+                    && (position - candidate.origin).length_squared() >= 36.0
+                {
+                    let item = &self.items[candidate.index];
+                    self.drag = Some(ActivityDrag {
+                        index: candidate.index,
+                        key: item.key.clone(),
+                        label: item.label.clone(),
+                        position,
+                    });
+                }
+                let drag_index = if let Some(drag) = &mut self.drag {
+                    drag.position = position;
+                    Some(drag.index)
+                } else {
+                    None
+                };
+                if let Some(drag_index) = drag_index {
+                    self.drop_target = self.activity_drop_target_at(position, drag_index);
+                    self.hovered = None;
+                    self.dirty = true;
+                }
+            }
+            PointerEventKind::Up => {
+                if self.drag.is_none()
+                    && let Some(candidate) = self.drag_candidate
+                    && (position - candidate.origin).length_squared() >= 36.0
+                {
+                    let item = &self.items[candidate.index];
+                    self.drag = Some(ActivityDrag {
+                        index: candidate.index,
+                        key: item.key.clone(),
+                        label: item.label.clone(),
+                        position,
+                    });
+                    self.drop_target = self.activity_drop_target_at(position, candidate.index);
+                }
+                let drag = self.drag.take();
+                let target = self.drop_target.take();
+                self.drag_candidate = None;
+                self.pressed = None;
+                self.overflow_pressed = false;
+                self.dirty = true;
+                if let (Some(drag), Some(target)) = (drag, target)
+                    && self.move_item(&drag.key, target.index)
+                {
+                    return Some(UiAction::new(self.id, UiActionKind::Moved).with_value(
+                        UiActionValue::Selection {
+                            index: target.index,
+                            key: Some(UiSelectionKey::Text(drag.key)),
+                        },
+                    ));
+                }
+            }
+            PointerEventKind::Cancel => {
+                self.drag_candidate = None;
+                self.drag = None;
+                self.drop_target = None;
+                self.pressed = None;
+                self.overflow_pressed = false;
+                self.dirty = true;
+            }
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
+        }
+        None
+    }
+
     fn activate_index(&mut self, index: usize) -> Vec<UiAction> {
         let item = &self.items[index];
         if !item.enabled {
@@ -612,6 +812,15 @@ impl ActivityBar {
                 .min((self.viewport.max.y - height - 4.0).max(self.viewport.min.y));
         }
         Some(Rect::from_min_max(min, min + Vec2::new(width, height)))
+    }
+
+    fn drag_ghost_bounds(&self) -> Option<Rect> {
+        let drag = self.drag.as_ref()?;
+        let width = (drag.label.chars().count() as f32 * 7.0 + 50.0).clamp(120.0, 240.0);
+        Some(Rect::from_min_max(
+            drag.position + Vec2::new(14.0, 14.0),
+            drag.position + Vec2::new(14.0 + width, 50.0),
+        ))
     }
 
     fn popup_labels(&self) -> Vec<String> {
@@ -737,35 +946,9 @@ impl ActivityBar {
     }
 
     fn render_icon(&self, renderer: &mut Renderer, index: usize, rect: Rect, color: Color32) {
-        let icon_rect = Rect::from_center_size(
-            (rect.min + rect.max) * 0.5,
-            Vec2::splat(self.style.icon_size),
-        );
-        match &self.items[index].icon {
-            ActivityIcon::Glyph(symbol) => {
-                let mut layout =
-                    renderer.layout_text(symbol, self.style.icon_size, Vec2::ZERO, None);
-                let offset = (icon_rect.min + icon_rect.max) * 0.5
-                    - (layout.bounds.min + layout.bounds.max) * 0.5;
-                for glyph in &mut layout.glyphs {
-                    glyph.rect =
-                        Rect::from_min_max(glyph.rect.min + offset, glyph.rect.max + offset);
-                }
-                layout.bounds =
-                    Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, color);
-            }
-            ActivityIcon::Svg(svg) => {
-                let _ = renderer.draw_svg_icon(
-                    svg,
-                    icon_rect,
-                    SvgIconOptions {
-                        fill: Some(color),
-                        ..SvgIconOptions::default()
-                    },
-                );
-            }
-        }
+        self.items[index]
+            .icon
+            .render(renderer, rect, self.style.icon_size, color);
     }
 
     fn render_badge(&self, renderer: &mut Renderer, index: usize, rect: Rect) {
@@ -969,6 +1152,40 @@ impl Widget for ActivityBar {
                 }
                 return;
             }
+            if pointer.button == PointerButton::Primary {
+                let was_dragging = self.drag.is_some();
+                if pointer.kind == PointerEventKind::Down {
+                    self.update_activity_drag(pointer.kind, pointer.position);
+                } else if self.drag_candidate.is_some() || self.drag.is_some() {
+                    let moved = self.update_activity_drag(pointer.kind, pointer.position);
+                    let completed_drag = moved.is_some();
+                    if let Some(action) = moved {
+                        ctx.emit_action_value(action.kind, action.value);
+                        ctx.request_layout();
+                    } else {
+                        ctx.request_paint();
+                    }
+                    match pointer.kind {
+                        PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                        PointerEventKind::Move if self.drag.is_some() => ctx.capture_pointer(),
+                        PointerEventKind::Enter
+                        | PointerEventKind::Leave
+                        | PointerEventKind::Move
+                        | PointerEventKind::Down => {}
+                    }
+                    if completed_drag
+                        || was_dragging
+                        || self.drag.is_some()
+                        || matches!(
+                            pointer.kind,
+                            PointerEventKind::Move | PointerEventKind::Cancel
+                        )
+                    {
+                        ctx.stop_propagation();
+                        return;
+                    }
+                }
+            }
             match pointer.kind {
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
@@ -1037,9 +1254,30 @@ impl Widget for ActivityBar {
                 None,
             );
         }
+        if let Some(target) = self.drop_target {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(self.bounds.min.x + 5.0, target.marker_y - 1.0),
+                    Vec2::new(self.bounds.max.x - 5.0, target.marker_y + 1.0),
+                ),
+                Some(self.style.focus),
+                None,
+            );
+        }
     }
 
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        if let Some(bounds) = self.drag_ghost_bounds() {
+            return Some(OverlayDescriptor {
+                kind: OverlayKind::DragPreview,
+                bounds,
+                pointer_policy: OverlayPointerPolicy::PassThrough,
+                dismiss_policy: OverlayDismissPolicy::MANUAL,
+                focus_scope: false,
+                portal: false,
+                creates_stacking_context: false,
+            });
+        }
         if self.popup.is_some() {
             return Some(OverlayDescriptor {
                 kind: OverlayKind::ContextMenu,
@@ -1078,6 +1316,32 @@ impl Widget for ActivityBar {
     }
 
     fn render_overlay(&self, renderer: &mut Renderer) {
+        if let (Some(drag), Some(ghost)) = (&self.drag, self.drag_ghost_bounds()) {
+            renderer.draw_rounded_rect(
+                ghost,
+                CornerRadii::same(5.0),
+                Some(self.style.popup_background),
+                Some(StrokeStyle::new(self.style.focus, 1.0)),
+            );
+            let icon_slot = Rect::from_min_max(
+                ghost.min + Vec2::new(4.0, 3.0),
+                ghost.min + Vec2::new(34.0, 33.0),
+            );
+            self.render_icon(
+                renderer,
+                drag.index,
+                icon_slot,
+                self.style.active_foreground,
+            );
+            renderer.draw_text(
+                ghost.min + Vec2::new(38.0, 11.0),
+                &drag.label,
+                self.style.popup_text,
+                11.0,
+                Some((ghost.width() - 46.0).max(0.0)),
+            );
+            return;
+        }
         if self.popup.is_some() {
             renderer.draw_rounded_rect(
                 self.popup_bounds,
@@ -1210,6 +1474,102 @@ mod tests {
         let actions = bar.activate_index(0);
         assert_eq!(actions[0].kind, UiActionKind::Expanded);
         assert!(bar.sidebar_visible());
+    }
+
+    #[test]
+    fn dragging_vertical_item_reorders_without_activating_it() {
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new("a", "A", ActivityIcon::glyph("A")));
+        activity.add_item(ActivityItem::new("b", "B", ActivityIcon::glyph("B")));
+        activity.add_item(ActivityItem::new("c", "C", ActivityIcon::glyph("C")));
+        let id = activity.id();
+        let size = Vec2::new(48.0, 260.0);
+        let mut scene = UiScene::new(activity);
+        scene.update(size, UiInput::default());
+        let (start, target) = scene
+            .with_widget(id, |widget| {
+                let activity = widget.as_any().downcast_ref::<ActivityBar>().unwrap();
+                let first = activity.item_bounds[0].unwrap();
+                let third = activity.item_bounds[2].unwrap();
+                ((first.min + first.max) * 0.5, (third.min + third.max) * 0.5)
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let move_frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(move_frame.actions.is_empty());
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<ActivityBar>()
+                    .unwrap()
+                    .drag
+                    .is_some())
+                .unwrap()
+        );
+        let drag_overlay = scene
+            .with_widget(id, |widget| widget.overlay_descriptor())
+            .flatten()
+            .unwrap();
+        assert_eq!(drag_overlay.kind, OverlayKind::DragPreview);
+        assert!(!drag_overlay.portal);
+        assert_eq!(
+            drag_overlay.pointer_policy,
+            OverlayPointerPolicy::PassThrough
+        );
+        let release = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(
+            release
+                .actions
+                .iter()
+                .any(|action| { action.source == id && action.kind == UiActionKind::Moved })
+        );
+        assert!(!release.actions.iter().any(|action| {
+            action.source == id && action.kind == UiActionKind::SelectionChanged
+        }));
+        let state = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ActivityBar>()
+                    .unwrap()
+                    .state()
+            })
+            .unwrap();
+        assert_eq!(state.item_order, vec!["b", "c", "a"]);
+        assert!(state.active_key.is_none());
     }
 
     #[test]

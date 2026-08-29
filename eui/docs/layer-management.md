@@ -1,7 +1,8 @@
 # EUI 图层管理规范
 
 本文是 EUI 图层、浮层、命中阻断和浮层焦点的规范性文档。后续新增 Popup、Window、
-Popover、Drawer、Modal、Message 或应用级浮层时，必须遵守本文；当前 API 和层级数值仍以
+Popover、Drawer、Modal、Message、Drag Preview 或应用级浮层时，必须遵守本文；当前 API
+和层级数值仍以
 `widgets/overlay.rs` 为最终权威。
 
 ## 目标与边界
@@ -24,7 +25,7 @@ Portal，也不能因为一个 Widget 使用 Portal 就让它参与父容器普�
 
 ## 图层模型
 
-普通 Widget Tree 先绘制，之后 Scene 按 `OverlayLayer` 从低到高绘制五个正式浮层层级。
+普通 Widget Tree 先绘制，之后 Scene 按 `OverlayLayer` 从低到高绘制六个正式浮层层级。
 层级数值只用于内核排序，业务代码不得直接依赖或复制这些整数。
 
 | 顺序 | 层级 | 当前值 | 典型控件 | 职责与约束 |
@@ -35,6 +36,7 @@ Portal，也不能因为一个 Widget 使用 Portal 就让它参与父容器普�
 | 3 | `Transient` | 30 | Popover、Popconfirm、ContextMenu | 短生命周期的上下文信息或操作表面；高于普通 Popup 和 Window 内容，但低于 Modal。 |
 | 4 | `Modal` | 40 | Modal、Drawer、`CustomModal` | 中断底层任务的模态表面；使用 Scene viewport、阻断背景输入、建立焦点作用域和堆叠上下文。 |
 | 5 | `Message` | 50 | Message、`CustomMessage` | 全局反馈与状态通知；位于其他 UI 表面之上，通常不获取焦点，只阻断自身可交互区域。 |
+| 6 | `Drag` | 60 | `DragPreview` | 活跃指针事务的纯视觉拖拽反馈；始终位于 splitter、Popup、Modal 和 Message 之上，使用 `PassThrough`，不获取焦点。 |
 
 同一堆叠上下文、同一层级内，Widget Tree 的稳定遍历注册顺序决定前后关系：后登记的条目
 位于前面条目之上。不得从 `HashMap` 等无稳定顺序的数据结构直接生成同层浮层。需要
@@ -47,7 +49,7 @@ bring-to-front 时，应调整持有浮层的稳定模型顺序，而不是临�
 | 选项列表、日期面板、自动完成候选 | `Popup` | 复用具体 Kind 或 `CustomPopup`；通常 outside-click + Esc。 |
 | 可移动工具窗、浮动 Inspector | `Window` | `CustomWindow`；Portal + stacking context，按自身区域阻断。 |
 | Tooltip、帮助气泡、右键菜单 | `Transient` | 具体 Kind 或 `CustomTransient`；Tooltip 通常 `PassThrough`，菜单按区域阻断。 |
-| 拖拽预览 | `Transient` | 在没有专用 Kind 前使用 `CustomTransient` + `PassThrough`；不得抢焦点。 |
+| 拖拽预览 | `Drag` | 使用 `DragPreview` + `PassThrough`；只在拖拽事务存续期间存在，不得抢焦点或阻断落点命中。 |
 | 命令面板、必须完成或取消的临时任务 | 根据是否锁定背景选择 `Modal` 或 `Window` | 锁定背景和焦点时使用 `CustomModal`；否则使用 `CustomWindow`，不能只因面积大就选 Modal。 |
 | Toast、全局构建结果、短时系统反馈 | `Message` | `CustomMessage`；通常不抢焦点，仅自身交互区域阻断。 |
 
@@ -67,8 +69,8 @@ bring-to-front 时，应调整持有浮层的稳定模型顺序，而不是临�
 ```
 
 窗口内部 Dropdown 高于所属 Window，但整个上下文仍低于后登记的同级 Window。Modal 内的
-Popup 同理：它高于 Modal 内容，但不会穿过更晚、更高的 Modal 或 Message。`Message` 从根
-上下文开始排序，确保全局反馈不被局部上下文压住。
+Popup 同理：它高于 Modal 内容，但不会穿过更晚、更高的 Modal 或 Message。`Message` 与
+`DragPreview` 从根上下文开始排序，确保全局反馈和拖拽反馈不被局部上下文压住。
 
 ## OverlayDescriptor 契约
 
@@ -77,7 +79,7 @@ Popup 同理：它高于 Modal 内容，但不会穿过更晚、更高的 Modal 
 
 | 字段 | 规范 |
 | --- | --- |
-| `kind` | 使用最接近语义的 `OverlayKind`；应用自定义控件优先使用 `CustomPopup`、`CustomWindow`、`CustomTransient`、`CustomModal` 或 `CustomMessage`。 |
+| `kind` | 使用最接近语义的 `OverlayKind`；拖拽必须使用 `DragPreview`，其它应用自定义控件优先使用 `CustomPopup`、`CustomWindow`、`CustomTransient`、`CustomModal` 或 `CustomMessage`。 |
 | `bounds` | 表示该条目用于命中和阻断的有效边界。无遮罩 Drawer 应使用面板边界；有遮罩 Modal/Drawer 应覆盖可阻断的 Scene viewport。 |
 | `pointer_policy` | 明确该条目如何阻断更低层指针，不得依赖绘制矩形推断。 |
 | `dismiss_policy` | 明确允许哪些全局原因关闭；实际状态更新和 `UiAction` 仍由 owner 的 `dismiss_overlay` 实现。 |
@@ -131,7 +133,7 @@ Scene 始终从栈顶向下选择第一个阻断条目，再沿该 owner 的稳�
 
 Scene 在普通布局完成后调用 `prepare_overlays`：
 
-- Modal、Drawer、`CustomModal`、Message 和 `CustomMessage` 获得完整 Scene viewport；
+- Modal、Drawer、`CustomModal`、Message、`CustomMessage` 和 `DragPreview` 获得完整 Scene viewport；
 - 其他浮层继承最近活动内容区域与子节点裁剪相交后的 viewport；
 - Popup 应在该 viewport 内完成翻转、偏移或尺寸限制，不能越过侧栏、滚动区域或所属窗口；
 - Modal/Drawer 的全屏遮罩不能沿用局部父容器 bounds，否则会产生背景交互泄漏。
@@ -183,7 +185,7 @@ Portal 只改变绘制阶段，不改变 Widget 的所有权、事件路径或�
 9. 在声明式 Builder、公共导出、组件文档和 showcase 中完成同一契约；
 10. showcase 必须使用按钮或真实触发器打开浮层，不能把弹出内容长期排进普通页面布局。
 
-新增 `OverlayKind` 或 `OverlayLayer` 属于内核架构变更。只有现有五层无法表达新的输入、焦点
+新增 `OverlayKind` 或 `OverlayLayer` 属于内核架构变更。只有现有六层无法表达新的输入、焦点
 或跨上下文排序语义时才允许新增，并必须同步更新：
 
 - `OverlayKind::layer()` 映射；

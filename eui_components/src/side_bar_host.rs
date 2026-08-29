@@ -5,16 +5,20 @@ use eui::{
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use crate::ActivityIcon;
+
+#[derive(Clone, Debug)]
 pub struct SideBarPageInfo {
     pub key: String,
     pub title: String,
+    pub icon: Option<ActivityIcon>,
 }
 
 /// A movable Side Bar page with its retained widget content.
 pub struct SideBarPage {
     pub key: String,
     pub title: String,
+    pub icon: Option<ActivityIcon>,
     content: WidgetRef,
 }
 
@@ -23,8 +27,14 @@ impl SideBarPage {
         Self {
             key: key.into(),
             title: title.into(),
+            icon: None,
             content,
         }
+    }
+
+    pub fn with_icon(mut self, icon: ActivityIcon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 }
 
@@ -107,16 +117,17 @@ impl SideBarHost {
             return false;
         }
         let index = index.min(self.pages.len());
-        let mut tab = TabPage::with_widget(page.title.clone(), page.content);
-        tab.set_key(Some(page.key.clone()));
+        let SideBarPage {
+            key,
+            title,
+            icon,
+            content,
+        } = page;
+        let mut tab = TabPage::with_widget(title.clone(), content);
+        tab.set_key(Some(key.clone()));
         self.tabs.insert_page(index, tab);
-        self.pages.insert(
-            index,
-            SideBarPageInfo {
-                key: page.key,
-                title: page.title,
-            },
-        );
+        self.pages
+            .insert(index, SideBarPageInfo { key, title, icon });
         self.layout_dirty = true;
         self.dirty = true;
         true
@@ -138,6 +149,7 @@ impl SideBarHost {
         Some(SideBarPage {
             key: info.key,
             title,
+            icon: info.icon,
             content,
         })
     }

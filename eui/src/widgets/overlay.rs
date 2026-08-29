@@ -12,6 +12,7 @@ pub enum OverlayLayer {
     Transient = 30,
     Modal = 40,
     Message = 50,
+    Drag = 60,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +35,7 @@ pub enum OverlayKind {
     CustomTransient,
     CustomModal,
     CustomMessage,
+    DragPreview,
 }
 
 impl OverlayKind {
@@ -52,6 +54,7 @@ impl OverlayKind {
             }
             Self::Modal | Self::Drawer | Self::CustomModal => OverlayLayer::Modal,
             Self::Message | Self::CustomMessage => OverlayLayer::Message,
+            Self::DragPreview => OverlayLayer::Drag,
         }
     }
 }
@@ -226,7 +229,10 @@ impl OverlayManager {
         descriptor: OverlayDescriptor,
         context: &[u32],
     ) -> Vec<u32> {
-        let mut stacking_path = if descriptor.kind.layer() == OverlayLayer::Message {
+        let mut stacking_path = if matches!(
+            descriptor.kind.layer(),
+            OverlayLayer::Message | OverlayLayer::Drag
+        ) {
             Vec::new()
         } else {
             context.to_vec()
@@ -381,6 +387,44 @@ mod tests {
                 .topmost_outside_pointer_dismissible(Vec2::splat(180.0))
                 .map(|entry| entry.kind),
             Some(OverlayKind::Popconfirm)
+        );
+    }
+
+    #[test]
+    fn drag_preview_is_always_above_message_and_modal_layers() {
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.0));
+        let mut overlays = OverlayManager::default();
+        let modal = overlays.register(
+            Uuid::new_v4(),
+            OverlayKind::CustomModal,
+            bounds,
+            &[],
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy::MANUAL,
+            false,
+        );
+        overlays.register(
+            Uuid::new_v4(),
+            OverlayKind::CustomMessage,
+            bounds,
+            &[],
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy::MANUAL,
+            false,
+        );
+        overlays.register(
+            Uuid::new_v4(),
+            OverlayKind::DragPreview,
+            bounds,
+            &modal,
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy::MANUAL,
+            false,
+        );
+        overlays.finish();
+        assert_eq!(
+            overlays.entries().last().map(|entry| entry.kind),
+            Some(OverlayKind::DragPreview)
         );
     }
 }

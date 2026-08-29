@@ -2,13 +2,14 @@ use eui::{
     BindingProperty, DeclarativeError, UiAction, UiActionKind, UiActionValue, UiElement, UiValue,
     Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
 };
-use math::Color32;
+use math::{Color32, SvgIcon};
+use std::sync::Arc;
 
 use crate::{
     ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
     ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
-    EditorWorkspaceShell, LogView, SideBarHost, StatOverlay, ViewDropDirection, Workbench,
-    WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
+    EditorWorkspaceShell, LogView, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection,
+    Workbench, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
     WorkbenchView, WorkbenchViewGrid, WorkspacePane,
 };
 
@@ -29,6 +30,7 @@ pub fn register_declarative_factories(
         UiActionKind::Expanded,
         UiActionKind::Collapsed,
         UiActionKind::ViewChanged,
+        UiActionKind::Moved,
     ]
     .to_vec();
     activity_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
@@ -54,8 +56,9 @@ pub fn register_declarative_factories(
             }
             let key = required(child, "key")?;
             let label = required(child, "label")?;
-            let icon = child.attribute("icon").unwrap_or("■");
-            let mut item = ActivityItem::new(key, label, ActivityIcon::glyph(icon));
+            let icon = optional_svg_activity_icon(child)?
+                .unwrap_or_else(|| ActivityIcon::glyph(child.attribute("icon").unwrap_or("■")));
+            let mut item = ActivityItem::new(key, label, icon);
             item.group = match child.attribute("group").unwrap_or("primary") {
                 "primary" => ActivityGroup::Primary,
                 "global" => ActivityGroup::Global,
@@ -135,7 +138,12 @@ pub fn register_declarative_factories(
                 ));
             }
             let content = context.build_widget(&child.children[0])?;
-            if !host.add_page(key, title, content) {
+            let mut page = SideBarPage::new(key, title, content);
+            if let Some(icon) = optional_svg_activity_icon(child)? {
+                page = page.with_icon(icon);
+            }
+            let index = host.pages().len();
+            if !host.insert_page(index, page) {
                 return Err(build_error(
                     child,
                     format!("duplicate or empty SideBarPage key '{key}'"),
@@ -704,6 +712,53 @@ pub fn register_declarative_factories(
     Ok(())
 }
 
+fn optional_svg_activity_icon(
+    element: &UiElement,
+) -> Result<Option<ActivityIcon>, DeclarativeError> {
+    let Some(path) = element.attribute("icon-path") else {
+        return Ok(None);
+    };
+    let view_box = element.attribute("icon-view-box").unwrap_or("0 0 24 24");
+    let mode = element.attribute("icon-mode").unwrap_or("stroke");
+    let stroke_width = element
+        .attribute("icon-stroke-width")
+        .map(|value| number(value, element, "icon-stroke-width"))
+        .transpose()?
+        .unwrap_or(1.5)
+        .max(0.1);
+    let path = escape_xml_attribute(path);
+    let view_box = escape_xml_attribute(view_box);
+    let paint = match mode {
+        "fill" => "fill=\"#000000\"".to_owned(),
+        "stroke" => format!(
+            "fill=\"none\" stroke=\"#000000\" stroke-width=\"{stroke_width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\""
+        ),
+        value => {
+            return Err(build_error(
+                element,
+                format!("icon-mode must be fill or stroke, got '{value}'"),
+            ));
+        }
+    };
+    let source = format!("<svg viewBox=\"{view_box}\"><path d=\"{path}\" {paint}/></svg>");
+    let icon = SvgIcon::parse(&source)
+        .map(Arc::new)
+        .map_err(|error| build_error(element, format!("invalid Activity SVG icon: {error}")))?;
+    Ok(Some(match mode {
+        "fill" => ActivityIcon::svg(icon),
+        "stroke" => ActivityIcon::svg_stroke(icon, stroke_width),
+        _ => unreachable!("icon mode was validated"),
+    }))
+}
+
+fn escape_xml_attribute(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn apply_command_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -830,6 +885,46 @@ mod tests {
         let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
         let root = output.take_root();
         assert!(root.as_any().downcast_ref::<eui::DockPanel>().is_some());
+    }
+
+    #[test]
+    fn activity_items_and_side_bar_pages_share_svg_icon_metadata() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let activity = UiDocument::parse(
+            r#"<ActivityBar selected-key="explorer">
+                 <ActivityItem key="explorer" label="Explorer"
+                   icon-path="M3 5 H10 L12 7 H21 V19 H3 Z" icon-stroke-width="1.7"/>
+               </ActivityBar>"#,
+        )
+        .unwrap();
+        let mut output = activity.build(&StyleSheet::default(), &registry).unwrap();
+        let activity_root = output.take_root();
+        let activity = activity_root
+            .as_any()
+            .downcast_ref::<ActivityBar>()
+            .unwrap();
+        assert!(matches!(
+            activity.items()[0].icon,
+            ActivityIcon::SvgStroke { .. }
+        ));
+
+        let sidebar = UiDocument::parse(
+            r#"<SideBarHost selected-key="explorer">
+                 <SideBarPage key="explorer" title="EXPLORER"
+                   icon-path="M3 5 H10 L12 7 H21 V19 H3 Z" icon-stroke-width="1.7">
+                   <Label text="Files"/>
+                 </SideBarPage>
+               </SideBarHost>"#,
+        )
+        .unwrap();
+        let mut output = sidebar.build(&StyleSheet::default(), &registry).unwrap();
+        let sidebar_root = output.take_root();
+        let sidebar = sidebar_root.as_any().downcast_ref::<SideBarHost>().unwrap();
+        assert!(matches!(
+            sidebar.pages()[0].icon,
+            Some(ActivityIcon::SvgStroke { .. })
+        ));
     }
 
     #[test]

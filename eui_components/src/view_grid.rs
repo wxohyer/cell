@@ -1,8 +1,8 @@
 use eui::{
-    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, TabId,
-    TabPage, TabStyle, TabView, Theme, UiActionKind, UiActionValue, UiDockRegion, UiEvent,
-    UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation,
-    WidgetRef,
+    CursorIcon, EventContext, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
+    OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, StrokeStyle, TabId, TabPage,
+    TabStyle, TabView, Theme, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind,
+    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetRef,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -1685,38 +1685,58 @@ impl Widget for WorkbenchViewGrid {
                 Some(StrokeStyle::new(self.style.drop_border, 2.0)),
             );
         }
-        if let Some(drag) = &self.view_drag {
-            let title = self
-                .view_title_for_tab(&drag.group, drag.tab)
-                .unwrap_or("View");
-            let width = (title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 280.0);
-            let ghost = Rect::from_min_max(
+    }
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let drag = self.view_drag.as_ref()?;
+        let title = self
+            .view_title_for_tab(&drag.group, drag.tab)
+            .unwrap_or("View");
+        let width = (title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 280.0);
+        Some(OverlayDescriptor {
+            kind: OverlayKind::DragPreview,
+            bounds: Rect::from_min_max(
                 drag.position + Vec2::new(14.0, 14.0),
                 drag.position + Vec2::new(14.0 + width, 44.0),
-            );
-            renderer.draw_rounded_rect(
-                ghost,
-                CornerRadii::same(5.0),
-                Some(self.style.tabs.active_tab_color),
-                Some(StrokeStyle::new(self.style.drop_border, 1.0)),
-            );
-            let icon = Rect::from_min_max(
-                ghost.min + Vec2::new(9.0, 9.0),
-                ghost.min + Vec2::new(20.0, 20.0),
-            );
-            renderer.draw_rect(
-                icon,
-                None,
-                Some(StrokeStyle::new(self.style.tabs.active_text_color, 1.0)),
-            );
-            renderer.draw_text(
-                ghost.min + Vec2::new(27.0, 9.0),
-                title,
-                self.style.tabs.active_text_color,
-                self.style.tabs.font_size,
-                Some((ghost.width() - 34.0).max(0.0)),
-            );
-        }
+            ),
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: false,
+            creates_stacking_context: false,
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        let (Some(drag), Some(descriptor)) = (&self.view_drag, self.overlay_descriptor()) else {
+            return;
+        };
+        let title = self
+            .view_title_for_tab(&drag.group, drag.tab)
+            .unwrap_or("View");
+        let ghost = descriptor.bounds;
+        renderer.draw_rounded_rect(
+            ghost,
+            CornerRadii::same(5.0),
+            Some(self.style.tabs.active_tab_color),
+            Some(StrokeStyle::new(self.style.drop_border, 1.0)),
+        );
+        let icon = Rect::from_min_max(
+            ghost.min + Vec2::new(9.0, 9.0),
+            ghost.min + Vec2::new(20.0, 20.0),
+        );
+        renderer.draw_rect(
+            icon,
+            None,
+            Some(StrokeStyle::new(self.style.tabs.active_text_color, 1.0)),
+        );
+        renderer.draw_text(
+            ghost.min + Vec2::new(27.0, 9.0),
+            title,
+            self.style.tabs.active_text_color,
+            self.style.tabs.font_size,
+            Some((ghost.width() - 34.0).max(0.0)),
+        );
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -2590,6 +2610,9 @@ mod tests {
         grid.update_view_drag(tabs_id, PointerEventKind::Down, start, false);
         grid.update_view_drag(tabs_id, PointerEventKind::Move, target, false);
         assert!(grid.drop_target.is_some());
+        let overlay = grid.overlay_descriptor().unwrap();
+        assert_eq!(overlay.kind, OverlayKind::DragPreview);
+        assert!(!overlay.portal);
 
         grid.cancel_interactions();
 

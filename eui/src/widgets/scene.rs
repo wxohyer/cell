@@ -1205,7 +1205,8 @@ impl UiScene {
 fn prepare_overlays(widget: &mut dyn Widget, scene_viewport: Rect, inherited_viewport: Rect) {
     let owner_viewport = match widget.overlay_descriptor().map(|overlay| overlay.kind) {
         Some(OverlayKind::Modal | OverlayKind::Drawer | OverlayKind::CustomModal)
-        | Some(OverlayKind::Message | OverlayKind::CustomMessage) => scene_viewport,
+        | Some(OverlayKind::Message | OverlayKind::CustomMessage)
+        | Some(OverlayKind::DragPreview) => scene_viewport,
         _ => inherited_viewport,
     };
     widget.prepare_overlay(owner_viewport);

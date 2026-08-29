@@ -66,8 +66,11 @@ NO_COLOR=false trunk serve --release
 `Side Bars`、`Panel` 和 `View Groups` 三组；因此测试控件不会再改变 Editor Area 的实际布局。
 Web 没有系统菜单，仍可通过应用命令或自动化测试调用同一组稳定 command。
 
-Primary/Secondary Side Bar 使用单行紧凑 Tab；按下后移动超过阈值会启动拖拽，View 图标和标题
-随指针移动，目标 Side Bar 使用 Accent 覆盖反馈，释放后完整页面状态移动到目标 Host。
+Primary Side Bar 使用标题 + Activity SVG 图标，Secondary Side Bar 使用单行紧凑文字 Tab。
+按下后移动超过阈值会启动拖拽，View 图标和标题随指针移动，目标 Side Bar 使用 Accent 覆盖
+反馈，释放后完整页面状态移动到目标 Host，并自动切换图标/文字 Tab 表现。
+拖拽期间指针流由 View 独占，经过 splitter 不会触发布局 resize。Activity Bar 左侧竖排入口
+同样支持拖动重排，拖动不会顺带切换当前 Side Bar 页面。
 底部 Panel 的 Problems/Output/Terminal 也使用 VS Code 风格单行 Tab、选中圆角背景和悬停高亮，
 窄宽度时裁剪溢出标题而不换行。
 

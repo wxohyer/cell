@@ -93,11 +93,15 @@ activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 
 
 `SideBarPage` 同时携带稳定 key、标题、可选 SVG 图标和完整 Widget 内容。Workbench 中的
 Primary `SideBarHost` 使用单标题模式，并由 Activity Bar 显示页面图标；Secondary
-`SideBarHost` 使用 35 px 紧凑单行文字 Tab。页面在两侧移动时会自动切换这两种表现，不复制
-或重建内容。Secondary Tab 越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，可投放区域
-使用 Accent 覆盖和边框反馈；Primary 页面则可直接拖动对应 Activity 图标到 Secondary。
+`SideBarHost` 与 Bottom/Left/Right Panel 使用 35 px 紧凑单行文字 Tab。页面可在 Primary、
+Secondary 和 Panel 三个 Host 之间任意移动，自动切换 Activity 图标、单标题或文字 Tab 表现，
+不复制或重建内容。Secondary/Panel Tab 越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，
+可投放区域使用 Accent 覆盖和边框反馈；Primary 页面则可直接拖动对应 Activity 图标到
+Secondary 或 Panel。
 一旦存在 Tab 拖拽候选，Workbench 会在 Capture/Target 阶段优先消费后续 Move；即使指针进入
 side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选择或其它按压交互。
+拖拽开始时会统一清除残留的 splitter/layout-control hover 与 pressed 状态，避免仅视觉高亮仍然
+响应。未越过阈值的 Activity Pointer Up 保留普通点击语义，用于切换 Primary 页面。
 所有 Activity、Side Bar 和 Editor View 拖拽预览统一进入 EUI `DragPreview` 全局层，位于
 splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目标区域继续计算落点。
 

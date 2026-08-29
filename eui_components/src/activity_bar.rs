@@ -725,18 +725,20 @@ impl ActivityBar {
                 let drag = self.drag.take();
                 let target = self.drop_target.take();
                 self.drag_candidate = None;
-                self.pressed = None;
-                self.overflow_pressed = false;
                 self.dirty = true;
-                if let (Some(drag), Some(target)) = (drag, target)
-                    && self.move_item(&drag.key, target.index)
-                {
-                    return Some(UiAction::new(self.id, UiActionKind::Moved).with_value(
-                        UiActionValue::Selection {
-                            index: target.index,
-                            key: Some(UiSelectionKey::Text(drag.key)),
-                        },
-                    ));
+                if let Some(drag) = drag {
+                    self.pressed = None;
+                    self.overflow_pressed = false;
+                    if let Some(target) = target
+                        && self.move_item(&drag.key, target.index)
+                    {
+                        return Some(UiAction::new(self.id, UiActionKind::Moved).with_value(
+                            UiActionValue::Selection {
+                                index: target.index,
+                                key: Some(UiSelectionKey::Text(drag.key)),
+                            },
+                        ));
+                    }
                 }
             }
             PointerEventKind::Cancel => {
@@ -1570,6 +1572,63 @@ mod tests {
             .unwrap();
         assert_eq!(state.item_order, vec!["b", "c", "a"]);
         assert!(state.active_key.is_none());
+    }
+
+    #[test]
+    fn click_candidate_still_activates_when_drag_threshold_is_not_crossed() {
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new("a", "A", ActivityIcon::glyph("A")));
+        activity.add_item(ActivityItem::new("b", "B", ActivityIcon::glyph("B")));
+        activity.set_active_key(Some("a"));
+        let id = activity.id();
+        let size = Vec2::new(48.0, 180.0);
+        let mut scene = UiScene::new(activity);
+        scene.update(size, UiInput::default());
+        let target = scene
+            .with_widget(id, |widget| {
+                let activity = widget.as_any().downcast_ref::<ActivityBar>().unwrap();
+                let bounds = activity.item_bounds_for_key("b").unwrap();
+                (bounds.min + bounds.max) * 0.5
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let released = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(released.actions.iter().any(|action| {
+            action.source == id && action.kind == UiActionKind::SelectionChanged
+        }));
+        assert_eq!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<ActivityBar>()
+                    .unwrap()
+                    .active_key()
+                    .map(str::to_owned))
+                .flatten()
+                .as_deref(),
+            Some("b")
+        );
     }
 
     #[test]

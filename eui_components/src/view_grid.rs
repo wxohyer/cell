@@ -1757,6 +1757,60 @@ impl Widget for WorkbenchViewGrid {
         if pointer.button != PointerButton::Primary {
             return;
         }
+        let view_drag_owns_pointer = self.view_drag.is_some()
+            || (self.view_drag_candidate.is_some()
+                && matches!(
+                    pointer.kind,
+                    PointerEventKind::Move | PointerEventKind::Cancel
+                ))
+            || (ctx.phase() == UiEventPhase::Target
+                && self.view_drag_candidate.is_some()
+                && pointer.kind == PointerEventKind::Up);
+        if view_drag_owns_pointer
+            && matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+        {
+            self.hovered_splitter = None;
+            self.split_drag = None;
+            self.dirty = true;
+            match self.update_view_drag(
+                ctx.target(),
+                pointer.kind,
+                pointer.position,
+                pointer.modifiers.alt,
+            ) {
+                ViewDragOutcome::Moved => {
+                    ctx.release_pointer();
+                    ctx.request_layout();
+                    let value = self
+                        .active_group
+                        .clone()
+                        .unwrap_or_else(|| "unknown".to_owned());
+                    ctx.emit_action_value(UiActionKind::Moved, UiActionValue::Text(value));
+                }
+                ViewDragOutcome::TransferRequested => {
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.emit_action_value(
+                        UiActionKind::Custom,
+                        UiActionValue::Text("view-transfer-requested".to_owned()),
+                    );
+                }
+                ViewDragOutcome::None => {
+                    if self.view_drag.is_some() {
+                        ctx.capture_pointer();
+                    } else if matches!(
+                        pointer.kind,
+                        PointerEventKind::Up | PointerEventKind::Cancel
+                    ) {
+                        ctx.release_pointer();
+                    }
+                    ctx.request_paint();
+                }
+            }
+            ctx.set_cursor_icon(CursorIcon::Default);
+            ctx.stop_propagation();
+            return;
+        }
         if ctx.phase() == UiEventPhase::Bubble
             && self.split_drag.is_none()
             && self.hovered_splitter.is_some()
@@ -2620,6 +2674,79 @@ mod tests {
         assert!(grid.view_drag.is_none());
         assert_eq!(grid.group_count(), 2);
         assert_eq!(grid.group_view_keys("main").unwrap(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn view_tab_drag_clears_and_suppresses_group_splitter_interaction() {
+        let grid = two_group_grid();
+        let id = grid.id();
+        let size = Vec2::new(900.0, 600.0);
+        let mut scene = UiScene::new(grid);
+        scene.update(size, UiInput::default());
+        let (start, splitter) = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let source = &grid.groups[grid.group_index("main").unwrap()];
+                let tab = source
+                    .tabs
+                    .tab_bounds(source.view_id("a").unwrap())
+                    .unwrap();
+                let splitter = grid.splitters[0].hit;
+                (
+                    (tab.min + tab.max) * 0.5,
+                    (splitter.min + splitter.max) * 0.5,
+                )
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.with_widget_mut(id, |widget| {
+            let grid = widget
+                .as_any_mut()
+                .downcast_mut::<WorkbenchViewGrid>()
+                .unwrap();
+            grid.hovered_splitter = Some(grid.splitters[0].split_id);
+        });
+        let moved = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: splitter,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            !moved
+                .actions
+                .iter()
+                .any(|action| { action.source == id && action.kind == UiActionKind::Resized })
+        );
+        let (view_drag, split_drag, split_hover) = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                (
+                    grid.view_drag.is_some(),
+                    grid.split_drag.is_some(),
+                    grid.hovered_splitter.is_some(),
+                )
+            })
+            .unwrap();
+        assert!(view_drag);
+        assert!(!split_drag);
+        assert!(!split_hover);
     }
 
     #[test]

@@ -197,26 +197,29 @@
   </SecondarySideBar>
 
   <PanelRegion>
-    <TabView id="panel-tabs" class="wb-panel-tabs" selected="2">
-      <Tab title="PROBLEMS">
+    <SideBarHost id="panel-tabs" selected-key="terminal">
+      <SideBarPage key="problems" title="PROBLEMS"
+                   icon-path="M4 5 H20 V19 H4 Z M8 9 H16 M8 13 H14" icon-stroke-width="1.6">
         <Frame class="wb-panel-page"><Label class="wb-panel-text">No problems detected in the workspace.</Label></Frame>
-      </Tab>
-      <Tab title="OUTPUT">
+      </SideBarPage>
+      <SideBarPage key="output" title="OUTPUT"
+                   icon-path="M4 5 H20 V19 H4 Z M7 9 L10 12 L7 15 M12 15 H17" icon-stroke-width="1.6">
         <Frame class="wb-panel-page">
           <VBox class="wb-output-lines">
             <Label class="wb-panel-text">[workbench] layout restored</Label>
             <Label class="wb-panel-text">[workbench] theme-aware style patch active</Label>
           </VBox>
         </Frame>
-      </Tab>
-      <Tab title="TERMINAL">
+      </SideBarPage>
+      <SideBarPage key="terminal" title="TERMINAL"
+                   icon-path="M4 5 H20 V19 H4 Z M7 9 L10 12 L7 15 M12 15 H17" icon-stroke-width="1.6">
         <Frame class="wb-panel-page wb-terminal-page">
           <VBox class="wb-output-lines">
             <Label class="wb-terminal-text">Cell % cargo run -p eui_workbench</Label>
             <Label class="wb-terminal-text">Cell Workbench · ready</Label>
           </VBox>
         </Frame>
-      </Tab>
-    </TabView>
+      </SideBarPage>
+    </SideBarHost>
   </PanelRegion>
 </Workbench>

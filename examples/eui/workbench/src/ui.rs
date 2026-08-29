@@ -6,7 +6,7 @@ use eui::{
     WidgetFactoryRegistry, WidgetId,
 };
 #[cfg(test)]
-use eui_components::WorkbenchViewGrid;
+use eui_components::{SideBarHost, WorkbenchViewGrid};
 use eui_components::{
     ViewTransferKind, ViewTransferRequest, Workbench, WorkbenchPanelPosition, WorkbenchRegion,
     WorkbenchSide, WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
@@ -563,7 +563,7 @@ mod tests {
             scene,
             demo.ids.view_grid
         ));
-        assert!(has_widget_type::<eui::TabView>(scene, demo.ids.panel_tabs));
+        assert!(has_widget_type::<SideBarHost>(scene, demo.ids.panel_tabs));
     }
 
     #[test]
@@ -592,13 +592,14 @@ mod tests {
             .with_widget(demo.ids.panel_tabs, |widget| {
                 *widget
                     .as_any()
-                    .downcast_ref::<eui::TabView>()
+                    .downcast_ref::<SideBarHost>()
                     .unwrap()
+                    .tabs()
                     .style()
             })
             .unwrap();
         assert_eq!(style.tab_bar_height, 35.0);
-        assert_eq!(style.tab_vertical_inset, 6.0);
+        assert_eq!(style.tab_vertical_inset, 4.0);
         assert_eq!(style.tab_min_width, 0.0);
         assert_ne!(style.active_tab_color, style.inactive_tab_color);
     }

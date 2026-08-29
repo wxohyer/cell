@@ -21,6 +21,33 @@ Control 命令。
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
 
+## 标题栏融合
+
+桌面窗口默认使用系统标题栏。需要 VS Code/Codex 风格的工作台窗口可在 `WindowSpec` 上调用
+`with_title_bar_overlay()`。macOS 会保留原生红黄绿按钮、窗口阴影、拖动和全屏行为，同时隐藏
+系统标题文字、将标题栏设为透明，并让 EUI surface 延伸到标题栏下方。Workbench 需要在自身
+Title Bar 左侧预留交通灯区域；`eui_workbench` 使用 `title-bar-leading-inset: 78`。
+
+当前 Overlay 平台实现仅启用 macOS；其它平台安全回退到系统标题栏。Floating View 没有
+Workbench Title Bar，因此示例仍为它保留系统标题栏。
+
+## 多窗口
+
+现有应用继续使用 `run_app`。需要 Floating View 的桌面应用实现
+`MultiWindowEuiApplication` 并使用 `run_multi_window_app`：
+
+- 每个 WindowId 对应独立的 `HostState`、WGPU Surface、`UiRuntime`、`InputManager`、
+  Clipboard 和 `FrameScheduler`；
+- 应用通过 `AuxiliaryWindowRequest<Self>` 提交已经准备好的辅助应用实例；
+- 辅助窗口关闭时，其应用实例经 `auxiliary_window_closed` 整体回交主应用；
+- 辅助应用也可通过 `window_close_requested` 触发同一关闭与回交流程；
+- 窗口或 GPU 初始化失败时，通过 `auxiliary_window_open_failed` 回交，不丢失 Widget 状态；
+- 多窗口调度合并所有 Scheduler 的最早 deadline，任一 Max 窗口会选择 Poll；
+- Web 仍使用单 Canvas，并立即走 open-failed 回调归还辅助实例。
+
+这一协议让 `eui_components::WorkbenchViewGrid` 可以在创建成功时 detach View，并在窗口关闭
+或创建失败时放回原 Group，而不让组件层依赖 winit 生命周期。
+
 ## 边界
 
 - `eui` 继续只负责 Widget、布局、事件传播和绘制描述；

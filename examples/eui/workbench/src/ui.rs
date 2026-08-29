@@ -7,8 +7,8 @@ use eui::{
 #[cfg(test)]
 use eui_components::WorkbenchViewGrid;
 use eui_components::{
-    ViewTransferKind, Workbench, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide,
-    WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
+    ViewTransferKind, ViewTransferRequest, Workbench, WorkbenchPanelPosition, WorkbenchRegion,
+    WorkbenchSide, WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use math::Vec2;
@@ -30,6 +30,8 @@ pub struct WorkbenchDemo {
     ids: WorkbenchIds,
     initial_view_grid: WorkbenchViewGridState,
     copy_sequence: u64,
+    floating_requests: Vec<ViewTransferRequest>,
+    external_update_pending: bool,
 }
 
 impl WorkbenchDemo {
@@ -72,6 +74,8 @@ impl WorkbenchDemo {
             ids,
             initial_view_grid,
             copy_sequence: 1,
+            floating_requests: Vec::new(),
+            external_update_pending: false,
         };
         demo.with_workbench(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -82,6 +86,9 @@ impl WorkbenchDemo {
         });
         if let Ok(preset) = std::env::var("CELL_WORKBENCH_PRESET") {
             demo.apply_preset(&preset);
+        }
+        if let Ok(view) = std::env::var("CELL_WORKBENCH_FLOAT_ON_START") {
+            demo.request_floating_view(&view);
         }
         demo
     }
@@ -127,6 +134,9 @@ impl WorkbenchDemo {
     }
 
     fn execute(&mut self, command: &str) -> bool {
+        if command == "float-workbench-view" {
+            return self.request_floating_view("workbench-rs");
+        }
         if matches!(
             command,
             "maximize-main-group"
@@ -302,13 +312,51 @@ impl WorkbenchDemo {
                 completed
             }
             ViewTransferKind::Float => {
-                self.set_status(format!(
-                    "Floating Window requested for {} · awaiting host",
-                    request.view
-                ));
+                self.floating_requests.push(request.clone());
+                self.set_status(format!("Opening Floating Window for {}", request.view));
                 true
             }
         }
+    }
+
+    pub(crate) fn take_floating_requests(&mut self) -> Vec<ViewTransferRequest> {
+        std::mem::take(&mut self.floating_requests)
+    }
+
+    pub(crate) fn request_floating_view(&mut self, view: &str) -> bool {
+        let mut queued = false;
+        self.with_view_grid(|grid| queued = grid.request_float(view));
+        queued && self.handle_view_transfer_request()
+    }
+
+    pub(crate) fn detach_floating_view(
+        &mut self,
+        request: &ViewTransferRequest,
+    ) -> Option<WorkbenchView> {
+        let mut view = None;
+        self.with_view_grid(|grid| view = grid.detach_view(&request.view));
+        view
+    }
+
+    pub(crate) fn restore_floating_view(&mut self, return_group: &str, view: WorkbenchView) {
+        let mut restored = false;
+        self.with_view_grid(|grid| {
+            let target = if grid.group_view_keys(return_group).is_some() {
+                return_group
+            } else {
+                "main"
+            };
+            restored = grid.add_view(target, view);
+        });
+        if restored {
+            self.set_status("Floating View returned to the main Workbench");
+            self.external_update_pending = true;
+        }
+    }
+
+    pub(crate) fn report_floating_error(&mut self, error: &anyhow::Error) {
+        self.set_status(format!("Floating Window failed: {error}"));
+        self.external_update_pending = true;
     }
 }
 
@@ -338,7 +386,8 @@ impl EuiApplication for WorkbenchDemo {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        let mut changed = self.declarative.capture_bindings(&frame);
+        let mut changed = self.declarative.capture_bindings(&frame) || self.external_update_pending;
+        self.external_update_pending = false;
         for action in &frame.actions {
             if action.kind == UiActionKind::Activated
                 && let Some(command) = self

@@ -106,6 +106,7 @@ impl Default for WorkbenchChrome {
 pub struct WorkbenchStyle {
     pub preferred_size: Vec2,
     pub title_bar_height: f32,
+    pub title_bar_leading_inset: f32,
     pub activity_bar_width: f32,
     pub status_bar_height: f32,
     pub primary_min_size: f32,
@@ -144,6 +145,7 @@ impl WorkbenchStyle {
         Self {
             preferred_size: Vec2::new(1440.0, 900.0),
             title_bar_height: 35.0,
+            title_bar_leading_inset: 0.0,
             activity_bar_width: 48.0,
             status_bar_height: 22.0,
             primary_min_size: 170.0,
@@ -154,8 +156,11 @@ impl WorkbenchStyle {
             panel_max_size: 640.0,
             editor_min_width: 320.0,
             editor_min_height: 180.0,
-            splitter_size: 1.0,
-            splitter_hit_extend: 4.0,
+            // Workbench regions use the wider VS Code-style sash gutter.
+            // Editor groups keep their independent one-pixel separator in
+            // `WorkbenchViewGridStyle`.
+            splitter_size: 4.0,
+            splitter_hit_extend: 3.0,
             background: theme.palette.canvas,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,
@@ -187,6 +192,7 @@ impl WorkbenchStyle {
         apply!(
             preferred_size,
             title_bar_height,
+            title_bar_leading_inset,
             activity_bar_width,
             status_bar_height,
             primary_min_size,
@@ -233,6 +239,7 @@ impl Default for WorkbenchStyle {
 pub struct WorkbenchStylePatch {
     pub preferred_size: Option<Vec2>,
     pub title_bar_height: Option<f32>,
+    pub title_bar_leading_inset: Option<f32>,
     pub activity_bar_width: Option<f32>,
     pub status_bar_height: Option<f32>,
     pub primary_min_size: Option<f32>,
@@ -276,6 +283,7 @@ impl WorkbenchStylePatch {
         merge!(
             preferred_size,
             title_bar_height,
+            title_bar_leading_inset,
             activity_bar_width,
             status_bar_height,
             primary_min_size,
@@ -1345,16 +1353,13 @@ impl Widget for Workbench {
             (self.geometry.status_bar, self.style.status_background),
         ] {
             if rect.width() > 0.0 && rect.height() > 0.0 {
-                renderer.draw_rect(
-                    rect,
-                    Some(color),
-                    Some(StrokeStyle::new(self.style.border, 1.0)),
-                );
+                renderer.draw_rect(rect, Some(color), None);
             }
         }
         if self.geometry.title_bar.height() > 0.0 {
             renderer.draw_text(
-                self.geometry.title_bar.min + Vec2::new(12.0, 11.0),
+                self.geometry.title_bar.min
+                    + Vec2::new(12.0 + self.style.title_bar_leading_inset.max(0.0), 11.0),
                 &self.chrome.application_name,
                 self.style.muted_text,
                 10.5,
@@ -1444,6 +1449,30 @@ impl Widget for Workbench {
                 None,
             );
         }
+        if let Some(child) = &self.activity_bar {
+            renderer.render_widget(child.as_ref());
+        }
+        renderer.render_widget(self.primary_side_bar.as_ref());
+        renderer.render_widget(self.editor.as_ref());
+        renderer.render_widget(self.secondary_side_bar.as_ref());
+        renderer.render_widget(self.panel.as_ref());
+        // Region outlines are chrome, not child content. Paint them after the
+        // slots so every surface keeps a crisp one-pixel boundary.
+        for rect in [
+            self.geometry.title_bar,
+            self.geometry.activity_bar,
+            self.geometry.primary_side_bar,
+            self.geometry.editor,
+            self.geometry.secondary_side_bar,
+            self.geometry.panel,
+            self.geometry.status_bar,
+        ] {
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                renderer.draw_rect(rect, None, Some(StrokeStyle::new(self.style.border, 1.0)));
+            }
+        }
+        // Sashes stay above child backgrounds so the structural gutter and
+        // grip remain visible at fractional window scale factors.
         for splitter in &self.splitters {
             let active = self
                 .dragging_splitter
@@ -1454,18 +1483,11 @@ impl Widget for Workbench {
             } else if hovered {
                 self.style.splitter_hover
             } else {
-                self.style.border
+                self.style.background
             };
             renderer.draw_rect(splitter.visual, Some(color), None);
+            self.render_splitter_handle(renderer, splitter, self.style.text);
         }
-
-        if let Some(child) = &self.activity_bar {
-            renderer.render_widget(child.as_ref());
-        }
-        renderer.render_widget(self.primary_side_bar.as_ref());
-        renderer.render_widget(self.editor.as_ref());
-        renderer.render_widget(self.secondary_side_bar.as_ref());
-        renderer.render_widget(self.panel.as_ref());
         if let Some(child) = &self.title_action {
             renderer.render_widget(child.as_ref());
         }
@@ -1481,30 +1503,46 @@ impl Widget for Workbench {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.phase() == UiEventPhase::Target
-            && let UiEventKind::Pointer(pointer) = &event.kind
+        if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary
         {
-            match pointer.kind {
-                PointerEventKind::Down => ctx.capture_pointer(),
-                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
-                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
-            }
-            if let Some(interaction) =
-                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            if ctx.phase() == UiEventPhase::Target {
+                match pointer.kind {
+                    PointerEventKind::Down => ctx.capture_pointer(),
+                    PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                    PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+                }
+                if let Some(interaction) =
+                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+                {
+                    let over_layout_control = self
+                        .layout_control_bounds
+                        .iter()
+                        .any(|bounds| rect_contains(*bounds, pointer.position));
+                    let update = if self.dragging_splitter.is_none()
+                        && (over_layout_control || self.pressed_layout_control.is_some())
+                    {
+                        ctx.apply_widget_update(self.update_splitters(interaction.clone()));
+                        self.update_layout_controls(interaction)
+                    } else {
+                        self.update_splitters(interaction)
+                    };
+                    ctx.apply_widget_update(update);
+                }
+            } else if ctx.phase() == UiEventPhase::Bubble
+                && self.dragging_splitter.is_none()
+                && self.hovered_splitter.is_some()
+                && matches!(
+                    pointer.kind,
+                    PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
+                )
+                && let Some(interaction) =
+                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
             {
-                let over_layout_control = self
-                    .layout_control_bounds
-                    .iter()
-                    .any(|bounds| rect_contains(*bounds, pointer.position));
-                let update = if over_layout_control || self.pressed_layout_control.is_some() {
-                    self.update_layout_controls(interaction)
-                } else {
-                    self.update_splitters(interaction)
-                };
-                ctx.apply_widget_update(update);
+                ctx.apply_widget_update(self.update_splitters(interaction));
             }
-        } else if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
+        }
+        if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
             ctx.request_layout();
         }
     }
@@ -1567,6 +1605,23 @@ impl Widget for Workbench {
     }
 }
 
+impl Workbench {
+    fn render_splitter_handle(
+        &self,
+        renderer: &mut Renderer,
+        splitter: &WorkbenchSplitter,
+        color: Color32,
+    ) {
+        for center in splitter_handle_centers(splitter.visual, splitter.cursor) {
+            renderer.draw_rect(
+                Rect::from_center_size(center, Vec2::splat(2.0)),
+                Some(color),
+                None,
+            );
+        }
+    }
+}
+
 fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_max(
         Vec2::new(x, y),
@@ -1580,6 +1635,23 @@ fn vertical_splitter(x: f32, bounds: Rect, width: f32) -> Rect {
 
 fn horizontal_splitter(y: f32, bounds: Rect, height: f32) -> Rect {
     rect_xywh(bounds.min.x, y, bounds.width(), height)
+}
+
+fn splitter_handle_centers(rect: Rect, cursor: CursorIcon) -> [Vec2; 3] {
+    let gap = 4.5;
+    let center = (rect.min + rect.max) * 0.5;
+    match cursor {
+        CursorIcon::NsResize => [
+            Vec2::new(center.x - gap, center.y),
+            center,
+            Vec2::new(center.x + gap, center.y),
+        ],
+        _ => [
+            Vec2::new(center.x, center.y - gap),
+            center,
+            Vec2::new(center.x, center.y + gap),
+        ],
+    }
 }
 
 fn zero_rect() -> Rect {
@@ -1596,7 +1668,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use eui::{Label, PointerState, UiInput, UiScene};
+    use eui::{FontAtlas, Label, PointerState, UiInput, UiScene};
 
     use super::*;
     use crate::{ActivityIcon, ActivityItem};
@@ -1659,6 +1731,54 @@ mod tests {
         assert_eq!(activity.max.x, 1440.0);
         assert_eq!(primary.max.x, activity.min.x);
         assert!(secondary.max.x < editor.min.x);
+    }
+
+    #[test]
+    fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+        assert_eq!(workbench.style().splitter_size, 4.0);
+        assert_eq!(workbench.style().splitter_hit_extend, 3.0);
+        assert_eq!(workbench.splitters.len(), 3);
+        for splitter in &workbench.splitters {
+            let centers = splitter_handle_centers(splitter.visual, splitter.cursor);
+            match splitter.cursor {
+                CursorIcon::EwResize => {
+                    assert_eq!(splitter.visual.width(), 4.0);
+                    assert_eq!(centers[0].x, centers[1].x);
+                    assert_eq!(centers[2].x, centers[1].x);
+                }
+                CursorIcon::NsResize => {
+                    assert_eq!(splitter.visual.height(), 4.0);
+                    assert_eq!(centers[0].y, centers[1].y);
+                    assert_eq!(centers[2].y, centers[1].y);
+                }
+                _ => unreachable!("workbench splitters only resize on one axis"),
+            }
+        }
+
+        let handle_color = workbench.style().text;
+        let expected_centers: Vec<_> = workbench
+            .splitters
+            .iter()
+            .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
+            .collect();
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        workbench.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(expected_centers.iter().all(|center| {
+            mesh.vertices.iter().any(|vertex| {
+                vertex.color == handle_color
+                    && (vertex.pos.x - center.x).abs() <= 1.0
+                    && (vertex.pos.y - center.y).abs() <= 1.0
+                    && vertex.clip_min.x <= center.x
+                    && vertex.clip_min.y <= center.y
+                    && vertex.clip_max.x >= center.x
+                    && vertex.clip_max.y >= center.y
+            })
+        }));
     }
 
     #[test]
@@ -1821,6 +1941,64 @@ mod tests {
         assert_eq!(workbench.layout_state.primary_side_bar_size, 340.0);
         assert_eq!(output.actions[0].kind, UiActionKind::Resized);
         assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
+    }
+
+    #[test]
+    fn splitter_hover_clears_when_pointer_moves_into_child_content() {
+        let size = Vec2::new(1200.0, 800.0);
+        let mut scene = UiScene::new(workbench());
+        scene.update(size, UiInput::default());
+        let splitter_center = {
+            let workbench = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+            let splitter = workbench
+                .splitters
+                .iter()
+                .find(|splitter| splitter.kind == SplitterKind::Primary)
+                .unwrap();
+            (splitter.hit.min + splitter.hit.max) * 0.5
+        };
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: splitter_center,
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .hovered_splitter
+                .is_some()
+        );
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(size.x * 0.5, size.y * 0.5),
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .hovered_splitter
+                .is_none()
+        );
     }
 
     #[test]

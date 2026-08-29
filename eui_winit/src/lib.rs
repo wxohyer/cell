@@ -5,6 +5,8 @@
 //! and UI atlas synchronization. Applications never receive raw window input.
 
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{collections::HashMap, time::Instant};
 
 use eui::{CursorIcon, SharedUiMesh, UiFrame, UiRuntime};
 use input::{InputConfig, InputFrame, InputManager, UiInputFrame};
@@ -16,13 +18,31 @@ use render::{
 };
 pub use render::{FramePolicy, UiDebugMode};
 use wgpu::{Color, CurrentSurfaceTexture};
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+use winit::platform::macos::WindowAttributesExtMacOS;
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::WindowEvent,
     window::{CursorIcon as WinitCursorIcon, Window, WindowAttributes},
 };
 #[cfg(not(target_arch = "wasm32"))]
-use winit::{event::Event, event_loop::EventLoop};
+use winit::{
+    event::Event,
+    event_loop::{ControlFlow, EventLoop},
+};
+
+/// How the platform title bar composes with the EUI content surface.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WindowTitleBarStyle {
+    /// Uses the platform title bar above the EUI content area.
+    #[default]
+    System,
+    /// Extends EUI content behind a transparent platform title bar.
+    ///
+    /// macOS keeps its native traffic-light buttons, dragging, shadow, and
+    /// fullscreen behavior. Other platforms currently fall back to `System`.
+    Overlay,
+}
 
 /// Window and surface presentation settings owned by the platform host.
 #[derive(Clone, Debug)]
@@ -30,6 +50,8 @@ pub struct WindowSpec {
     pub title: String,
     pub initial_size: (u32, u32),
     pub min_size: (u32, u32),
+    pub position: Option<(i32, i32)>,
+    pub title_bar_style: WindowTitleBarStyle,
     pub clear_color: Color,
 }
 
@@ -39,6 +61,8 @@ impl WindowSpec {
             title: title.into(),
             initial_size,
             min_size: (640, 480),
+            position: None,
+            title_bar_style: WindowTitleBarStyle::System,
             clear_color: Color {
                 r: 0.035,
                 g: 0.05,
@@ -50,6 +74,18 @@ impl WindowSpec {
 
     pub fn with_min_size(mut self, width: u32, height: u32) -> Self {
         self.min_size = (width, height);
+        self
+    }
+
+    pub fn with_position(mut self, x: i32, y: i32) -> Self {
+        self.position = Some((x, y));
+        self
+    }
+
+    /// Lets EUI use the platform title-bar area while preserving native
+    /// window controls where the platform supports this mode.
+    pub fn with_title_bar_overlay(mut self) -> Self {
+        self.title_bar_style = WindowTitleBarStyle::Overlay;
         self
     }
 
@@ -143,15 +179,77 @@ pub trait EuiApplication: 'static {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput;
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct HostWindowId(u64);
+
+impl HostWindowId {
+    pub const PRIMARY: Self = Self(0);
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+pub struct AuxiliaryWindowRequest<U: EuiApplication> {
+    pub spec: WindowSpec,
+    app: U,
+}
+
+impl<U: EuiApplication> AuxiliaryWindowRequest<U> {
+    pub fn new(spec: WindowSpec, app: U) -> Self {
+        Self { spec, app }
+    }
+
+    fn into_parts(self) -> (WindowSpec, U) {
+        (self.spec, self.app)
+    }
+}
+
+/// Optional multi-window extension for desktop EUI applications.
+///
+/// Auxiliary windows use the same concrete application type so their entire
+/// retained runtime can be returned to the primary application on close or
+/// initialization failure.
+pub trait MultiWindowEuiApplication: EuiApplication + Sized {
+    fn take_auxiliary_window_requests(&mut self) -> Vec<AuxiliaryWindowRequest<Self>> {
+        Vec::new()
+    }
+
+    fn auxiliary_window_closed(&mut self, _id: HostWindowId, _app: Self) {}
+
+    fn auxiliary_window_open_failed(&mut self, _app: Self, _error: &anyhow::Error) {}
+
+    /// Lets an auxiliary application close its current platform window.
+    fn window_close_requested(&mut self) -> bool {
+        false
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
+    let mut attributes = WindowAttributes::default()
+        .with_title(&spec.title)
+        .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
+        .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
+    if let Some((x, y)) = spec.position {
+        attributes = attributes.with_position(LogicalPosition::new(x, y));
+    }
+    #[cfg(target_os = "macos")]
+    if spec.title_bar_style == WindowTitleBarStyle::Overlay {
+        attributes = attributes
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true);
+    }
+    attributes
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
     let event_loop = EventLoop::new()?;
-    let attributes = WindowAttributes::default()
-        .with_title(&spec.title)
-        .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
-        .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
+    let attributes = desktop_window_attributes(&spec);
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(attributes)?);
     window.set_ime_allowed(true);
@@ -218,6 +316,263 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         _ => {}
     })?;
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DesktopWindowHost<U: MultiWindowEuiApplication> {
+    host_id: HostWindowId,
+    state: HostState<'static, U>,
+    scheduler: FrameScheduler,
+}
+
+/// Launches a desktop EUI application with independently rendered auxiliary windows.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+    let _ = env_logger::try_init();
+    let event_loop = EventLoop::new()?;
+    #[allow(deprecated)]
+    let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
+    window.set_ime_allowed(true);
+    let primary_window = window.id();
+    let state: HostState<'static, U> =
+        pollster::block_on(HostState::new(Arc::clone(&window), spec.clear_color))?;
+    let mut windows = HashMap::from([(
+        primary_window,
+        DesktopWindowHost {
+            host_id: HostWindowId::PRIMARY,
+            state,
+            scheduler: FrameScheduler::default(),
+        },
+    )]);
+    let mut next_host_id = 1_u64;
+    window.request_redraw();
+
+    #[allow(deprecated)]
+    event_loop.run(move |event, target| match event {
+        Event::WindowEvent { event, window_id } => {
+            if matches!(event, WindowEvent::CloseRequested) {
+                if window_id == primary_window {
+                    target.exit();
+                    return;
+                }
+                if let Some(closed) = windows.remove(&window_id) {
+                    let host_id = closed.host_id;
+                    let app = closed.state.into_app();
+                    if let Some(primary) = windows.get_mut(&primary_window) {
+                        primary.state.app.auxiliary_window_closed(host_id, app);
+                        primary.state.window.request_redraw();
+                    }
+                }
+                return;
+            }
+
+            let mut requests = Vec::new();
+            let mut close_auxiliary = false;
+            if let Some(host) = windows.get_mut(&window_id) {
+                if host.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                    host.state.reset_frame_clock();
+                }
+                host.state.collect_input(&event);
+                if window_event_needs_ui_frame(&event) {
+                    host.state.window.request_redraw();
+                }
+                match event {
+                    WindowEvent::Resized(size) => host.state.resize(size),
+                    WindowEvent::ScaleFactorChanged { .. } => {
+                        host.state.resize(host.state.window.inner_size());
+                    }
+                    WindowEvent::RedrawRequested => {
+                        if host.scheduler.is_active() {
+                            host.state.advance_frame();
+                        }
+                        if host.scheduler.is_active() {
+                            match host.state.render() {
+                                Ok(_) => {
+                                    host.scheduler
+                                        .set_frame_policy(host.state.app.frame_policy());
+                                    host.scheduler
+                                        .set_continuous_redraw(host.state.animations_active);
+                                }
+                                Err(error) => match surface_error_action(&error) {
+                                    SurfaceErrorAction::Reconfigure => {
+                                        host.state.reconfigure_surface()
+                                    }
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        host.scheduler.set_occluded(true);
+                                    }
+                                    SurfaceErrorAction::Report => {
+                                        log::error!("render error: {error:?}");
+                                    }
+                                },
+                            }
+                            requests = host.state.app.take_auxiliary_window_requests();
+                            close_auxiliary = window_id != primary_window
+                                && host.state.app.window_close_requested();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if close_auxiliary {
+                if let Some(closed) = windows.remove(&window_id) {
+                    let host_id = closed.host_id;
+                    let app = closed.state.into_app();
+                    if let Some(primary) = windows.get_mut(&primary_window) {
+                        primary.state.app.auxiliary_window_closed(host_id, app);
+                        primary.state.window.request_redraw();
+                    }
+                }
+                return;
+            }
+
+            for request in requests {
+                let host_id = HostWindowId(next_host_id);
+                next_host_id += 1;
+                let (spec, app) = request.into_parts();
+                let window = match target.create_window(desktop_window_attributes(&spec)) {
+                    Ok(window) => Arc::new(window),
+                    Err(error) => {
+                        if let Some(primary) = windows.get_mut(&primary_window) {
+                            primary
+                                .state
+                                .app
+                                .auxiliary_window_open_failed(app, &anyhow::Error::new(error));
+                            primary.state.window.request_redraw();
+                        }
+                        continue;
+                    }
+                };
+                window.set_ime_allowed(true);
+                let window_id = window.id();
+                match pollster::block_on(HostState::new_with_app(
+                    Arc::clone(&window),
+                    spec.clear_color,
+                    app,
+                )) {
+                    Ok(state) => {
+                        window.request_redraw();
+                        windows.insert(
+                            window_id,
+                            DesktopWindowHost {
+                                host_id,
+                                state,
+                                scheduler: FrameScheduler::default(),
+                            },
+                        );
+                    }
+                    Err((error, app)) => {
+                        if let Some(primary) = windows.get_mut(&primary_window) {
+                            primary.state.app.auxiliary_window_open_failed(app, &error);
+                            primary.state.window.request_redraw();
+                        }
+                    }
+                }
+            }
+        }
+        Event::Suspended => {
+            for host in windows.values_mut() {
+                host.scheduler.set_suspended(true);
+            }
+        }
+        Event::Resumed => {
+            for host in windows.values_mut() {
+                if host.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                    host.state.reset_frame_clock();
+                }
+            }
+        }
+        Event::AboutToWait => {
+            let mut control_flow = ControlFlow::Wait;
+            for host in windows.values_mut() {
+                host.scheduler.request_redraw_if_due(&host.state.window);
+                control_flow = merge_control_flow(control_flow, host.scheduler.control_flow());
+            }
+            target.set_control_flow(control_flow);
+        }
+        _ => {}
+    })?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_control_flow(left: ControlFlow, right: ControlFlow) -> ControlFlow {
+    match (left, right) {
+        (ControlFlow::Poll, _) | (_, ControlFlow::Poll) => ControlFlow::Poll,
+        (ControlFlow::Wait, value) | (value, ControlFlow::Wait) => value,
+        (ControlFlow::WaitUntil(left), ControlFlow::WaitUntil(right)) => {
+            ControlFlow::WaitUntil(Instant::min(left, right))
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WebMultiWindowApplication<U: MultiWindowEuiApplication> {
+    app: U,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<U> {
+    fn init() -> Self {
+        Self { app: U::init() }
+    }
+
+    fn runtime(&self) -> &UiRuntime {
+        self.app.runtime()
+    }
+
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        self.app.runtime_mut()
+    }
+
+    fn input_config() -> InputConfig {
+        U::input_config()
+    }
+
+    fn process_input(&mut self, input: &InputFrame, size: Vec2) {
+        self.app.process_input(input, size);
+    }
+
+    fn observe_host_frame(&mut self, stats: HostFrameStats) {
+        self.app.observe_host_frame(stats);
+    }
+
+    fn needs_continuous_redraw(&self) -> bool {
+        self.app.needs_continuous_redraw()
+    }
+
+    fn frame_policy(&self) -> FramePolicy {
+        self.app.frame_policy()
+    }
+
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        self.app.ui_debug_mode()
+    }
+
+    fn take_clipboard_text(&mut self) -> Option<String> {
+        self.app.take_clipboard_text()
+    }
+
+    fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
+        self.app.update(input, size)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        let output = self.app.process_frame(frame, size);
+        let error = anyhow::anyhow!("auxiliary EUI windows are unavailable on the Web host");
+        for request in self.app.take_auxiliary_window_requests() {
+            let (_spec, app) = request.into_parts();
+            self.app.auxiliary_window_open_failed(app, &error);
+        }
+        output
+    }
+}
+
+/// Web currently has one canvas. Requests are returned through the failure callback.
+#[cfg(target_arch = "wasm32")]
+pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+    run_app::<WebMultiWindowApplication<U>>(spec)
 }
 
 /// Launch an EUI application in the shared browser winit/wgpu host.
@@ -415,7 +770,20 @@ struct HostState<'a, U: EuiApplication> {
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
     async fn new(window: Arc<Window>, clear_color: Color) -> anyhow::Result<Self> {
-        let bootstrap = initialize(Arc::clone(&window)).await?;
+        Self::new_with_app(window, clear_color, U::init())
+            .await
+            .map_err(|(error, _app)| error)
+    }
+
+    async fn new_with_app(
+        window: Arc<Window>,
+        clear_color: Color,
+        mut app: U,
+    ) -> Result<Self, (anyhow::Error, U)> {
+        let bootstrap = match initialize(Arc::clone(&window)).await {
+            Ok(bootstrap) => bootstrap,
+            Err(error) => return Err((error.into(), app)),
+        };
         let scale = window.scale_factor() as f32;
         let logical_size = Vec2::new(
             bootstrap.config.width as f32 / scale,
@@ -429,13 +797,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             logical_size.y.round() as u32,
         );
 
-        let mut app = U::init();
         app.runtime_mut().set_scale_factor(scale);
         renderer.update_font_atlas(&bootstrap.context, &app.runtime().font_atlas());
         renderer.update_image_atlas(&bootstrap.context, &app.runtime().image_atlas());
 
         let mut input = InputManager::new();
-        input.apply_config(U::input_config())?;
+        if let Err(error) = input.apply_config(U::input_config()) {
+            return Err((error.into(), app));
+        }
         input.set_pointer_scale_factor(scale);
         let mut state = Self {
             window,
@@ -456,6 +825,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         state.update_ui(&InputFrame::default());
         Ok(state)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn into_app(self) -> U {
+        self.app
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
@@ -602,22 +976,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 }
 
 fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
-    match event {
+    matches!(
+        event,
         WindowEvent::Resized(_)
-        | WindowEvent::ScaleFactorChanged { .. }
-        | WindowEvent::Focused(_)
-        | WindowEvent::KeyboardInput { .. }
-        | WindowEvent::ModifiersChanged(_)
-        | WindowEvent::Ime(_)
-        | WindowEvent::CursorMoved { .. }
-        | WindowEvent::CursorLeft { .. }
-        | WindowEvent::MouseInput { .. }
-        | WindowEvent::MouseWheel { .. }
-        | WindowEvent::PinchGesture { .. }
-        | WindowEvent::RotationGesture { .. }
-        | WindowEvent::PanGesture { .. } => true,
-        _ => false,
-    }
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Focused(_)
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Ime(_)
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. }
+            | WindowEvent::PanGesture { .. }
+    )
 }
 
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
@@ -627,5 +1001,47 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
         CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_window_control_flow_uses_the_most_eager_window() {
+        let later = Instant::now() + std::time::Duration::from_secs(2);
+        let earlier = Instant::now() + std::time::Duration::from_secs(1);
+        assert_eq!(
+            merge_control_flow(ControlFlow::Wait, ControlFlow::WaitUntil(later)),
+            ControlFlow::WaitUntil(later)
+        );
+        assert_eq!(
+            merge_control_flow(
+                ControlFlow::WaitUntil(later),
+                ControlFlow::WaitUntil(earlier)
+            ),
+            ControlFlow::WaitUntil(earlier)
+        );
+        assert_eq!(
+            merge_control_flow(ControlFlow::Poll, ControlFlow::WaitUntil(earlier)),
+            ControlFlow::Poll
+        );
+    }
+
+    #[test]
+    fn window_spec_carries_optional_auxiliary_position() {
+        let spec = WindowSpec::new("Aux", (800, 600)).with_position(120, 80);
+        assert_eq!(spec.position, Some((120, 80)));
+        assert_eq!(spec.initial_size, (800, 600));
+    }
+
+    #[test]
+    fn window_spec_opts_into_title_bar_overlay() {
+        let system = WindowSpec::new("System", (800, 600));
+        let overlay = WindowSpec::new("Overlay", (800, 600)).with_title_bar_overlay();
+
+        assert_eq!(system.title_bar_style, WindowTitleBarStyle::System);
+        assert_eq!(overlay.title_bar_style, WindowTitleBarStyle::Overlay);
     }
 }

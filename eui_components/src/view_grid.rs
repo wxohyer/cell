@@ -353,7 +353,7 @@ impl Widget for WorkbenchSplitView {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.phase() != UiEventPhase::Target || !self.split_visible {
+        if !self.split_visible {
             return;
         }
         let UiEventKind::Pointer(pointer) = &event.kind else {
@@ -362,7 +362,21 @@ impl Widget for WorkbenchSplitView {
         if pointer.button != PointerButton::Primary {
             return;
         }
-        let hit = rect_contains(self.splitter_hit, pointer.position);
+        let hit = !matches!(
+            pointer.kind,
+            PointerEventKind::Leave | PointerEventKind::Cancel
+        ) && rect_contains(self.splitter_hit, pointer.position);
+        if ctx.phase() == UiEventPhase::Bubble && !self.splitter_dragging {
+            if self.splitter_hovered != hit {
+                self.splitter_hovered = hit;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
         self.splitter_hovered = hit;
         match pointer.kind {
             PointerEventKind::Down if hit => {
@@ -1151,6 +1165,22 @@ impl WorkbenchViewGrid {
         self.pending_transfer.take()
     }
 
+    pub fn request_float(&mut self, view: &str) -> bool {
+        let Some((group_index, _tab_id)) = self.view_location(view) else {
+            return false;
+        };
+        self.pending_transfer = Some(ViewTransferRequest {
+            kind: ViewTransferKind::Float,
+            view: view.to_owned(),
+            source_group: self.groups[group_index].key.clone(),
+            target_group: None,
+            direction: ViewDropDirection::Center,
+            index: 0,
+        });
+        self.dirty = true;
+        true
+    }
+
     pub fn complete_copy(&mut self, request: &ViewTransferRequest, view: WorkbenchView) -> bool {
         if request.kind != ViewTransferKind::Copy || self.view_location(&request.view).is_none() {
             return false;
@@ -1623,6 +1653,28 @@ impl Widget for WorkbenchViewGrid {
         if pointer.button != PointerButton::Primary {
             return;
         }
+        if ctx.phase() == UiEventPhase::Bubble
+            && self.split_drag.is_none()
+            && self.hovered_splitter.is_some()
+            && matches!(
+                pointer.kind,
+                PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
+            )
+        {
+            let previous = self.hovered_splitter;
+            self.hovered_splitter = if pointer.kind == PointerEventKind::Move {
+                self.splitters
+                    .iter()
+                    .find(|splitter| rect_contains(splitter.hit, pointer.position))
+                    .map(|splitter| splitter.split_id)
+            } else {
+                None
+            };
+            if self.hovered_splitter != previous {
+                self.dirty = true;
+                ctx.request_paint();
+            }
+        }
         if ctx.phase() == UiEventPhase::Target
             && (self.split_drag.is_some()
                 || self
@@ -1638,7 +1690,10 @@ impl Widget for WorkbenchViewGrid {
             let changed = self.update_splitter_drag(
                 pointer.position,
                 pointer.pressed || pointer.kind == PointerEventKind::Down,
-                pointer.kind == PointerEventKind::Up,
+                matches!(
+                    pointer.kind,
+                    PointerEventKind::Up | PointerEventKind::Cancel
+                ),
             );
             if changed {
                 ctx.request_layout();
@@ -2181,12 +2236,130 @@ mod tests {
         let light = Theme::light();
         grid.apply_theme(&light);
 
+        assert_eq!(grid.style().splitter_size, 1.0);
+        assert_eq!(grid.style().tabs.container.border_width, 1.0);
         assert_eq!(grid.style().background, light.palette.canvas);
         assert_eq!(grid.style().drop_border, light.palette.accent);
         assert!(grid.groups.iter().all(|group| {
             group.tabs.style().bar_background == light.palette.surface
                 && group.tabs.style().active_text_color == light.palette.text
         }));
+    }
+
+    #[test]
+    fn group_splitter_hover_clears_over_group_content() {
+        let size = Vec2::new(900.0, 600.0);
+        let mut scene = UiScene::new(two_group_grid());
+        scene.update(size, UiInput::default());
+        let splitter_center = {
+            let grid = scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap();
+            (grid.splitters[0].hit.min + grid.splitters[0].hit.max) * 0.5
+        };
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: splitter_center,
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .hovered_splitter
+                .is_some()
+        );
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(100.0, 100.0),
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .hovered_splitter
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn split_in_group_hover_clears_over_pane_content() {
+        let size = Vec2::new(600.0, 400.0);
+        let mut split = WorkbenchSplitView::new(
+            Box::new(Label::new("primary")),
+            Box::new(Label::new("secondary")),
+            ViewSplitAxis::Horizontal,
+        );
+        split.set_split_visible(true);
+        let mut scene = UiScene::new(split);
+        scene.update(size, UiInput::default());
+        let splitter_center = {
+            let split = scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchSplitView>()
+                .unwrap();
+            (split.splitter_hit.min + split.splitter_hit.max) * 0.5
+        };
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: splitter_center,
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchSplitView>()
+                .unwrap()
+                .splitter_hovered
+        );
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(80.0, 80.0),
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            !scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchSplitView>()
+                .unwrap()
+                .splitter_hovered
+        );
     }
 
     #[test]

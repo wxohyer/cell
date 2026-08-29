@@ -22,12 +22,13 @@ Label {
   layout-control-icon-color: token(color.muted);
 
   title-bar-height: 35;
+  title-bar-leading-inset: 78;
   activity-bar-width: 48;
   status-bar-height: 22;
   editor-min-width: 320;
   editor-min-height: 180;
-  splitter-size: 1;
-  splitter-hit-extend: 4;
+  splitter-size: 4;
+  splitter-hit-extend: 3;
   layout-control-width: 26;
   layout-control-gap: 2;
   layout-control-inset: 6;
@@ -112,7 +113,7 @@ Label {
   selection-indicator-color: token(color.accent);
 }
 
-/* Shared sash contract for every nested workbench DockPanel. */
+/* Editor groups stay flush: unlike outer Workbench regions, they use a one-pixel sash. */
 .wb-editor-area {
   padding: 0;
   background: token(color.canvas);

@@ -121,6 +121,15 @@ workbench.restore(&saved);
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前
 Theme，并生成字段级 Patch，不会因为一条 CSS 属性冻结整份默认样式。
 
+Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：相邻区域各自由
+1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时
+整条 sash 使用 Accent 高亮。Editor View Group 属于内容内部切分，只使用无额外缝隙的
+1 px splitter，避免文档组之间出现粗分栏。
+
+当宿主使用透明 Overlay Title Bar 时，可通过声明式属性 `title-bar-leading-inset` 为 macOS
+交通灯或其它平台窗口按钮预留水平空间。该属性只移动 Workbench 标题文字，不改变命令中心
+和右侧布局控制的对齐方式。
+
 ### Editor View Grid
 
 `WorkbenchViewGrid` 只管理 View Widget 和 Group 布局，不解释文件、代码编辑器、预览或

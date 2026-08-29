@@ -108,6 +108,7 @@
               <Button class="wb-toolbar-button" text="Split View" on-click="toggle-split-view"/>
               <Button class="wb-toolbar-button" text="Split Axis" on-click="toggle-split-axis"/>
               <Button class="wb-toolbar-button" text="Pin View" on-click="pin-workbench-view"/>
+              <Button class="wb-toolbar-button" text="Float View" on-click="float-workbench-view"/>
             </HBox>
           </VBox>
         </Frame>

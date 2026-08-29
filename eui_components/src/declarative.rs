@@ -337,6 +337,7 @@ pub fn register_declarative_factories(
     workbench_descriptor.actions = [UiActionKind::Resized, UiActionKind::ViewChanged].to_vec();
     workbench_descriptor.style_properties = [
         "title-bar-height",
+        "title-bar-leading-inset",
         "activity-bar-width",
         "status-bar-height",
         "primary-min-size",
@@ -434,6 +435,7 @@ pub fn register_declarative_factories(
             };
         }
         style_number!(title_bar_height, "title-bar-height");
+        style_number!(title_bar_leading_inset, "title-bar-leading-inset");
         style_number!(activity_bar_width, "activity-bar-width");
         style_number!(status_bar_height, "status-bar-height");
         style_number!(primary_min_size, "primary-min-size");
@@ -925,6 +927,7 @@ mod tests {
             r#"
             .styled-workbench {
               title-background: token(color.elevated);
+              title-bar-leading-inset: 78;
               splitter-hover-color: token(color.accent);
               splitter-size: 3;
               layout-control-width: 30;
@@ -941,6 +944,7 @@ mod tests {
         let workbench = root.as_any().downcast_ref::<Workbench>().unwrap();
 
         assert_eq!(workbench.style().title_background, light.palette.elevated);
+        assert_eq!(workbench.style().title_bar_leading_inset, 78.0);
         assert_eq!(workbench.style().splitter_hover, light.palette.accent);
         assert_eq!(workbench.style().splitter_size, 3.0);
         assert_eq!(workbench.style().layout_control_width, 30.0);

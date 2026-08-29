@@ -169,6 +169,7 @@ pub struct TabStyle {
     pub font_size: f32,
     pub tab_min_width: f32,
     pub tab_bar_height: f32,
+    pub tab_vertical_inset: f32,
     pub tab_corner_radii: CornerRadii,
     pub active_tab_color: Color32,
     pub inactive_tab_color: Color32,
@@ -209,6 +210,7 @@ impl TabStyle {
             font_size: theme.typography.text.font_size,
             tab_min_width: 80.0,
             tab_bar_height: 36.0,
+            tab_vertical_inset: 0.0,
             tab_corner_radii: CornerRadii::new(8.0, 8.0, 0.0, 0.0),
             active_tab_color: palette.elevated,
             inactive_tab_color: palette.surface,
@@ -235,7 +237,7 @@ impl TabStyle {
 struct TabLayout {
     bounds: Rect,
     text_origin: Vec2,
-    text_max_width: f32,
+    text_clip: Rect,
     close_rect: Option<Rect>,
 }
 
@@ -422,6 +424,9 @@ impl TabView {
     }
 
     pub fn tab_at(&self, position: Vec2) -> Option<(usize, TabId)> {
+        if !rect_contains(self.tab_bar_bounds, position) {
+            return None;
+        }
         self.layouts
             .iter()
             .enumerate()
@@ -430,6 +435,9 @@ impl TabView {
     }
 
     pub fn close_button_at(&self, position: Vec2) -> Option<TabId> {
+        if !rect_contains(self.tab_bar_bounds, position) {
+            return None;
+        }
         self.layouts.iter().enumerate().find_map(|(index, layout)| {
             layout
                 .close_rect
@@ -693,38 +701,72 @@ impl Widget for TabView {
             self.tab_bar_bounds = new_bar_bounds;
         }
 
-        cursor_x = self.tab_bar_bounds.min.x;
+        let tab_widths = self
+            .pages
+            .iter()
+            .zip(label_sizes.iter())
+            .map(|(page, label_size)| {
+                let close_extra = if page.closable && !page.pinned {
+                    self.style.close_button_size.x + self.style.close_button_padding
+                } else {
+                    0.0
+                };
+                (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
+                    .max(self.style.tab_min_width)
+            })
+            .collect::<Vec<_>>();
+        let active_end = self.active.map_or(0.0, |active| {
+            tab_widths.iter().take(active + 1).sum::<f32>() + self.style.tab_spacing * active as f32
+        });
+        let scroll_offset = (active_end - self.tab_bar_bounds.width()).max(0.0);
+        cursor_x = self.tab_bar_bounds.min.x - scroll_offset;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
             let label_size = label_sizes[index];
-            let close_extra = if page.closable && !page.pinned {
-                self.style.close_button_size.x + self.style.close_button_padding
-            } else {
-                0.0
-            };
-            let tab_width = (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
-                .max(self.style.tab_min_width);
-            let tab_max_x = (cursor_x + tab_width).min(self.tab_bar_bounds.max.x);
+            let tab_width = tab_widths[index];
+            let tab_max_x = cursor_x + tab_width;
+            let vertical_inset = self
+                .style
+                .tab_vertical_inset
+                .max(0.0)
+                .min(self.tab_bar_bounds.height() * 0.5);
             let tab_bounds = Rect::from_min_max(
-                Vec2::new(cursor_x, self.tab_bar_bounds.min.y),
-                Vec2::new(tab_max_x, self.tab_bar_bounds.max.y),
+                Vec2::new(cursor_x, self.tab_bar_bounds.min.y + vertical_inset),
+                Vec2::new(tab_max_x, self.tab_bar_bounds.max.y - vertical_inset),
             );
             let text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
             let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
-            if page.closable && !page.pinned {
+            let close_visible = page.closable
+                && !page.pinned
+                && tab_bounds.width()
+                    >= self.style.tab_padding.x * 2.0
+                        + self.style.close_button_size.x
+                        + self.style.close_button_padding;
+            if close_visible {
                 text_area_max -= self.style.close_button_size.x + self.style.close_button_padding;
             }
             let available_width = (text_area_max - text_area_min).max(0.0);
             let text_origin = Vec2::new(
                 text_area_min + (available_width - label_size.x).max(0.0) * 0.5,
-                tab_bounds.min.y + (bar_height - label_size.y).max(0.0) * 0.5,
+                tab_bounds.min.y + (tab_bounds.height() - label_size.y).max(0.0) * 0.5,
             );
-            let text_max_width = available_width;
+            let text_clip = Rect::from_min_max(
+                Vec2::new(
+                    text_area_min.max(self.tab_bar_bounds.min.x),
+                    tab_bounds.min.y.max(self.tab_bar_bounds.min.y),
+                ),
+                Vec2::new(
+                    text_area_max
+                        .min(self.tab_bar_bounds.max.x)
+                        .max(text_area_min.max(self.tab_bar_bounds.min.x)),
+                    tab_bounds.max.y.min(self.tab_bar_bounds.max.y),
+                ),
+            );
 
-            let close_rect = if page.closable {
+            let close_rect = if close_visible {
                 let close_max_x = tab_bounds.max.x - self.style.tab_padding.x;
                 let close_min_x = close_max_x - self.style.close_button_size.x;
-                let close_min_y =
-                    tab_bounds.min.y + (bar_height - self.style.close_button_size.y).max(0.0) * 0.5;
+                let close_min_y = tab_bounds.min.y
+                    + (tab_bounds.height() - self.style.close_button_size.y).max(0.0) * 0.5;
                 let close_max_y = close_min_y + self.style.close_button_size.y;
                 Some(Rect::from_min_max(
                     Vec2::new(close_min_x, close_min_y),
@@ -737,7 +779,7 @@ impl Widget for TabView {
             layouts.push(TabLayout {
                 bounds: tab_bounds,
                 text_origin,
-                text_max_width,
+                text_clip,
                 close_rect,
             });
             cursor_x = tab_bounds.max.x + self.style.tab_spacing;
@@ -747,7 +789,7 @@ impl Widget for TabView {
             || self.layouts.iter().zip(layouts.iter()).any(|(a, b)| {
                 a.bounds != b.bounds
                     || a.text_origin != b.text_origin
-                    || a.text_max_width != b.text_max_width
+                    || a.text_clip != b.text_clip
                     || a.close_rect != b.close_rect
             });
         if layouts_changed {
@@ -802,6 +844,9 @@ impl Widget for TabView {
             renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
         }
 
+        if self.tab_bar_visibility == TabBarVisibility::Visible {
+            renderer.push_clip(self.tab_bar_bounds);
+        }
         for (index, page) in self.pages.iter().enumerate().take(self.layouts.len()) {
             let layout = &self.layouts[index];
             let mut color = self.style.inactive_tab_color;
@@ -841,13 +886,20 @@ impl Widget for TabView {
                 );
             }
 
-            renderer.draw_text(
-                layout.text_origin,
-                &page.title,
-                text_color,
-                self.style.font_size,
-                Some(layout.text_max_width),
-            );
+            if layout.text_clip.width() > 0.0 {
+                // A tab title is always a single line. Clip overflow instead of
+                // passing a wrap width to the text layout, which made the last
+                // word or character spill onto a second line in narrow panels.
+                renderer.push_clip(layout.text_clip);
+                renderer.draw_text(
+                    layout.text_origin,
+                    &page.title,
+                    text_color,
+                    self.style.font_size,
+                    None,
+                );
+                renderer.pop_clip();
+            }
 
             if let Some(close_rect) = layout.close_rect {
                 let mut icon_color = self.style.close_icon_color;
@@ -879,6 +931,9 @@ impl Widget for TabView {
                     false,
                 );
             }
+        }
+        if self.tab_bar_visibility == TabBarVisibility::Visible {
+            renderer.pop_clip();
         }
 
         if let Some(page) = self.active_page() {
@@ -988,6 +1043,29 @@ mod tests {
         assert_eq!(tabs.active_key(), Some("search"));
         assert_eq!(tabs.tab_bar_bounds().height(), 0.0);
         assert_eq!(tabs.content_bounds().min, Vec2::new(24.0, 24.0));
+    }
+
+    #[test]
+    fn narrow_tab_bar_clips_single_line_titles_and_skips_zero_width_tabs() {
+        let mut style = TabStyle::default();
+        style.outer_padding = Vec2::ZERO;
+        style.content_padding = Vec2::ZERO;
+        style.tab_padding = Vec2::new(8.0, 4.0);
+        style.tab_min_width = 0.0;
+        style.tab_bar_height = 32.0;
+        let mut tabs = TabView::with_style(style);
+        tabs.push_with_widget("PROBLEMS", crate::Label::new(""));
+        tabs.push_with_widget("OUTPUT", crate::Label::new(""));
+        tabs.push_with_widget("TERMINAL", crate::Label::new(""));
+        tabs.set_active(tabs.pages()[2].id());
+        tabs.layout(Vec2::ZERO, Vec2::new(92.0, 120.0));
+
+        assert!(tabs.layouts.iter().all(|layout| {
+            layout.bounds.width() > 0.0 && layout.text_clip.height() == layout.bounds.height()
+        }));
+        assert_eq!(tabs.layouts.len(), tabs.pages.len());
+        let active = tabs.active.unwrap();
+        assert!(tabs.layouts[active].bounds.max.x <= tabs.tab_bar_bounds.max.x + f32::EPSILON);
     }
 
     #[test]

@@ -57,6 +57,7 @@ getrandom = "0.3.4"
 image = { version = "0.25.10", default-features = false }
 js-sys = "0.3"
 log = "0.4.33"
+muda = { version = "0.19.3", default-features = false }
 pollster = "0.4.0"
 quick-xml = "0.41.0"
 serde = { version = "1.0.229", features = ["derive"] }

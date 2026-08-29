@@ -1,6 +1,6 @@
 use eui::{
-    Renderer, TabBarVisibility, TabPage, TabView, Widget, WidgetId, WidgetInvalidation, WidgetRef,
-    WidgetVisibility,
+    Renderer, TabBarVisibility, TabPage, TabStyle, TabView, Widget, WidgetId, WidgetInvalidation,
+    WidgetRef, WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -9,6 +9,23 @@ use uuid::Uuid;
 pub struct SideBarPageInfo {
     pub key: String,
     pub title: String,
+}
+
+/// A movable Side Bar page with its retained widget content.
+pub struct SideBarPage {
+    pub key: String,
+    pub title: String,
+    content: WidgetRef,
+}
+
+impl SideBarPage {
+    pub fn new(key: impl Into<String>, title: impl Into<String>, content: WidgetRef) -> Self {
+        Self {
+            key: key.into(),
+            title: title.into(),
+            content,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,18 +72,8 @@ pub struct SideBarHost {
 
 impl SideBarHost {
     pub fn new() -> Self {
-        let mut tabs = TabView::new();
+        let mut tabs = TabView::with_style(side_bar_tab_style(&eui::Theme::default()));
         tabs.set_tab_bar_visibility(TabBarVisibility::Hidden);
-        {
-            let style = tabs.style_mut();
-            style.outer_padding = Vec2::ZERO;
-            style.content_padding = Vec2::ZERO;
-            style.bar_content_gap = 0.0;
-            style.container.background = None;
-            style.container.border_color = None;
-            style.container.border_width = 0.0;
-            style.container.corner_radii = CornerRadii::ZERO;
-        }
         Self {
             id: Uuid::new_v4(),
             pages: Vec::new(),
@@ -91,18 +98,48 @@ impl SideBarHost {
         title: impl Into<String>,
         content: WidgetRef,
     ) -> bool {
-        let key = key.into();
-        if key.is_empty() || self.pages.iter().any(|page| page.key == key) {
+        let index = self.pages.len();
+        self.insert_page(index, SideBarPage::new(key, title, content))
+    }
+
+    pub fn insert_page(&mut self, index: usize, page: SideBarPage) -> bool {
+        if page.key.is_empty() || self.pages.iter().any(|current| current.key == page.key) {
             return false;
         }
-        let title = title.into();
-        let mut page = TabPage::with_widget(title.clone(), content);
-        page.set_key(Some(key.clone()));
-        self.tabs.push_page(page);
-        self.pages.push(SideBarPageInfo { key, title });
+        let index = index.min(self.pages.len());
+        let mut tab = TabPage::with_widget(page.title.clone(), page.content);
+        tab.set_key(Some(page.key.clone()));
+        self.tabs.insert_page(index, tab);
+        self.pages.insert(
+            index,
+            SideBarPageInfo {
+                key: page.key,
+                title: page.title,
+            },
+        );
         self.layout_dirty = true;
         self.dirty = true;
         true
+    }
+
+    pub fn take_page(&mut self, key: &str) -> Option<SideBarPage> {
+        let index = self.pages.iter().position(|page| page.key == key)?;
+        let tab = self
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.key() == Some(key))?
+            .id();
+        let page = self.tabs.take_page(tab)?;
+        let (_, title, _, _, _, content) = page.into_parts();
+        let info = self.pages.remove(index);
+        self.layout_dirty = true;
+        self.dirty = true;
+        Some(SideBarPage {
+            key: info.key,
+            title,
+            content,
+        })
     }
 
     pub fn pages(&self) -> &[SideBarPageInfo] {
@@ -151,6 +188,42 @@ impl SideBarHost {
         &mut self.tabs
     }
 
+    pub fn set_tab_bar_visibility(&mut self, visibility: TabBarVisibility) {
+        if self.tabs.tab_bar_visibility() != visibility {
+            self.tabs.set_tab_bar_visibility(visibility);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn tab_bar_bounds(&self) -> Rect {
+        self.tabs.tab_bar_bounds()
+    }
+
+    pub fn page_tab_at(&self, position: Vec2) -> Option<(usize, &str)> {
+        let (index, id) = self.tabs.tab_at(position)?;
+        self.tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == id)
+            .and_then(TabPage::key)
+            .map(|key| (index, key))
+    }
+
+    pub fn page_tab_bounds(&self, key: &str) -> Option<Rect> {
+        let id = self
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.key() == Some(key))
+            .map(TabPage::id)?;
+        self.tabs.tab_bounds(id)
+    }
+
+    pub fn tab_id(&self) -> WidgetId {
+        self.tabs.id()
+    }
+
     pub fn style(&self) -> &SideBarHostStyle {
         &self.style
     }
@@ -195,9 +268,14 @@ impl Widget for SideBarHost {
 
     fn preferred_size(&self) -> Vec2 {
         let content = self.tabs.preferred_size();
+        let title_height = if self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden {
+            self.style.title_height
+        } else {
+            0.0
+        };
         Vec2::new(
             self.style.preferred_width.max(content.x),
-            self.style.title_height + content.y,
+            title_height + content.y,
         )
     }
 
@@ -214,7 +292,11 @@ impl Widget for SideBarHost {
         if !self.visible {
             return;
         }
-        let title_height = self.style.title_height.min(max_size.y).max(0.0);
+        let title_height = if self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden {
+            self.style.title_height.min(max_size.y).max(0.0)
+        } else {
+            0.0
+        };
         self.tabs.layout(
             Vec2::new(origin.x, origin.y + title_height),
             Vec2::new(max_size.x, (max_size.y - title_height).max(0.0)),
@@ -223,7 +305,7 @@ impl Widget for SideBarHost {
             let preferred = toolbar.preferred_size();
             let size = Vec2::new(
                 preferred.x.min(max_size.x * 0.5),
-                preferred.y.min(title_height),
+                preferred.y.min(self.style.title_height),
             );
             toolbar.layout(
                 Vec2::new(origin.x + max_size.x - size.x - 6.0, origin.y),
@@ -242,21 +324,23 @@ impl Widget for SideBarHost {
             return;
         }
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        let title_bounds = Rect::from_min_max(
-            self.bounds.min,
-            Vec2::new(
-                self.bounds.max.x,
-                (self.bounds.min.y + self.style.title_height).min(self.bounds.max.y),
-            ),
-        );
-        renderer.draw_rect(title_bounds, Some(self.style.title_background), None);
-        renderer.draw_text(
-            title_bounds.min + Vec2::new(12.0, 11.0),
-            self.active_title(),
-            self.style.title,
-            11.0,
-            Some((title_bounds.width() - 24.0).max(0.0)),
-        );
+        if self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden {
+            let title_bounds = Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(
+                    self.bounds.max.x,
+                    (self.bounds.min.y + self.style.title_height).min(self.bounds.max.y),
+                ),
+            );
+            renderer.draw_rect(title_bounds, Some(self.style.title_background), None);
+            renderer.draw_text(
+                title_bounds.min + Vec2::new(12.0, 11.0),
+                self.active_title(),
+                self.style.title,
+                11.0,
+                Some((title_bounds.width() - 24.0).max(0.0)),
+            );
+        }
         renderer.render_widget(&self.tabs);
         if let Some(toolbar) = &self.toolbar {
             renderer.render_widget(toolbar.as_ref());
@@ -307,6 +391,7 @@ impl Widget for SideBarHost {
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if self.theme_managed {
             self.style = SideBarHostStyle::from_theme(theme);
+            *self.tabs.style_mut() = side_bar_tab_style(theme);
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -321,6 +406,32 @@ impl Widget for SideBarHost {
     }
 }
 
+fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
+    let mut style = TabStyle::from_theme(theme);
+    style.container.background = None;
+    style.container.border_color = None;
+    style.container.border_width = 0.0;
+    style.container.corner_radii = CornerRadii::ZERO;
+    style.outer_padding = Vec2::ZERO;
+    style.content_padding = Vec2::ZERO;
+    style.bar_content_gap = 0.0;
+    style.tab_padding = Vec2::new(9.0, 5.0);
+    style.tab_spacing = 2.0;
+    style.font_size = 10.5;
+    style.tab_min_width = 0.0;
+    style.tab_bar_height = 35.0;
+    style.tab_vertical_inset = 4.0;
+    style.tab_corner_radii = CornerRadii::same(4.0);
+    style.bar_background = theme.palette.surface;
+    style.active_tab_color = theme.palette.field;
+    style.inactive_tab_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+    style.hover_tab_color = theme.palette.elevated;
+    style.active_text_color = theme.palette.text;
+    style.inactive_text_color = theme.palette.muted;
+    style.hover_text_color = theme.palette.text;
+    style
+}
+
 #[cfg(test)]
 mod tests {
     use eui::Label;
@@ -328,16 +439,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pages_switch_by_stable_key_and_keep_the_tab_bar_hidden() {
+    fn pages_switch_by_stable_key_and_keep_the_default_tab_bar_hidden() {
         let mut host = SideBarHost::new();
         host.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
         host.add_page("search", "SEARCH", Box::new(Label::new("results")));
 
         assert!(host.set_active_key("search"));
         assert_eq!(host.active_key(), Some("search"));
-        assert_eq!(host.tabs().tab_bar_visibility(), TabBarVisibility::Hidden);
+        assert_eq!(
+            host.tabs().tab_bar_visibility(),
+            eui::TabBarVisibility::Hidden
+        );
         assert_eq!(host.tabs().style().container.border_width, 0.0);
         assert!(host.tabs().style().container.border_color.is_none());
+    }
+
+    #[test]
+    fn pages_move_between_hosts_without_rebuilding_content() {
+        let mut primary = SideBarHost::new();
+        let mut secondary = SideBarHost::new();
+        primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+
+        let page = primary.take_page("explorer").unwrap();
+        assert!(secondary.insert_page(1, page));
+        assert!(primary.pages().is_empty());
+        assert_eq!(
+            secondary
+                .pages()
+                .iter()
+                .map(|page| page.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["outline", "explorer"]
+        );
     }
 
     #[test]

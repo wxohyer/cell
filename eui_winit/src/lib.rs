@@ -31,6 +31,44 @@ use winit::{
     event_loop::{ControlFlow, EventLoop},
 };
 
+/// One command in a platform application menu.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeMenuItem {
+    pub command: String,
+    pub title: String,
+}
+
+impl NativeMenuItem {
+    pub fn new(command: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+            title: title.into(),
+        }
+    }
+}
+
+/// A named group in the platform application menu bar.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeMenuGroup {
+    pub title: String,
+    pub items: Vec<NativeMenuItem>,
+}
+
+impl NativeMenuGroup {
+    pub fn new(title: impl Into<String>, items: impl IntoIterator<Item = NativeMenuItem>) -> Self {
+        Self {
+            title: title.into(),
+            items: items.into_iter().collect(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+enum HostUserEvent {
+    NativeMenu(String),
+}
+
 /// How the platform title bar composes with the EUI content surface.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WindowTitleBarStyle {
@@ -191,6 +229,17 @@ pub trait EuiApplication: 'static {
         None
     }
 
+    /// Describes application-owned commands that should appear in the native
+    /// menu bar. The Web host ignores this platform capability.
+    fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
+        Vec::new()
+    }
+
+    /// Handles a command emitted by the native menu bar.
+    fn handle_native_menu_command(&mut self, _command: &str) -> bool {
+        false
+    }
+
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         self.runtime_mut().update_with_input(size, input)
     }
@@ -267,7 +316,8 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
-    let event_loop = EventLoop::new()?;
+    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    install_native_menu_event_handler(&event_loop);
     let attributes = desktop_window_attributes(&spec);
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(attributes)?);
@@ -278,6 +328,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.clear_color,
         spec.title_bar_style,
     ))?;
+    #[cfg(target_os = "macos")]
+    let native_menu_groups = state.app.native_menu_groups();
+    #[cfg(target_os = "macos")]
+    let mut native_menu = None;
     let mut scheduler = FrameScheduler::default();
     // Keep the scheduler active until the first RedrawRequested is delivered.
     // Some platforms may discard a redraw requested before `run` starts, so
@@ -328,8 +382,20 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
+            #[cfg(target_os = "macos")]
+            if native_menu.is_none() && !native_menu_groups.is_empty() {
+                match install_macos_menu(&native_menu_groups) {
+                    Ok(menu) => native_menu = Some(menu),
+                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                }
+            }
             if scheduler.set_suspended(false) == ActivityTransition::Resumed {
                 state.reset_frame_clock();
+            }
+        }
+        Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            if state.app.handle_native_menu_command(&command) {
+                window.request_redraw();
             }
         }
         Event::AboutToWait => {
@@ -352,7 +418,8 @@ struct DesktopWindowHost<U: MultiWindowEuiApplication> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
-    let event_loop = EventLoop::new()?;
+    let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+    install_native_menu_event_handler(&event_loop);
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
     window.set_ime_allowed(true);
@@ -370,6 +437,15 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             scheduler: FrameScheduler::default(),
         },
     )]);
+    #[cfg(target_os = "macos")]
+    let native_menu_groups = windows
+        .get(&primary_window)
+        .expect("primary window was just inserted")
+        .state
+        .app
+        .native_menu_groups();
+    #[cfg(target_os = "macos")]
+    let mut native_menu = None;
     let mut next_host_id = 1_u64;
     window.request_redraw();
 
@@ -504,10 +580,24 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
         }
         Event::Resumed => {
+            #[cfg(target_os = "macos")]
+            if native_menu.is_none() && !native_menu_groups.is_empty() {
+                match install_macos_menu(&native_menu_groups) {
+                    Ok(menu) => native_menu = Some(menu),
+                    Err(error) => log::error!("failed to install macOS application menu: {error}"),
+                }
+            }
             for host in windows.values_mut() {
                 if host.scheduler.set_suspended(false) == ActivityTransition::Resumed {
                     host.state.reset_frame_clock();
                 }
+            }
+        }
+        Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
+            if let Some(primary) = windows.get_mut(&primary_window)
+                && primary.state.app.handle_native_menu_command(&command)
+            {
+                primary.state.window.request_redraw();
             }
         }
         Event::AboutToWait => {
@@ -521,6 +611,47 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         _ => {}
     })?;
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn install_native_menu_event_handler(event_loop: &EventLoop<HostUserEvent>) {
+    #[cfg(target_os = "macos")]
+    {
+        let proxy = event_loop.create_proxy();
+        muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
+            let _ = proxy.send_event(HostUserEvent::NativeMenu(event.id.0));
+        }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = event_loop;
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_menu(groups: &[NativeMenuGroup]) -> anyhow::Result<muda::Menu> {
+    use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+    let menu = Menu::new();
+    let application = Submenu::new("Cell Workbench", true);
+    application.append(&PredefinedMenuItem::about(None, None))?;
+    application.append(&PredefinedMenuItem::separator())?;
+    application.append(&PredefinedMenuItem::services(None))?;
+    application.append(&PredefinedMenuItem::separator())?;
+    application.append(&PredefinedMenuItem::hide(None))?;
+    application.append(&PredefinedMenuItem::hide_others(None))?;
+    application.append(&PredefinedMenuItem::show_all(None))?;
+    application.append(&PredefinedMenuItem::separator())?;
+    application.append(&PredefinedMenuItem::quit(None))?;
+    menu.append(&application)?;
+
+    for group in groups {
+        let submenu = Submenu::new(&group.title, true);
+        for item in &group.items {
+            submenu.append(&MenuItem::with_id(&item.command, &item.title, true, None))?;
+        }
+        menu.append(&submenu)?;
+    }
+    menu.init_for_nsapp();
+    Ok(menu)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

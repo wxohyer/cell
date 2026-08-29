@@ -130,77 +130,6 @@ Label {
   selection-indicator-color: token(color.accent);
 }
 
-/* Editor groups stay flush: unlike outer Workbench regions, they use a one-pixel sash. */
-.wb-editor-area {
-  padding: 0;
-  background: token(color.canvas);
-  border-color: none;
-  splitter-size: 1;
-  splitter-highlight-size: 2;
-  splitter-hit-extend: 4;
-  splitter-color: token(color.border);
-  splitter-hover-color: token(color.accent);
-  splitter-active-color: token(color.accent);
-}
-
-/* Layout controls */
-.wb-layout-toolbar,
-.wb-toolbar-rows,
-.wb-toolbar-row {
-  background: token(color.surface);
-}
-
-.wb-layout-toolbar {
-  padding: 0;
-  border-color: token(color.border);
-  border-width: 1;
-}
-
-.wb-toolbar-rows {
-  padding: 7 10;
-  spacing: 6;
-  border-color: none;
-}
-
-.wb-toolbar-row {
-  padding: 0;
-  spacing: 6;
-  border-color: none;
-}
-
-.wb-toolbar-label {
-  min-width: 54;
-  padding: 4 5;
-  color: token(color.muted);
-  font-size: 10;
-}
-
-.wb-toolbar-status {
-  padding: 4 8;
-  color: token(color.muted);
-  font-size: 10;
-}
-
-.wb-toolbar-button {
-  min-size: 62 28;
-  padding: 4 8;
-  background: token(color.field);
-  hover-background: token(color.elevated);
-  pressed-background: token(color.border);
-  color: token(color.text);
-  border-color: token(color.border);
-  border-width: 1;
-  corner-radius: token(metric.corner-radius);
-  font-size: 10;
-}
-
-.wb-toolbar-button.wb-primary-button {
-  background: token(color.accent);
-  hover-background: token(color.accent);
-  border-color: token(color.accent);
-  color: token(color.on-accent);
-}
-
 .wb-code-area {
   padding: 10 12;
   spacing: 7;
@@ -225,13 +154,14 @@ Label {
 .wb-panel-tabs {
   outer-padding: 0;
   content-padding: 0;
-  tab-padding: 8 12;
-  tab-spacing: 2;
-  tab-min-width: 76;
+  tab-padding: 8 8;
+  tab-spacing: 3;
+  tab-min-width: 0;
   tab-bar-height: 35;
+  tab-vertical-inset: 6;
   bar-content-gap: 0;
   bar-background: token(color.surface);
-  active-tab-color: token(color.surface);
+  active-tab-color: token(color.field);
   inactive-tab-color: token(color.surface);
   hover-tab-color: token(color.elevated);
   active-text-color: token(color.text);

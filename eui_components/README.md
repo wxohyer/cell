@@ -21,7 +21,8 @@
   跨组移动、拖到四边创建 Group、Drop Zone、Group sash、锁定和布局快照恢复。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
-- `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，使用隐藏页签栏的 `TabView` 保留页面状态。
+- `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
+  `Workbench` 会显式启用紧凑单行页签。
 
 ## 边界
 
@@ -85,6 +86,11 @@ activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 
 ```
 
 状态 I/O 仍属于应用层；`eui_components` 不依赖 `cell_storage`。
+
+`Workbench` 会把其中 `SideBarHost` 的页面标题切换为 35 px 紧凑单行 Tab Bar；其它宿主继续
+使用原有隐藏页签/单标题模式。`Workbench` 识别 Primary 与
+Secondary `SideBarHost` 的 Tab 拖拽：越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，
+可投放区域使用 Accent 覆盖和边框反馈；释放后把完整 Widget 内容移动到目标 Host，不重建页面。
 
 声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
 `CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay`、`EditorWorkspaceShell` 和
@@ -175,6 +181,8 @@ splitter 比例、View 顺序、活动 View、活动 Group 和 Locked 状态进�
   `WorkbenchView` 后调用 `complete_copy`；
 - 拖出 ViewGrid 产生 `ViewTransferKind::Float` 请求。组件在宿主接受前保留原内容；宿主成功
   创建窗口后调用 `detach_view`，再把返回的 View 放入新窗口的 ViewGrid。
+- 编辑区 View 拖动超过阈值后显示跟随指针的 View 图标/标题浮层；Group Tab Bar 或内容四边的
+  Drop Zone 同时高亮，释放时才执行移动、分组、复制或 Floating 请求。
 
 Copy/Floating 使用两阶段协议，避免组件假装拥有业务内容工厂或平台窗口生命周期。
 

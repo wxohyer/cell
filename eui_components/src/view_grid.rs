@@ -501,6 +501,7 @@ impl WorkbenchViewGridStyle {
         tabs.font_size = 10.5;
         tabs.tab_min_width = 148.0;
         tabs.tab_bar_height = 28.0;
+        tabs.tab_vertical_inset = 3.0;
         tabs.tab_corner_radii = CornerRadii::same(4.0);
         tabs.close_button_size = Vec2::new(14.0, 14.0);
         tabs.close_button_padding = 4.0;
@@ -627,6 +628,7 @@ struct ViewDragCandidate {
 struct ViewDrag {
     group: String,
     tab: TabId,
+    position: Vec2,
 }
 
 #[derive(Clone)]
@@ -1381,15 +1383,29 @@ impl WorkbenchViewGrid {
                     self.view_drag = Some(ViewDrag {
                         group: candidate.group.clone(),
                         tab: candidate.tab,
+                        position,
                     });
                 }
-                if self.view_drag.is_some() {
+                if let Some(drag) = &mut self.view_drag {
+                    drag.position = position;
                     self.drop_target = self.drop_target_at(position);
                     self.dirty = true;
                 }
                 ViewDragOutcome::None
             }
             PointerEventKind::Up => {
+                if self.view_drag.is_none()
+                    && let Some(candidate) = &self.view_drag_candidate
+                    && (position - candidate.origin).length_squared()
+                        >= self.style.drag_threshold * self.style.drag_threshold
+                {
+                    self.view_drag = Some(ViewDrag {
+                        group: candidate.group.clone(),
+                        tab: candidate.tab,
+                        position,
+                    });
+                    self.drop_target = self.drop_target_at(position);
+                }
                 let drag = self.view_drag.take();
                 let target = self.drop_target.take();
                 let outcome = match (drag, target) {
@@ -1456,6 +1472,16 @@ impl WorkbenchViewGrid {
             .find(|page| page.id() == tab)
             .and_then(TabPage::key)
             .map(str::to_owned)
+    }
+
+    fn view_title_for_tab(&self, group: &str, tab: TabId) -> Option<&str> {
+        let index = self.group_index(group)?;
+        self.groups[index]
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == tab)
+            .map(TabPage::title)
     }
 
     fn drop_target_at(&self, position: Vec2) -> Option<ViewDropTarget> {
@@ -1657,6 +1683,38 @@ impl Widget for WorkbenchViewGrid {
                 target.bounds,
                 Some(self.style.drop_background),
                 Some(StrokeStyle::new(self.style.drop_border, 2.0)),
+            );
+        }
+        if let Some(drag) = &self.view_drag {
+            let title = self
+                .view_title_for_tab(&drag.group, drag.tab)
+                .unwrap_or("View");
+            let width = (title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 280.0);
+            let ghost = Rect::from_min_max(
+                drag.position + Vec2::new(14.0, 14.0),
+                drag.position + Vec2::new(14.0 + width, 44.0),
+            );
+            renderer.draw_rounded_rect(
+                ghost,
+                CornerRadii::same(5.0),
+                Some(self.style.tabs.active_tab_color),
+                Some(StrokeStyle::new(self.style.drop_border, 1.0)),
+            );
+            let icon = Rect::from_min_max(
+                ghost.min + Vec2::new(9.0, 9.0),
+                ghost.min + Vec2::new(20.0, 20.0),
+            );
+            renderer.draw_rect(
+                icon,
+                None,
+                Some(StrokeStyle::new(self.style.tabs.active_text_color, 1.0)),
+            );
+            renderer.draw_text(
+                ghost.min + Vec2::new(27.0, 9.0),
+                title,
+                self.style.tabs.active_text_color,
+                self.style.tabs.font_size,
+                Some((ghost.width() - 34.0).max(0.0)),
             );
         }
     }

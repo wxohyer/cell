@@ -4495,6 +4495,7 @@ impl Builder<'_> {
                 "font-size",
                 "tab-min-width",
                 "tab-bar-height",
+                "tab-vertical-inset",
                 "active-tab-color",
                 "inactive-tab-color",
                 "hover-tab-color",
@@ -4531,6 +4532,9 @@ impl Builder<'_> {
             }
             if let Some(value) = number(element, style, "tab-bar-height")? {
                 target.tab_bar_height = value;
+            }
+            if let Some(value) = number(element, style, "tab-vertical-inset")? {
+                target.tab_vertical_inset = value.max(0.0);
             }
             if let Some(value) = color(element, style, "active-tab-color")?.flatten() {
                 target.active_tab_color = value;

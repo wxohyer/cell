@@ -6,7 +6,7 @@ mod ui;
 use eui::{UiFrame, UiRuntime};
 use eui_winit::{
     AuxiliaryWindowRequest, EuiApplication, FrameOutput, HostWindowId, MultiWindowEuiApplication,
-    WindowChromeHitTest, WindowSpec, run_multi_window_app,
+    NativeMenuGroup, WindowChromeHitTest, WindowSpec, run_multi_window_app,
 };
 use floating::FloatingViewDemo;
 use math::Vec2;
@@ -61,6 +61,20 @@ impl EuiApplication for WorkbenchHostApp {
         match self {
             Self::Main(app) => app.window_chrome_hit_test(position, window_size),
             Self::Floating(_) => WindowChromeHitTest::Client,
+        }
+    }
+
+    fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
+        match self {
+            Self::Main(app) => app.native_menu_groups(),
+            Self::Floating(app) => app.native_menu_groups(),
+        }
+    }
+
+    fn handle_native_menu_command(&mut self, command: &str) -> bool {
+        match self {
+            Self::Main(app) => app.handle_native_menu_command(command),
+            Self::Floating(app) => app.handle_native_menu_command(command),
         }
     }
 }

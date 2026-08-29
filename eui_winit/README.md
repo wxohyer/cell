@@ -35,6 +35,13 @@ Overlay 应用通过 `EuiApplication::window_chrome_hit_test` 标记非交互的
 当前 Overlay 平台实现仅启用 macOS；其它平台安全回退到系统标题栏。Floating View 没有
 Workbench Title Bar，因此示例仍为它保留系统标题栏。
 
+## 系统菜单
+
+应用可通过 `EuiApplication::native_menu_groups` 声明平台中立的菜单分组，并在
+`handle_native_menu_command` 中消费稳定 command。macOS Host 使用 `muda` 把这些分组安装到
+系统菜单栏，并通过 winit `EventLoopProxy` 把菜单事件唤醒并送回主应用；Web 和当前其它平台
+安全忽略这项可选能力。菜单只承载应用命令，不把 Widget 或领域服务下沉到 Host。
+
 ## 多窗口
 
 现有应用继续使用 `run_app`。需要 Floating View 的桌面应用实现

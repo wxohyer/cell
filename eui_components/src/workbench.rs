@@ -376,6 +376,42 @@ struct SplitterDrag {
     size_start: f32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SideBarSlot {
+    Primary,
+    Secondary,
+}
+
+#[derive(Clone, Debug)]
+struct SideBarPageDragCandidate {
+    source: SideBarSlot,
+    key: String,
+    title: String,
+    origin: Vec2,
+}
+
+#[derive(Clone, Debug)]
+struct SideBarPageDrag {
+    source: SideBarSlot,
+    key: String,
+    title: String,
+    position: Vec2,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SideBarPageDropTarget {
+    target: SideBarSlot,
+    index: usize,
+    bounds: Rect,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SideBarPageDragOutcome {
+    None,
+    Dragging,
+    Moved,
+}
+
 /// A reusable, business-neutral application workbench inspired by VS Code's layout model.
 ///
 /// The workbench owns only spatial state and Widget slots. Applications own view registration,
@@ -404,17 +440,25 @@ pub struct Workbench {
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
     dragging_splitter: Option<SplitterDrag>,
+    side_bar_drag_candidate: Option<SideBarPageDragCandidate>,
+    side_bar_drag: Option<SideBarPageDrag>,
+    side_bar_drop_target: Option<SideBarPageDropTarget>,
     theme_managed: bool,
     dirty: bool,
 }
 
 impl Workbench {
     pub fn new(
-        primary_side_bar: WidgetRef,
+        mut primary_side_bar: WidgetRef,
         editor: WidgetRef,
-        secondary_side_bar: WidgetRef,
+        mut secondary_side_bar: WidgetRef,
         panel: WidgetRef,
     ) -> Self {
+        for side_bar in [&mut primary_side_bar, &mut secondary_side_bar] {
+            if let Some(host) = side_bar.as_any_mut().downcast_mut::<SideBarHost>() {
+                host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+            }
+        }
         Self {
             id: Uuid::new_v4(),
             bounds: zero_rect(),
@@ -439,6 +483,9 @@ impl Workbench {
             splitters: Vec::new(),
             hovered_splitter: None,
             dragging_splitter: None,
+            side_bar_drag_candidate: None,
+            side_bar_drag: None,
+            side_bar_drop_target: None,
             theme_managed: true,
             dirty: true,
         }
@@ -736,6 +783,213 @@ impl Workbench {
             self.dirty = true;
         }
         changed
+    }
+
+    fn side_bar_host(&self, slot: SideBarSlot) -> Option<&SideBarHost> {
+        match slot {
+            SideBarSlot::Primary => self.primary_side_bar.as_any().downcast_ref::<SideBarHost>(),
+            SideBarSlot::Secondary => self
+                .secondary_side_bar
+                .as_any()
+                .downcast_ref::<SideBarHost>(),
+        }
+    }
+
+    fn side_bar_host_mut(&mut self, slot: SideBarSlot) -> Option<&mut SideBarHost> {
+        match slot {
+            SideBarSlot::Primary => self
+                .primary_side_bar
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>(),
+            SideBarSlot::Secondary => self
+                .secondary_side_bar
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>(),
+        }
+    }
+
+    fn side_bar_slot_for_tab_target(&self, target: WidgetId) -> Option<SideBarSlot> {
+        [SideBarSlot::Primary, SideBarSlot::Secondary]
+            .into_iter()
+            .find(|slot| {
+                self.side_bar_host(*slot)
+                    .is_some_and(|host| host.tab_id() == target)
+            })
+    }
+
+    fn side_bar_drop_target_at(&self, position: Vec2) -> Option<SideBarPageDropTarget> {
+        for target in [SideBarSlot::Primary, SideBarSlot::Secondary] {
+            let Some(host) = self.side_bar_host(target) else {
+                continue;
+            };
+            if !host.is_visible() || !rect_contains(host.bounds(), position) {
+                continue;
+            }
+            let index = if rect_contains(host.tab_bar_bounds(), position) {
+                host.page_tab_at(position)
+                    .map(|(index, _)| index)
+                    .unwrap_or(host.pages().len())
+            } else {
+                host.pages().len()
+            };
+            return Some(SideBarPageDropTarget {
+                target,
+                index,
+                bounds: host.bounds(),
+            });
+        }
+        None
+    }
+
+    fn move_side_bar_page(
+        &mut self,
+        source: SideBarSlot,
+        target: SideBarSlot,
+        key: &str,
+        mut index: usize,
+    ) -> bool {
+        let Some(source_index) = self
+            .side_bar_host(source)
+            .and_then(|host| host.pages().iter().position(|page| page.key == key))
+        else {
+            return false;
+        };
+        if source != target
+            && self
+                .side_bar_host(target)
+                .is_some_and(|host| host.pages().iter().any(|page| page.key == key))
+        {
+            return false;
+        }
+        if source == target && source_index < index {
+            index = index.saturating_sub(1);
+        }
+        let Some(page) = self
+            .side_bar_host_mut(source)
+            .and_then(|host| host.take_page(key))
+        else {
+            return false;
+        };
+        let inserted = self
+            .side_bar_host_mut(target)
+            .is_some_and(|host| host.insert_page(index, page));
+        if !inserted {
+            return false;
+        }
+        if let Some(host) = self.side_bar_host_mut(target) {
+            host.set_visible(true);
+            host.set_active_key(key);
+        }
+        match target {
+            SideBarSlot::Primary => {
+                self.layout_state.primary_side_bar_visible = true;
+                if let Some(activity) = self
+                    .activity_bar
+                    .as_mut()
+                    .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+                {
+                    activity.set_active_key(Some(key));
+                    activity.set_sidebar_visible(true);
+                }
+            }
+            SideBarSlot::Secondary => self.layout_state.secondary_side_bar_visible = true,
+        }
+        self.dirty = true;
+        true
+    }
+
+    fn update_side_bar_page_drag(
+        &mut self,
+        target: WidgetId,
+        kind: PointerEventKind,
+        position: Vec2,
+    ) -> SideBarPageDragOutcome {
+        match kind {
+            PointerEventKind::Down => {
+                let Some(source) = self.side_bar_slot_for_tab_target(target) else {
+                    return SideBarPageDragOutcome::None;
+                };
+                let Some((_, key)) = self
+                    .side_bar_host(source)
+                    .and_then(|host| host.page_tab_at(position))
+                else {
+                    return SideBarPageDragOutcome::None;
+                };
+                let key = key.to_owned();
+                let title = self
+                    .side_bar_host(source)
+                    .and_then(|host| host.pages().iter().find(|page| page.key == key))
+                    .map(|page| page.title.clone())
+                    .unwrap_or_else(|| key.clone());
+                self.side_bar_drag_candidate = Some(SideBarPageDragCandidate {
+                    source,
+                    key,
+                    title,
+                    origin: position,
+                });
+                SideBarPageDragOutcome::None
+            }
+            PointerEventKind::Move => {
+                if self.side_bar_drag.is_none()
+                    && let Some(candidate) = &self.side_bar_drag_candidate
+                    && (position - candidate.origin).length_squared() >= 36.0
+                {
+                    self.side_bar_drag = Some(SideBarPageDrag {
+                        source: candidate.source,
+                        key: candidate.key.clone(),
+                        title: candidate.title.clone(),
+                        position,
+                    });
+                }
+                if let Some(drag) = &mut self.side_bar_drag {
+                    drag.position = position;
+                    self.side_bar_drop_target = self.side_bar_drop_target_at(position);
+                    self.dirty = true;
+                    SideBarPageDragOutcome::Dragging
+                } else {
+                    SideBarPageDragOutcome::None
+                }
+            }
+            PointerEventKind::Up => {
+                if self.side_bar_drag.is_none()
+                    && let Some(candidate) = &self.side_bar_drag_candidate
+                    && (position - candidate.origin).length_squared() >= 36.0
+                {
+                    self.side_bar_drag = Some(SideBarPageDrag {
+                        source: candidate.source,
+                        key: candidate.key.clone(),
+                        title: candidate.title.clone(),
+                        position,
+                    });
+                    self.side_bar_drop_target = self.side_bar_drop_target_at(position);
+                }
+                let drag = self.side_bar_drag.take();
+                let drop_target = self.side_bar_drop_target.take();
+                self.side_bar_drag_candidate = None;
+                self.dirty = true;
+                match (drag, drop_target) {
+                    (Some(drag), Some(target))
+                        if self.move_side_bar_page(
+                            drag.source,
+                            target.target,
+                            &drag.key,
+                            target.index,
+                        ) =>
+                    {
+                        SideBarPageDragOutcome::Moved
+                    }
+                    _ => SideBarPageDragOutcome::None,
+                }
+            }
+            PointerEventKind::Cancel => {
+                self.side_bar_drag_candidate = None;
+                self.side_bar_drag = None;
+                self.side_bar_drop_target = None;
+                self.dirty = true;
+                SideBarPageDragOutcome::None
+            }
+            PointerEventKind::Enter | PointerEventKind::Leave => SideBarPageDragOutcome::None,
+        }
     }
 
     fn compute_side_sizes(&self, content_width: f32) -> (f32, f32, f32) {
@@ -1554,6 +1808,35 @@ impl Widget for Workbench {
                 );
             }
         }
+        if let Some(target) = self.side_bar_drop_target {
+            let accent = self.style.splitter_active;
+            let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38);
+            renderer.draw_rounded_rect(
+                target.bounds,
+                CornerRadii::same(self.style.region_corner_radius.max(0.0)),
+                Some(fill),
+                Some(StrokeStyle::new(accent, 2.0)),
+            );
+        }
+        if let Some(drag) = &self.side_bar_drag {
+            let width = (drag.title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 260.0);
+            let ghost = rect_xywh(drag.position.x + 14.0, drag.position.y + 14.0, width, 30.0);
+            renderer.draw_rounded_rect(
+                ghost,
+                CornerRadii::same(5.0),
+                Some(self.style.layout_control_hover_background),
+                Some(StrokeStyle::new(self.style.splitter_active, 1.0)),
+            );
+            let icon = rect_xywh(ghost.min.x + 9.0, ghost.min.y + 9.0, 11.0, 11.0);
+            renderer.draw_rect(icon, None, Some(StrokeStyle::new(self.style.text, 1.0)));
+            renderer.draw_text(
+                Vec2::new(ghost.min.x + 27.0, ghost.min.y + 9.0),
+                &drag.title,
+                self.style.text,
+                10.5,
+                Some((ghost.width() - 34.0).max(0.0)),
+            );
+        }
         // Sashes stay above child backgrounds so the structural gutter and
         // grip remain visible at fractional window scale factors.
         for splitter in &self.splitters {
@@ -1627,6 +1910,34 @@ impl Widget for Workbench {
         }
         if ctx.phase() == UiEventPhase::Bubble && self.sync_layout_from_activity() {
             ctx.request_layout();
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
+            && (ctx.phase() == UiEventPhase::Bubble
+                || (ctx.phase() == UiEventPhase::Target && self.side_bar_drag.is_some()))
+        {
+            match self.update_side_bar_page_drag(ctx.target(), pointer.kind, pointer.position) {
+                SideBarPageDragOutcome::Dragging => {
+                    ctx.capture_pointer();
+                    ctx.request_paint();
+                }
+                SideBarPageDragOutcome::Moved => {
+                    ctx.release_pointer();
+                    ctx.request_layout();
+                    ctx.emit_action_value(
+                        UiActionKind::Moved,
+                        UiActionValue::Text("side-bar-page".to_owned()),
+                    );
+                }
+                SideBarPageDragOutcome::None => {
+                    if matches!(
+                        pointer.kind,
+                        PointerEventKind::Up | PointerEventKind::Cancel
+                    ) {
+                        ctx.release_pointer();
+                    }
+                }
+            }
         }
     }
 
@@ -1798,6 +2109,176 @@ mod tests {
             220.0
         );
         assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
+    }
+
+    #[test]
+    fn side_bar_pages_move_between_primary_and_secondary_hosts() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+        let mut secondary = SideBarHost::new();
+        secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(Label::new("panel")),
+        );
+
+        assert!(workbench.move_side_bar_page(
+            SideBarSlot::Primary,
+            SideBarSlot::Secondary,
+            "explorer",
+            1,
+        ));
+        let primary = workbench
+            .primary_side_bar()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        let secondary = workbench
+            .secondary_side_bar()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        assert_eq!(
+            primary
+                .pages()
+                .iter()
+                .map(|page| page.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["search"]
+        );
+        assert_eq!(
+            secondary
+                .pages()
+                .iter()
+                .map(|page| page.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["outline", "explorer"]
+        );
+        assert_eq!(secondary.active_key(), Some("explorer"));
+    }
+
+    #[test]
+    fn scene_drag_moves_a_side_bar_tab_and_emits_a_moved_action() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+        let mut secondary = SideBarHost::new();
+        secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+        let workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(Label::new("panel")),
+        );
+        let id = workbench.id();
+        let size = Vec2::new(1200.0, 800.0);
+        let mut scene = UiScene::new(workbench);
+        scene.update(size, UiInput::default());
+        let (start, target) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let primary = workbench.side_bar_host(SideBarSlot::Primary).unwrap();
+                let secondary = workbench.side_bar_host(SideBarSlot::Secondary).unwrap();
+                let source = primary.page_tab_bounds("explorer").unwrap();
+                let destination = secondary.tab_bar_bounds();
+                (
+                    (source.min + source.max) * 0.5,
+                    (destination.min + destination.max) * 0.5,
+                )
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .side_bar_drag_candidate
+                    .is_some())
+                .unwrap(),
+            "pointer down should create a side bar drag candidate"
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .side_bar_drag
+                    .is_some())
+                .unwrap(),
+            "pointer move should promote the candidate to a drag"
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .side_bar_drop_target
+                    .is_some())
+                .unwrap(),
+            "pointer move should expose a side bar drop target"
+        );
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+        );
+        let secondary_pages = scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .side_bar_host(SideBarSlot::Secondary)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert!(secondary_pages.iter().any(|page| page == "explorer"));
     }
 
     #[test]

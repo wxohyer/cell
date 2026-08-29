@@ -62,10 +62,19 @@ NO_COLOR=false trunk serve --release
 - 可序列化布局快照、恢复与 Reset Layout；
 - 900 × 620 最小窗口下优先保留 Editor Area。
 
-顶部两行控制按钮用于构造布局状态；工作区内部内容仅作为空间占位和交互演示。
+桌面端不再在 Editor Area 顶部放置三排测试按钮。原有命令进入 macOS 系统菜单的
+`Side Bars`、`Panel` 和 `View Groups` 三组；因此测试控件不会再改变 Editor Area 的实际布局。
+Web 没有系统菜单，仍可通过应用命令或自动化测试调用同一组稳定 command。
+
+Primary/Secondary Side Bar 使用单行紧凑 Tab；按下后移动超过阈值会启动拖拽，View 图标和标题
+随指针移动，目标 Side Bar 使用 Accent 覆盖反馈，释放后完整页面状态移动到目标 Host。
+底部 Panel 的 Problems/Output/Terminal 也使用 VS Code 风格单行 Tab、选中圆角背景和悬停高亮，
+窄宽度时裁剪溢出标题而不换行。
+
+工作区内部内容仅作为空间占位和交互演示。
 编辑区初始为三个 Group：右侧 Locked Group 贯穿全高，左上包含两个可拖 View，左下为布局
 状态 View。拖动任意 Tab 时会显示半透明 Drop Zone；`Reset Views` 恢复初始树与 Tab 顺序。
-第三行按钮用于检查 Main Group Maximize/Expand、Split View、Split Axis 和 Pin View。
+`View Groups` 系统菜单用于检查 Main Group Maximize/Expand、Split View、Split Axis 和 Pin View。
 
 Desktop 使用 `eui_winit::run_multi_window_app` 创建真实 OS 辅助窗口。View 只在宿主开始创建
 窗口时 detach；创建失败或辅助窗口关闭后，完整 Widget 状态自动回到原 Group。Web 保持单

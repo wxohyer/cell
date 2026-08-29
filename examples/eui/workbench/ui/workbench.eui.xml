@@ -88,44 +88,7 @@
   </PrimarySideBar>
 
   <EditorArea>
-    <DockPanel class="wb-editor-area">
-      <Top size="116" min-size="116">
-        <Frame class="wb-layout-toolbar">
-          <VBox class="wb-toolbar-rows">
-            <HBox class="wb-toolbar-row">
-              <Label class="wb-toolbar-label">Side Bars</Label>
-              <Button class="wb-toolbar-button" text="Primary" on-click="toggle-primary"/>
-              <Button class="wb-toolbar-button" text="Secondary" on-click="toggle-secondary"/>
-              <Button class="wb-toolbar-button" text="Move Primary" on-click="move-primary"/>
-              <Button class="wb-toolbar-button" text="Activity" on-click="toggle-activity"/>
-              <Label class="wb-toolbar-status" bind="workbench.status"/>
-            </HBox>
-            <HBox class="wb-toolbar-row">
-              <Label class="wb-toolbar-label">Panel</Label>
-              <Button class="wb-toolbar-button" text="Toggle" on-click="toggle-panel"/>
-              <Button class="wb-toolbar-button" text="Bottom" on-click="panel-bottom"/>
-              <Button class="wb-toolbar-button" text="Left" on-click="panel-left"/>
-              <Button class="wb-toolbar-button" text="Right" on-click="panel-right"/>
-              <Button class="wb-toolbar-button" text="Maximize" on-click="maximize-panel"/>
-              <Button class="wb-toolbar-button" text="Center" on-click="center-editor"/>
-              <Button class="wb-toolbar-button wb-primary-button" text="Reset" on-click="reset-layout"/>
-              <Button class="wb-toolbar-button" text="Reset Views" on-click="reset-view-layout"/>
-            </HBox>
-            <HBox class="wb-toolbar-row">
-              <Label class="wb-toolbar-label">Groups</Label>
-              <Button class="wb-toolbar-button" text="Max Main" on-click="maximize-main-group"/>
-              <Button class="wb-toolbar-button" text="Expand Main" on-click="expand-main-group"/>
-              <Button class="wb-toolbar-button" text="Split View" on-click="toggle-split-view"/>
-              <Button class="wb-toolbar-button" text="Split Axis" on-click="toggle-split-axis"/>
-              <Button class="wb-toolbar-button" text="Pin View" on-click="pin-workbench-view"/>
-              <Button class="wb-toolbar-button" text="Float View" on-click="float-workbench-view"/>
-            </HBox>
-          </VBox>
-        </Frame>
-      </Top>
-
-      <Center>
-        <WorkbenchViewGrid id="view-grid">
+    <WorkbenchViewGrid id="view-grid">
           <ViewGroup key="main" selected-key="workbench-rs">
             <View key="workbench-rs" title="workbench.rs" closable="true"
                   split-visible="true" split-axis="horizontal">
@@ -182,9 +145,7 @@
               </VBox>
             </View>
           </ViewGroup>
-        </WorkbenchViewGrid>
-      </Center>
-    </DockPanel>
+    </WorkbenchViewGrid>
   </EditorArea>
 
   <SecondarySideBar>
@@ -208,11 +169,19 @@
           </VBox>
         </Frame>
       </SideBarPage>
+      <SideBarPage key="properties" title="PROPERTIES">
+        <Frame class="wb-sidebar-page">
+          <VBox class="wb-sidebar-content">
+            <Label class="wb-section-title">VIEW PROPERTIES</Label>
+            <Label class="wb-section-caption">Movable between side bars</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
     </SideBarHost>
   </SecondarySideBar>
 
   <PanelRegion>
-    <TabView id="panel-tabs" class="wb-panel-tabs" selected="0">
+    <TabView id="panel-tabs" class="wb-panel-tabs" selected="2">
       <Tab title="PROBLEMS">
         <Frame class="wb-panel-page"><Label class="wb-panel-text">No problems detected in the workspace.</Label></Frame>
       </Tab>

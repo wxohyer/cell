@@ -11,7 +11,9 @@ use eui_components::{
     ViewTransferKind, ViewTransferRequest, Workbench, WorkbenchPanelPosition, WorkbenchRegion,
     WorkbenchSide, WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
 };
-use eui_winit::{EuiApplication, FrameOutput, WindowChromeHitTest};
+use eui_winit::{
+    EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, WindowChromeHitTest,
+};
 use math::Vec2;
 
 const WORKBENCH_XML: &str = include_str!("../ui/workbench.eui.xml");
@@ -381,6 +383,48 @@ impl EuiApplication for WorkbenchDemo {
         self.declarative.runtime_mut()
     }
 
+    fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
+        vec![
+            NativeMenuGroup::new(
+                "Side Bars",
+                [
+                    NativeMenuItem::new("toggle-primary", "Toggle Primary Side Bar"),
+                    NativeMenuItem::new("toggle-secondary", "Toggle Secondary Side Bar"),
+                    NativeMenuItem::new("move-primary", "Move Primary Side Bar"),
+                    NativeMenuItem::new("toggle-activity", "Toggle Activity Bar"),
+                ],
+            ),
+            NativeMenuGroup::new(
+                "Panel",
+                [
+                    NativeMenuItem::new("toggle-panel", "Toggle Panel"),
+                    NativeMenuItem::new("panel-bottom", "Move Panel to Bottom"),
+                    NativeMenuItem::new("panel-left", "Move Panel to Left"),
+                    NativeMenuItem::new("panel-right", "Move Panel to Right"),
+                    NativeMenuItem::new("maximize-panel", "Maximize Panel"),
+                    NativeMenuItem::new("center-editor", "Toggle Centered Editor"),
+                    NativeMenuItem::new("reset-layout", "Reset Workbench Layout"),
+                ],
+            ),
+            NativeMenuGroup::new(
+                "View Groups",
+                [
+                    NativeMenuItem::new("maximize-main-group", "Maximize Main Group"),
+                    NativeMenuItem::new("expand-main-group", "Expand Main Group"),
+                    NativeMenuItem::new("toggle-split-view", "Toggle Split View"),
+                    NativeMenuItem::new("toggle-split-axis", "Toggle Split Axis"),
+                    NativeMenuItem::new("pin-workbench-view", "Pin Workbench View"),
+                    NativeMenuItem::new("float-workbench-view", "Float Workbench View"),
+                    NativeMenuItem::new("reset-view-layout", "Reset View Layout"),
+                ],
+            ),
+        ]
+    }
+
+    fn handle_native_menu_command(&mut self, command: &str) -> bool {
+        self.execute(command)
+    }
+
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
         let drag_region = self
             .declarative
@@ -440,6 +484,9 @@ impl EuiApplication for WorkbenchDemo {
             } else if action.kind == UiActionKind::Moved && action.source == self.ids.view_grid {
                 self.set_status("View moved · layout state updated");
                 changed = true;
+            } else if action.kind == UiActionKind::Moved && action.source == self.ids.workbench {
+                self.set_status("Side Bar View moved between Primary and Secondary hosts");
+                changed = true;
             } else if action.kind == UiActionKind::Custom && action.source == self.ids.view_grid {
                 changed |= self.handle_view_transfer_request();
             }
@@ -459,7 +506,7 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         (
             "workbench.status".into(),
-            UiValue::Text("Ready · drag any sash or use the layout controls".into()),
+            UiValue::Text("Ready · layout commands are available in the system menu".into()),
         ),
         ("workbench.search".into(), UiValue::Text(String::new())),
     ])
@@ -517,6 +564,43 @@ mod tests {
             demo.ids.view_grid
         ));
         assert!(has_widget_type::<eui::TabView>(scene, demo.ids.panel_tabs));
+    }
+
+    #[test]
+    fn system_menu_replaces_the_three_layout_control_rows() {
+        let demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        let groups = demo.native_menu_groups();
+        assert_eq!(
+            groups
+                .iter()
+                .map(|group| group.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Side Bars", "Panel", "View Groups"]
+        );
+        assert!(!WORKBENCH_XML.contains("wb-layout-toolbar"));
+        assert!(!WORKBENCH_XML.contains("wb-toolbar-button"));
+    }
+
+    #[test]
+    fn panel_tabs_are_compact_single_line_vscode_style() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let style = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.panel_tabs, |widget| {
+                *widget
+                    .as_any()
+                    .downcast_ref::<eui::TabView>()
+                    .unwrap()
+                    .style()
+            })
+            .unwrap();
+        assert_eq!(style.tab_bar_height, 35.0);
+        assert_eq!(style.tab_vertical_inset, 6.0);
+        assert_eq!(style.tab_min_width, 0.0);
+        assert_ne!(style.active_tab_color, style.inactive_tab_color);
     }
 
     #[test]

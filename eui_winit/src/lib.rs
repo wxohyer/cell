@@ -835,6 +835,14 @@ mod web {
                 "data-eui-backend",
                 format!("{:?}", state.bootstrap.adapter_info.backend),
             ),
+            (
+                "data-eui-surface-format",
+                format!("{:?}", state.bootstrap.config.format),
+            ),
+            (
+                "data-eui-alpha-mode",
+                format!("{:?}", state.bootstrap.config.alpha_mode),
+            ),
             ("data-eui-draw-calls", stats.ui.draw_calls.to_string()),
             ("data-eui-vertices", stats.ui.vertices.to_string()),
             ("data-eui-indices", stats.ui.indices.to_string()),

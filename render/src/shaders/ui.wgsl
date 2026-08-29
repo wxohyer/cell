@@ -1,6 +1,6 @@
 struct ScreenUniform {
     size: vec2<f32>,
-    _padding: vec2<f32>,
+    output_encoding: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -81,6 +81,17 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
     return rgb + vec3<f32>(m, m, m);
 }
 
+fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
+    let low = linear * 12.92;
+    let high = 1.055 * pow(max(linear, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(high, low, linear <= vec3<f32>(0.0031308));
+}
+
+fn encode_output(color: vec4<f32>) -> vec4<f32> {
+    let encoded = linear_to_srgb(color.rgb);
+    return vec4<f32>(mix(color.rgb, encoded, screen.output_encoding.x), color.a);
+}
+
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     // Derivatives must execute in uniform control flow on WebGPU. Analytic
@@ -123,7 +134,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
                 abs(analytic_distance),
             );
         }
-        return vec4<f32>(input.color.rgb, input.color.a * coverage);
+        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
     }
 
     if (input.mode > 5.5) {
@@ -141,7 +152,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
                 abs(sdf_distance_px),
             );
         }
-        return vec4<f32>(input.color.rgb, input.color.a * coverage);
+        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
     }
 
     if (input.mode > 4.5) {
@@ -149,20 +160,20 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         let tint = input.color;
         let rgb = sampled.rgb * tint.rgb;
         let alpha = sampled.a * tint.a;
-        return vec4<f32>(rgb, alpha);
+        return encode_output(vec4<f32>(rgb, alpha));
     }
 
     if (input.mode > 3.5) {
         let t = clamp(input.uv.x, 0.0, 1.0);
         let hsv = hsv_to_rgb(input.data.x, input.data.y, input.data.z);
-        return vec4<f32>(hsv, t);
+        return encode_output(vec4<f32>(hsv, t));
     }
 
     if (input.mode > 2.5) {
         let hue = clamp(input.uv.x, 0.0, 1.0);
         let rgb = hsv_to_rgb(hue, 1.0, 1.0);
         let alpha = clamp(input.data.x, 0.0, 1.0);
-        return vec4<f32>(rgb, alpha);
+        return encode_output(vec4<f32>(rgb, alpha));
     }
 
     if (input.mode > 1.5) {
@@ -170,7 +181,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         let value = clamp(1.0 - input.uv.y, 0.0, 1.0);
         let rgb = hsv_to_rgb(input.data.x, saturation, value);
         let alpha = clamp(input.data.y, 0.0, 1.0);
-        return vec4<f32>(rgb, alpha);
+        return encode_output(vec4<f32>(rgb, alpha));
     }
 
     if (input.mode > 0.5) {
@@ -179,7 +190,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         // layout metrics or artificially expanding glyph geometry.
         let coverage = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
         let alpha = pow(clamp(coverage, 0.0, 1.0), 0.72);
-        return vec4<f32>(input.color.rgb, input.color.a * alpha);
+        return encode_output(vec4<f32>(input.color.rgb, input.color.a * alpha));
     }
-    return input.color;
+    return encode_output(input.color);
 }

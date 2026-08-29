@@ -2,7 +2,7 @@ use bytemuck::{Pod, Zeroable};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion};
 use math::{
     Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex,
-    linear_f32_from_gamma_u8,
+    gamma_from_linear, linear_f32_from_gamma_u8,
 };
 use std::ops::Range;
 use wgpu::{
@@ -115,7 +115,7 @@ fn linear_gpu_color(color: Color32) -> [f32; 4] {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct ScreenUniform {
     size: [f32; 2],
-    _padding: [f32; 2],
+    output_encoding: [f32; 2],
 }
 
 #[repr(C)]
@@ -139,6 +139,18 @@ const WIREFRAME_STROKE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 const OVERLAY_FILL_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
 const OVERLAY_LINE_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.85];
 const OVERLAY_LINE_WIDTH: f32 = 0.02;
+
+fn surface_encoded_clear_color(color: Color, encode_srgb: bool) -> Color {
+    if !encode_srgb {
+        return color;
+    }
+    Color {
+        r: f64::from(gamma_from_linear(color.r as f32)),
+        g: f64::from(gamma_from_linear(color.g as f32)),
+        b: f64::from(gamma_from_linear(color.b as f32)),
+        a: color.a,
+    }
+}
 
 /// UI work submitted by the most recent render call.
 ///
@@ -204,6 +216,7 @@ pub struct UiMeshRenderer {
     num_vertices: u32,
     num_indices: u32,
     viewport: (u32, u32),
+    output_needs_srgb_encoding: bool,
     debug_mode: UiDebugMode,
     wireframe_supported: bool,
 }
@@ -232,7 +245,7 @@ impl UiMeshRenderer {
             label: Some("render.ui.uniform.layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -637,6 +650,7 @@ impl UiMeshRenderer {
             num_vertices: 0,
             num_indices: 0,
             viewport,
+            output_needs_srgb_encoding: !format.is_srgb(),
             debug_mode: UiDebugMode::Normal,
             wireframe_supported,
         };
@@ -648,7 +662,7 @@ impl UiMeshRenderer {
         self.viewport = (width.max(1), height.max(1));
         let uniform = ScreenUniform {
             size: [self.viewport.0 as f32, self.viewport.1 as f32],
-            _padding: [0.0; 2],
+            output_encoding: [u8::from(self.output_needs_srgb_encoding) as f32, 0.0],
         };
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
@@ -665,6 +679,10 @@ impl UiMeshRenderer {
         };
         ctx.queue()
             .write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    fn surface_encoded_clear_color(&self, color: Color) -> Color {
+        surface_encoded_clear_color(color, self.output_needs_srgb_encoding)
     }
 
     fn write_wireframe_overlay_uniform(&self, ctx: &RenderContext) {
@@ -977,7 +995,7 @@ impl UiMeshRenderer {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
+                        load: wgpu::LoadOp::Clear(self.surface_encoded_clear_color(clear_color)),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1390,10 +1408,12 @@ fn buffer_capacity(required: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        GpuVertex, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats,
-        buffer_capacity, compile_ui_mesh, ui_render_stats,
+        GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange,
+        UiRenderPlanStats, buffer_capacity, compile_ui_mesh, surface_encoded_clear_color,
+        ui_render_stats,
     };
     use math::{Color32, GlyphQuad, Rect, UiMeshBuilder, Vec2, Vertex, linear_f32_from_gamma_u8};
+    use wgpu::Color;
 
     #[test]
     fn authored_srgb_vertex_colors_are_linearized_once_for_the_gpu() {
@@ -1413,6 +1433,23 @@ mod tests {
         assert_eq!(buffer_capacity(1), 256);
         assert_eq!(buffer_capacity(256), 256);
         assert_eq!(buffer_capacity(257), 512);
+    }
+
+    #[test]
+    fn screen_uniform_and_non_srgb_clear_color_match_web_surface_contract() {
+        assert_eq!(std::mem::size_of::<ScreenUniform>(), 16);
+        let linear = Color {
+            r: 0.035,
+            g: 0.05,
+            b: 0.075,
+            a: 1.0,
+        };
+        assert_eq!(surface_encoded_clear_color(linear, false), linear);
+        let encoded = surface_encoded_clear_color(linear, true);
+        assert!(encoded.r > linear.r);
+        assert!(encoded.g > linear.g);
+        assert!(encoded.b > linear.b);
+        assert_eq!(encoded.a, linear.a);
     }
 
     #[test]

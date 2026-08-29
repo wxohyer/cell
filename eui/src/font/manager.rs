@@ -11,6 +11,14 @@ use super::{FontId, FontLoadError};
 
 const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
 const BUILTIN_FONT: &[u8] = include_bytes!("../../assets/fonts/simsun.ttf");
+const UI_FAMILY: &str = "Cell Inter";
+const UI_REGULAR_FONT: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf");
+const UI_SEMIBOLD_FONT: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-SemiBold.ttf");
+const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
+const MONOSPACE_REGULAR_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
+const MONOSPACE_SEMIBOLD_FONT: &[u8] =
+    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf");
 
 /// Origin of a registered font face. Resolution uses this order when multiple
 /// faces expose the same family name.
@@ -277,10 +285,12 @@ pub struct FontManager {
 }
 
 impl FontManager {
-    /// Creates a manager with Cell's built-in font as the final fallback.
-    /// A corrupt fallback is recorded as an empty database instead of panicking.
+    /// Creates a manager with deterministic UI and monospace faces plus Cell's
+    /// built-in CJK font as the final fallback. Corrupt bundled faces are
+    /// skipped instead of preventing the UI from starting.
     pub fn new() -> Self {
         let mut manager = Self::empty();
+        manager.register_bundled_defaults();
         if let Some(font) = builtin_font()
             && let Ok(id) = manager.database.register_parsed(
                 BUILTIN_FAMILY.to_owned(),
@@ -293,6 +303,29 @@ impl FontManager {
             manager.built_in = Some(id);
         }
         manager
+    }
+
+    fn register_bundled_defaults(&mut self) {
+        for (bytes, weight) in [
+            (UI_REGULAR_FONT, FontWeight::REGULAR),
+            (UI_SEMIBOLD_FONT, FontWeight::SEMIBOLD),
+        ] {
+            if let Ok(id) = self.register_font_variant(UI_FAMILY, bytes, weight, FontStyle::Normal)
+            {
+                self.push_system_ui(id);
+            }
+        }
+
+        for (bytes, weight) in [
+            (MONOSPACE_REGULAR_FONT, FontWeight::REGULAR),
+            (MONOSPACE_SEMIBOLD_FONT, FontWeight::SEMIBOLD),
+        ] {
+            if let Ok(id) =
+                self.register_font_variant(MONOSPACE_FAMILY, bytes, weight, FontStyle::Normal)
+            {
+                self.push_monospace(id);
+            }
+        }
     }
 
     pub fn empty() -> Self {
@@ -516,7 +549,6 @@ impl FontManager {
         report
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_system_ui(&mut self, id: FontId) {
         self.system_ui.push(id);
     }
@@ -526,7 +558,6 @@ impl FontManager {
         self.system_fallbacks.push(id);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_monospace(&mut self, id: FontId) {
         self.monospace.push(id);
     }
@@ -619,6 +650,27 @@ mod tests {
     }
 
     #[test]
+    fn bundled_ui_font_is_the_cross_platform_latin_default() {
+        let manager = FontManager::new();
+        let resolution = manager.resolve_fallback(&FontRequest::default(), 'A');
+        assert_eq!(resolution.family.as_deref(), Some(UI_FAMILY));
+        assert_eq!(resolution.source, Some(FontSourceKind::Application));
+        assert_eq!(resolution.status, FontResolutionStatus::Exact);
+    }
+
+    #[test]
+    fn bundled_monospace_font_is_the_cross_platform_code_default() {
+        let manager = FontManager::new();
+        let resolution = manager.resolve_fallback(
+            &FontRequest::role(FontRole::Code).with_weight(FontWeight::SEMIBOLD),
+            'A',
+        );
+        assert_eq!(resolution.family.as_deref(), Some(MONOSPACE_FAMILY));
+        assert_eq!(resolution.source, Some(FontSourceKind::Application));
+        assert_eq!(resolution.status, FontResolutionStatus::Exact);
+    }
+
+    #[test]
     fn invalid_application_font_is_recoverable() {
         let mut manager = FontManager::new();
         assert!(matches!(
@@ -689,9 +741,10 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_platform_default_prefers_a_system_face_for_latin() {
+    fn macos_platform_default_prefers_the_bundled_face_for_latin() {
         let manager = FontManager::platform_default();
         let resolution = manager.resolve_fallback(&FontRequest::default(), 'A');
-        assert_eq!(resolution.source, Some(FontSourceKind::System));
+        assert_eq!(resolution.family.as_deref(), Some(UI_FAMILY));
+        assert_eq!(resolution.source, Some(FontSourceKind::Application));
     }
 }

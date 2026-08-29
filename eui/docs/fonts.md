@@ -6,7 +6,7 @@ EUI 的文本资源由 `FontManager` 统一管理。Widget、Theme 和声明式�
 字体族列表，不引用字体文件路径。
 
 ```text
-Application Fonts + System Fonts + Cell Built-in Fallback
+Cell Bundled Fonts + Application Fonts + System Fonts + Cell Built-in Fallback
                          ↓
               FontDatabase / FontManager
                          ↓
@@ -26,9 +26,16 @@ fallback；`FontAtlas` 只负责布局结果的字形栅格化和纹理缓存。
 默认 UI 文本按以下顺序逐字符解析：
 
 1. 样式或应用显式指定的字体族；
-2. 平台 UI 字体；
-3. 平台文字 fallback；
-4. Cell 内置 SimSun fallback。
+2. Cell 内置 Inter UI 字体或 JetBrains Mono 等宽字体；
+3. 平台 UI 字体；
+4. 平台文字 fallback；
+5. Cell 内置 SimSun fallback。
+
+Inter Regular/SemiBold 与 JetBrains Mono Regular/SemiBold 会同时编入桌面和 Web 构建，并
+分别作为 `system-ui` 与 `monospace` 的首选 face。这样 EUI 自己的 fontdue/WGPU 文本管线
+在两个后端使用相同字体文件、字宽和字重，而不是让 Web 因无法读取系统字体而退回 SimSun。
+两套字体均按 SIL Open Font License 1.1 分发，许可证随字体文件保存在
+`assets/fonts/inter/` 与 `assets/fonts/jetbrains-mono/`。
 
 macOS 候选包含 SF Pro Text、Helvetica Neue 和 PingFang SC；Windows 候选包含 Segoe UI
 和 Microsoft YaHei UI；Linux 使用系统 sans-serif，并尝试 Noto、DejaVu、Liberation 和
@@ -40,9 +47,10 @@ macOS 候选包含 SF Pro Text、Helvetica Neue 和 PingFang SC；Windows 候选
 ## Web
 
 浏览器不会把 CSS `system-ui` 的字体二进制暴露给当前 fontdue/WGPU 字形管线。因此 WASM
-构建不会扫描文件系统；`system-ui` 在 Web 上是逻辑族，依次解析应用注册字体和 Cell
-内置 fallback。未来可以通过独立 Web font provider 接入下载字体或浏览器字体 API，而
-无需修改 Widget、TextLayout 或 WGPU 接口。
+构建不会扫描文件系统；`system-ui` 和 `monospace` 在 Web 上解析为上述 Cell 内置字体，
+再回退到 SimSun。桌面仍会注册系统字体用于内置字体不覆盖的字符；因此中日韩文字在桌面
+可能使用平台 fallback、在 Web 使用 SimSun。若后续要求这部分也逐像素一致，应再加入共享
+CJK 字体，而不是在 Workbench 样式中做平台特判。
 
 ## API
 

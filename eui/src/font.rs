@@ -745,11 +745,12 @@ mod tests {
         let retina = atlas.layout_text("Retina 中文", 16.0, Vec2::ZERO, None);
         let retina_size = retina.glyphs[0].uv_max.x - retina.glyphs[0].uv_min.x;
 
-        // fontdue rounds each fallback run at physical-pixel boundaries. A
-        // mixed Latin/CJK string can therefore differ by at most one physical
-        // pixel per run while remaining stable in logical layout.
+        // fontdue rounds every glyph at physical-pixel boundaries. At 2x the
+        // accumulated logical-width difference is therefore bounded by half a
+        // logical pixel per visible glyph, including across fallback runs.
+        let width_rounding_bound = normal.glyphs.len() as f32 * 0.5 + 0.01;
         assert!(
-            (normal_width - retina.bounds.width()).abs() < 2.0,
+            (normal_width - retina.bounds.width()).abs() <= width_rounding_bound,
             "normal={normal_width}, retina={}",
             retina.bounds.width()
         );

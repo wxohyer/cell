@@ -28,6 +28,10 @@ Control 命令。
 系统标题文字、将标题栏设为透明，并让 EUI surface 延伸到标题栏下方。Workbench 需要在自身
 Title Bar 左侧预留交通灯区域；`eui_workbench` 使用 `title-bar-leading-inset: 78`。
 
+Overlay 应用通过 `EuiApplication::window_chrome_hit_test` 标记非交互的 `DragRegion`。Host
+只在这些区域启动原生窗口拖动，并识别双击后切换最大化；命令中心、布局按钮等 Client 区域
+继续接收普通 EUI 点击，不会误触发窗口操作。
+
 当前 Overlay 平台实现仅启用 macOS；其它平台安全回退到系统标题栏。Floating View 没有
 Workbench Title Bar，因此示例仍为它保留系统标题栏。
 

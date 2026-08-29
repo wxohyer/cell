@@ -10,7 +10,7 @@ use eui_components::{
     ViewTransferKind, ViewTransferRequest, Workbench, WorkbenchPanelPosition, WorkbenchRegion,
     WorkbenchSide, WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
 };
-use eui_winit::{EuiApplication, FrameOutput};
+use eui_winit::{EuiApplication, FrameOutput, WindowChromeHitTest};
 use math::Vec2;
 
 const WORKBENCH_XML: &str = include_str!("../ui/workbench.eui.xml");
@@ -379,6 +379,25 @@ impl EuiApplication for WorkbenchDemo {
         self.declarative.runtime_mut()
     }
 
+    fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+        let drag_region = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .is_some_and(|workbench| workbench.is_title_bar_drag_region(position))
+            })
+            .unwrap_or(false);
+        if drag_region {
+            WindowChromeHitTest::DragRegion
+        } else {
+            WindowChromeHitTest::Client
+        }
+    }
+
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.declarative
             .runtime_mut()
@@ -453,7 +472,7 @@ impl WorkbenchIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::UiScene;
+    use eui::{UiScene, Widget};
 
     fn has_widget_type<T: 'static>(scene: &UiScene, id: WidgetId) -> bool {
         scene
@@ -488,6 +507,61 @@ mod tests {
                     .map(Workbench::snapshot);
             });
         assert_eq!(state.unwrap().primary_side, WorkbenchSide::Right);
+    }
+
+    #[test]
+    fn hiding_secondary_reflows_editor_and_every_view_group() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let before_editor = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .region_bounds(WorkbenchRegion::Editor)
+            })
+            .unwrap();
+
+        assert!(demo.execute("toggle-secondary"));
+        demo.declarative.runtime_mut().render(INITIAL_SIZE);
+        let (editor, secondary) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    workbench.region_bounds(WorkbenchRegion::Editor),
+                    workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+                )
+            })
+            .unwrap();
+        let (grid_bounds, group_bounds) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.view_grid, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                (
+                    grid.bounds(),
+                    ["main", "right", "bottom"].map(|group| grid.group_bounds(group).unwrap()),
+                )
+            })
+            .unwrap();
+
+        assert_eq!(secondary.width(), 0.0);
+        assert!(editor.width() > before_editor.width());
+        assert_eq!(grid_bounds.max.x, editor.max.x);
+        assert!(group_bounds.iter().all(|bounds| {
+            bounds.min.x >= grid_bounds.min.x
+                && bounds.min.y >= grid_bounds.min.y
+                && bounds.max.x <= grid_bounds.max.x
+                && bounds.max.y <= grid_bounds.max.y
+        }));
     }
 
     #[test]

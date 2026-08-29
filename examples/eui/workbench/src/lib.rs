@@ -6,7 +6,7 @@ mod ui;
 use eui::{UiFrame, UiRuntime};
 use eui_winit::{
     AuxiliaryWindowRequest, EuiApplication, FrameOutput, HostWindowId, MultiWindowEuiApplication,
-    WindowSpec, run_multi_window_app,
+    WindowChromeHitTest, WindowSpec, run_multi_window_app,
 };
 use floating::FloatingViewDemo;
 use math::Vec2;
@@ -54,6 +54,13 @@ impl EuiApplication for WorkbenchHostApp {
         match self {
             Self::Main(app) => app.needs_continuous_redraw(),
             Self::Floating(app) => app.needs_continuous_redraw(),
+        }
+    }
+
+    fn window_chrome_hit_test(&self, position: Vec2, window_size: Vec2) -> WindowChromeHitTest {
+        match self {
+            Self::Main(app) => app.window_chrome_hit_test(position, window_size),
+            Self::Floating(_) => WindowChromeHitTest::Client,
         }
     }
 }

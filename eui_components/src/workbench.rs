@@ -645,6 +645,23 @@ impl Workbench {
         }
     }
 
+    /// Returns whether a point belongs to non-interactive Workbench title-bar
+    /// chrome that the platform host may use for native window dragging.
+    pub fn is_title_bar_drag_region(&self, position: Vec2) -> bool {
+        rect_contains(self.geometry.title_bar, position)
+            && position.x
+                >= self.geometry.title_bar.min.x + self.style.title_bar_leading_inset.max(0.0)
+            && !rect_contains(self.title_command_bounds(), position)
+            && !self
+                .layout_control_bounds
+                .iter()
+                .any(|bounds| rect_contains(*bounds, position))
+            && !self
+                .title_action
+                .as_ref()
+                .is_some_and(|action| rect_contains(action.bounds(), position))
+    }
+
     fn normalize_layout_state(&mut self) {
         self.layout_state.primary_side_bar_size = self
             .layout_state
@@ -786,7 +803,11 @@ impl Workbench {
             } else {
                 zero_rect()
             };
-            main.min.x = sash.max.x.max(primary.max.x);
+            main.min.x = if primary_width > 0.0 {
+                sash.max.x
+            } else {
+                primary.max.x
+            };
             (activity, primary, sash)
         } else {
             let activity = rect_xywh(
@@ -806,7 +827,11 @@ impl Workbench {
             } else {
                 zero_rect()
             };
-            main.max.x = sash.min.x.min(primary.min.x);
+            main.max.x = if primary_width > 0.0 {
+                sash.min.x
+            } else {
+                primary.min.x
+            };
             (activity, primary, sash)
         };
 
@@ -817,7 +842,9 @@ impl Workbench {
             } else {
                 zero_rect()
             };
-            main.min.x = sash.max.x.max(secondary.max.x);
+            if secondary_width > 0.0 {
+                main.min.x = sash.max.x;
+            }
             (secondary, sash)
         } else {
             let secondary = rect_xywh(
@@ -831,7 +858,9 @@ impl Workbench {
             } else {
                 zero_rect()
             };
-            main.max.x = sash.min.x.min(secondary.min.x);
+            if secondary_width > 0.0 {
+                main.max.x = sash.min.x;
+            }
             (secondary, sash)
         };
 
@@ -940,6 +969,19 @@ impl Workbench {
             .max(self.style.editor_min_width);
         let left = editor.min.x + (editor.width() - width) * 0.5;
         rect_xywh(left, editor.min.y, width, editor.height())
+    }
+
+    fn title_command_bounds(&self) -> Rect {
+        if self.geometry.title_bar.height() <= 0.0 {
+            return zero_rect();
+        }
+        let command_width = (self.geometry.title_bar.width() * 0.34).clamp(220.0, 480.0);
+        rect_xywh(
+            self.geometry.title_bar.min.x + (self.geometry.title_bar.width() - command_width) * 0.5,
+            self.geometry.title_bar.min.y + 6.0,
+            command_width,
+            (self.geometry.title_bar.height() - 12.0).max(0.0),
+        )
     }
 
     fn push_splitter(&mut self, kind: SplitterKind, visual: Rect, cursor: CursorIcon) {
@@ -1365,14 +1407,7 @@ impl Widget for Workbench {
                 10.5,
                 None,
             );
-            let command_width = (self.geometry.title_bar.width() * 0.34).clamp(220.0, 480.0);
-            let command = rect_xywh(
-                self.geometry.title_bar.min.x
-                    + (self.geometry.title_bar.width() - command_width) * 0.5,
-                self.geometry.title_bar.min.y + 6.0,
-                command_width,
-                (self.geometry.title_bar.height() - 12.0).max(0.0),
-            );
+            let command = self.title_command_bounds();
             renderer.draw_rounded_rect(
                 command,
                 CornerRadii::same(5.0),
@@ -1734,6 +1769,31 @@ mod tests {
     }
 
     #[test]
+    fn hidden_right_side_regions_do_not_collapse_editor_to_window_origin() {
+        let size = Vec2::new(1200.0, 800.0);
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, size);
+        let initial = workbench.region_bounds(WorkbenchRegion::Editor);
+
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+        workbench.layout(Vec2::ZERO, size);
+        let without_secondary = workbench.region_bounds(WorkbenchRegion::Editor);
+        assert!(without_secondary.width() > initial.width());
+        assert_eq!(without_secondary.max.x, size.x);
+
+        workbench.set_primary_side(WorkbenchSide::Right);
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
+        workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+        workbench.layout(Vec2::ZERO, size);
+        let without_right_primary = workbench.region_bounds(WorkbenchRegion::Editor);
+        assert!(without_right_primary.width() >= workbench.style.editor_min_width);
+        assert_eq!(
+            without_right_primary.max.x,
+            workbench.region_bounds(WorkbenchRegion::ActivityBar).min.x
+        );
+    }
+
+    #[test]
     fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         let mut workbench = workbench();
         workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
@@ -2027,6 +2087,20 @@ mod tests {
         assert!(!workbench.layout_state.primary_side_bar_visible);
         assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
         assert!(output.layout_requested);
+    }
+
+    #[test]
+    fn title_bar_drag_region_excludes_command_center_and_layout_controls() {
+        let mut workbench = workbench();
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+        assert!(workbench.is_title_bar_drag_region(Vec2::new(120.0, 17.0)));
+        assert!(!workbench.is_title_bar_drag_region(
+            (workbench.title_command_bounds().min + workbench.title_command_bounds().max) * 0.5
+        ));
+        assert!(!workbench.is_title_bar_drag_region(
+            (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max) * 0.5
+        ));
     }
 
     #[test]

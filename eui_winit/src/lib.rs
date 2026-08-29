@@ -27,7 +27,7 @@ use winit::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
-    event::Event,
+    event::{ElementState, Event, MouseButton},
     event_loop::{ControlFlow, EventLoop},
 };
 
@@ -113,6 +113,16 @@ pub struct HostFrameStats {
     pub ui: UiRenderStats,
 }
 
+/// Application-owned hit testing for platform window chrome behavior.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WindowChromeHitTest {
+    /// The point belongs to normal application content.
+    #[default]
+    Client,
+    /// The point belongs to non-interactive title-bar chrome.
+    DragRegion,
+}
+
 impl FrameOutput {
     pub fn new(mesh: impl Into<SharedUiMesh>, mesh_changed: bool) -> Self {
         Self {
@@ -162,6 +172,15 @@ pub trait EuiApplication: 'static {
     /// Selects the UI renderer's diagnostic presentation mode.
     fn ui_debug_mode(&self) -> UiDebugMode {
         UiDebugMode::Normal
+    }
+
+    /// Classifies a logical window point for native title-bar behavior.
+    ///
+    /// Overlay-title-bar applications should return `DragRegion` only for
+    /// non-interactive chrome. The host uses it for native dragging and
+    /// double-click maximize without stealing clicks from application controls.
+    fn window_chrome_hit_test(&self, _position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+        WindowChromeHitTest::Client
     }
 
     /// Returns text that should replace the platform clipboard contents.
@@ -254,7 +273,11 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let window = Arc::new(event_loop.create_window(attributes)?);
     window.set_ime_allowed(true);
 
-    let mut state = pollster::block_on(HostState::<U>::new(Arc::clone(&window), spec.clear_color))?;
+    let mut state = pollster::block_on(HostState::<U>::new(
+        Arc::clone(&window),
+        spec.clear_color,
+        spec.title_bar_style,
+    ))?;
     let mut scheduler = FrameScheduler::default();
     // Keep the scheduler active until the first RedrawRequested is delivered.
     // Some platforms may discard a redraw requested before `run` starts, so
@@ -334,8 +357,11 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
     window.set_ime_allowed(true);
     let primary_window = window.id();
-    let state: HostState<'static, U> =
-        pollster::block_on(HostState::new(Arc::clone(&window), spec.clear_color))?;
+    let state: HostState<'static, U> = pollster::block_on(HostState::new(
+        Arc::clone(&window),
+        spec.clear_color,
+        spec.title_bar_style,
+    ))?;
     let mut windows = HashMap::from([(
         primary_window,
         DesktopWindowHost {
@@ -449,6 +475,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 match pollster::block_on(HostState::new_with_app(
                     Arc::clone(&window),
                     spec.clear_color,
+                    spec.title_bar_style,
                     app,
                 )) {
                     Ok(state) => {
@@ -642,7 +669,13 @@ mod web {
             let slot = Rc::clone(&self.state);
             let clear_color = self.spec.clear_color;
             wasm_bindgen_futures::spawn_local(async move {
-                match HostState::<U>::new(Arc::clone(&window), clear_color).await {
+                match HostState::<U>::new(
+                    Arc::clone(&window),
+                    clear_color,
+                    WindowTitleBarStyle::System,
+                )
+                .await
+                {
                     Ok(mut state) => {
                         state.resize(window.inner_size());
                         *slot.borrow_mut() = Some(state);
@@ -750,6 +783,65 @@ mod web {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OverlayTitleBarAction {
+    BeginDrag,
+    ToggleMaximize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct OverlayTitleBarInteraction {
+    enabled: bool,
+    cursor_position: Option<Vec2>,
+    last_click: Option<(Instant, Vec2)>,
+    consume_left_release: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OverlayTitleBarInteraction {
+    const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+    const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
+
+    fn new(style: WindowTitleBarStyle) -> Self {
+        Self {
+            enabled: style == WindowTitleBarStyle::Overlay,
+            cursor_position: None,
+            last_click: None,
+            consume_left_release: false,
+        }
+    }
+
+    fn register_click(
+        &mut self,
+        position: Vec2,
+        now: Instant,
+        drag_region: bool,
+    ) -> Option<OverlayTitleBarAction> {
+        if !self.enabled || !drag_region {
+            self.last_click = None;
+            self.consume_left_release = false;
+            return None;
+        }
+        self.consume_left_release = true;
+        let is_double_click = self
+            .last_click
+            .is_some_and(|(previous_time, previous_position)| {
+                now.saturating_duration_since(previous_time) <= Self::DOUBLE_CLICK_INTERVAL
+                    && (position - previous_position).length_squared()
+                        <= Self::DOUBLE_CLICK_DISTANCE * Self::DOUBLE_CLICK_DISTANCE
+            });
+        if is_double_click {
+            self.last_click = None;
+            Some(OverlayTitleBarAction::ToggleMaximize)
+        } else {
+            self.last_click = Some((now, position));
+            Some(OverlayTitleBarAction::BeginDrag)
+        }
+    }
+}
+
 struct HostState<'a, U: EuiApplication> {
     window: Arc<Window>,
     bootstrap: RenderBootstrap<'a>,
@@ -765,12 +857,18 @@ struct HostState<'a, U: EuiApplication> {
     has_uploaded_mesh: bool,
     animations_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    overlay_title_bar: OverlayTitleBarInteraction,
+    #[cfg(not(target_arch = "wasm32"))]
     clipboard: Option<arboard::Clipboard>,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
-    async fn new(window: Arc<Window>, clear_color: Color) -> anyhow::Result<Self> {
-        Self::new_with_app(window, clear_color, U::init())
+    async fn new(
+        window: Arc<Window>,
+        clear_color: Color,
+        title_bar_style: WindowTitleBarStyle,
+    ) -> anyhow::Result<Self> {
+        Self::new_with_app(window, clear_color, title_bar_style, U::init())
             .await
             .map_err(|(error, _app)| error)
     }
@@ -778,8 +876,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     async fn new_with_app(
         window: Arc<Window>,
         clear_color: Color,
+        title_bar_style: WindowTitleBarStyle,
         mut app: U,
     ) -> Result<Self, (anyhow::Error, U)> {
+        #[cfg(target_arch = "wasm32")]
+        let _ = title_bar_style;
         let bootstrap = match initialize(Arc::clone(&window)).await {
             Ok(bootstrap) => bootstrap,
             Err(error) => return Err((error.into(), app)),
@@ -821,6 +922,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             has_uploaded_mesh: false,
             animations_active: false,
             #[cfg(not(target_arch = "wasm32"))]
+            overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
+            #[cfg(not(target_arch = "wasm32"))]
             clipboard: arboard::Clipboard::new().ok(),
         };
         state.update_ui(&InputFrame::default());
@@ -833,7 +936,68 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.handle_overlay_title_bar_event(event) {
+            return;
+        }
         self.input.handle_window_event(event);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn handle_overlay_title_bar_event(&mut self, event: &WindowEvent) -> bool {
+        if !self.overlay_title_bar.enabled {
+            return false;
+        }
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self.window.scale_factor() as f32;
+                self.overlay_title_bar.cursor_position = Some(Vec2::new(
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
+                ));
+                false
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.overlay_title_bar.cursor_position = None;
+                false
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let Some(position) = self.overlay_title_bar.cursor_position else {
+                    return false;
+                };
+                let drag_region = self.app.window_chrome_hit_test(position, self.logical_size)
+                    == WindowChromeHitTest::DragRegion;
+                match self
+                    .overlay_title_bar
+                    .register_click(position, Instant::now(), drag_region)
+                {
+                    Some(OverlayTitleBarAction::BeginDrag) => {
+                        if let Err(error) = self.window.drag_window() {
+                            log::warn!("failed to begin native window drag: {error}");
+                        }
+                        true
+                    }
+                    Some(OverlayTitleBarAction::ToggleMaximize) => {
+                        self.window.set_maximized(!self.window.is_maximized());
+                        true
+                    }
+                    None => false,
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.overlay_title_bar.consume_left_release => {
+                self.overlay_title_bar.consume_left_release = false;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn reset_frame_clock(&mut self) {
@@ -1043,5 +1207,34 @@ mod tests {
 
         assert_eq!(system.title_bar_style, WindowTitleBarStyle::System);
         assert_eq!(overlay.title_bar_style, WindowTitleBarStyle::Overlay);
+    }
+
+    #[test]
+    fn overlay_title_bar_recognizes_double_click_without_claiming_client_content() {
+        let mut interaction = OverlayTitleBarInteraction::new(WindowTitleBarStyle::Overlay);
+        let now = Instant::now();
+        let position = Vec2::new(160.0, 16.0);
+
+        assert_eq!(
+            interaction.register_click(position, now, true),
+            Some(OverlayTitleBarAction::BeginDrag)
+        );
+        assert_eq!(
+            interaction.register_click(
+                position + Vec2::new(2.0, 1.0),
+                now + std::time::Duration::from_millis(200),
+                true,
+            ),
+            Some(OverlayTitleBarAction::ToggleMaximize)
+        );
+        assert_eq!(
+            interaction.register_click(
+                position,
+                now + std::time::Duration::from_millis(250),
+                false,
+            ),
+            None
+        );
+        assert!(!interaction.consume_left_release);
     }
 }

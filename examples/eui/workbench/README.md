@@ -6,7 +6,8 @@ Git、Blueprint 或其它业务服务。
 
 macOS 主窗口启用 `WindowSpec::with_title_bar_overlay()`：EUI Title Bar 直接使用系统标题栏区域，
 同时保留原生交通灯和窗口行为。Floating View 仍使用系统标题栏，避免普通 View 内容被窗口
-按钮覆盖。
+按钮覆盖。Workbench 将命令中心和布局按钮排除在原生 Drag Region 之外；双击其余标题栏空白
+区域会切换窗口最大化。
 
 ## 运行
 

@@ -80,5 +80,6 @@
 
 `info`、`success`、`warning`、`error`、`visibility`、`hidden`、`lock`、`unlock`
 
-独立 SVG 位于 [`icons/`](icons/)；评审批准后再复制到 `eui/assets/icons/` 并加入
+独立设计 SVG 位于 [`icons/`](icons/)；已批准的运行时副本位于
+[`eui/assets/icons/`](../../../eui/assets/icons/README.md)。后续修改应同步两处，并加入
 `eui_test` 的 16/20/24 px、高 DPI 和状态着色验证页。

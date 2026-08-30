@@ -85,6 +85,8 @@ Bottom Panel 使用同一 SideBarPage Host，三个区域的页面可以相互�
 文字页签可左右排序。
 纵向 View 栈的标题栏支持点击折叠/展开；相邻展开 View 之间的水平 sash 可调整高度比例；按住
 标题拖动可把单个 View 再次移到其它 Container，或放回 Activity Bar 成为独立入口。
+外层 Tab、Primary 标题和 Activity 图标/标签始终显示 Stack 最上方 View；顶部 View 被拖出后
+立即切换到新的第一项，但内部稳定 Container key 保持不变，后续拖拽仍可继续执行。
 拖拽期间指针流由 View 独占，经过 splitter 不会触发布局 resize。Activity Bar 左侧竖排入口
 同样支持拖动重排，拖动不会顺带切换当前 Side Bar 页面。
 底部 Panel 的 Problems/Output/Terminal 也使用 VS Code 风格单行 Tab、选中圆角背景和悬停高亮，

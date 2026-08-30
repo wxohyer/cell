@@ -107,6 +107,9 @@ Secondary 或 Panel。
 拖动相邻 View 之间的水平 sash 调整高度比例，按住标题越过拖拽阈值则把单个 View 再次拖出。
 拖出的 View 可在 Activity Bar/Tab Bar 重新成为独立 Container，也可投放到其它 Container 的
 上半区或下半区。拖拽开始后标题点击和内部 sash 会被统一取消，避免一次指针流产生两种行为。
+Container 的稳定 key 不随子 View 顺序变化；外层文字 Tab、Primary 单标题以及 Activity Item 的
+label/icon 始终镜像 Stack 最上方 View。顶部 View 插入、移出或重排后，这些显示信息在同一次
+操作中同步更新，因此后续点击和拖拽仍通过稳定 Container key 路由，不会出现显示与数据错位。
 一旦存在 Tab 拖拽候选，Workbench 会在 Capture/Target 阶段优先消费后续 Move；即使指针进入
 side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选择或其它按压交互。
 拖拽开始时会统一清除残留的 splitter/layout-control hover 与 pressed 状态，避免仅视觉高亮仍然

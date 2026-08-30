@@ -439,6 +439,22 @@ impl ActivityBar {
         true
     }
 
+    /// Updates the visible label and icon without changing the stable item key.
+    pub fn set_item_presentation(
+        &mut self,
+        key: &str,
+        label: impl Into<String>,
+        icon: ActivityIcon,
+    ) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.label = label.into();
+        item.icon = icon;
+        self.dirty = true;
+        true
+    }
+
     pub fn set_pinned(&mut self, key: &str, pinned: bool) -> bool {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
             return false;
@@ -1666,6 +1682,19 @@ mod tests {
         restored.restore_state(&state);
 
         assert_eq!(restored.state(), state);
+    }
+
+    #[test]
+    fn item_presentation_updates_without_changing_its_stable_key() {
+        let mut bar = ActivityBar::new();
+        bar.add_item(ActivityItem::new("container", "OLD", ActivityIcon::glyph("O")));
+
+        assert!(bar.set_item_presentation("container", "NEW", ActivityIcon::glyph("N")));
+
+        let item = bar.items().iter().find(|item| item.key == "container").unwrap();
+        assert_eq!(item.key, "container");
+        assert_eq!(item.label, "NEW");
+        assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "N"));
     }
 
     #[test]

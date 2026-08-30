@@ -977,6 +977,34 @@ impl Workbench {
         self.dirty = true;
     }
 
+    fn sync_primary_activity_presentations(&mut self) {
+        let presentations = self
+            .side_bar_host(SideBarSlot::Primary)
+            .map(|host| {
+                host.pages()
+                    .iter()
+                    .map(|page| {
+                        let icon = page.icon.clone().unwrap_or_else(|| {
+                            ActivityIcon::glyph(
+                                page.title.chars().next().unwrap_or('□').to_string(),
+                            )
+                        });
+                        (page.key.clone(), page.title.clone(), icon)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if let Some(activity) = self
+            .activity_bar
+            .as_mut()
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+        {
+            for (key, title, icon) in presentations {
+                activity.set_item_presentation(&key, title, icon);
+            }
+        }
+    }
+
     fn side_bar_drop_target_at(&self, position: Vec2) -> Option<SideBarPageDropTarget> {
         if self.layout_state.activity_bar_visible
             && rect_contains(self.geometry.activity_bar, position)
@@ -1200,6 +1228,7 @@ impl Workbench {
                 activity.move_item(view_key, index);
             }
         }
+        self.sync_primary_activity_presentations();
         self.dirty = true;
         true
     }
@@ -1305,6 +1334,7 @@ impl Workbench {
                 }
             }
         }
+        self.sync_primary_activity_presentations();
         self.dirty = true;
         true
     }
@@ -1392,6 +1422,7 @@ impl Workbench {
             activity.set_active_key(Some(target_key));
             activity.set_sidebar_visible(true);
         }
+        self.sync_primary_activity_presentations();
         self.dirty = true;
         true
     }
@@ -3501,6 +3532,98 @@ mod tests {
             .unwrap();
         assert!(primary_pages.iter().any(|page| page == "outline"));
         assert_eq!(remaining_views, Some(1));
+    }
+
+    #[test]
+    fn primary_activity_presentation_tracks_top_view_and_container_remains_draggable() {
+        let mut primary = SideBarHost::new();
+        primary.insert_page(
+            0,
+            SideBarPage::new("explorer", "EXPLORER", Box::new(Label::new("files")))
+                .with_icon(ActivityIcon::glyph("E")),
+        );
+        let mut secondary = SideBarHost::new();
+        secondary.insert_page(
+            0,
+            SideBarPage::new("outline", "OUTLINE", Box::new(Label::new("symbols")))
+                .with_icon(ActivityIcon::glyph("O")),
+        );
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new(
+            "explorer",
+            "EXPLORER",
+            ActivityIcon::glyph("E"),
+        ));
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(SideBarHost::new()),
+        );
+        workbench.set_activity_bar(Some(Box::new(activity)));
+
+        assert!(workbench.merge_side_bar_page(
+            SideBarSlot::Secondary,
+            SideBarSlot::Primary,
+            "outline",
+            "explorer",
+            SideBarViewPlacement::Top,
+        ));
+        let primary_page = &workbench
+            .side_bar_host(SideBarSlot::Primary)
+            .unwrap()
+            .pages()[0];
+        assert_eq!(primary_page.key, "explorer");
+        assert_eq!(primary_page.title, "OUTLINE");
+        let activity = workbench
+            .activity_bar()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ActivityBar>()
+            .unwrap();
+        let item = activity
+            .items()
+            .iter()
+            .find(|item| item.key == "explorer")
+            .unwrap();
+        assert_eq!(item.label, "OUTLINE");
+        assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "O"));
+
+        assert!(workbench.move_side_bar_view(
+            SideBarSlot::Primary,
+            "explorer",
+            "outline",
+            SideBarPageDropTarget {
+                target: SideBarSlot::Secondary,
+                mode: SideBarPageDropMode::Insert { index: 0 },
+                bounds: zero_rect(),
+            },
+        ));
+        let primary_page = &workbench
+            .side_bar_host(SideBarSlot::Primary)
+            .unwrap()
+            .pages()[0];
+        assert_eq!(primary_page.key, "explorer");
+        assert_eq!(primary_page.title, "EXPLORER");
+        let activity = workbench
+            .activity_bar()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ActivityBar>()
+            .unwrap();
+        let item = activity
+            .items()
+            .iter()
+            .find(|item| item.key == "explorer")
+            .unwrap();
+        assert_eq!(item.label, "EXPLORER");
+        assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "E"));
+        assert!(workbench.move_side_bar_page(
+            SideBarSlot::Primary,
+            SideBarSlot::Panel,
+            "explorer",
+            0,
+        ));
     }
 
     #[test]

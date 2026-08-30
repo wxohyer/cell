@@ -27,6 +27,7 @@ pub struct SideBarPage {
 pub struct SideBarView {
     pub key: String,
     pub title: String,
+    pub icon: Option<ActivityIcon>,
     content: WidgetRef,
     expanded: bool,
     weight: f32,
@@ -37,6 +38,7 @@ impl SideBarView {
         Self {
             key: key.into(),
             title: title.into(),
+            icon: None,
             content,
             expanded: true,
             weight: 1.0,
@@ -49,6 +51,11 @@ impl SideBarView {
 
     pub fn content_mut(&mut self) -> &mut dyn Widget {
         self.content.as_mut()
+    }
+
+    pub fn with_icon(mut self, icon: ActivityIcon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn is_expanded(&self) -> bool {
@@ -85,7 +92,10 @@ impl SideBarPage {
     }
 
     pub fn with_icon(mut self, icon: ActivityIcon) -> Self {
-        self.icon = Some(icon);
+        self.icon = Some(icon.clone());
+        if let Some(view) = self.views.first_mut() {
+            view.icon = Some(icon);
+        }
         self
     }
 
@@ -100,7 +110,7 @@ impl SideBarPage {
         Self {
             key: view.key.clone(),
             title: view.title.clone(),
-            icon: None,
+            icon: view.icon.clone(),
             views: vec![view],
         }
     }
@@ -765,13 +775,35 @@ impl SideBarHost {
             key,
             title,
             icon,
-            views,
+            mut views,
         } = page;
-        let mut tab = TabPage::new(title.clone(), SideBarViewStack::new(views));
+        if let Some(view) = views.first_mut()
+            && view.icon.is_none()
+        {
+            view.icon = icon.clone();
+        }
+        let presentation_title = views
+            .first()
+            .map(|view| view.title.clone())
+            .unwrap_or(title);
+        let presentation_icon = views
+            .first()
+            .and_then(|view| view.icon.clone())
+            .or(icon);
+        let mut tab = TabPage::new(
+            presentation_title.clone(),
+            SideBarViewStack::new(views),
+        );
         tab.set_key(Some(key.clone()));
         self.tabs.insert_page(index, tab);
-        self.pages
-            .insert(index, SideBarPageInfo { key, title, icon });
+        self.pages.insert(
+            index,
+            SideBarPageInfo {
+                key,
+                title: presentation_title,
+                icon: presentation_icon,
+            },
+        );
         self.layout_dirty = true;
         self.dirty = true;
         true
@@ -831,6 +863,7 @@ impl SideBarHost {
             return false;
         };
         stack.insert_views(page.views, placement);
+        self.sync_page_presentation(key);
         self.layout_dirty = true;
         self.dirty = true;
         true
@@ -843,6 +876,38 @@ impl SideBarHost {
             .find(|page| page.key() == Some(key))
             .and_then(|page| page.content().as_any().downcast_ref::<SideBarViewStack>())
             .map(|stack| stack.views.len())
+    }
+
+    fn page_presentation(&self, key: &str) -> Option<(String, Option<ActivityIcon>)> {
+        self.tabs
+            .pages()
+            .iter()
+            .find(|page| page.key() == Some(key))
+            .and_then(|page| page.content().as_any().downcast_ref::<SideBarViewStack>())
+            .and_then(|stack| stack.views.first())
+            .map(|view| (view.title.clone(), view.icon.clone()))
+    }
+
+    fn sync_page_presentation(&mut self, key: &str) -> bool {
+        let Some((title, icon)) = self.page_presentation(key) else {
+            return false;
+        };
+        let Some(index) = self.pages.iter().position(|page| page.key == key) else {
+            return false;
+        };
+        self.pages[index].title = title.clone();
+        self.pages[index].icon = icon;
+        if let Some(page) = self
+            .tabs
+            .pages_mut()
+            .iter_mut()
+            .find(|page| page.key() == Some(key))
+        {
+            page.set_title(title);
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+        true
     }
 
     pub fn view_keys(&self, key: &str) -> Option<Vec<&str>> {
@@ -950,6 +1015,7 @@ impl SideBarHost {
                     .downcast_mut::<SideBarViewStack>()
             })?
             .take_view(view_key)?;
+        self.sync_page_presentation(container_key);
         self.layout_dirty = true;
         self.dirty = true;
         Some(view)
@@ -973,6 +1039,7 @@ impl SideBarHost {
             })
             .is_some_and(|stack| stack.insert_view(index, view));
         if inserted {
+            self.sync_page_presentation(container_key);
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -1355,6 +1422,53 @@ mod tests {
             host.view_keys("explorer"),
             Some(vec!["outline", "explorer"])
         );
+    }
+
+    #[test]
+    fn outer_tab_presentation_tracks_the_top_view_without_changing_container_key() {
+        let mut host = SideBarHost::new();
+        host.insert_page(
+            0,
+            SideBarPage::new("explorer", "EXPLORER", Box::new(Label::new("files")))
+                .with_icon(ActivityIcon::glyph("E")),
+        );
+        host.insert_page(
+            1,
+            SideBarPage::new("outline", "OUTLINE", Box::new(Label::new("symbols")))
+                .with_icon(ActivityIcon::glyph("O")),
+        );
+        let outline = host.take_page("outline").unwrap();
+        assert!(host.merge_page_into("explorer", outline, SideBarViewPlacement::Top));
+
+        let page = &host.pages()[0];
+        assert_eq!(page.key, "explorer");
+        assert_eq!(page.title, "OUTLINE");
+        assert!(matches!(page.icon, Some(ActivityIcon::Glyph(ref icon)) if icon == "O"));
+        assert_eq!(
+            host.tabs()
+                .pages()
+                .iter()
+                .find(|page| page.key() == Some("explorer"))
+                .unwrap()
+                .title(),
+            "OUTLINE"
+        );
+
+        let moved = host.take_view("explorer", "outline").unwrap();
+        let page = &host.pages()[0];
+        assert_eq!(page.key, "explorer");
+        assert_eq!(page.title, "EXPLORER");
+        assert!(matches!(page.icon, Some(ActivityIcon::Glyph(ref icon)) if icon == "E"));
+        assert_eq!(
+            host.tabs()
+                .pages()
+                .iter()
+                .find(|page| page.key() == Some("explorer"))
+                .unwrap()
+                .title(),
+            "EXPLORER"
+        );
+        assert_eq!(moved.title, "OUTLINE");
     }
 
     #[test]

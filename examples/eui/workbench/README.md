@@ -71,6 +71,11 @@ NO_COLOR=false trunk serve --release
 `Side Bars`、`Panel` 和 `View Groups` 三组；因此测试控件不会再改变 Editor Area 的实际布局。
 Web 没有系统菜单，仍可通过应用命令或自动化测试调用同一组稳定 command。
 
+平台入口由 `eui_winit::PlatformCapabilities` 选择：macOS 把三组命令安装到原生全局菜单；
+Windows 和 Web 把同一组命令放进 Workspace Search/Quick Access 候选。Web 中 Floating Window
+候选显示为不可用，拖出窗口也会保留原 View；Windows 与 macOS 使用原生辅助窗口。只有 macOS
+为交通灯保留 78 px Title Bar inset，Windows 与 Web 不保留这段空白。
+
 Primary Side Bar 使用标题 + Activity SVG 图标，Secondary Side Bar 使用单行紧凑文字 Tab。
 Bottom Panel 使用同一 SideBarPage Host，三个区域的页面可以相互拖动。按下后移动超过阈值会
 启动拖拽，View 图标和标题随指针移动，目标区域使用 Accent 覆盖反馈，释放后完整页面状态移动

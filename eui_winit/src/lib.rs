@@ -4,6 +4,13 @@
 //! production, surface lifecycle, DPI conversion, IME placement, cursor state,
 //! and UI atlas synchronization. Applications never receive raw window input.
 
+mod platform;
+
+pub use platform::{
+    AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities, PlatformKind,
+    TitleBarPresentation,
+};
+
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{collections::HashMap, time::Instant};
@@ -63,11 +70,15 @@ impl NativeMenuGroup {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 #[derive(Clone, Debug)]
 enum HostUserEvent {
     NativeMenu(String),
 }
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
+#[derive(Clone, Debug)]
+enum HostUserEvent {}
 
 /// How the platform title bar composes with the EUI content surface.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -130,6 +141,21 @@ impl WindowSpec {
     pub fn with_clear_color(mut self, color: Color) -> Self {
         self.clear_color = color;
         self
+    }
+
+    /// Resolves a requested title-bar mode against implemented host support.
+    pub fn effective_title_bar_style(&self) -> WindowTitleBarStyle {
+        self.title_bar_style_for(PlatformCapabilities::current())
+    }
+
+    fn title_bar_style_for(&self, capabilities: PlatformCapabilities) -> WindowTitleBarStyle {
+        if self.title_bar_style == WindowTitleBarStyle::Overlay
+            && !capabilities.supports_title_bar_overlay()
+        {
+            WindowTitleBarStyle::System
+        } else {
+            self.title_bar_style
+        }
     }
 }
 
@@ -303,7 +329,7 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
         attributes = attributes.with_position(LogicalPosition::new(x, y));
     }
     #[cfg(target_os = "macos")]
-    if spec.title_bar_style == WindowTitleBarStyle::Overlay {
+    if spec.effective_title_bar_style() == WindowTitleBarStyle::Overlay {
         attributes = attributes
             .with_titlebar_transparent(true)
             .with_title_hidden(true)
@@ -326,7 +352,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let mut state = pollster::block_on(HostState::<U>::new(
         Arc::clone(&window),
         spec.clear_color,
-        spec.title_bar_style,
+        spec.effective_title_bar_style(),
     ))?;
     #[cfg(target_os = "macos")]
     let native_menu_groups = state.app.native_menu_groups();
@@ -393,11 +419,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 state.reset_frame_clock();
             }
         }
+        #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
             if state.app.handle_native_menu_command(&command) {
                 window.request_redraw();
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        Event::UserEvent(event) => match event {},
         Event::AboutToWait => {
             scheduler.request_redraw_if_due(&window);
             target.set_control_flow(scheduler.control_flow());
@@ -427,7 +456,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let state: HostState<'static, U> = pollster::block_on(HostState::new(
         Arc::clone(&window),
         spec.clear_color,
-        spec.title_bar_style,
+        spec.effective_title_bar_style(),
     ))?;
     let mut windows = HashMap::from([(
         primary_window,
@@ -551,7 +580,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 match pollster::block_on(HostState::new_with_app(
                     Arc::clone(&window),
                     spec.clear_color,
-                    spec.title_bar_style,
+                    spec.effective_title_bar_style(),
                     app,
                 )) {
                     Ok(state) => {
@@ -593,6 +622,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             }
         }
+        #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
             if let Some(primary) = windows.get_mut(&primary_window)
                 && primary.state.app.handle_native_menu_command(&command)
@@ -600,6 +630,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 primary.state.window.request_redraw();
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        Event::UserEvent(event) => match event {},
         Event::AboutToWait => {
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
@@ -1475,6 +1507,18 @@ mod tests {
 
         assert_eq!(system.title_bar_style, WindowTitleBarStyle::System);
         assert_eq!(overlay.title_bar_style, WindowTitleBarStyle::Overlay);
+        assert_eq!(
+            overlay.title_bar_style_for(PlatformCapabilities::for_platform(PlatformKind::MacOs)),
+            WindowTitleBarStyle::Overlay
+        );
+        assert_eq!(
+            overlay.title_bar_style_for(PlatformCapabilities::for_platform(PlatformKind::Windows)),
+            WindowTitleBarStyle::System
+        );
+        assert_eq!(
+            overlay.title_bar_style_for(PlatformCapabilities::for_platform(PlatformKind::Web)),
+            WindowTitleBarStyle::System
+        );
     }
 
     #[test]

@@ -1,19 +1,22 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Label, Theme, ThemeDefinition,
-    UiActionKind, UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue,
-    WidgetFactoryRegistry, WidgetId,
+    AutoComplete, AutoCompleteOption, BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas,
+    Label, Theme, ThemeDefinition, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiSelectionKey,
+    UiValue, WidgetFactoryRegistry, WidgetId,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use eui_components::ViewTransferRequest;
 #[cfg(test)]
 use eui_components::WorkbenchViewGrid;
 use eui_components::{
-    SideBarHost, SideBarViewPlacement, ViewTransferKind, ViewTransferRequest, Workbench,
-    WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide, WorkbenchView, WorkbenchViewGridState,
+    SideBarHost, SideBarViewPlacement, ViewTransferKind, Workbench, WorkbenchPanelPosition,
+    WorkbenchRegion, WorkbenchSide, WorkbenchStylePatch, WorkbenchView, WorkbenchViewGridState,
     register_declarative_factories,
 };
 use eui_winit::{
-    EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, WindowChromeHitTest,
+    EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, PlatformCapabilities,
+    WindowChromeHitTest,
 };
 use math::Vec2;
 
@@ -35,6 +38,8 @@ pub struct WorkbenchDemo {
     ids: WorkbenchIds,
     initial_view_grid: WorkbenchViewGridState,
     copy_sequence: u64,
+    platform: PlatformCapabilities,
+    #[cfg(not(target_arch = "wasm32"))]
     floating_requests: Vec<ViewTransferRequest>,
     external_update_pending: bool,
 }
@@ -49,6 +54,7 @@ impl WorkbenchDemo {
     }
 
     fn new_with_theme(theme: Theme) -> Self {
+        let platform = PlatformCapabilities::current();
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
             .expect("failed to register eui_components factories");
@@ -79,6 +85,8 @@ impl WorkbenchDemo {
             ids,
             initial_view_grid,
             copy_sequence: 1,
+            platform,
+            #[cfg(not(target_arch = "wasm32"))]
             floating_requests: Vec::new(),
             external_update_pending: false,
         };
@@ -89,6 +97,7 @@ impl WorkbenchDemo {
             chrome.status_left = "main*    0 errors    0 warnings".into();
             chrome.status_right = "UTF-8    Ln 42, Col 18".into();
         });
+        demo.configure_platform_commands();
         if let Ok(preset) = std::env::var("CELL_WORKBENCH_PRESET") {
             demo.apply_preset(&preset);
         }
@@ -118,6 +127,49 @@ impl WorkbenchDemo {
             .insert("workbench.status".into(), UiValue::Text(message.into()));
     }
 
+    fn configure_platform_commands(&mut self) {
+        let title_bar_leading_inset = self.platform.title_bar_leading_inset();
+        self.with_workbench(|workbench| {
+            workbench.apply_style_patch(WorkbenchStylePatch {
+                title_bar_leading_inset: Some(title_bar_leading_inset),
+                ..WorkbenchStylePatch::default()
+            });
+        });
+        let supports_auxiliary_windows = self.platform.supports_auxiliary_windows();
+        let options = workbench_command_groups()
+            .into_iter()
+            .flat_map(|group| {
+                group.items.into_iter().map(move |item| {
+                    let unavailable =
+                        item.command == "float-workbench-view" && !supports_auxiliary_windows;
+                    AutoCompleteOption::new(format!("command:{}", item.command), item.title)
+                        .with_secondary(if unavailable {
+                            "Unavailable on this platform".to_owned()
+                        } else {
+                            group.title.clone()
+                        })
+                        .with_disabled(unavailable)
+                })
+            })
+            .collect::<Vec<_>>();
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.workspace_search,
+            |widget| {
+                if let Some(search) = widget.as_any_mut().downcast_mut::<AutoComplete>() {
+                    search.set_options(options);
+                    if !self.platform.supports_native_menu() {
+                        search.set_placeholder("Search or run command");
+                    }
+                }
+            },
+        );
+        self.set_status(if self.platform.supports_native_menu() {
+            "Ready · layout commands are available in the system menu"
+        } else {
+            "Ready · layout commands are available in Quick Access"
+        });
+    }
+
     fn with_view_grid(
         &mut self,
         apply: impl FnOnce(&mut eui_components::WorkbenchViewGrid),
@@ -140,6 +192,10 @@ impl WorkbenchDemo {
 
     fn execute(&mut self, command: &str) -> bool {
         if command == "float-workbench-view" {
+            if !self.platform.supports_auxiliary_windows() {
+                self.set_status("Floating Window is unavailable on the Web platform");
+                return true;
+            }
             return self.request_floating_view("workbench-rs");
         }
         if matches!(
@@ -334,13 +390,23 @@ impl WorkbenchDemo {
                 completed
             }
             ViewTransferKind::Float => {
-                self.floating_requests.push(request.clone());
-                self.set_status(format!("Opening Floating Window for {}", request.view));
-                true
+                if !self.platform.supports_auxiliary_windows() {
+                    self.set_status("Floating Window is unavailable; the View stayed in its Group");
+                    return true;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.floating_requests.push(request.clone());
+                    self.set_status(format!("Opening Floating Window for {}", request.view));
+                    true
+                }
+                #[cfg(target_arch = "wasm32")]
+                unreachable!("Web auxiliary windows are rejected by platform capabilities")
             }
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn take_floating_requests(&mut self) -> Vec<ViewTransferRequest> {
         std::mem::take(&mut self.floating_requests)
     }
@@ -351,6 +417,7 @@ impl WorkbenchDemo {
         queued && self.handle_view_transfer_request()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn detach_floating_view(
         &mut self,
         request: &ViewTransferRequest,
@@ -360,6 +427,7 @@ impl WorkbenchDemo {
         view
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restore_floating_view(&mut self, return_group: &str, view: WorkbenchView) {
         let mut restored = false;
         self.with_view_grid(|grid| {
@@ -376,6 +444,7 @@ impl WorkbenchDemo {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn report_floating_error(&mut self, error: &anyhow::Error) {
         self.set_status(format!("Floating Window failed: {error}"));
         self.external_update_pending = true;
@@ -402,41 +471,11 @@ impl EuiApplication for WorkbenchDemo {
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
-        vec![
-            NativeMenuGroup::new(
-                "Side Bars",
-                [
-                    NativeMenuItem::new("toggle-primary", "Toggle Primary Side Bar"),
-                    NativeMenuItem::new("toggle-secondary", "Toggle Secondary Side Bar"),
-                    NativeMenuItem::new("move-primary", "Move Primary Side Bar"),
-                    NativeMenuItem::new("toggle-activity", "Toggle Activity Bar"),
-                ],
-            ),
-            NativeMenuGroup::new(
-                "Panel",
-                [
-                    NativeMenuItem::new("toggle-panel", "Toggle Panel"),
-                    NativeMenuItem::new("panel-bottom", "Move Panel to Bottom"),
-                    NativeMenuItem::new("panel-left", "Move Panel to Left"),
-                    NativeMenuItem::new("panel-right", "Move Panel to Right"),
-                    NativeMenuItem::new("maximize-panel", "Maximize Panel"),
-                    NativeMenuItem::new("center-editor", "Toggle Centered Editor"),
-                    NativeMenuItem::new("reset-layout", "Reset Workbench Layout"),
-                ],
-            ),
-            NativeMenuGroup::new(
-                "View Groups",
-                [
-                    NativeMenuItem::new("maximize-main-group", "Maximize Main Group"),
-                    NativeMenuItem::new("expand-main-group", "Expand Main Group"),
-                    NativeMenuItem::new("toggle-split-view", "Toggle Split View"),
-                    NativeMenuItem::new("toggle-split-axis", "Toggle Split Axis"),
-                    NativeMenuItem::new("pin-workbench-view", "Pin Workbench View"),
-                    NativeMenuItem::new("float-workbench-view", "Float Workbench View"),
-                    NativeMenuItem::new("reset-view-layout", "Reset View Layout"),
-                ],
-            ),
-        ]
+        if self.platform.supports_native_menu() {
+            workbench_command_groups()
+        } else {
+            Vec::new()
+        }
     }
 
     fn handle_native_menu_command(&mut self, command: &str) -> bool {
@@ -444,6 +483,9 @@ impl EuiApplication for WorkbenchDemo {
     }
 
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+        if !self.platform.supports_title_bar_overlay() {
+            return WindowChromeHitTest::Client;
+        }
         let drag_region = self
             .declarative
             .runtime()
@@ -485,8 +527,23 @@ impl EuiApplication for WorkbenchDemo {
             } else if action.kind == UiActionKind::Submitted
                 && action.source == self.ids.workspace_search
             {
-                self.set_status(format!("Quick Access submitted: {:?}", action.value));
-                changed = true;
+                if let UiActionValue::Text(value) = &action.value
+                    && let Some(command) = value.strip_prefix("command:")
+                {
+                    changed |= self.execute(command);
+                } else {
+                    self.set_status(format!("Quick Access submitted: {:?}", action.value));
+                    changed = true;
+                }
+            } else if action.kind == UiActionKind::SelectionChanged
+                && action.source == self.ids.workspace_search
+                && let UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                } = &action.value
+                && let Some(command) = value.strip_prefix("command:")
+            {
+                changed |= self.execute(command);
             } else if action.kind == UiActionKind::CloseRequested
                 && let UiActionValue::Selection {
                     key: Some(UiSelectionKey::Text(view)),
@@ -518,6 +575,44 @@ impl EuiApplication for WorkbenchDemo {
         };
         FrameOutput::new(mesh, mesh_changed)
     }
+}
+
+fn workbench_command_groups() -> Vec<NativeMenuGroup> {
+    vec![
+        NativeMenuGroup::new(
+            "Side Bars",
+            [
+                NativeMenuItem::new("toggle-primary", "Toggle Primary Side Bar"),
+                NativeMenuItem::new("toggle-secondary", "Toggle Secondary Side Bar"),
+                NativeMenuItem::new("move-primary", "Move Primary Side Bar"),
+                NativeMenuItem::new("toggle-activity", "Toggle Activity Bar"),
+            ],
+        ),
+        NativeMenuGroup::new(
+            "Panel",
+            [
+                NativeMenuItem::new("toggle-panel", "Toggle Panel"),
+                NativeMenuItem::new("panel-bottom", "Move Panel to Bottom"),
+                NativeMenuItem::new("panel-left", "Move Panel to Left"),
+                NativeMenuItem::new("panel-right", "Move Panel to Right"),
+                NativeMenuItem::new("maximize-panel", "Maximize Panel"),
+                NativeMenuItem::new("center-editor", "Toggle Centered Editor"),
+                NativeMenuItem::new("reset-layout", "Reset Workbench Layout"),
+            ],
+        ),
+        NativeMenuGroup::new(
+            "View Groups",
+            [
+                NativeMenuItem::new("maximize-main-group", "Maximize Main Group"),
+                NativeMenuItem::new("expand-main-group", "Expand Main Group"),
+                NativeMenuItem::new("toggle-split-view", "Toggle Split View"),
+                NativeMenuItem::new("toggle-split-axis", "Toggle Split Axis"),
+                NativeMenuItem::new("pin-workbench-view", "Pin Workbench View"),
+                NativeMenuItem::new("float-workbench-view", "Float Workbench View"),
+                NativeMenuItem::new("reset-view-layout", "Reset View Layout"),
+            ],
+        ),
+    ]
 }
 
 fn default_view_model() -> BTreeMap<String, UiValue> {
@@ -560,7 +655,7 @@ impl WorkbenchIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{AutoComplete, PointerState, UiInput, UiScene, Widget};
+    use eui::{AutoComplete, PointerState, UiAction, UiInput, UiScene, Widget};
 
     fn has_widget_type<T: 'static>(scene: &UiScene, id: WidgetId) -> bool {
         scene
@@ -597,6 +692,110 @@ mod tests {
         );
         assert!(!WORKBENCH_XML.contains("wb-layout-toolbar"));
         assert!(!WORKBENCH_XML.contains("wb-toolbar-button"));
+    }
+
+    #[test]
+    fn web_uses_quick_access_commands_and_keeps_floating_views_attached() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.platform = PlatformCapabilities::for_platform(eui_winit::PlatformKind::Web);
+        demo.configure_platform_commands();
+
+        assert!(demo.native_menu_groups().is_empty());
+        let (float_disabled, title_inset, before) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let commands = demo
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(demo.ids.workspace_search, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<AutoComplete>()
+                            .unwrap()
+                            .options()
+                            .iter()
+                            .find(|option| option.value() == "command:float-workbench-view")
+                            .unwrap()
+                            .is_disabled()
+                    })
+                    .unwrap();
+                let views = workbench
+                    .editor()
+                    .as_any()
+                    .downcast_ref::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .group_view_keys("main")
+                    .unwrap()
+                    .to_vec();
+                (commands, workbench.style().title_bar_leading_inset, views)
+            })
+            .unwrap();
+        assert!(float_disabled);
+        assert_eq!(title_inset, 0.0);
+        assert!(demo.execute("float-workbench-view"));
+        let after = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.view_grid, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .group_view_keys("main")
+                    .unwrap()
+                    .to_vec()
+            })
+            .unwrap();
+        assert_eq!(after, before);
+        #[cfg(not(target_arch = "wasm32"))]
+        assert!(demo.floating_requests.is_empty());
+    }
+
+    #[test]
+    fn windows_uses_system_titlebar_quick_access_and_native_floating_windows() {
+        let capabilities = PlatformCapabilities::for_platform(eui_winit::PlatformKind::Windows);
+        assert!(!capabilities.supports_native_menu());
+        assert!(!capabilities.supports_title_bar_overlay());
+        assert!(capabilities.supports_auxiliary_windows());
+        assert_eq!(capabilities.title_bar_leading_inset(), 0.0);
+    }
+
+    #[test]
+    fn quick_access_selection_executes_the_same_stable_menu_command() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.platform = PlatformCapabilities::for_platform(eui_winit::PlatformKind::Web);
+        demo.configure_platform_commands();
+        let mut frame = UiFrame::default();
+        frame.actions.push(
+            UiAction::new(demo.ids.workspace_search, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("command:toggle-primary".to_owned())),
+                },
+            ),
+        );
+
+        demo.process_frame(frame, INITIAL_SIZE);
+
+        let visible = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .layout_state()
+                    .primary_side_bar_visible
+            })
+            .unwrap();
+        assert!(!visible);
     }
 
     #[test]

@@ -1,22 +1,32 @@
 //! Interactive, business-neutral validation program for `eui_components::Workbench`.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod floating;
 mod ui;
 
+#[cfg(not(target_arch = "wasm32"))]
 use eui::{UiFrame, UiRuntime};
+#[cfg(target_arch = "wasm32")]
+use eui_winit::run_app;
+#[cfg(not(target_arch = "wasm32"))]
 use eui_winit::{
     AuxiliaryWindowRequest, EuiApplication, FrameOutput, HostWindowId, MultiWindowEuiApplication,
-    NativeMenuGroup, WindowChromeHitTest, WindowSpec, run_multi_window_app,
+    NativeMenuGroup, WindowChromeHitTest, run_multi_window_app,
 };
+use eui_winit::{PlatformCapabilities, WindowSpec};
+#[cfg(not(target_arch = "wasm32"))]
 use floating::FloatingViewDemo;
+#[cfg(not(target_arch = "wasm32"))]
 use math::Vec2;
 pub use ui::WorkbenchDemo;
 
+#[cfg(not(target_arch = "wasm32"))]
 enum WorkbenchHostApp {
     Main(Box<WorkbenchDemo>),
     Floating(Box<FloatingViewDemo>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl EuiApplication for WorkbenchHostApp {
     fn init() -> Self {
         Self::Main(Box::default())
@@ -79,6 +89,7 @@ impl EuiApplication for WorkbenchHostApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl MultiWindowEuiApplication for WorkbenchHostApp {
     fn take_auxiliary_window_requests(&mut self) -> Vec<AuxiliaryWindowRequest<Self>> {
         let Self::Main(main) = self else {
@@ -128,10 +139,20 @@ impl MultiWindowEuiApplication for WorkbenchHostApp {
 }
 
 pub fn run() -> anyhow::Result<()> {
-    let spec = WindowSpec::new("Cell Workbench · VS Code Layout Lab", (1440, 900))
-        .with_min_size(900, 620)
-        .with_title_bar_overlay();
-    run_multi_window_app::<WorkbenchHostApp>(spec)
+    let platform = PlatformCapabilities::current();
+    let mut spec =
+        WindowSpec::new("Cell Workbench · VS Code Layout Lab", (1440, 900)).with_min_size(900, 620);
+    if platform.supports_title_bar_overlay() {
+        spec = spec.with_title_bar_overlay();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        run_multi_window_app::<WorkbenchHostApp>(spec)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        run_app::<WorkbenchDemo>(spec)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

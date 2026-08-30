@@ -35,12 +35,17 @@ Overlay 应用通过 `EuiApplication::window_chrome_hit_test` 标记非交互的
 当前 Overlay 平台实现仅启用 macOS；其它平台安全回退到系统标题栏。Floating View 没有
 Workbench Title Bar，因此示例仍为它保留系统标题栏。
 
+`WindowSpec::effective_title_bar_style()` 会把请求与 `PlatformCapabilities` 对齐。回退后的
+实际模式同时用于窗口属性和标题栏交互，避免 Windows 保留系统标题栏却继续按 Overlay 热区
+处理双击或拖动。
+
 ## 系统菜单
 
 应用可通过 `EuiApplication::native_menu_groups` 声明平台中立的菜单分组，并在
 `handle_native_menu_command` 中消费稳定 command。macOS Host 使用 `muda` 把这些分组安装到
 系统菜单栏，并通过 winit `EventLoopProxy` 把菜单事件唤醒并送回主应用；Web 和当前其它平台
-安全忽略这项可选能力。菜单只承载应用命令，不把 Widget 或领域服务下沉到 Host。
+不安装原生菜单。应用通过 `PlatformCapabilities` 在 Windows/Web 使用 EUI Quick Access 或
+其它应用内入口。菜单只承载应用命令，不把 Widget 或领域服务下沉到 Host。
 
 ## 多窗口
 
@@ -55,6 +60,19 @@ Workbench Title Bar，因此示例仍为它保留系统标题栏。
 - 窗口或 GPU 初始化失败时，通过 `auxiliary_window_open_failed` 回交，不丢失 Widget 状态；
 - 多窗口调度合并所有 Scheduler 的最早 deadline，任一 Max 窗口会选择 Poll；
 - Web 仍使用单 Canvas，并立即走 open-failed 回调归还辅助实例。
+
+通用宿主仍保留 Web open-failed 兼容协议；了解平台能力的应用应更早拒绝请求并保留原 View。
+Workbench Web 组合直接使用单窗口 `run_app`，因此不会编译其 Floating Window 应用类型。
+
+## 平台能力
+
+`PlatformCapabilities::current()` 根据编译目标返回稳定能力快照；
+`PlatformCapabilities::for_platform(...)` 用于矩阵测试。当前实现为：
+
+- macOS：原生全局菜单、Overlay Title Bar、原生辅助窗口；
+- Windows：应用内命令入口、系统标题栏、原生辅助窗口；
+- Web：应用内命令入口、浏览器外壳、不支持辅助窗口；
+- Linux/其它桌面：应用内命令入口、系统标题栏、原生辅助窗口。
 
 这一协议让 `eui_components::WorkbenchViewGrid` 可以在创建成功时 detach View，并在窗口关闭
 或创建失败时放回原 Group，而不让组件层依赖 winit 生命周期。

@@ -6,16 +6,32 @@
 - 桌面与 Web 共用核心 UI、图模型和执行逻辑。
 - 平台 API 集中在应用 runtime 或窄适配器中。
 - 新依赖必须确认 `wasm32-unknown-unknown` 可用性，或使用清晰的 `cfg` 隔离。
+- `eui_winit::PlatformCapabilities` 只描述当前已经实现的宿主能力；应用不得从“非 Web”推断
+  系统菜单、Overlay Title Bar 等具体能力。
+
+当前 Workbench 平台矩阵：
+
+| 平台 | 命令入口 | 标题栏 | Floating Window |
+| --- | --- | --- | --- |
+| macOS | 原生全局菜单 + Quick Access | 原生控件上的 EUI Overlay | 原生辅助窗口 |
+| Web | Quick Access | 浏览器外壳 | 不可用，View 留在原 Group |
+| Windows | Quick Access | 系统标题栏 | 原生辅助窗口 |
 
 ## 桌面端
 
 桌面应用使用 winit 事件循环和 wgpu surface。macOS 编辑器交互优先支持触控板双指
 平移和捏合缩放，同时保留鼠标回退操作。
 
+macOS 是首要本地交互基准。Windows 使用同一套 Widget、命令和多窗口协议，但当前保留系统
+标题栏，菜单命令通过 EUI Quick Access 呈现；不能把 macOS 全局菜单视为 Windows 已实现能力。
+
 ## Web 端
 
 Web 应用通过 Trunk 或 wasm-bindgen 相关工具构建。不得在共享代码中直接使用文件
 系统、线程阻塞或仅桌面可用的窗口 API。
+
+Web 使用单 Canvas。Floating 请求在应用层被拒绝，原 View 保留在 Group 中；不能先 detach
+再依赖窗口创建失败回滚。Web 构建不编译 Workbench 的原生 Floating 应用组合。
 
 ## 验证边界
 

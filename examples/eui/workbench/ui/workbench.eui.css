@@ -29,6 +29,7 @@ Label {
   editor-min-height: 180;
   splitter-size: 4;
   splitter-hit-extend: 3;
+  splitter-collapse-threshold: 72;
   region-border-width: 1;
   region-corner-radius: 5;
   layout-control-width: 26;

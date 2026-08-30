@@ -358,6 +358,7 @@ pub fn register_declarative_factories(
         "editor-min-height",
         "splitter-size",
         "splitter-hit-extend",
+        "splitter-collapse-threshold",
         "region-border-width",
         "region-corner-radius",
         "background",
@@ -461,6 +462,7 @@ pub fn register_declarative_factories(
         style_number!(editor_min_height, "editor-min-height");
         style_number!(splitter_size, "splitter-size");
         style_number!(splitter_hit_extend, "splitter-hit-extend");
+        style_number!(splitter_collapse_threshold, "splitter-collapse-threshold");
         style_number!(region_border_width, "region-border-width");
         style_number!(region_corner_radius, "region-corner-radius");
         style_number!(layout_control_width, "layout-control-width");

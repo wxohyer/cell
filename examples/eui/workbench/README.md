@@ -21,7 +21,8 @@ cargo run -p eui_workbench
 CELL_WORKBENCH_PRESET=primary-right-panel-right cargo run -p eui_workbench
 ```
 
-其它预设为 `primary-right`、`panel-left`、`panel-right` 和 `centered`。
+其它预设为 `primary-right`、`panel-left`、`panel-right`、`centered` 和 `merged-views`；
+最后一个预设用于直接检查 Secondary Side Bar 内共享一个 Activity Container 的纵向 View 栈。
 
 主题验收：
 
@@ -70,10 +71,15 @@ Primary Side Bar 使用标题 + Activity SVG 图标，Secondary Side Bar 使用�
 Bottom Panel 使用同一 SideBarPage Host，三个区域的页面可以相互拖动。按下后移动超过阈值会
 启动拖拽，View 图标和标题随指针移动，目标区域使用 Accent 覆盖反馈，释放后完整页面状态移动
 到目标 Host，并自动切换图标/文字 Tab 表现。
+拖到 Activity Bar 或页签左/右半区会作为独立容器精确插入排序；拖到当前页面内容的上/下半区
+会并入该容器，形成共享一个 Activity 图标的纵向 View 栈。Activity 图标自身也可上下排序，
+文字页签可左右排序。
 拖拽期间指针流由 View 独占，经过 splitter 不会触发布局 resize。Activity Bar 左侧竖排入口
 同样支持拖动重排，拖动不会顺带切换当前 Side Bar 页面。
 底部 Panel 的 Problems/Output/Terminal 也使用 VS Code 风格单行 Tab、选中圆角背景和悬停高亮，
 窄宽度时裁剪溢出标题而不换行。
+Primary、Secondary 与 Panel 的外层 splitter 继续向区域内部拖过 72 px 收起阈值时会自动隐藏
+对应区域；再次从标题栏布局按钮或系统菜单打开时恢复此前的正常尺寸。
 
 工作区内部内容仅作为空间占位和交互演示。
 编辑区初始为三个 Group：右侧 Locked Group 贯穿全高，左上包含两个可拖 View，左下为布局

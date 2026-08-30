@@ -19,21 +19,238 @@ pub struct SideBarPage {
     pub key: String,
     pub title: String,
     pub icon: Option<ActivityIcon>,
+    views: Vec<SideBarView>,
+}
+
+/// One collapsible View inside a Side Bar View Container.
+pub struct SideBarView {
+    pub key: String,
+    pub title: String,
     content: WidgetRef,
 }
 
-impl SideBarPage {
+impl SideBarView {
     pub fn new(key: impl Into<String>, title: impl Into<String>, content: WidgetRef) -> Self {
         Self {
             key: key.into(),
             title: title.into(),
-            icon: None,
             content,
+        }
+    }
+
+    pub fn content(&self) -> &dyn Widget {
+        self.content.as_ref()
+    }
+
+    pub fn content_mut(&mut self) -> &mut dyn Widget {
+        self.content.as_mut()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SideBarViewPlacement {
+    Top,
+    Bottom,
+}
+
+impl SideBarPage {
+    pub fn new(key: impl Into<String>, title: impl Into<String>, content: WidgetRef) -> Self {
+        let key = key.into();
+        let title = title.into();
+        Self {
+            key: key.clone(),
+            title: title.clone(),
+            icon: None,
+            views: vec![SideBarView::new(key, title, content)],
         }
     }
 
     pub fn with_icon(mut self, icon: ActivityIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_view(mut self, view: SideBarView) -> Self {
+        if !self.views.iter().any(|current| current.key == view.key) {
+            self.views.push(view);
+        }
+        self
+    }
+}
+
+struct SideBarViewStack {
+    id: WidgetId,
+    views: Vec<SideBarView>,
+    bounds: Rect,
+    header_height: f32,
+    background: Color32,
+    header_background: Color32,
+    border: Color32,
+    title: Color32,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl SideBarViewStack {
+    fn new(views: Vec<SideBarView>) -> Self {
+        let theme = eui::Theme::default();
+        Self {
+            id: Uuid::new_v4(),
+            views,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            header_height: 27.0,
+            background: theme.palette.surface,
+            header_background: theme.palette.surface,
+            border: theme.palette.border,
+            title: theme.palette.text,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    fn take_views(&mut self) -> Vec<SideBarView> {
+        self.layout_dirty = true;
+        self.dirty = true;
+        std::mem::take(&mut self.views)
+    }
+
+    fn insert_views(&mut self, mut views: Vec<SideBarView>, placement: SideBarViewPlacement) {
+        match placement {
+            SideBarViewPlacement::Top => {
+                views.append(&mut self.views);
+                self.views = views;
+            }
+            SideBarViewPlacement::Bottom => self.views.append(&mut views),
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+}
+
+impl Widget for SideBarViewStack {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        let mut preferred = Vec2::ZERO;
+        for view in &self.views {
+            let size = view.content.preferred_size();
+            preferred.x = preferred.x.max(size.x);
+            preferred.y += size.y;
+        }
+        if self.views.len() > 1 {
+            preferred.y += self.header_height * self.views.len() as f32;
+        }
+        preferred
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+        if self.views.is_empty() {
+            self.layout_dirty = false;
+            return;
+        }
+        if self.views.len() == 1 {
+            self.views[0].content.layout(origin, max_size);
+            self.layout_dirty = false;
+            return;
+        }
+        let headers = self.header_height * self.views.len() as f32;
+        let body_height = ((max_size.y - headers).max(0.0) / self.views.len() as f32).max(0.0);
+        let mut y = origin.y;
+        for view in &mut self.views {
+            y += self.header_height;
+            view.content
+                .layout(Vec2::new(origin.x, y), Vec2::new(max_size.x, body_height));
+            y += body_height;
+        }
+        self.layout_dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.background), None);
+        if self.views.len() == 1 {
+            renderer.render_widget(self.views[0].content.as_ref());
+            return;
+        }
+        for view in &self.views {
+            let content = view.content.bounds();
+            let header = Rect::from_min_max(
+                Vec2::new(self.bounds.min.x, content.min.y - self.header_height),
+                Vec2::new(self.bounds.max.x, content.min.y),
+            );
+            renderer.draw_rect(header, Some(self.header_background), None);
+            renderer.draw_text(
+                header.min + Vec2::new(10.0, 8.0),
+                &view.title,
+                self.title,
+                10.5,
+                Some((header.width() - 20.0).max(0.0)),
+            );
+            renderer.draw_rect(
+                Rect::from_min_max(Vec2::new(header.min.x, header.max.y - 1.0), header.max),
+                Some(self.border),
+                None,
+            );
+            renderer.render_widget(view.content.as_ref());
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.views.iter().any(|view| view.content.is_dirty())
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for view in &mut self.views {
+            view.content.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for view in &self.views {
+            visitor(view.content.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for view in &mut self.views {
+            visitor(view.content.as_mut());
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.background = theme.palette.surface;
+        self.header_background = theme.palette.surface;
+        self.border = theme.palette.border;
+        self.title = theme.palette.text;
+        self.dirty = true;
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
 }
@@ -121,9 +338,9 @@ impl SideBarHost {
             key,
             title,
             icon,
-            content,
+            views,
         } = page;
-        let mut tab = TabPage::with_widget(title.clone(), content);
+        let mut tab = TabPage::new(title.clone(), SideBarViewStack::new(views));
         tab.set_key(Some(key.clone()));
         self.tabs.insert_page(index, tab);
         self.pages
@@ -142,7 +359,11 @@ impl SideBarHost {
             .find(|page| page.key() == Some(key))?
             .id();
         let page = self.tabs.take_page(tab)?;
-        let (_, title, _, _, _, content) = page.into_parts();
+        let (_, title, _, _, _, mut content) = page.into_parts();
+        let views = content
+            .as_any_mut()
+            .downcast_mut::<SideBarViewStack>()?
+            .take_views();
         let info = self.pages.remove(index);
         self.layout_dirty = true;
         self.dirty = true;
@@ -150,8 +371,60 @@ impl SideBarHost {
             key: info.key,
             title,
             icon: info.icon,
-            content,
+            views,
         })
+    }
+
+    pub fn can_merge_into(&self, key: &str) -> bool {
+        self.tabs
+            .pages()
+            .iter()
+            .any(|page| page.key() == Some(key) && page.content().as_any().is::<SideBarViewStack>())
+    }
+
+    pub fn merge_page_into(
+        &mut self,
+        key: &str,
+        page: SideBarPage,
+        placement: SideBarViewPlacement,
+    ) -> bool {
+        let Some(target) = self
+            .tabs
+            .pages_mut()
+            .iter_mut()
+            .find(|current| current.key() == Some(key))
+        else {
+            return false;
+        };
+        let Some(stack) = target
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<SideBarViewStack>()
+        else {
+            return false;
+        };
+        stack.insert_views(page.views, placement);
+        self.layout_dirty = true;
+        self.dirty = true;
+        true
+    }
+
+    pub fn view_count(&self, key: &str) -> Option<usize> {
+        self.tabs
+            .pages()
+            .iter()
+            .find(|page| page.key() == Some(key))
+            .and_then(|page| page.content().as_any().downcast_ref::<SideBarViewStack>())
+            .map(|stack| stack.views.len())
+    }
+
+    pub fn view_keys(&self, key: &str) -> Option<Vec<&str>> {
+        self.tabs
+            .pages()
+            .iter()
+            .find(|page| page.key() == Some(key))
+            .and_then(|page| page.content().as_any().downcast_ref::<SideBarViewStack>())
+            .map(|stack| stack.views.iter().map(|view| view.key.as_str()).collect())
     }
 
     pub fn pages(&self) -> &[SideBarPageInfo] {
@@ -210,6 +483,10 @@ impl SideBarHost {
 
     pub fn tab_bar_bounds(&self) -> Rect {
         self.tabs.tab_bar_bounds()
+    }
+
+    pub fn content_bounds(&self) -> Rect {
+        self.tabs.content_bounds()
     }
 
     pub fn page_tab_at(&self, position: Vec2) -> Option<(usize, &str)> {
@@ -483,6 +760,22 @@ mod tests {
                 .map(|page| page.key.as_str())
                 .collect::<Vec<_>>(),
             vec!["outline", "explorer"]
+        );
+    }
+
+    #[test]
+    fn pages_merge_as_ordered_views_inside_one_container() {
+        let mut host = SideBarHost::new();
+        host.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        host.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+        let page = host.take_page("outline").unwrap();
+
+        assert!(host.merge_page_into("explorer", page, SideBarViewPlacement::Top));
+        assert_eq!(host.pages().len(), 1);
+        assert_eq!(host.view_count("explorer"), Some(2));
+        assert_eq!(
+            host.view_keys("explorer"),
+            Some(vec!["outline", "explorer"])
         );
     }
 

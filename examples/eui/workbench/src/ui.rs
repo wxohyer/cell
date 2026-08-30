@@ -6,10 +6,11 @@ use eui::{
     WidgetFactoryRegistry, WidgetId,
 };
 #[cfg(test)]
-use eui_components::{SideBarHost, WorkbenchViewGrid};
+use eui_components::WorkbenchViewGrid;
 use eui_components::{
-    ViewTransferKind, ViewTransferRequest, Workbench, WorkbenchPanelPosition, WorkbenchRegion,
-    WorkbenchSide, WorkbenchView, WorkbenchViewGridState, register_declarative_factories,
+    SideBarHost, SideBarViewPlacement, ViewTransferKind, ViewTransferRequest, Workbench,
+    WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide, WorkbenchView, WorkbenchViewGridState,
+    register_declarative_factories,
 };
 use eui_winit::{
     EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, WindowChromeHitTest,
@@ -272,6 +273,7 @@ impl WorkbenchDemo {
                 | "panel-right"
                 | "primary-right-panel-right"
                 | "centered"
+                | "merged-views"
         ) {
             return false;
         }
@@ -284,6 +286,22 @@ impl WorkbenchDemo {
                 workbench.set_panel_position(WorkbenchPanelPosition::Right);
             }
             "centered" => workbench.set_centered_layout(true),
+            "merged-views" => {
+                let page = workbench
+                    .panel_mut()
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                    .and_then(|host| host.take_page("terminal"));
+                if let Some(page) = page
+                    && let Some(host) = workbench
+                        .secondary_side_bar_mut()
+                        .as_any_mut()
+                        .downcast_mut::<SideBarHost>()
+                {
+                    host.merge_page_into("outline", page, SideBarViewPlacement::Bottom);
+                    host.set_active_key("outline");
+                }
+            }
             _ => unreachable!("preset was validated"),
         });
         if changed {
@@ -740,6 +758,36 @@ mod tests {
         let state = state.unwrap();
         assert_eq!(state.primary_side, WorkbenchSide::Right);
         assert_eq!(state.panel_position, WorkbenchPanelPosition::Right);
+    }
+
+    #[test]
+    fn merged_views_preset_builds_one_container_with_two_vertical_views() {
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        assert!(demo.apply_preset("merged-views"));
+        let (secondary_views, terminal_still_in_panel) = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let secondary = workbench
+                    .secondary_side_bar()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap();
+                let panel = workbench
+                    .panel()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap();
+                (
+                    secondary.view_count("outline"),
+                    panel.pages().iter().any(|page| page.key == "terminal"),
+                )
+            })
+            .unwrap();
+        assert_eq!(secondary_views, Some(2));
+        assert!(!terminal_still_in_panel);
     }
 
     #[test]

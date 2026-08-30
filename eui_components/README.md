@@ -70,6 +70,8 @@ active 项优先保留，其余入口进入 Overflow。工作区组合保留 4 p
 Primary Activity 入口支持按下拖动重排：越过 6 px 阈值后图标和标题跟随指针，目标插入位置
 显示 Accent 标记，释放只产生 `Moved`，不会误触发页面切换。Activity Bar 在 Pointer Down
 即捕获完整指针流，因此经过 Workbench splitter 时 splitter 不会收到 Down/Move。
+Workbench 不会在 Pointer Up 抢走 Activity Bar 内部的排序事件；只有拖出 Primary、进入
+Secondary 或 Panel 的有效外部落点时，才接管并执行跨区域移动。
 
 声明式 `width`、`item-height` 和 `icon-size` 通过 `ActivityBarStylePatch` 覆盖，不再调用
 `style_mut` 接管整份样式；因此只调整尺寸后仍会随 Workbench 的 Light/Dark Theme 更新颜色。
@@ -98,6 +100,9 @@ Secondary 和 Panel 三个 Host 之间任意移动，自动切换 Activity 图�
 不复制或重建内容。Secondary/Panel Tab 越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，
 可投放区域使用 Accent 覆盖和边框反馈；Primary 页面则可直接拖动对应 Activity 图标到
 Secondary 或 Panel。
+落到 Activity Bar 或文字 Tab 左右半区时，页面作为独立 View Container 插入到准确顺序；落到
+当前页面内容的上半区或下半区时，页面内容会并入目标 Container，成为纵向排列的 View，并只
+保留目标 Container 对应的 Activity 图标。这两种落点共享同一套拖拽优先级与预览层。
 一旦存在 Tab 拖拽候选，Workbench 会在 Capture/Target 阶段优先消费后续 Move；即使指针进入
 side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选择或其它按压交互。
 拖拽开始时会统一清除残留的 splitter/layout-control hover 与 pressed 状态，避免仅视觉高亮仍然
@@ -147,6 +152,9 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时
 整条 sash 使用 Accent 高亮。Editor View Group 属于内容内部切分，只使用无额外缝隙的
 1 px splitter，避免文档组之间出现粗分栏。
+外层 sash 使用未经过最小尺寸夹紧的原始拖动值判断收起：继续向区域内部拖过
+`splitter-collapse-threshold` 后，Primary、Secondary 或 Panel 会像 VS Code 一样自动隐藏；
+对应的 Activity 与布局显隐状态同时更新，重新打开时保留上次正常尺寸。
 
 外层 Primary/Secondary Side Bar、Editor 和 Panel 共用 `region-border-width` 与
 `region-corner-radius`；Activity Bar 和 Status Bar 保持无框。外框只由 Workbench 绘制一次，

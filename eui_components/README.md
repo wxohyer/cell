@@ -103,6 +103,10 @@ Secondary 或 Panel。
 落到 Activity Bar 或文字 Tab 左右半区时，页面作为独立 View Container 插入到准确顺序；落到
 当前页面内容的上半区或下半区时，页面内容会并入目标 Container，成为纵向排列的 View，并只
 保留目标 Container 对应的 Activity 图标。这两种落点共享同一套拖拽优先级与预览层。
+同一 Container 内有多个 View 时，每个 View 使用紧凑标题栏和展开箭头：点击标题折叠/展开，
+拖动相邻 View 之间的水平 sash 调整高度比例，按住标题越过拖拽阈值则把单个 View 再次拖出。
+拖出的 View 可在 Activity Bar/Tab Bar 重新成为独立 Container，也可投放到其它 Container 的
+上半区或下半区。拖拽开始后标题点击和内部 sash 会被统一取消，避免一次指针流产生两种行为。
 一旦存在 Tab 拖拽候选，Workbench 会在 Capture/Target 阶段优先消费后续 Move；即使指针进入
 side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选择或其它按压交互。
 拖拽开始时会统一清除残留的 splitter/layout-control hover 与 pressed 状态，避免仅视觉高亮仍然
@@ -155,6 +159,9 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 外层 sash 使用未经过最小尺寸夹紧的原始拖动值判断收起：继续向区域内部拖过
 `splitter-collapse-threshold` 后，Primary、Secondary 或 Panel 会像 VS Code 一样自动隐藏；
 对应的 Activity 与布局显隐状态同时更新，重新打开时保留上次正常尺寸。
+Primary Side Bar 隐藏后，Activity Bar 与 Editor 的边界仍保留一个不占布局宽度的 sash 热区；
+悬停显示 resize 光标，向外拖动可逐步恢复 Side Bar。释放位置仍低于收起阈值时重新吸附隐藏，
+越过阈值但小于正常最小宽度时吸附到 `primary-min-size`。
 
 外层 Primary/Secondary Side Bar、Editor 和 Panel 共用 `region-border-width` 与
 `region-corner-radius`；Activity Bar 和 Status Bar 保持无框。外框只由 Workbench 绘制一次，

@@ -1,0 +1,59 @@
+# Cell 编辑器家族视觉稿
+
+## 元数据
+
+- 状态：`draft`
+- 最后更新：2026-08-31
+- 目标平台：macOS / Windows / Linux / Web 桌面布局
+- 生成画布：1586 × 992（16:10 概念稿）
+- 布局基线：[EUI Workbench](../../components/eui-workbench/README.md)
+- 视觉基线：[UI 设计系统](../../../docs/product/ui/design-system.md)
+
+本组视觉稿探索 Blueprint、UI 与 3D Scene 三个编辑器如何共享同一套 Workbench
+空间组织和视觉语言。它们是开发前的高保真方向稿，不表示对应功能已经实现；文字、图标、
+间距和交互状态需要在方向批准后以可审查的 SVG 或 EUI 实现稿精确重建。
+
+## 统一框架
+
+- 固定使用 Title Bar、Activity Bar、Primary Side Bar、Editor Area、Secondary Side Bar、
+  Bottom Panel 和 Status Bar。
+- `项目文件`、`历史记录`、撤销/重做、输出和问题面板在三个编辑器中保持同一位置与语义。
+- 共享 `#0C1015` 应用背景、`#171C23` 顶栏、`#151A21` 停靠面板、`#28323D`
+  工作画布、`#3FB2FF` 强调色以及 1 px 分隔线。
+- 业务编辑器只替换中央工作面、左侧工具内容、右侧 Inspector 和底部业务页签。
+
+## 视觉稿
+
+### Blueprint Editor
+
+[![Blueprint Editor 工作台 v1](screens/blueprint-editor-workspace-v1.png)](screens/blueprint-editor-workspace-v1.png)
+
+参考 UE5 Blueprint：节点库、图画布、彩色 Pin 与连线、Details、运行/编译和图历史。
+
+### UI Editor
+
+[![UI Editor 工作台 v1](screens/ui-editor-workspace-v1.png)](screens/ui-editor-workspace-v1.png)
+
+参考 UE5 UMG：控件库、层级树、响应式设计画布、Inspector、绑定与 EUI XML/CSS。
+
+### Scene Editor
+
+[![Scene Editor 工作台 v1](screens/scene-editor-workspace-v1.png)](screens/scene-editor-workspace-v1.png)
+
+参考 Unity 3D：项目资源、场景层级、Scene/Game 视口、Transform Gizmo、组件 Inspector、
+项目/控制台/历史面板。
+
+## 生成提示词摘要
+
+三张稿共同使用 `ui-mockup` 高保真桌面编辑器提示，要求复用 Cell Workbench 的深色主题、
+紧凑密度、停靠面板、青色强调和共享文件/事务入口，并禁止玻璃拟态、营销文案、透视设备框
+与宣传图风格。三张业务提示分别限定为 UE5 Blueprint 节点编辑、UE5 UMG 响应式 UI 设计、
+Unity 式 3D 场景与组件编辑。
+
+## 本轮评审重点
+
+- 三个编辑器的共享区域是否足够稳定，尤其是文件系统与事务历史的位置；
+- Blueprint 的节点画布、UI 的设计/预览/绑定、Scene 的 Scene/Game 是否代表正确的核心任务；
+- 右侧 Inspector 是否应在三个编辑器中保持同宽、同字段结构和同组件折叠规则；
+- 底部历史是否作为独立 View Container，还是与输出/控制台共享一个可切换容器；
+- 视觉密度是否适合长期专业编辑，而不是只适合展示。

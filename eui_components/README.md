@@ -162,6 +162,12 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 Primary Side Bar 隐藏后，Activity Bar 与 Editor 的边界仍保留一个不占布局宽度的 sash 热区；
 悬停显示 resize 光标，向外拖动可逐步恢复 Side Bar。释放位置仍低于收起阈值时重新吸附隐藏，
 越过阈值但小于正常最小宽度时吸附到 `primary-min-size`。
+Workbench 显隐状态会在同一操作中同步到 `SideBarHost`，因此从隐藏 sash 拉出时会在当前帧完成
+Host、Tab 和内容布局与 mesh 重建，不需要后续鼠标事件触发第二次刷新。
+
+Primary、Secondary 和 Panel 的最后一个页面移出后不会销毁或折叠宿主。空 Host 保留原区域、
+显示 `Drop a View here`，并把 Tab Bar 与内容区都作为 Insert Drop Zone；页面重新拖入后恢复活动
+页签和原有内容状态。显式的布局隐藏命令仍会真正折叠对应区域。
 
 外层 Primary/Secondary Side Bar、Editor 和 Panel 共用 `region-border-width` 与
 `region-corner-radius`；Activity Bar 和 Status Bar 保持无框。外框只由 Workbench 绘制一次，

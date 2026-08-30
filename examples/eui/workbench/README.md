@@ -93,6 +93,8 @@ Primary、Secondary 与 Panel 的外层 splitter 继续向区域内部拖过 72 
 对应区域；再次从标题栏布局按钮或系统菜单打开时恢复此前的正常尺寸。
 Primary 隐藏后，Activity Bar 靠 Editor 的边缘仍可命中 EW-resize sash，向外拖动可直接重新
 拉出 Side Bar；短距离拖动会重新吸附隐藏，超过阈值后恢复到正常最小宽度。
+拉出操作会在同一指针帧绘制完整 Side Bar 内容。Primary、Secondary 或 Panel 的页面全部移走
+后，空区域继续显示 `Drop a View here` 并接受新的 Tab/View；只有显式隐藏命令才折叠区域。
 
 工作区内部内容仅作为空间占位和交互演示。
 编辑区初始为三个 Group：右侧 Locked Group 贯穿全高，左上包含两个可拖 View，左下为布局

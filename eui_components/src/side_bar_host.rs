@@ -1183,6 +1183,24 @@ impl Widget for SideBarHost {
             );
         }
         renderer.render_widget(&self.tabs);
+        if self.pages.is_empty() {
+            let content = self.tabs.content_bounds();
+            if content.width() > 0.0 && content.height() > 0.0 {
+                let muted = Color32::from_rgba_unmultiplied(
+                    self.style.title.r(),
+                    self.style.title.g(),
+                    self.style.title.b(),
+                    150,
+                );
+                renderer.draw_text(
+                    content.min + Vec2::new(12.0, 18.0),
+                    "Drop a View here",
+                    muted,
+                    10.5,
+                    Some((content.width() - 24.0).max(0.0)),
+                );
+            }
+        }
         if let Some(toolbar) = &self.toolbar {
             renderer.render_widget(toolbar.as_ref());
         }

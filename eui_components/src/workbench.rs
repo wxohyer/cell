@@ -610,6 +610,7 @@ impl Workbench {
     pub fn restore(&mut self, state: &WorkbenchLayoutState) {
         self.layout_state = state.clone();
         self.normalize_layout_state();
+        self.sync_hosts_from_layout();
         self.sync_activity_from_layout();
         self.dirty = true;
     }
@@ -644,6 +645,35 @@ impl Workbench {
         };
         if *target != visible {
             *target = visible;
+            match region {
+                WorkbenchRegion::PrimarySideBar => {
+                    if let Some(host) = self
+                        .primary_side_bar
+                        .as_any_mut()
+                        .downcast_mut::<SideBarHost>()
+                    {
+                        host.set_visible(visible);
+                    }
+                }
+                WorkbenchRegion::SecondarySideBar => {
+                    if let Some(host) = self
+                        .secondary_side_bar
+                        .as_any_mut()
+                        .downcast_mut::<SideBarHost>()
+                    {
+                        host.set_visible(visible);
+                    }
+                }
+                WorkbenchRegion::Panel => {
+                    if let Some(host) = self.panel.as_any_mut().downcast_mut::<SideBarHost>() {
+                        host.set_visible(visible);
+                    }
+                }
+                WorkbenchRegion::ActivityBar
+                | WorkbenchRegion::Editor
+                | WorkbenchRegion::TitleBar
+                | WorkbenchRegion::StatusBar => {}
+            }
             if region == WorkbenchRegion::PrimarySideBar {
                 self.sync_activity_from_layout();
             }
@@ -788,6 +818,29 @@ impl Workbench {
         }
     }
 
+    fn sync_hosts_from_layout(&mut self) {
+        let primary_visible = self.layout_state.primary_side_bar_visible;
+        let secondary_visible = self.layout_state.secondary_side_bar_visible;
+        let panel_visible = self.layout_state.panel_visible;
+        if let Some(host) = self
+            .primary_side_bar
+            .as_any_mut()
+            .downcast_mut::<SideBarHost>()
+        {
+            host.set_visible(primary_visible);
+        }
+        if let Some(host) = self
+            .secondary_side_bar
+            .as_any_mut()
+            .downcast_mut::<SideBarHost>()
+        {
+            host.set_visible(secondary_visible);
+        }
+        if let Some(host) = self.panel.as_any_mut().downcast_mut::<SideBarHost>() {
+            host.set_visible(panel_visible);
+        }
+    }
+
     fn sync_layout_from_activity(&mut self) -> bool {
         let Some(activity) = self
             .activity_bar
@@ -894,6 +947,34 @@ impl Workbench {
                 host.cancel_view_interactions();
             }
         }
+    }
+
+    fn preserve_empty_drop_host(&mut self, source: SideBarSlot) {
+        if !self
+            .side_bar_host(source)
+            .is_some_and(|host| host.pages().is_empty())
+        {
+            return;
+        }
+        if let Some(host) = self.side_bar_host_mut(source) {
+            host.set_visible(true);
+        }
+        match source {
+            SideBarSlot::Primary => {
+                self.layout_state.primary_side_bar_visible = true;
+                if let Some(activity) = self
+                    .activity_bar
+                    .as_mut()
+                    .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+                {
+                    activity.set_active_key(None);
+                    activity.set_sidebar_visible(true);
+                }
+            }
+            SideBarSlot::Secondary => self.layout_state.secondary_side_bar_visible = true,
+            SideBarSlot::Panel => self.layout_state.panel_visible = true,
+        }
+        self.dirty = true;
     }
 
     fn side_bar_drop_target_at(&self, position: Vec2) -> Option<SideBarPageDropTarget> {
@@ -1167,19 +1248,8 @@ impl Workbench {
             host.set_visible(true);
             host.set_active_key(key);
         }
-        if source != target
-            && self
-                .side_bar_host(source)
-                .is_some_and(|host| host.pages().is_empty())
-        {
-            if let Some(host) = self.side_bar_host_mut(source) {
-                host.set_visible(false);
-            }
-            match source {
-                SideBarSlot::Primary => self.layout_state.primary_side_bar_visible = false,
-                SideBarSlot::Secondary => self.layout_state.secondary_side_bar_visible = false,
-                SideBarSlot::Panel => self.layout_state.panel_visible = false,
-            }
+        if source != target {
+            self.preserve_empty_drop_host(source);
         }
         match target {
             SideBarSlot::Primary => self.layout_state.primary_side_bar_visible = true,
@@ -1229,8 +1299,9 @@ impl Workbench {
                     activity.set_sidebar_visible(true);
                     self.layout_state.primary_side_bar_visible = true;
                 } else {
-                    activity.set_sidebar_visible(false);
-                    self.layout_state.primary_side_bar_visible = false;
+                    activity.set_active_key(None);
+                    activity.set_sidebar_visible(true);
+                    self.layout_state.primary_side_bar_visible = true;
                 }
             }
         }
@@ -1280,19 +1351,8 @@ impl Workbench {
             SideBarSlot::Secondary => self.layout_state.secondary_side_bar_visible = true,
             SideBarSlot::Panel => self.layout_state.panel_visible = true,
         }
-        if source != target
-            && self
-                .side_bar_host(source)
-                .is_some_and(|host| host.pages().is_empty())
-        {
-            if let Some(host) = self.side_bar_host_mut(source) {
-                host.set_visible(false);
-            }
-            match source {
-                SideBarSlot::Primary => self.layout_state.primary_side_bar_visible = false,
-                SideBarSlot::Secondary => self.layout_state.secondary_side_bar_visible = false,
-                SideBarSlot::Panel => self.layout_state.panel_visible = false,
-            }
+        if source != target {
+            self.preserve_empty_drop_host(source);
         }
         if source == SideBarSlot::Primary {
             let fallback = self.side_bar_host(SideBarSlot::Primary).and_then(|host| {
@@ -1317,7 +1377,9 @@ impl Workbench {
                     activity.set_sidebar_visible(true);
                     self.layout_state.primary_side_bar_visible = true;
                 } else {
-                    activity.set_sidebar_visible(false);
+                    activity.set_active_key(None);
+                    activity.set_sidebar_visible(true);
+                    self.layout_state.primary_side_bar_visible = true;
                 }
             }
         } else if target == SideBarSlot::Primary
@@ -3323,7 +3385,14 @@ mod tests {
             secondary.view_keys("properties"),
             Some(vec!["terminal", "properties", "output"])
         );
-        assert!(!workbench.layout_state.panel_visible);
+        assert!(workbench.layout_state.panel_visible);
+        assert!(
+            workbench
+                .side_bar_host(SideBarSlot::Panel)
+                .unwrap()
+                .pages()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3594,7 +3663,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            !scene
+            scene
                 .with_widget(id, |widget| widget
                     .as_any()
                     .downcast_ref::<Workbench>()
@@ -4245,6 +4314,145 @@ mod tests {
             action.kind == UiActionKind::ViewChanged
                 && action.value == UiActionValue::Text("primary-side-bar:true".to_owned())
         }));
+    }
+
+    #[test]
+    fn reopening_primary_rebuilds_its_content_in_the_same_pointer_frame() {
+        let content = Label::new("primary content");
+        let content_id = content.id();
+        let mut primary = SideBarHost::new();
+        primary.add_page("primary", "PRIMARY", Box::new(content));
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(SideBarHost::new()),
+            Box::new(SideBarHost::new()),
+        );
+        workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+        let id = workbench.id();
+        let size = Vec2::new(1200.0, 800.0);
+        let mut scene = UiScene::new(workbench);
+        let collapsed = scene.update(size, UiInput::default());
+        let start = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let splitter = workbench
+                    .splitters
+                    .iter()
+                    .find(|splitter| splitter.kind == SplitterKind::Primary)
+                    .unwrap();
+                (splitter.hit.min + splitter.hit.max) * 0.5
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let opened = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start + Vec2::new(140.0, 0.0),
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        let (host_visible, content_bounds) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    workbench
+                        .side_bar_host(SideBarSlot::Primary)
+                        .unwrap()
+                        .is_visible(),
+                    scene
+                        .with_widget(content_id, |content| content.bounds())
+                        .unwrap(),
+                )
+            })
+            .unwrap();
+        assert!(host_visible);
+        assert!(content_bounds.width() > 0.0);
+        assert!(content_bounds.height() > 0.0);
+        assert!(opened.mesh_changed);
+        assert!(opened.mesh.vertices.len() > collapsed.mesh.vertices.len());
+    }
+
+    #[test]
+    fn primary_secondary_and_panel_remain_drop_targets_when_empty() {
+        fn build() -> Workbench {
+            let mut primary = SideBarHost::new();
+            primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+            let mut secondary = SideBarHost::new();
+            secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+            let mut panel = SideBarHost::new();
+            panel.add_page("panel", "PANEL", Box::new(Label::new("panel")));
+            Workbench::new(
+                Box::new(primary),
+                Box::new(Label::new("editor")),
+                Box::new(secondary),
+                Box::new(panel),
+            )
+        }
+
+        for (source, target, key, region) in [
+            (
+                SideBarSlot::Primary,
+                SideBarSlot::Secondary,
+                "primary",
+                WorkbenchRegion::PrimarySideBar,
+            ),
+            (
+                SideBarSlot::Secondary,
+                SideBarSlot::Panel,
+                "secondary",
+                WorkbenchRegion::SecondarySideBar,
+            ),
+            (
+                SideBarSlot::Panel,
+                SideBarSlot::Secondary,
+                "panel",
+                WorkbenchRegion::Panel,
+            ),
+        ] {
+            let mut workbench = build();
+            assert!(workbench.move_side_bar_page(source, target, key, usize::MAX));
+            workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+            let host = workbench.side_bar_host(source).unwrap();
+            assert!(host.pages().is_empty());
+            assert!(host.is_visible());
+            let bounds = workbench.region_bounds(region);
+            assert!(bounds.width() > 0.0 && bounds.height() > 0.0);
+            let drop = workbench
+                .side_bar_drop_target_at((bounds.min + bounds.max) * 0.5)
+                .unwrap();
+            assert_eq!(drop.target, source);
+            assert!(matches!(
+                drop.mode,
+                SideBarPageDropMode::Insert { index: 0 }
+            ));
+            assert!(workbench.move_side_bar_page(target, source, key, 0));
+            assert!(
+                workbench
+                    .side_bar_host(source)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .any(|page| page.key == key)
+            );
+        }
     }
 
     #[test]

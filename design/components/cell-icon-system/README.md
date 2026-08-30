@@ -11,6 +11,17 @@
 
 [![Cell 小图标系统总览](cell-icons-v1.svg)](cell-icons-v1.svg)
 
+## 候选扩展
+
+- [编辑器入口图标 v1](editor-mode-icons-v1.md)（`review`）：`code-editor`、
+  `blueprint-editor`、`scene-3d-editor`、`ui-editor`。
+- [项目文档图标 v1](project-document-icon-v1.md)（`review`）：`project-document`，
+  表达统一包含 Scene、Blueprint、UI 和其他资产的工程容器。
+- [项目打包图标候选 v2](project-package-icon-options-v2.md)（`review`）：三个简化的
+  打包方向，等待选择后替换 `project-document`。
+- [项目身份图标候选 v3](project-identity-icon-options-v3.md)（`review`）：参考 UE 项目文件、
+  项目浏览器缩略图和 Cell 独立工程容器的三个方向。
+
 ## 图标总览
 
 点击任意图标可打开对应的独立 SVG。

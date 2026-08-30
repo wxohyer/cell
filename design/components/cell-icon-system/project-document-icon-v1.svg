@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" role="img" aria-labelledby="title desc">
+  <title id="title">Cell 项目文档图标 v1</title>
+  <desc id="desc">带折角的项目文档包含三层资源栈，表示项目统一包含 Blueprint、3D 场景、UI 和其他资源。</desc>
+  <style>text{font-family:Inter,"SF Pro Text","PingFang SC",sans-serif}.title{fill:#F1F5FA;font-size:28px;font-weight:700}.sub{fill:#8E9BAD;font-size:13px}.heading{fill:#E5EBF3;font-size:17px;font-weight:650}.body{fill:#AAB6C5;font-size:13px}.label{fill:#8FCDF3;font-size:11px;font-weight:700;letter-spacing:1px}.stage{fill:#10151B;stroke:#28323D}.card{fill:#171C23;stroke:#303A46}.chip{fill:#202A35;stroke:#364351}</style>
+  <defs>
+    <g id="project-document" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.75h8.5L19 8.25v13H5z"/><path d="M13.5 2.75v5.5H19"/><path d="m8 12 4-2 4 2-4 2zM8 15l4 2 4-2M8 18l4 2 4-2"/></g>
+  </defs>
+  <rect width="1000" height="520" rx="18" fill="#0C1015"/><rect x="28" y="28" width="944" height="464" rx="14" fill="#10151B" stroke="#29323E"/>
+  <text class="title" x="64" y="78">Cell Project Document</text><text class="sub" x="64" y="104">PROJECT CONTAINER · MULTI-ASSET · 24 × 24 · v1 REVIEW</text>
+
+  <g transform="translate(64 140)"><rect class="card" width="330" height="300" rx="12"/><text class="heading" x="22" y="38">项目文档</text><text class="body" x="22" y="62">project-document</text><rect class="stage" x="22" y="84" width="286" height="146" rx="10"/><g color="#C8D1DD" transform="translate(117 109) scale(4)"><use href="#project-document"/></g><text class="label" x="22" y="260">SIZE &amp; STATE</text><g color="#C8D1DD" transform="translate(28 274) scale(.6667)"><use href="#project-document"/></g><g color="#DDE5EF" transform="translate(78 272) scale(.8333)"><use href="#project-document"/></g><rect x="126" y="262" width="44" height="44" rx="7" fill="#173247"/><g color="#3FB2FF" transform="translate(136 272)"><use href="#project-document"/></g><text class="body" x="190" y="288">16 · 20 · 24 Active</text></g>
+
+  <g transform="translate(424 140)"><rect class="card" width="512" height="300" rx="12"/><text class="heading" x="24" y="38">语义拆分</text><text class="label" x="24" y="82">DOCUMENT SHELL</text><text class="body" x="190" y="82">一个可以创建、打开和保存的 Cell 项目</text><path d="M26 104h458" stroke="#303A46"/>
+    <text class="label" x="24" y="136">RESOURCE STACK</text><text class="body" x="190" y="136">统一目录、版本、事务和资源引用</text><path d="M26 158h458" stroke="#303A46"/>
+    <text class="label" x="24" y="190">CONTAINS</text>
+    <g transform="translate(190 170)"><rect class="chip" width="72" height="30" rx="6"/><text class="body" x="16" y="20">Scene</text></g>
+    <g transform="translate(270 170)"><rect class="chip" width="86" height="30" rx="6"/><text class="body" x="13" y="20">Blueprint</text></g>
+    <g transform="translate(364 170)"><rect class="chip" width="50" height="30" rx="6"/><text class="body" x="16" y="20">UI</text></g>
+    <g transform="translate(422 170)"><rect class="chip" width="64" height="30" rx="6"/><text class="body" x="13" y="20">Assets</text></g>
+    <text class="label" x="24" y="244">BOUNDARY</text><text class="body" x="190" y="244">不是普通文件夹，也不绑定某一种编辑器</text><text class="sub" x="24" y="278">折角文档表达工程文件；三层资源栈表达可扩展的异构资源集合。</text>
+  </g>
+</svg>

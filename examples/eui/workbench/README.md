@@ -42,6 +42,10 @@ NO_COLOR=false trunk serve --release
 默认优先 WebGPU；内嵌浏览器出现不可呈现的 WebGPU surface 时，可用
 `http://127.0.0.1:8080/?backend=webgl` 验证 WebGL2 后备。
 
+当前阶段先完成 Workbench 功能和交互，再进行专项 Web 体积优化。现有产物基线、字体占比、
+功能开发期间的约束和后续优化顺序见
+[Workbench Web 体积基线与后续优化](docs/web-size-baseline.md)。
+
 ## 覆盖范围
 
 - Activity Bar 与 Primary Side Bar 页面联动；

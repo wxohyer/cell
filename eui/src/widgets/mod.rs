@@ -125,7 +125,9 @@ pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use text::{Text, TextStyle};
 pub use text_input::{TextInput, TextInputEvent, TextInputStyle};
 pub use time_picker::{TimePicker, TimePickerEvent, TimePickerStyle, TimeValue};
-pub use tree::{TreeNode, TreeNodeId, TreeView, TreeViewEvent, TreeViewStyle};
+pub use tree::{
+    TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState, TreeViewStyle,
+};
 pub use typography::{
     Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,
     TypographyStyle, TypographyTone, TypographyVariant,

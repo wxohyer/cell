@@ -213,7 +213,14 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 ## TreeView
 
 `TreeView` 用于层级数据。节点内容按 20 px 缩进，但 hover、selection 与命中区域覆盖完整行；
-展开状态使用 Chevron 和连接线表达。指针选择不显示 Focus 外环，只有 Tab 导航显示。
+展开状态使用 Chevron 和连接线表达。节点支持调用方稳定 `key`、前置 Glyph/SVG 图标、右对齐
+辅助文字、Badge 和 Tooltip；`TreeViewState` 按 key 保存选择与展开状态。指针选择不显示 Focus
+外环，只有 Tab 导航显示。
+
+键盘 Up/Down/Home/End 移动选择，Left/Right 折叠、展开或进入父子节点，Enter/Space 输出
+`Activated`。次键点击先选择目标，再输出 `ContextRequested`；应用负责打开菜单，TreeView 不
+拥有文件或业务命令。选择和 Action 在节点声明 key 时使用 `UiSelectionKey::Text`，否则回退到
+运行时 UUID。
 
 ## TabView 页面宿主模式
 

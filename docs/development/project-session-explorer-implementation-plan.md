@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
-> M2–M8 的 Stop Gate 推进。M1 与 M2 已完成，当前进入 M3A。
+> M2–M8 的 Stop Gate 推进。M1、M2 和 M3A 已完成，当前进入 M3B。
 
 ## 目标
 
@@ -333,7 +333,7 @@ feat(project): open metadata-only project sessions
 feat(project): enforce single-writer project leases
 ```
 
-## M3A：TreeView 通用能力
+## M3A：TreeView 通用能力（已完成）
 
 目标：只增加通用树控件能力，不加入 Project/Asset 语义。
 

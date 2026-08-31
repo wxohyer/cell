@@ -8,6 +8,7 @@ pub enum UiActionKind {
     Pressed,
     Released,
     Activated,
+    ContextRequested,
     ValueChanged,
     Incremented,
     Decremented,

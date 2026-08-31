@@ -165,9 +165,10 @@ examples/eui/widgets/
 </Menu>
 
 <TreeView>
-  <TreeNode label="项目" expanded="true">
-    <TreeNode label="src"/>
-    <TreeNode label="README.md"/>
+  <TreeNode key="project" label="项目" icon="◇" secondary="Cell" badge="2"
+            tooltip="稳定 key 与辅助展示" expanded="true">
+    <TreeNode key="src" label="src" icon="▱"/>
+    <TreeNode key="readme" label="README.md" secondary="Markdown"/>
   </TreeNode>
 </TreeView>
 

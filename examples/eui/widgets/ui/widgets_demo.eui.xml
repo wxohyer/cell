@@ -41,13 +41,14 @@
           </Menu>
           <Label class="section-title compact-title">项目树 TreeView</Label>
           <TreeView id="project-tree" class="project-tree">
-            <TreeNode label="项目" expanded="true">
-              <TreeNode label="src"/>
-              <TreeNode label="ui">
-                <TreeNode label="widgets_demo.eui.xml"/>
-                <TreeNode label="widgets_demo.eui.css"/>
+            <TreeNode key="project" label="项目" icon="◇" secondary="Cell" badge="4"
+                      tooltip="稳定 key、图标、辅助文字与 Badge" expanded="true">
+              <TreeNode key="src" label="src" icon="▱"/>
+              <TreeNode key="ui" label="ui" icon="▱">
+                <TreeNode key="xml" label="widgets_demo.eui.xml" icon="X" secondary="XML"/>
+                <TreeNode key="css" label="widgets_demo.eui.css" icon="C" secondary="CSS"/>
               </TreeNode>
-              <TreeNode label="README.md"/>
+              <TreeNode key="readme" label="README.md" icon="M" badge="M"/>
             </TreeNode>
           </TreeView>
         </VBox>
@@ -154,15 +155,15 @@
             </Menu>
             <Label class="section-title compact-title">TreeView</Label>
             <TreeView id="center-tree" class="center-tree">
-              <TreeNode label="布局" expanded="true">
-                <TreeNode label="DockPanel"/>
-                <TreeNode label="GridPanel"/>
-                <TreeNode label="TabView"/>
+              <TreeNode key="layout" label="布局" icon="L" expanded="true">
+                <TreeNode key="dock" label="DockPanel" secondary="Container"/>
+                <TreeNode key="grid" label="GridPanel" secondary="Container"/>
+                <TreeNode key="tabs" label="TabView" secondary="Navigation"/>
               </TreeNode>
-              <TreeNode label="控件">
-                <TreeNode label="Button"/>
-                <TreeNode label="Slider"/>
-                <TreeNode label="TreeView"/>
+              <TreeNode key="widgets" label="控件" icon="W">
+                <TreeNode key="button" label="Button"/>
+                <TreeNode key="slider" label="Slider"/>
+                <TreeNode key="tree" label="TreeView" badge="NEW"/>
               </TreeNode>
             </TreeView>
             <Label class="section-title compact-title">ListView</Label>

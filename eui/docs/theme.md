@@ -140,7 +140,8 @@ Focus 外环与 hover/press 渐变。Tab 聚焦时显示外环（focus ring）�
 
 `ListView` 使用 32 px 行、完整行 hover/selection 面和 3 px Accent 选择指示条；主文字与
 右对齐辅助文字共享布局。`TreeView` 使用 20 px 层级缩进、Chevron 展开图标、层级连接线和
-完整行选择面。两者的 hover、press 与仅键盘可见 Focus 均由共享 motion 驱动。
+完整行选择面，并支持 16 px 前置图标、辅助文字和紧凑 Badge。两者的 hover、press 与仅键盘
+可见 Focus 均由共享 motion 驱动。
 
 控件实现 `Widget::apply_theme` 时应只更新由主题拥有的字段，并准确返回 Paint 或 Layout
 失效。颜色变化通常是 Paint；控件高度、padding、字体尺寸和圆角参与几何生成时属于

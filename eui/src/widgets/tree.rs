@@ -1,15 +1,16 @@
 //! 树形控件：展示层级节点并支持展开、选择和激活。
 
-use std::cell::Cell;
+use std::{cell::Cell, sync::Arc};
 
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
 use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+        EventContext, EventState, PointerButton, PointerEventKind, SemanticsRole, UiEvent,
+        UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
     },
 };
@@ -22,11 +23,85 @@ use crate::{
 /// 树节点的唯一标识。
 pub type TreeNodeId = Uuid;
 
+#[derive(Clone, Debug)]
+pub enum TreeNodeIcon {
+    Glyph(String),
+    Svg(Arc<SvgIcon>),
+    SvgStroke { icon: Arc<SvgIcon>, width: f32 },
+}
+
+impl TreeNodeIcon {
+    pub fn glyph(value: impl Into<String>) -> Self {
+        Self::Glyph(value.into())
+    }
+
+    pub fn svg(icon: Arc<SvgIcon>) -> Self {
+        Self::Svg(icon)
+    }
+
+    pub fn svg_stroke(icon: Arc<SvgIcon>, width: f32) -> Self {
+        Self::SvgStroke {
+            icon,
+            width: width.max(0.1),
+        }
+    }
+
+    fn render(&self, renderer: &mut Renderer, rect: Rect, color: Color32) {
+        match self {
+            Self::Glyph(symbol) => {
+                let mut layout = renderer.layout_text(symbol, rect.height(), Vec2::ZERO, None);
+                let offset =
+                    (rect.min + rect.max) * 0.5 - (layout.bounds.min + layout.bounds.max) * 0.5;
+                for glyph in &mut layout.glyphs {
+                    glyph.rect =
+                        Rect::from_min_max(glyph.rect.min + offset, glyph.rect.max + offset);
+                }
+                layout.bounds =
+                    Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
+                renderer.draw_text_layout(&layout, color);
+            }
+            Self::Svg(icon) => {
+                let _ = renderer.draw_svg_icon(
+                    icon,
+                    rect,
+                    SvgIconOptions {
+                        fill: Some(color),
+                        ..SvgIconOptions::default()
+                    },
+                );
+            }
+            Self::SvgStroke { icon, width } => {
+                let _ = renderer.draw_svg_icon(
+                    icon,
+                    rect,
+                    SvgIconOptions {
+                        fill: None,
+                        stroke_color: Some(color),
+                        stroke_width: Some(*width),
+                        ..SvgIconOptions::default()
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TreeViewState {
+    pub selected_key: Option<String>,
+    pub expanded_keys: Vec<String>,
+}
+
 /// 树形视图中的节点，支持嵌套子节点。
 #[derive(Clone, Debug)]
 pub struct TreeNode {
     pub id: TreeNodeId,
+    pub key: String,
     pub label: String,
+    pub secondary: Option<String>,
+    pub badge: Option<String>,
+    pub tooltip: Option<String>,
+    pub icon: Option<TreeNodeIcon>,
     pub children: Vec<TreeNode>,
     pub expanded: bool,
     pub enabled: bool,
@@ -34,13 +109,52 @@ pub struct TreeNode {
 
 impl TreeNode {
     pub fn new(label: impl Into<String>) -> Self {
+        let id = Uuid::new_v4();
         Self {
-            id: Uuid::new_v4(),
+            id,
+            key: id.to_string(),
             label: label.into(),
+            secondary: None,
+            badge: None,
+            tooltip: None,
+            icon: None,
             children: Vec::new(),
             expanded: true,
             enabled: true,
         }
+    }
+
+    pub fn with_id(mut self, id: TreeNodeId) -> Self {
+        self.id = id;
+        if self.key.is_empty() || self.key.parse::<Uuid>().is_ok() {
+            self.key = id.to_string();
+        }
+        self
+    }
+
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
+        self.secondary = Some(secondary.into());
+        self
+    }
+
+    pub fn with_badge(mut self, badge: impl Into<String>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: TreeNodeIcon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn add_child(&mut self, child: TreeNode) -> TreeNodeId {
@@ -68,6 +182,7 @@ pub struct TreeViewEvent {
     pub selected: Option<TreeNodeId>,
     pub hovered: Option<TreeNodeId>,
     pub toggled: Option<(TreeNodeId, bool)>,
+    pub activated: Option<TreeNodeId>,
     pub selection_changed: bool,
     pub hover_changed: bool,
 }
@@ -96,6 +211,8 @@ pub struct TreeView {
 #[derive(Clone, Debug)]
 struct RowInfo {
     id: TreeNodeId,
+    key: String,
+    parent: Option<TreeNodeId>,
     bounds: Rect,
     toggle: Option<Rect>,
     text_origin: Vec2,
@@ -103,6 +220,10 @@ struct RowInfo {
     has_children: bool,
     enabled: bool,
     label: String,
+    secondary: Option<String>,
+    badge: Option<String>,
+    tooltip: Option<String>,
+    icon: Option<TreeNodeIcon>,
     depth: usize,
     content_x: f32,
 }
@@ -209,6 +330,49 @@ impl TreeView {
         }
     }
 
+    pub fn state(&self) -> TreeViewState {
+        let mut expanded_keys = Vec::new();
+        collect_expanded_keys(&self.roots, &mut expanded_keys);
+        expanded_keys.sort();
+        TreeViewState {
+            selected_key: self
+                .selected
+                .and_then(|id| find_node(&self.roots, id).map(|node| node.key.clone())),
+            expanded_keys,
+        }
+    }
+
+    pub fn restore_state(&mut self, state: &TreeViewState) {
+        let expanded = state
+            .expanded_keys
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        restore_expanded_keys(&mut self.roots, &expanded);
+        self.selected = state
+            .selected_key
+            .as_deref()
+            .and_then(|key| find_node_by_key(&self.roots, key))
+            .map(|node| node.id);
+        self.cached_preferred_size.set(None);
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn tooltip_at(&self, position: Vec2) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| rect_contains(row.bounds, position))
+            .and_then(|row| row.tooltip.as_deref())
+    }
+
+    pub fn context_target_at(&self, position: Vec2) -> Option<TreeNodeId> {
+        self.rows
+            .iter()
+            .find(|row| rect_contains(row.bounds, position) && row.enabled)
+            .map(|row| row.id)
+    }
+
     pub fn update_interaction(&mut self, interaction: EventState) -> TreeViewEvent {
         let mut event = TreeViewEvent::default();
         let previous_selected = self.selected;
@@ -216,6 +380,7 @@ impl TreeView {
         let mut hovered_changed = false;
         let mut selection_changed = false;
         let mut toggled = None;
+        let mut activated = None;
 
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
@@ -295,25 +460,80 @@ impl TreeView {
             self.press_on_toggle = false;
         }
 
-        if interaction.activate
-            && interaction.focus
-            && let Some(target) = self.hovered.or(self.selected)
-            && let Some(node) = find_node_mut(&mut self.roots, target)
-            && node.enabled
-        {
-            if !node.children.is_empty() {
-                node.expanded = !node.expanded;
-                toggled = Some((target, node.expanded));
-                self.cached_preferred_size.set(None);
-                self.rebuild_rows();
-                if self.selected != previous_selected {
-                    selection_changed = true;
+        if interaction.focus {
+            if let Some(edit) = &interaction.text_edit {
+                let current = self
+                    .selected
+                    .and_then(|id| self.rows.iter().position(|row| row.id == id));
+                if edit.move_up > 0 && !self.rows.is_empty() {
+                    let next = current.unwrap_or(0).saturating_sub(edit.move_up);
+                    self.selected = Some(self.rows[next].id);
+                    self.dirty = true;
+                    selection_changed = self.selected != previous_selected;
+                } else if edit.move_down > 0 && !self.rows.is_empty() {
+                    let next = current
+                        .unwrap_or(0)
+                        .saturating_add(edit.move_down)
+                        .min(self.rows.len() - 1);
+                    self.selected = Some(self.rows[next].id);
+                    self.dirty = true;
+                    selection_changed = self.selected != previous_selected;
+                } else if edit.move_to_start && !self.rows.is_empty() {
+                    self.selected = Some(self.rows[0].id);
+                    self.dirty = true;
+                    selection_changed = self.selected != previous_selected;
+                } else if edit.move_to_end && !self.rows.is_empty() {
+                    self.selected = self.rows.last().map(|row| row.id);
+                    self.dirty = true;
+                    selection_changed = self.selected != previous_selected;
+                } else if edit.move_left > 0
+                    && let Some(index) = current
+                {
+                    let row = self.rows[index].clone();
+                    if row.has_children && row.expanded {
+                        self.set_node_expanded(row.id, false);
+                        toggled = Some((row.id, false));
+                        self.rebuild_rows();
+                    } else if let Some(parent) = row.parent {
+                        self.selected = Some(parent);
+                        self.dirty = true;
+                        selection_changed = self.selected != previous_selected;
+                    }
+                } else if edit.move_right > 0
+                    && let Some(index) = current
+                {
+                    let row = self.rows[index].clone();
+                    if row.has_children && !row.expanded {
+                        self.set_node_expanded(row.id, true);
+                        toggled = Some((row.id, true));
+                        self.rebuild_rows();
+                    } else if row.has_children
+                        && let Some(child) = self
+                            .rows
+                            .iter()
+                            .find(|candidate| candidate.parent == Some(row.id))
+                    {
+                        self.selected = Some(child.id);
+                        self.dirty = true;
+                        selection_changed = self.selected != previous_selected;
+                    }
                 }
             }
-            if self.selected != Some(target) {
-                self.selected = Some(target);
-                self.dirty = true;
-                selection_changed = true;
+
+            let submit = interaction
+                .text_edit
+                .as_ref()
+                .is_some_and(|edit| edit.submit);
+            if (interaction.activate || submit)
+                && let Some(target) = self.selected.or(self.hovered)
+                && find_node(&self.roots, target).is_some_and(|node| node.enabled)
+            {
+                if self.selected != Some(target) {
+                    self.selected = Some(target);
+                    self.dirty = true;
+                    selection_changed = true;
+                }
+                activated = Some(target);
             }
         }
 
@@ -328,6 +548,7 @@ impl TreeView {
         if let Some(info) = toggled {
             event.toggled = Some(info);
         }
+        event.activated = activated;
         event.hover_changed = hover_changed_flag;
         event.selection_changed = selection_changed_flag;
         event
@@ -342,8 +563,35 @@ impl TreeView {
             } else {
                 style.toggle_size + style.text_padding.x
             };
+            let icon_space = if node.icon.is_some() {
+                style.icon_size + style.icon_gap
+            } else {
+                0.0
+            };
             let text_width = estimate_text_size(&node.label, style.font_size).x;
-            let width = indent + toggle_space + text_width + style.text_padding.x;
+            let secondary_width = node
+                .secondary
+                .as_deref()
+                .map(|text| {
+                    estimate_text_size(text, style.secondary_font_size).x + style.trailing_gap
+                })
+                .unwrap_or(0.0);
+            let badge_width = node
+                .badge
+                .as_deref()
+                .map(|text| {
+                    estimate_text_size(text, style.badge_font_size).x
+                        + style.badge_padding * 2.0
+                        + style.trailing_gap
+                })
+                .unwrap_or(0.0);
+            let width = indent
+                + toggle_space
+                + icon_space
+                + text_width
+                + secondary_width
+                + badge_width
+                + style.text_padding.x;
             metrics.0 = metrics.0.max(width);
             if node.expanded {
                 for child in &node.children {
@@ -371,6 +619,7 @@ impl TreeView {
         fn walk(
             nodes: &[TreeNode],
             depth: usize,
+            parent: Option<TreeNodeId>,
             style: &TreeViewStyle,
             bounds: Rect,
             cursor_y: &mut f32,
@@ -395,17 +644,22 @@ impl TreeView {
                         Vec2::new(content_x + size, row_rect.min.y + offset_y + size),
                     ))
                 };
-                let text_x = content_x
+                let mut text_x = content_x
                     + if toggle.is_some() {
                         style.toggle_size + style.text_padding.x
                     } else {
                         style.text_padding.x
                     };
+                if node.icon.is_some() {
+                    text_x += style.icon_size + style.icon_gap;
+                }
                 let text_y = row_rect.min.y
                     + (style.row_height - style.font_size) * 0.5
                     + style.text_padding.y;
                 rows.push(RowInfo {
                     id: node.id,
+                    key: node.key.clone(),
+                    parent,
                     bounds: row_rect,
                     toggle,
                     text_origin: Vec2::new(text_x, text_y),
@@ -413,18 +667,31 @@ impl TreeView {
                     has_children: !node.children.is_empty(),
                     enabled: node.enabled,
                     label: node.label.clone(),
+                    secondary: node.secondary.clone(),
+                    badge: node.badge.clone(),
+                    tooltip: node.tooltip.clone(),
+                    icon: node.icon.clone(),
                     depth,
                     content_x,
                 });
                 *cursor_y = row_rect.max.y + style.row_spacing;
                 if node.expanded && !node.children.is_empty() {
-                    walk(&node.children, depth + 1, style, bounds, cursor_y, rows);
+                    walk(
+                        &node.children,
+                        depth + 1,
+                        Some(node.id),
+                        style,
+                        bounds,
+                        cursor_y,
+                        rows,
+                    );
                 }
             }
         }
         walk(
             &self.roots,
             0,
+            None,
             &self.style,
             self.bounds,
             &mut cursor_y,
@@ -457,7 +724,11 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
             .position(|row| row.id == id)
             .map(|index| UiActionValue::Selection {
                 index,
-                key: Some(UiSelectionKey::StableId(id)),
+                key: Some(if rows[index].key.is_empty() {
+                    UiSelectionKey::StableId(id)
+                } else {
+                    UiSelectionKey::Text(rows[index].key.clone())
+                }),
             })
     })
     .unwrap_or(UiActionValue::None)
@@ -514,7 +785,56 @@ impl Widget for TreeView {
                 .with_value(tree_selection_value(&self.rows, Some(id))),
             );
         }
+        if let Some(id) = event.activated {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
         output
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Secondary
+            && pointer.kind == PointerEventKind::Down
+        {
+            if let Some(target) = self.context_target_at(pointer.position) {
+                let selection_changed = self.selected != Some(target);
+                self.selected = Some(target);
+                self.dirty = true;
+                ctx.request_focus();
+                if selection_changed {
+                    ctx.emit_action_value(
+                        UiActionKind::SelectionChanged,
+                        tree_selection_value(&self.rows, Some(target)),
+                    );
+                }
+                ctx.emit_action_value(
+                    UiActionKind::ContextRequested,
+                    tree_selection_value(&self.rows, Some(target)),
+                );
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let update = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
     }
 
     fn is_focusable(&self) -> bool {
@@ -659,12 +979,65 @@ impl Widget for TreeView {
             } else {
                 self.style.disabled_text_color
             };
+            if let Some(icon) = &row.icon {
+                let icon_min = Vec2::new(
+                    row.text_origin.x - self.style.icon_gap - self.style.icon_size,
+                    row.bounds.min.y + (self.style.row_height - self.style.icon_size) * 0.5,
+                );
+                icon.render(
+                    renderer,
+                    Rect::from_min_max(icon_min, icon_min + Vec2::splat(self.style.icon_size)),
+                    text_color,
+                );
+            }
+            let mut trailing_x = row.bounds.max.x - self.style.text_padding.x;
+            if let Some(badge) = &row.badge {
+                let text_width = estimate_text_size(badge, self.style.badge_font_size).x;
+                let width = text_width + self.style.badge_padding * 2.0;
+                let badge_rect = Rect::from_min_max(
+                    Vec2::new(trailing_x - width, row.bounds.min.y + 4.0),
+                    Vec2::new(trailing_x, row.bounds.max.y - 4.0),
+                );
+                renderer.draw_rounded_rect_aa(
+                    badge_rect,
+                    CornerRadii::same(badge_rect.height() * 0.5),
+                    Some(self.style.badge_background),
+                    None,
+                );
+                renderer.draw_text(
+                    badge_rect.min
+                        + Vec2::new(
+                            self.style.badge_padding,
+                            (badge_rect.height() - self.style.badge_font_size) * 0.5,
+                        ),
+                    badge,
+                    self.style.badge_text_color,
+                    self.style.badge_font_size,
+                    Some(text_width),
+                );
+                trailing_x = badge_rect.min.x - self.style.trailing_gap;
+            }
+            if let Some(secondary) = &row.secondary {
+                let width = estimate_text_size(secondary, self.style.secondary_font_size).x;
+                renderer.draw_text(
+                    Vec2::new(
+                        trailing_x - width,
+                        row.bounds.min.y
+                            + (self.style.row_height - self.style.secondary_font_size) * 0.5,
+                    ),
+                    secondary,
+                    self.style.secondary_text_color,
+                    self.style.secondary_font_size,
+                    Some(width),
+                );
+                trailing_x -= width + self.style.trailing_gap;
+            }
             renderer.draw_text(
                 row.text_origin,
                 &row.label,
                 text_color,
                 self.style.font_size,
-                None,
+                Some((trailing_x - row.text_origin.x).max(0.0)),
             );
         }
     }
@@ -723,9 +1096,14 @@ impl TreeViewStyle {
             row_height: 26.0,
             row_spacing: 0.0,
             font_size: 14.0,
+            secondary_font_size: 11.0,
             text_padding: Vec2::new(6.0, 0.0),
             indent: 20.0,
+            icon_size: 16.0,
+            icon_gap: 5.0,
+            trailing_gap: 6.0,
             text_color: palette.text,
+            secondary_text_color: palette.muted,
             disabled_text_color: multiply_alpha(palette.muted, 0.55),
             hover_color: multiply_alpha(palette.accent, 0.08),
             selected_color: multiply_alpha(palette.accent, 0.12),
@@ -739,6 +1117,10 @@ impl TreeViewStyle {
             connector_stroke_width: 1.0,
             connector_gap: 3.0,
             row_corner_radius: 5.0,
+            badge_background: palette.elevated,
+            badge_text_color: palette.muted,
+            badge_font_size: 9.0,
+            badge_padding: 5.0,
             focus_ring_color: palette.accent,
             focus_ring_width: metrics.focus_ring_width,
             focus_ring_gap: metrics.focus_ring_gap,
@@ -758,9 +1140,14 @@ pub struct TreeViewStyle {
     pub row_height: f32,
     pub row_spacing: f32,
     pub font_size: f32,
+    pub secondary_font_size: f32,
     pub text_padding: Vec2,
     pub indent: f32,
+    pub icon_size: f32,
+    pub icon_gap: f32,
+    pub trailing_gap: f32,
     pub text_color: Color32,
+    pub secondary_text_color: Color32,
     pub disabled_text_color: Color32,
     pub hover_color: Color32,
     pub selected_color: Color32,
@@ -774,6 +1161,10 @@ pub struct TreeViewStyle {
     pub connector_stroke_width: f32,
     pub connector_gap: f32,
     pub row_corner_radius: f32,
+    pub badge_background: Color32,
+    pub badge_text_color: Color32,
+    pub badge_font_size: f32,
+    pub badge_padding: f32,
     pub focus_ring_color: Color32,
     pub focus_ring_width: f32,
     pub focus_ring_gap: f32,
@@ -783,6 +1174,48 @@ pub struct TreeViewStyle {
 impl Default for TreeViewStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
+    }
+}
+
+fn find_node(nodes: &[TreeNode], id: TreeNodeId) -> Option<&TreeNode> {
+    for node in nodes {
+        if node.id == id {
+            return Some(node);
+        }
+        if let Some(found) = find_node(&node.children, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_node_by_key<'a>(nodes: &'a [TreeNode], key: &str) -> Option<&'a TreeNode> {
+    for node in nodes {
+        if node.key == key {
+            return Some(node);
+        }
+        if let Some(found) = find_node_by_key(&node.children, key) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn collect_expanded_keys(nodes: &[TreeNode], output: &mut Vec<String>) {
+    for node in nodes {
+        if node.expanded && !node.children.is_empty() {
+            output.push(node.key.clone());
+        }
+        collect_expanded_keys(&node.children, output);
+    }
+}
+
+fn restore_expanded_keys(nodes: &mut [TreeNode], expanded: &std::collections::BTreeSet<&str>) {
+    for node in nodes {
+        if !node.children.is_empty() {
+            node.expanded = expanded.contains(node.key.as_str());
+        }
+        restore_expanded_keys(&mut node.children, expanded);
     }
 }
 
@@ -804,6 +1237,8 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use input::UiModifiers;
+
     use super::*;
 
     #[test]
@@ -853,5 +1288,100 @@ mod tests {
         tree.advance_motion(0.06, MotionTheme::default());
         assert_eq!(tree.invalidation(), WidgetInvalidation::Paint);
         assert!(tree.needs_frame());
+    }
+
+    #[test]
+    fn state_restores_selection_and_expansion_by_stable_key() {
+        let mut root = TreeNode::new("Root").with_key("root");
+        let child = root.add_child(TreeNode::new("Child").with_key("child"));
+        let mut tree = TreeView::new();
+        tree.add_root(root);
+        tree.set_selected(Some(child));
+        tree.set_node_expanded(tree.roots()[0].id, false);
+        let state = TreeViewState {
+            selected_key: Some("child".into()),
+            expanded_keys: vec!["root".into()],
+        };
+
+        tree.restore_state(&state);
+
+        assert_eq!(tree.selected(), Some(child));
+        assert!(tree.roots()[0].expanded);
+        assert_eq!(tree.state(), state);
+    }
+
+    #[test]
+    fn keyboard_navigation_and_submit_emit_activation() {
+        let mut root = TreeNode::new("Root").with_key("root");
+        root.add_child(TreeNode::new("Child").with_key("child"));
+        let mut tree = TreeView::new();
+        let root_id = tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        tree.set_selected(Some(root_id));
+
+        let moved = tree.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(super::super::widget::TextEditState {
+                move_down: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(moved.selection_changed);
+        let child = tree.selected().unwrap();
+
+        let activated = tree.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(super::super::widget::TextEditState {
+                submit: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(activated.activated, Some(child));
+    }
+
+    #[test]
+    fn secondary_click_selects_target_and_emits_context_action() {
+        let mut tree = TreeView::new();
+        tree.add_root(
+            TreeNode::new("Root")
+                .with_key("project-root")
+                .with_tooltip("Project root"),
+        );
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 100.0));
+        let id = tree.id();
+        let path = [id];
+        let mut context = EventContext::new(UiEventPhase::Target, id, id, &path);
+        let position = (tree.rows[0].bounds.min + tree.rows[0].bounds.max) * 0.5;
+        tree.handle_event(
+            &mut context,
+            &UiEvent {
+                target: id,
+                kind: UiEventKind::Pointer(super::super::widget::PointerEvent {
+                    kind: PointerEventKind::Down,
+                    button: PointerButton::Secondary,
+                    position,
+                    pressed: true,
+                    modifiers: UiModifiers::default(),
+                }),
+            },
+        );
+        let (_, output) = context.finish();
+
+        assert_eq!(tree.tooltip_at(position), Some("Project root"));
+        assert!(
+            output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::ContextRequested)
+        );
+        assert!(matches!(
+            output.actions.last().map(|action| &action.value),
+            Some(UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            }) if key == "project-root"
+        ));
     }
 }

@@ -390,8 +390,9 @@ impl WidgetFactoryRegistry {
     fn register_builtins(&mut self) {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
-            Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, Dismissed, Expanded,
-            Highlighted, Moved, Opened, Resized, SelectionChanged, Submitted, ValueChanged,
+            Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
+            Dismissed, Expanded, Highlighted, Moved, Opened, Resized, SelectionChanged, Submitted,
+            ValueChanged,
         };
         use WidgetChildPolicy::{
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
@@ -903,7 +904,13 @@ impl WidgetFactoryRegistry {
             None,
             build_tree_view,
             keyed_properties,
-            keyed_actions,
+            &[
+                Activated,
+                ContextRequested,
+                SelectionChanged,
+                Expanded,
+                Collapsed,
+            ],
             KeyedMultiple
         );
         for tag in ["Inspector", "DetailsPanel"] {
@@ -2303,7 +2310,16 @@ impl Builder<'_> {
                 "padding",
                 "spacing",
                 "font-size",
+                "secondary-font-size",
+                "icon-size",
+                "icon-gap",
+                "trailing-gap",
                 "color",
+                "secondary-color",
+                "badge-background",
+                "badge-color",
+                "badge-font-size",
+                "badge-padding",
             ],
         ) {
             let target = control.style_mut();
@@ -3043,8 +3059,35 @@ impl Builder<'_> {
         if let Some(value) = number(element, style, "font-size")? {
             target.font_size = value;
         }
+        if let Some(value) = number(element, style, "secondary-font-size")? {
+            target.secondary_font_size = value;
+        }
+        if let Some(value) = number(element, style, "icon-size")? {
+            target.icon_size = value.max(1.0);
+        }
+        if let Some(value) = number(element, style, "icon-gap")? {
+            target.icon_gap = value.max(0.0);
+        }
+        if let Some(value) = number(element, style, "trailing-gap")? {
+            target.trailing_gap = value.max(0.0);
+        }
         if let Some(Some(value)) = color(element, style, "color")? {
             target.text_color = value;
+        }
+        if let Some(Some(value)) = color(element, style, "secondary-color")? {
+            target.secondary_text_color = value;
+        }
+        if let Some(Some(value)) = color(element, style, "badge-background")? {
+            target.badge_background = value;
+        }
+        if let Some(Some(value)) = color(element, style, "badge-color")? {
+            target.badge_text_color = value;
+        }
+        if let Some(value) = number(element, style, "badge-font-size")? {
+            target.badge_font_size = value.max(1.0);
+        }
+        if let Some(value) = number(element, style, "badge-padding")? {
+            target.badge_padding = value.max(0.0);
         }
         if let Some(value) = color(element, style, "hover-background")?.flatten() {
             target.hover_color = value;
@@ -5617,6 +5660,15 @@ fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
             .filter(|value| !value.is_empty())
             .unwrap_or(element.text.as_str()),
     );
+    if let Some(key) = element.attribute("key") {
+        node.key = key.to_owned();
+    }
+    node.secondary = element.attribute("secondary").map(str::to_owned);
+    node.badge = element.attribute("badge").map(str::to_owned);
+    node.tooltip = element.attribute("tooltip").map(str::to_owned);
+    node.icon = element
+        .attribute("icon")
+        .map(|icon| crate::widgets::TreeNodeIcon::glyph(icon.to_owned()));
     node.expanded = bool_attribute(element, "expanded")?.unwrap_or(true);
     node.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
     for child in &element.children {
@@ -6940,7 +6992,8 @@ mod tests {
             <DockPanel>
               <Left size="220">
                 <TreeView id="hierarchy">
-                  <TreeNode label="Canvas" expanded="true">
+                  <TreeNode key="canvas" label="Canvas" icon="◇" secondary="Root"
+                            badge="1" tooltip="Canvas root" expanded="true">
                     <TreeNode label="Button"/>
                   </TreeNode>
                 </TreeView>
@@ -6969,6 +7022,14 @@ mod tests {
             .unwrap();
         assert_eq!(tree.roots().len(), 1);
         assert_eq!(tree.roots()[0].children.len(), 1);
+        assert_eq!(tree.roots()[0].key, "canvas");
+        assert_eq!(tree.roots()[0].secondary.as_deref(), Some("Root"));
+        assert_eq!(tree.roots()[0].badge.as_deref(), Some("1"));
+        assert_eq!(tree.roots()[0].tooltip.as_deref(), Some("Canvas root"));
+        assert!(matches!(
+            tree.roots()[0].icon,
+            Some(crate::widgets::TreeNodeIcon::Glyph(ref icon)) if icon == "◇"
+        ));
         let inspector = scene
             .widget(details)
             .unwrap()

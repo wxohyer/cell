@@ -65,7 +65,16 @@
   row-height: 26;
   row-spacing: 1;
   font-size: 13;
+  secondary-font-size: 11;
+  icon-size: 16;
+  icon-gap: 5;
+  trailing-gap: 6;
   color: #b9c5d6;
+  secondary-color: #6f8099;
+  badge-background: #26334a;
+  badge-color: #a9bad0;
+  badge-font-size: 9;
+  badge-padding: 5;
   hover-background: #3fb2ff14;
   selected-background: #3fb2ff1f;
 }
@@ -268,7 +277,16 @@
   row-height: 26;
   row-spacing: 1;
   font-size: 13;
+  secondary-font-size: 11;
+  icon-size: 16;
+  icon-gap: 5;
+  trailing-gap: 6;
   color: #b9c5d6;
+  secondary-color: #6f8099;
+  badge-background: #26334a;
+  badge-color: #a9bad0;
+  badge-font-size: 9;
+  badge-padding: 5;
   hover-background: #3fb2ff14;
   selected-background: #3fb2ff1f;
 }

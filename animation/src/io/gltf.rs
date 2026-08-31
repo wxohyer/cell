@@ -1,14 +1,25 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
 use gltf::Document;
 use gltf::animation::util::ReadOutputs;
 use gltf::buffer::Data as BufferData;
 use math::core::{Mat4, Quat, Vec3, Vec4};
+use thiserror::Error;
 
 use crate::core::Key;
 use crate::skeletal::{Joint, JointPose, JointTrack, SkeletalClip, Skeleton};
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum GltfError {
+    #[error("failed to import glTF: {0}")]
+    Import(#[from] gltf::Error),
+    #[error("skin is missing inverse bind matrix data")]
+    MissingInverseBindData,
+    #[error("inverse bind count mismatch: expected {expected}, got {actual}")]
+    InverseBindCountMismatch { expected: usize, actual: usize },
+}
 
 pub struct LoadedSkin {
     pub index: usize,
@@ -17,15 +28,20 @@ pub struct LoadedSkin {
     pub animations: Vec<SkeletalClip>,
 }
 
-pub fn load_skins_from_file<P: AsRef<Path>>(path: P) -> Result<Vec<LoadedSkin>> {
+/// Imports a glTF asset from the host file system and extracts every skin.
+///
+/// Hosts without direct file-system access can parse the asset themselves and
+/// call [`load_skins_from_document`] with the resulting document and buffers.
+pub fn load_skins_from_file<P: AsRef<Path>>(path: P) -> Result<Vec<LoadedSkin>, GltfError> {
     let (document, buffers, _) = gltf::import(path.as_ref())?;
     load_skins_from_document(&document, &buffers)
 }
 
+/// Extracts skeletons and their animation clips from an already loaded glTF.
 pub fn load_skins_from_document(
     document: &Document,
     buffers: &[BufferData],
-) -> Result<Vec<LoadedSkin>> {
+) -> Result<Vec<LoadedSkin>, GltfError> {
     let nodes: Vec<_> = document.nodes().collect();
     if nodes.is_empty() {
         return Ok(Vec::new());
@@ -86,7 +102,7 @@ fn load_animations_for_skin(
     document: &Document,
     buffers: &[BufferData],
     node_to_joint: &[Option<usize>],
-) -> Result<Vec<SkeletalClip>> {
+) -> Result<Vec<SkeletalClip>, GltfError> {
     let mut clips = Vec::new();
     for animation in document.animations() {
         let mut tracks: HashMap<usize, JointTrack> = HashMap::new();
@@ -161,19 +177,19 @@ fn read_inverse_bind_matrices(
     skin: &gltf::Skin,
     buffers: &[BufferData],
     joint_count: usize,
-) -> Result<Vec<Mat4>> {
+) -> Result<Vec<Mat4>, GltfError> {
     if skin.inverse_bind_matrices().is_some() {
         let reader = skin.reader(|buffer| Some(&buffers[buffer.index()]));
         let matrices = reader
             .read_inverse_bind_matrices()
-            .context("skin missing inverse bind data")?
+            .ok_or(GltfError::MissingInverseBindData)?
             .map(mat4_from_array)
             .collect::<Vec<_>>();
         if matrices.len() != joint_count {
-            anyhow::bail!(
-                "inverse bind count mismatch: expected {joint_count}, got {}",
-                matrices.len()
-            );
+            return Err(GltfError::InverseBindCountMismatch {
+                expected: joint_count,
+                actual: matrices.len(),
+            });
         }
         Ok(matrices)
     } else {
@@ -220,4 +236,34 @@ fn find_parent_joint(
         current = parent_map.get(parent_node).copied().flatten();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_without_scene_nodes_has_no_skins() {
+        let asset = gltf::Gltf::from_slice(br#"{"asset":{"version":"2.0"}}"#)
+            .expect("minimal glTF should parse");
+
+        let skins = load_skins_from_document(&asset.document, &[])
+            .expect("empty document should not require buffers");
+
+        assert!(skins.is_empty());
+    }
+
+    #[test]
+    fn importer_exposes_a_domain_error() {
+        let missing = std::env::temp_dir().join(format!(
+            "cell-missing-animation-asset-{}.gltf",
+            std::process::id()
+        ));
+        let Err(error) = load_skins_from_file(missing) else {
+            panic!("missing glTF file should fail");
+        };
+
+        assert!(matches!(error, GltfError::Import(_)));
+        assert!(error.to_string().starts_with("failed to import glTF:"));
+    }
 }

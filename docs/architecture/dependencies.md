@@ -27,7 +27,7 @@
 | `scene_editor` | `cell_id`、`cell_semantics`、`cell_project`、`db` |
 | `input` | `cell_core`、`math` |
 | `render` | `cell_core`、`math`、`eui`、`input` |
-| `animation` | `cell_core`、`math`；可选 glTF 资产导入不改变内部 crate 依赖 |
+| `animation` | `math`；可选 glTF 资产导入不改变内部 crate 依赖 |
 | `app/*`、`arena/*`、`examples/*` | 直接依赖 `cell_core`，并按目标装配其它模块 |
 
 重新生成检查数据：

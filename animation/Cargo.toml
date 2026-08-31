@@ -4,14 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["gltf"]
-gltf = ["dep:anyhow", "dep:gltf"]
+default = []
+gltf = ["dep:gltf"]
 
 [dependencies]
-cell_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 math = { path = "../math" }
-anyhow = { workspace = true, optional = true }
 gltf = { workspace = true, optional = true }

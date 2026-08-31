@@ -20,14 +20,14 @@
 - 视觉目标通过 `AnimTarget` 绑定，不把具体应用类型写入动画核心。
 - `animation` 不依赖 `eui`、`input`、`render` 或窗口/GPU；EUI 集成示例位于
   `examples/animation`，由独立应用组合这些能力。
-- glTF 导入由默认启用的 `gltf` feature 提供；只需要曲线和补间的下游可以关闭
-  default features。
+- 默认构建只包含通用动画能力；glTF 骨骼动画导入是显式启用的 `gltf` feature，
+  其失败通过 `GltfError` 这一稳定领域错误返回，不把 `anyhow` 暴露为库契约。
 
 ## 验证
 
 ```bash
 cargo test -p animation
-cargo test -p animation --no-default-features
+cargo test -p animation --features gltf
 ```
 
 状态机、混合树和完整序列编辑器尚不是稳定能力。

@@ -1,15 +1,16 @@
 # Cell UI Workbench
 
 `cell_ui_workbench` 是 UI 编辑器的新应用组合根。当前已接入共享的可写 `ProjectExplorer`、
-`cell_project` Snapshot、资源事务和项目级 Undo/Redo，但尚未接入现有 `cell_ui_editor` 的 EUI
-文档、画布、绑定或预览业务。
+`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6U 已接入正式 `ui_editor` 文档与
+`UiProjectAdapter`：层级、属性、绑定、重组、删除和保存与 Explorer 共用同一历史；完整画布与
+Inspector 组合仍在后续产品阶段完成。
 
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；
 - Activity Bar 底部固定“用户”和“设置”；
 - Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
-- Editor Area 保留为空白 UI 工作区；
+- Editor Area 提供 M6U UI 文档事务工具栏以及 Revision/控件数/保存状态；
 - Bottom Panel 可见但内容为空；
 - Secondary Side Bar 只有属性页。
 

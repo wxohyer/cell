@@ -12,6 +12,7 @@ members = [
     "render",
     "blueprint",
     "editor",
+    "ui_editor",
     "eui",
     "eui_components",
     "eui_control",

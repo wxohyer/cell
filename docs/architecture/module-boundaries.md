@@ -21,6 +21,7 @@
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
 | `render` | GPU 上下文、场景、资源和绘制流程 | 工程持久化和编辑器业务规则 |
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
+| `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |
 | `cell_perf` | 性能样本、统计摘要和报告格式 | UI、GPU、场景与应用生命周期 |
 

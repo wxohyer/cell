@@ -22,4 +22,14 @@ Label { font-family: system-ui, sans-serif; }
 .uiw-muted { padding: 8 0; }
 .uiw-empty-editor { padding: 14 16; background: token(color.canvas); border-color: none; }
 .uiw-editor-caption { padding: 0; }
+.uiw-document-workspace { spacing: 12; }
+.uiw-document-toolbar { spacing: 8; }
+.uiw-editor-action {
+  min-width: 76; min-height: 28; padding: 5 10; font-size: 11;
+  background: token(color.field); background-hover: token(color.elevated);
+  border-color: token(color.border); color: token(color.text);
+}
+.uiw-editor-action.primary { background: token(color.accent); color: token(color.canvas); }
+.uiw-editor-action.danger { color: token(color.danger); }
+.uiw-document-status { color: token(color.muted); font-size: 12; padding: 6 0; }
 .uiw-empty-panel { background: token(color.surface); border-color: none; }

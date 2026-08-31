@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A、M4B、M4C 和 M5 已完成；后续严格按 Stop Gate 推进，当前进入 M6U。
+> M4A、M4B、M4C、M5 和 M6U 已完成；后续严格按 Stop Gate 推进，当前进入 M6S。
 
 ## 目标
 
@@ -579,7 +579,7 @@ Workbench 的 M5 工具栏用于实际运行验证，完整图画布仍由后续
 
 提交：`feat(blueprint): route edits through project session`
 
-## M6U：UI 编辑器接入
+## M6U：UI 编辑器接入（已完成）
 
 目标：UI 层级、属性、布局和绑定进入项目会话。
 
@@ -598,6 +598,12 @@ Workbench 的 M5 工具栏用于实际运行验证，完整图画布仍由后续
 运行：仅 `cell_ui_workbench`，实际检查 Hierarchy/Canvas/Inspector 同步。
 
 Stop Gate：UI 改动和 Explorer 改名共享一个 HistoryState。
+
+实现说明：原 app 内文档模型提升为正式 `ui_editor` crate；`UiProjectAdapter` 使用稳定 NodeId
+编码层级、属性、布局与绑定，ProjectResourceSession 统一执行 create/delete/reparent/reorder、
+property/binding、Undo/Redo 和提交。提交验证 XML/CSS 并发布 Content/Blob/AssetRevision；旧
+`cell_ui_editor` 的快照历史和直接保存入口已禁用。1k 节点编码 Fixture 与跨 Explorer/UI
+历史顺序测试已通过。
 
 提交：`feat(ui): route edits through project session`
 

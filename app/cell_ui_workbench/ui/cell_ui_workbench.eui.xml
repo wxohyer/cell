@@ -16,7 +16,21 @@
       </SideBarPage>
     </SideBarHost>
   </PrimarySideBar>
-  <EditorArea><Frame id="editor-area" class="uiw-empty-editor"><Label class="uiw-editor-caption" bind="ui.workspace-caption"/></Frame></EditorArea>
+  <EditorArea>
+    <Frame id="editor-area" class="uiw-empty-editor">
+      <VBox class="uiw-document-workspace">
+        <Label class="uiw-editor-caption" bind="ui.workspace-caption"/>
+        <HBox class="uiw-document-toolbar">
+          <Button class="uiw-editor-action" text="添加控件" on-click="ui-add-widget"/>
+          <Button class="uiw-editor-action" text="属性" on-click="ui-set-property"/>
+          <Button class="uiw-editor-action" text="重组层级" on-click="ui-reparent"/>
+          <Button class="uiw-editor-action danger" text="删除控件" on-click="ui-delete-widget"/>
+          <Button class="uiw-editor-action primary" text="保存" on-click="ui-save"/>
+        </HBox>
+        <Label class="uiw-document-status" bind="ui.document-status"/>
+      </VBox>
+    </Frame>
+  </EditorArea>
   <SecondarySideBar>
     <SideBarHost id="secondary-side-bar" selected-key="properties">
       <SideBarPage key="properties" title="属性" icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">

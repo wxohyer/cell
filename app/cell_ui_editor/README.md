@@ -1,6 +1,6 @@
 # Cell UI Editor
 
-`cell_ui_editor` is the visual authoring tool for EUI XML documents. The editor
+`cell_ui_editor` is the legacy visual validation tool for EUI XML documents. The editor
 shell is itself declared in `ui/cell_ui_editor.eui.xml`; application code does
 not draw the editor chrome manually.
 
@@ -42,6 +42,10 @@ cargo run --profile perf -p cell_ui_editor
 
 The repository also includes `macos/Info.plist` so the binary can be wrapped
 as a standard macOS application for visual QA or distribution.
+
+The authoritative author document now lives in [`ui_editor`](../../ui_editor/README.md). This legacy
+app no longer owns Undo/Redo or a direct save path; project writes go through `cell_ui_workbench`
+and `ProjectSession`.
 
 All future editor layout changes should be made in the `.eui.xml` and
 `.eui.css` files; Rust remains responsible for document state, commands, and

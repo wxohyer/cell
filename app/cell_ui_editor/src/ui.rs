@@ -194,33 +194,13 @@ impl UiEditor {
         let selected = self.editor.selected;
         match command {
             "document.save" => {
-                let result = self.editor.document.save_assets(
-                    "app/cell_ui_editor/generated/dashboard.eui.xml",
-                    "app/cell_ui_editor/generated/dashboard.eui.css",
-                );
-                match result {
-                    Ok(()) => {
-                        self.editor.dirty = false;
-                        self.set_status("已保存 generated/dashboard.eui.xml 与 .css");
-                    }
-                    Err(error) => self.set_status(format!("保存失败：{error}")),
-                }
+                self.set_status("旧 UI Editor 已设为只读验证器；请通过 UI Workbench 保存");
             }
             "document.undo" => {
-                let changed = self.editor.undo();
-                self.set_status(if changed {
-                    "已撤销"
-                } else {
-                    "没有可撤销操作"
-                });
+                self.set_status("旧 UI Editor 不拥有历史；请在 UI Workbench 撤销");
             }
             "document.redo" => {
-                let changed = self.editor.redo();
-                self.set_status(if changed {
-                    "已恢复"
-                } else {
-                    "没有可恢复操作"
-                });
+                self.set_status("旧 UI Editor 不拥有历史；请在 UI Workbench 重做");
             }
             "document.duplicate" => match self.editor.edit(|doc| doc.duplicate_node(selected)) {
                 Ok(id) => {

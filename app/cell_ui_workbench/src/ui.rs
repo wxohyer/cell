@@ -11,7 +11,7 @@ use eui_components::{
 use eui_winit::{EuiApplication, FrameOutput, PlatformCapabilities, WindowChromeHitTest};
 use math::Vec2;
 
-use crate::project_controller::ProjectController;
+use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 
 pub const APPLICATION_NAME: &str = "界面编辑器";
 const LAYOUT_XML: &str = include_str!("../ui/cell_ui_workbench.eui.xml");
@@ -57,6 +57,10 @@ impl CellUiWorkbench {
                     "ui.properties-empty".into(),
                     UiValue::Text("请选择一个对象".into()),
                 ),
+                (
+                    "ui.document-status".into(),
+                    UiValue::Text("UI 工作副本尚未创建".into()),
+                ),
             ]),
             theme,
             FontAtlas::default(),
@@ -65,6 +69,11 @@ impl CellUiWorkbench {
         let ids = UiWorkbenchIds::from_output(declarative.output())
             .expect("Cell UI Workbench layout is missing required ids");
         let project_controller = ProjectController::new();
+        declarative.view_model_mut().insert(
+            "ui.document-status".into(),
+            UiValue::Text(project_controller.ui_document_status()),
+        );
+        declarative.apply_bindings();
         declarative
             .runtime_mut()
             .scene_mut()
@@ -158,6 +167,10 @@ impl CellUiWorkbench {
 
     fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
         let outcome = self.project_controller.handle(action);
+        self.apply_project_outcome(outcome);
+    }
+
+    fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
         if outcome.model_changed || outcome.finish_rename {
             let model = self.project_controller.model().clone();
             self.declarative.runtime_mut().scene_mut().with_widget_mut(
@@ -181,6 +194,15 @@ impl CellUiWorkbench {
         self.with_workbench_mut(|workbench| {
             workbench.chrome_mut().status_left = outcome.status;
         });
+    }
+
+    fn handle_ui_command(&mut self, command: &str) {
+        let outcome = self.project_controller.execute_ui_demo(command);
+        self.declarative.view_model_mut().insert(
+            "ui.document-status".into(),
+            UiValue::Text(self.project_controller.ui_document_status()),
+        );
+        self.apply_project_outcome(outcome);
     }
 
     fn persist_explorer_state(&self) {
@@ -288,6 +310,16 @@ impl EuiApplication for CellUiWorkbench {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
+                && command.starts_with("ui-")
+            {
+                self.handle_ui_command(&command);
+                changed = true;
+            }
             for explorer_action in self.explorer_actions(action) {
                 let persist_state = matches!(
                     explorer_action,

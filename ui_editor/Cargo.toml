@@ -1,0 +1,21 @@
+[package]
+name = "ui_editor"
+version = "0.1.0"
+edition = "2024"
+description = "UI-neutral Cell UI document model and project adapter"
+
+[dependencies]
+cell_id = { workspace = true }
+cell_project = { workspace = true }
+cell_semantics = { workspace = true }
+db = { path = "../db" }
+eui = { path = "../eui" }
+math = { path = "../math" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+cell_permission = { workspace = true }
+cell_storage = { workspace = true }
+chrono = { workspace = true }
+pollster = { workspace = true }

@@ -7,10 +7,17 @@ use eui_components::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+#[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
     DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
     ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
     ProjectExplorerSnapshot, ProjectHistoryState,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use cell_semantics::{
+    SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticRequestId,
+    SemanticValue,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, VirtualPath};
@@ -18,6 +25,8 @@ use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, V
 use db::AssetKind;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
@@ -27,6 +36,8 @@ pub struct ProjectController {
     session: Option<Arc<DesktopProjectSession>>,
     #[cfg(not(target_arch = "wasm32"))]
     view_state: Option<(DesktopFsStorage, VirtualPath)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    semantic_ids: SystemIdGenerator,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -44,11 +55,26 @@ impl ProjectController {
                 let registry = DesktopProjectSessionRegistry::new();
                 return match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
                     Ok(session) => {
+                        if let Err(error) = session
+                            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
+                        {
+                            return Self {
+                                model: ProjectExplorerModel {
+                                    state: ProjectExplorerState::Error,
+                                    message: error.to_string(),
+                                    ..ProjectExplorerModel::default()
+                                },
+                                session: None,
+                                view_state: None,
+                                semantic_ids: SystemIdGenerator,
+                            };
+                        }
                         let model = model_from_session(&session);
                         Self {
                             model,
                             view_state: view_state_target(session.manifest().project_id),
                             session: Some(session),
+                            semantic_ids: SystemIdGenerator,
                         }
                     }
                     Err(error) => Self {
@@ -59,6 +85,7 @@ impl ProjectController {
                         },
                         session: None,
                         view_state: None,
+                        semantic_ids: SystemIdGenerator,
                     },
                 };
             }
@@ -66,6 +93,7 @@ impl ProjectController {
                 model: ProjectExplorerModel::default(),
                 session: None,
                 view_state: None,
+                semantic_ids: SystemIdGenerator,
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -103,6 +131,207 @@ impl ProjectController {
         {
             let _ = storage.write_atomic(path, &bytes, &OperationContext::default());
         }
+    }
+
+    pub fn ui_document_status(&self) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some((session, asset)) = self.ui_asset() else {
+                return "项目中没有 UI 资源".into();
+            };
+            let Some(copy) = session.working_copy(asset) else {
+                return "UI 工作副本尚未创建".into();
+            };
+            ui_editor::UiProjectAdapter::new()
+                .decode(&copy.bytes)
+                .map(|document| {
+                    format!(
+                        "Revision {} · {} 控件 · {}",
+                        copy.revision,
+                        document.nodes.len(),
+                        if copy.dirty { "未保存" } else { "已保存" }
+                    )
+                })
+                .unwrap_or_else(|error| error.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        "Web UI 写会话尚未打开".into()
+    }
+
+    pub fn execute_ui_demo(&mut self, _command: &str) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.execute_ui_demo_desktop(_command)
+        }
+        #[cfg(target_arch = "wasm32")]
+        outcome("Web UI 写会话尚未打开")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn execute_ui_demo_desktop(&mut self, command: &str) -> ProjectControllerOutcome {
+        let Some((session, asset)) = self.ui_asset() else {
+            return outcome("项目中没有 UI 资源");
+        };
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let copy = session.working_copy(asset);
+        let revision = copy.as_ref().map_or(0, |copy| copy.revision);
+        let document = match copy
+            .as_ref()
+            .map(|copy| adapter.decode(&copy.bytes))
+            .transpose()
+        {
+            Ok(document) => document,
+            Err(error) => return outcome(error.to_string()),
+        };
+        let project_command = match command {
+            "ui-add-widget" => {
+                let (parent, kind, name_value) = if let Some(document) = &document {
+                    if let Some(container) = document
+                        .nodes
+                        .values()
+                        .find(|node| node.kind == ui_editor::WidgetKind::VBox)
+                    {
+                        (container.id.0, "button", "action")
+                    } else {
+                        (document.root.0, "vbox", "content")
+                    }
+                } else {
+                    (1, "vbox", "content")
+                };
+                self.ui_semantic_command(
+                    asset,
+                    revision,
+                    parent,
+                    "ui.widget_create",
+                    BTreeMap::from([
+                        (
+                            semantic_name("ui.widget_kind"),
+                            SemanticValue::Text(kind.into()),
+                        ),
+                        (
+                            semantic_name("ui.name"),
+                            SemanticValue::Text(name_value.into()),
+                        ),
+                    ]),
+                )
+            }
+            "ui-set-property" => {
+                let Some(node) = document.as_ref().and_then(|value| {
+                    value
+                        .nodes
+                        .values()
+                        .filter(|node| node.id != value.root)
+                        .next_back()
+                }) else {
+                    return outcome("请先添加 UI 控件");
+                };
+                self.ui_semantic_command(
+                    asset,
+                    revision,
+                    node.id.0,
+                    "ui.property_set",
+                    BTreeMap::from([
+                        (
+                            semantic_name("ui.property_name"),
+                            SemanticValue::Text("text".into()),
+                        ),
+                        (
+                            semantic_name("ui.property_value"),
+                            SemanticValue::Text("由 ProjectSession 更新".into()),
+                        ),
+                    ]),
+                )
+            }
+            "ui-reparent" => {
+                let Some(document) = document.as_ref() else {
+                    return outcome("请先添加 UI 控件");
+                };
+                let Some(node) = document
+                    .nodes
+                    .values()
+                    .filter(|node| node.id != document.root)
+                    .next_back()
+                else {
+                    return outcome("请先添加 UI 控件");
+                };
+                self.ui_semantic_command(
+                    asset,
+                    revision,
+                    node.id.0,
+                    "ui.widget_reparent",
+                    BTreeMap::from([
+                        (
+                            semantic_name("ui.parent"),
+                            SemanticValue::Reference(Box::new(ui_reference(
+                                asset,
+                                document.root.0,
+                            ))),
+                        ),
+                        (semantic_name("ui.index"), SemanticValue::Integer(0)),
+                    ]),
+                )
+            }
+            "ui-delete-widget" => {
+                let Some(document) = document.as_ref() else {
+                    return outcome("请先添加 UI 控件");
+                };
+                let Some(node) = document
+                    .nodes
+                    .values()
+                    .filter(|node| node.id != document.root)
+                    .next_back()
+                else {
+                    return outcome("没有可删除的 UI 控件");
+                };
+                self.ui_semantic_command(
+                    asset,
+                    revision,
+                    node.id.0,
+                    "ui.widget_delete",
+                    BTreeMap::new(),
+                )
+            }
+            "ui-save" => ProjectCommand::CommitWorkingCopy {
+                asset,
+                message: "Save UI Document".into(),
+            },
+            _ => return outcome(format!("未知 UI 命令 {command}")),
+        };
+        self.execute(project_command, command, false)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ui_semantic_command(
+        &mut self,
+        asset: db::AssetId,
+        revision: u64,
+        target: u64,
+        operation: &str,
+        arguments: BTreeMap<SemanticName, SemanticValue>,
+    ) -> ProjectCommand {
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: self.semantic_ids.generate::<SemanticRequestId>(),
+                target: ui_reference(asset, target),
+                operation: semantic_name(operation),
+                arguments,
+                expected_revision: Some(revision),
+                dry_run: false,
+            },
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ui_asset(&self) -> Option<(Arc<DesktopProjectSession>, db::AssetId)> {
+        let session = self.session.clone()?;
+        let asset = session
+            .current_catalog()
+            .assets
+            .values()
+            .find(|asset| matches!(&asset.kind, AssetKind::Custom(value) if value == "ui"))?
+            .id;
+        Some((session, asset))
     }
 
     pub fn handle(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
@@ -313,12 +542,25 @@ impl Default for ProjectController {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn semantic_name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("built-in UI semantic name is valid")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ui_reference(asset: db::AssetId, node: u64) -> SemanticRef {
+    SemanticRef::document_path(
+        semantic_name("ui.widget"),
+        asset.into_raw(),
+        SemanticPath::new(format!("ui/widget/{node}")).expect("built-in UI semantic path is valid"),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -502,7 +744,7 @@ fn user_data_root() -> Option<std::path::PathBuf> {
 mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_storage::{DesktopFsStorage, StorageScheme};
-    use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
+    use db::{AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
 
     use super::*;
 
@@ -521,10 +763,16 @@ mod tests {
             )
             .build()
             .unwrap();
-        pollster::block_on(ResourceRepository::create(
+        let mut repository = pollster::block_on(ResourceRepository::create(
             storage,
             SequenceIdGenerator::default(),
             "Controller",
+        ))
+        .unwrap();
+        pollster::block_on(repository.create_asset(
+            AssetKind::Custom("ui".into()),
+            AssetPath::new("UI/Main.eui").unwrap(),
+            "Main",
         ))
         .unwrap();
         let session = Arc::new(
@@ -534,11 +782,15 @@ mod tests {
             ))
             .unwrap(),
         );
+        session
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
+            .unwrap();
         let root_key = entry_key(&ProjectEntryRef::Project { id: project });
         let mut controller = ProjectController {
             model: model_from_session(&session),
             session: Some(session),
             view_state: None,
+            semantic_ids: SystemIdGenerator,
         };
 
         let created = controller.handle(ProjectExplorerAction::CreateFolder {
@@ -584,5 +836,12 @@ mod tests {
         assert!(controller.model.items.iter().any(|item| item.key == asset));
         controller.handle(ProjectExplorerAction::Redo);
         assert!(!controller.model.items.iter().any(|item| item.key == asset));
+
+        assert!(controller.execute_ui_demo("ui-add-widget").model_changed);
+        assert!(controller.execute_ui_demo("ui-add-widget").model_changed);
+        assert!(controller.execute_ui_demo("ui-set-property").model_changed);
+        assert!(controller.execute_ui_demo("ui-reparent").model_changed);
+        assert!(controller.execute_ui_demo("ui-save").model_changed);
+        assert!(controller.ui_document_status().contains("已保存"));
     }
 }

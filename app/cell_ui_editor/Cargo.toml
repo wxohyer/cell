@@ -17,3 +17,4 @@ eui = { path = "../../eui" }
 input = { path = "../../input", default-features = false }
 math = { path = "../../math" }
 render = { path = "../../render" }
+ui_editor = { path = "../../ui_editor" }

@@ -16,7 +16,22 @@
       </SideBarPage>
     </SideBarHost>
   </PrimarySideBar>
-  <EditorArea><Frame id="editor-area" class="scw-empty-editor"><Label class="scw-editor-caption" bind="scene.workspace-caption"/></Frame></EditorArea>
+  <EditorArea>
+    <Frame id="editor-area" class="scw-empty-editor">
+      <VBox class="scw-scene-workspace">
+        <Label class="scw-editor-caption" bind="scene.workspace-caption"/>
+        <HBox class="scw-scene-toolbar">
+          <Button class="scw-editor-action" text="创建实体" on-click="scene-create-entity"/>
+          <Button class="scw-editor-action" text="移动 +1m" on-click="scene-transform"/>
+          <Button class="scw-editor-action" text="实例化 Prefab" on-click="scene-instantiate-prefab"/>
+          <Button class="scw-editor-action" text="添加渲染组件" on-click="scene-add-renderer"/>
+          <Button class="scw-editor-action danger" text="删除实体" on-click="scene-delete-entity"/>
+          <Button class="scw-editor-action primary" text="保存" on-click="scene-save"/>
+        </HBox>
+        <Label class="scw-scene-status" bind="scene.document-status"/>
+      </VBox>
+    </Frame>
+  </EditorArea>
   <SecondarySideBar>
     <SideBarHost id="secondary-side-bar" selected-key="properties">
       <SideBarPage key="properties" title="属性" icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">

@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A、M4B、M4C、M5 和 M6U 已完成；后续严格按 Stop Gate 推进，当前进入 M6S。
+> M4A、M4B、M4C、M5、M6U、M6S-0 和 M6S 已完成；后续严格按 Stop Gate 推进，当前进入 M7。
 
 ## 目标
 
@@ -616,7 +616,7 @@ Prefab 实例、稳定 Entity/Component ID、Agent-native Action，以及权威�
 
 提交：`docs(scene): define lightweight scene and prefab model`
 
-## M6S：Scene 编辑器接入
+## M6S：Scene 编辑器接入（已完成）
 
 前置：Scene 领域文档和稳定 Entity/Component ID 必须先有独立设计与测试；没有成熟模型时停止，不在
 ProjectSession 内发明 Scene 业务结构。
@@ -635,6 +635,12 @@ ProjectSession 内发明 Scene 业务结构。
 运行：仅 `cell_scene_workbench`，检查 Viewport 与 Explorer/Inspector 同步。
 
 Stop Gate：Scene 派生 GPU 状态不进入 ProjectChangeSet；权威 Scene 文档可确定性序列化。
+
+实现说明：新 `scene_editor` 只依赖 ID、语义、项目和资源契约，不依赖 render/ECS/wgpu/winit。
+SceneEntityId、SceneComponentId、PrefabInstanceId、层级、Transform、Mesh/SkinnedMesh、Animator、
+Camera、Light、Custom 与 PrefabInstance 都可确定性编码。Scene/Prefab/Model/Material/Texture/
+Animation/Audio 使用显式 AssetKind；连续 Transform merge、跨 Explorer 历史、保存重开和 1k Entity
+Fixture 已通过。Scene Workbench 的工作区与属性摘要都投影同一 Working Copy。
 
 提交：`feat(scene): route edits through project session`
 

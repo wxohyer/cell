@@ -14,12 +14,15 @@ const STANDARD_FOLDERS: &[&str] = &[
     "Blueprints",
     "Documents",
     "Scenes",
+    "Prefabs",
     "Assets",
     "Assets/Images",
     "Assets/Fonts",
     "Assets/Models",
     "Assets/Materials",
     "Assets/Audio",
+    "Assets/Textures",
+    "Assets/Animations",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -233,6 +236,27 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                 }
                 Self::InjectedFailure { message } => message.len(),
             }
+    }
+
+    fn merge_key(&self) -> Option<&str> {
+        matches!(self, Self::SetWorkingCopy { .. }).then_some("project.working_copy")
+    }
+
+    fn try_merge(&mut self, newer: &Self) -> bool {
+        match (self, newer) {
+            (
+                Self::SetWorkingCopy { asset, after, .. },
+                Self::SetWorkingCopy {
+                    asset: newer_asset,
+                    before: newer_before,
+                    after: newer_after,
+                },
+            ) if asset == newer_asset && after == newer_before => {
+                *after = newer_after.clone();
+                true
+            }
+            _ => false,
+        }
     }
 }
 

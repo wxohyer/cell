@@ -26,11 +26,12 @@ MyProject.cell/
 └── Content/
     ├── Scenes/                 # .scene 场景文档
     ├── Prefabs/                # .prefab 可复用对象定义
-    ├── Materials/              # .material 材质定义
-    ├── Textures/               # 图片/纹理资源与导入描述
-    ├── Models/                 # glTF/FBX 等模型导入资源
-    ├── Animations/             # AnimationClip/Controller 等资源
-    ├── Audio/
+    ├── Assets/
+    │   ├── Materials/          # .material 材质定义
+    │   ├── Textures/           # 图片/纹理资源与导入描述
+    │   ├── Models/             # glTF/FBX 等模型导入资源
+    │   ├── Animations/         # AnimationClip/Controller 等资源
+    │   └── Audio/
     ├── UI/
     ├── Blueprints/
     └── Documents/

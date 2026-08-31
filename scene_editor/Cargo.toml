@@ -1,0 +1,21 @@
+[package]
+name = "scene_editor"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight Unity-inspired Scene and Prefab document model for Cell"
+readme = "README.md"
+
+[dependencies]
+cell_id = { workspace = true }
+cell_project = { workspace = true }
+cell_semantics = { workspace = true }
+db = { path = "../db" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+cell_permission = { workspace = true }
+cell_storage = { workspace = true }
+chrono = { workspace = true }
+pollster = { workspace = true }

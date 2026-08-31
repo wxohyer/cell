@@ -44,6 +44,24 @@ fn main() {
             "LoginPanel",
         ),
         (AssetKind::Scene, "Scenes/Main.scene", "Main"),
+        (AssetKind::Prefab, "Prefabs/Robot.prefab", "Robot"),
+        (AssetKind::Model, "Assets/Models/Robot.glb", "Robot Model"),
+        (
+            AssetKind::Material,
+            "Assets/Materials/Robot.material",
+            "Robot Material",
+        ),
+        (
+            AssetKind::Texture,
+            "Assets/Textures/RobotAlbedo.png",
+            "Robot Albedo",
+        ),
+        (
+            AssetKind::Animation,
+            "Assets/Animations/RobotIdle.animation",
+            "Robot Idle",
+        ),
+        (AssetKind::Audio, "Assets/Audio/Robot.wav", "Robot Audio"),
         (AssetKind::Image, "Assets/Images/Logo.png", "Logo"),
     ] {
         pollster::block_on(repository.create_asset(

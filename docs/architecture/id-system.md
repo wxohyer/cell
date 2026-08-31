@@ -83,7 +83,7 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 | `cell_core` | `SettingId`、`CommandId`、`SessionId` |
 | `db` | `ProjectId`、`AssetId`、`DocumentId`、`RevisionId` |
 | `blueprint` | `GraphId`、`BlueprintNodeId`、`PinId`、`ConnectionId` |
-| 场景文档 | `SceneId`、`SceneEntityId` |
+| 场景文档 | AssetId（Scene Asset）、`SceneEntityId`、`SceneComponentId`、`PrefabInstanceId` |
 | UI 文档 | `UiDocumentId`、`UiNodeId`、`BindingId` |
 
 `RequestId`、一次执行的 `RunId`、ECS 本地 Entity、渲染 Node Handle 和 Font Atlas

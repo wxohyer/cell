@@ -13,12 +13,15 @@ const DEFAULT_FOLDERS: &[&str] = &[
     "Blueprints",
     "Documents",
     "Scenes",
+    "Prefabs",
     "Assets",
     "Assets/Images",
     "Assets/Fonts",
     "Assets/Models",
     "Assets/Materials",
     "Assets/Audio",
+    "Assets/Textures",
+    "Assets/Animations",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

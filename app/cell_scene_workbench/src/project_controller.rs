@@ -7,17 +7,23 @@ use eui_components::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+#[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
     DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
     ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
     ProjectExplorerSnapshot, ProjectHistoryState,
 };
 #[cfg(not(target_arch = "wasm32"))]
+use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRequestId, SemanticValue};
+#[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, VirtualPath};
 #[cfg(not(target_arch = "wasm32"))]
 use db::AssetKind;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
@@ -27,6 +33,8 @@ pub struct ProjectController {
     session: Option<Arc<DesktopProjectSession>>,
     #[cfg(not(target_arch = "wasm32"))]
     view_state: Option<(DesktopFsStorage, VirtualPath)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    semantic_ids: SystemIdGenerator,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -44,11 +52,26 @@ impl ProjectController {
                 let registry = DesktopProjectSessionRegistry::new();
                 return match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
                     Ok(session) => {
+                        if let Err(error) = session.register_domain_adapter(Arc::new(
+                            scene_editor::SceneProjectAdapter::new(),
+                        )) {
+                            return Self {
+                                model: ProjectExplorerModel {
+                                    state: ProjectExplorerState::Error,
+                                    message: error.to_string(),
+                                    ..ProjectExplorerModel::default()
+                                },
+                                session: None,
+                                view_state: None,
+                                semantic_ids: SystemIdGenerator,
+                            };
+                        }
                         let model = model_from_session(&session);
                         Self {
                             model,
                             view_state: view_state_target(session.manifest().project_id),
                             session: Some(session),
+                            semantic_ids: SystemIdGenerator,
                         }
                     }
                     Err(error) => Self {
@@ -59,6 +82,7 @@ impl ProjectController {
                         },
                         session: None,
                         view_state: None,
+                        semantic_ids: SystemIdGenerator,
                     },
                 };
             }
@@ -66,6 +90,7 @@ impl ProjectController {
                 model: ProjectExplorerModel::default(),
                 session: None,
                 view_state: None,
+                semantic_ids: SystemIdGenerator,
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -103,6 +128,265 @@ impl ProjectController {
         {
             let _ = storage.write_atomic(path, &bytes, &OperationContext::default());
         }
+    }
+
+    pub fn scene_status(&self) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some((session, asset)) = self.scene_asset() else {
+                return "项目中没有 Scene 资源".into();
+            };
+            let Some(copy) = session.working_copy(asset) else {
+                return "Scene 工作副本尚未创建".into();
+            };
+            scene_editor::SceneProjectAdapter::new()
+                .decode(&copy.bytes)
+                .map(|scene| {
+                    let prefabs = scene
+                        .entities
+                        .values()
+                        .filter(|entity| entity.prefab_source.is_some())
+                        .count();
+                    format!(
+                        "Revision {} · {} 实体 · {} 组件 · {} Prefab 实例 · {}",
+                        copy.revision,
+                        scene.entities.len(),
+                        scene.components.len(),
+                        prefabs,
+                        if copy.dirty { "未保存" } else { "已保存" }
+                    )
+                })
+                .unwrap_or_else(|error| error.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        "Web Scene 写会话尚未打开".into()
+    }
+
+    pub fn execute_scene_demo(&mut self, _command: &str) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.execute_scene_demo_desktop(_command)
+        }
+        #[cfg(target_arch = "wasm32")]
+        outcome("Web Scene 写会话尚未打开")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn execute_scene_demo_desktop(&mut self, command: &str) -> ProjectControllerOutcome {
+        let Some((session, asset)) = self.scene_asset() else {
+            return outcome("项目中没有 Scene 资源");
+        };
+        let adapter = scene_editor::SceneProjectAdapter::new();
+        let copy = session.working_copy(asset);
+        let revision = copy.as_ref().map_or(0, |copy| copy.revision);
+        let scene = match copy
+            .as_ref()
+            .map(|copy| adapter.decode(&copy.bytes))
+            .transpose()
+        {
+            Ok(scene) => scene,
+            Err(error) => return outcome(error.to_string()),
+        };
+        let (project_command, merge_key) = match command {
+            "scene-create-entity" => (
+                self.scene_semantic_command(
+                    asset,
+                    revision,
+                    scene_editor::scene_root_ref(asset),
+                    "scene.entity_create",
+                    BTreeMap::from([(
+                        semantic_name("scene.name"),
+                        SemanticValue::Text("GameObject".into()),
+                    )]),
+                ),
+                None,
+            ),
+            "scene-transform" => {
+                let Some(entity) = scene.as_ref().and_then(|scene| scene.roots.last()).copied()
+                else {
+                    return outcome("请先创建 Scene 实体");
+                };
+                let x = scene
+                    .as_ref()
+                    .and_then(|scene| scene.transform(entity))
+                    .map_or(1.0, |transform| transform.translation[0] + 1.0);
+                (
+                    self.scene_semantic_command(
+                        asset,
+                        revision,
+                        scene_editor::entity_ref(asset, entity),
+                        "scene.transform_set",
+                        scene_transform_arguments(x),
+                    ),
+                    Some(format!("scene.transform:{entity}")),
+                )
+            }
+            "scene-instantiate-prefab" => {
+                let Some(prefab) = session
+                    .current_catalog()
+                    .assets
+                    .values()
+                    .find(|asset| asset.kind == AssetKind::Prefab)
+                    .map(|asset| asset.id)
+                else {
+                    return outcome("项目中没有 Prefab 资源");
+                };
+                (
+                    self.scene_semantic_command(
+                        asset,
+                        revision,
+                        scene_editor::scene_root_ref(asset),
+                        "scene.prefab_instantiate",
+                        BTreeMap::from([
+                            (
+                                semantic_name("scene.prefab"),
+                                SemanticValue::Text(prefab.to_string()),
+                            ),
+                            (
+                                semantic_name("scene.name"),
+                                SemanticValue::Text("Prefab Instance".into()),
+                            ),
+                        ]),
+                    ),
+                    None,
+                )
+            }
+            "scene-add-renderer" => {
+                let Some(entity) = scene.as_ref().and_then(|scene| scene.roots.last()).copied()
+                else {
+                    return outcome("请先创建 Scene 实体");
+                };
+                let catalog = session.current_catalog();
+                let model = catalog
+                    .assets
+                    .values()
+                    .find(|asset| asset.kind == AssetKind::Model)
+                    .map(|asset| asset.id);
+                let material = catalog
+                    .assets
+                    .values()
+                    .find(|asset| asset.kind == AssetKind::Material)
+                    .map(|asset| asset.id);
+                let (Some(model), Some(material)) = (model, material) else {
+                    return outcome("项目中需要 Model 与 Material 资源");
+                };
+                (
+                    self.scene_semantic_command(
+                        asset,
+                        revision,
+                        scene_editor::entity_ref(asset, entity),
+                        "scene.component_add",
+                        BTreeMap::from([
+                            (
+                                semantic_name("scene.component_kind"),
+                                SemanticValue::Text("skinned_mesh_renderer".into()),
+                            ),
+                            (
+                                semantic_name("scene.model"),
+                                SemanticValue::Text(model.to_string()),
+                            ),
+                            (
+                                semantic_name("scene.materials"),
+                                SemanticValue::List(vec![SemanticValue::Text(
+                                    material.to_string(),
+                                )]),
+                            ),
+                        ]),
+                    ),
+                    None,
+                )
+            }
+            "scene-delete-entity" => {
+                let Some(entity) = scene.as_ref().and_then(|scene| scene.roots.last()).copied()
+                else {
+                    return outcome("没有可删除的 Scene 实体");
+                };
+                (
+                    self.scene_semantic_command(
+                        asset,
+                        revision,
+                        scene_editor::entity_ref(asset, entity),
+                        "scene.entity_delete",
+                        BTreeMap::new(),
+                    ),
+                    None,
+                )
+            }
+            "scene-save" => (
+                ProjectCommand::CommitWorkingCopy {
+                    asset,
+                    message: "Save Scene".into(),
+                },
+                None,
+            ),
+            _ => return outcome(format!("未知 Scene 命令 {command}")),
+        };
+        self.execute_scene_project(project_command, command, merge_key)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scene_semantic_command(
+        &mut self,
+        asset: db::AssetId,
+        revision: u64,
+        target: cell_semantics::SemanticRef,
+        operation: &str,
+        arguments: BTreeMap<SemanticName, SemanticValue>,
+    ) -> ProjectCommand {
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: self.semantic_ids.generate::<SemanticRequestId>(),
+                target,
+                operation: semantic_name(operation),
+                arguments,
+                expected_revision: Some(revision),
+                dry_run: false,
+            },
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn execute_scene_project(
+        &mut self,
+        command: ProjectCommand,
+        label: &str,
+        merge_key: Option<String>,
+    ) -> ProjectControllerOutcome {
+        let Some(session) = self.session.clone() else {
+            return outcome("未打开可写项目");
+        };
+        let result = match session.execute_command_with_merge(command, label, merge_key) {
+            Ok(result) => result,
+            Err(error) => return outcome(error.to_string()),
+        };
+        if result.status == ProjectCommandStatus::Applied {
+            self.refresh();
+            ProjectControllerOutcome {
+                status: format!("{label} · Revision {}", result.revision.value()),
+                model_changed: true,
+                ..ProjectControllerOutcome::default()
+            }
+        } else {
+            outcome(
+                result
+                    .diagnostics
+                    .first()
+                    .map_or_else(|| format!("{label}失败"), |value| value.message.clone()),
+            )
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn scene_asset(&self) -> Option<(Arc<DesktopProjectSession>, db::AssetId)> {
+        let session = self.session.clone()?;
+        let asset = session
+            .current_catalog()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Scene)?
+            .id;
+        Some((session, asset))
     }
 
     pub fn handle(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
@@ -313,12 +597,53 @@ impl Default for ProjectController {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn semantic_name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("built-in Scene semantic name is valid")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn scene_transform_arguments(x: f64) -> BTreeMap<SemanticName, SemanticValue> {
+    BTreeMap::from([
+        (
+            semantic_name("scene.translation_x"),
+            SemanticValue::Number(x),
+        ),
+        (
+            semantic_name("scene.translation_y"),
+            SemanticValue::Number(0.0),
+        ),
+        (
+            semantic_name("scene.translation_z"),
+            SemanticValue::Number(0.0),
+        ),
+        (
+            semantic_name("scene.rotation_x"),
+            SemanticValue::Number(0.0),
+        ),
+        (
+            semantic_name("scene.rotation_y"),
+            SemanticValue::Number(0.0),
+        ),
+        (
+            semantic_name("scene.rotation_z"),
+            SemanticValue::Number(0.0),
+        ),
+        (
+            semantic_name("scene.rotation_w"),
+            SemanticValue::Number(1.0),
+        ),
+        (semantic_name("scene.scale_x"), SemanticValue::Number(1.0)),
+        (semantic_name("scene.scale_y"), SemanticValue::Number(1.0)),
+        (semantic_name("scene.scale_z"), SemanticValue::Number(1.0)),
+    ])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -394,9 +719,12 @@ fn item_kind(kind: &ProjectEntryKind) -> ProjectExplorerItemKind {
             AssetKind::Document => ProjectExplorerItemKind::Document,
             AssetKind::Blueprint => ProjectExplorerItemKind::Blueprint,
             AssetKind::Scene => ProjectExplorerItemKind::Scene,
+            AssetKind::Prefab => ProjectExplorerItemKind::Prefab,
             AssetKind::Model => ProjectExplorerItemKind::Model,
             AssetKind::Material => ProjectExplorerItemKind::Material,
             AssetKind::Texture => ProjectExplorerItemKind::Texture,
+            AssetKind::Animation => ProjectExplorerItemKind::Animation,
+            AssetKind::Audio => ProjectExplorerItemKind::Audio,
             AssetKind::Font => ProjectExplorerItemKind::Font,
             AssetKind::Image => ProjectExplorerItemKind::Image,
             AssetKind::Presentation => ProjectExplorerItemKind::Document,
@@ -415,9 +743,12 @@ fn secondary_label(kind: &ProjectEntryKind) -> Option<&'static str> {
             AssetKind::Document => "Document",
             AssetKind::Blueprint => "Blueprint",
             AssetKind::Scene => "Scene",
+            AssetKind::Prefab => "Prefab",
             AssetKind::Model => "Model",
             AssetKind::Material => "Material",
             AssetKind::Texture => "Texture",
+            AssetKind::Animation => "Animation",
+            AssetKind::Audio => "Audio",
             AssetKind::Font => "Font",
             AssetKind::Image => "Image",
             AssetKind::Presentation => "Presentation",

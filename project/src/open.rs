@@ -242,6 +242,15 @@ impl DesktopProjectSession {
         command: ProjectCommand,
         label: impl Into<String>,
     ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        self.execute_command_with_merge(command, label, None)
+    }
+
+    pub fn execute_command_with_merge(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+        merge_key: Option<String>,
+    ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
         let resource = self
             .resource
             .as_ref()
@@ -259,7 +268,7 @@ impl DesktopProjectSession {
             expected_revision: resource.revision(),
             principal: self.principal.clone(),
             label: label.into(),
-            merge_key: None,
+            merge_key,
             dry_run: false,
             command,
         };

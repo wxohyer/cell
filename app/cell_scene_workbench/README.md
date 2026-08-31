@@ -1,15 +1,17 @@
 # Cell Scene Workbench
 
 `cell_scene_workbench` 是 3D Scene 编辑器的新应用组合根。当前已接入共享的可写
-`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo，但尚未接入 `render`、
-场景文档、实体层级、Viewport 或 Inspector 业务。
+`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6S 已接入全新
+`scene_editor` 文档和 `SceneProjectAdapter`；它不迁移旧 `render::Scene` 或 ECS。实体、Transform、
+组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
+阶段组合。
 
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；
 - Activity Bar 底部固定“用户”和“设置”；
 - Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
-- Editor Area 保留为空白 3D Scene 工作区；
+- Editor Area 提供新 Scene 文档事务工具栏以及 Revision/实体/组件/Prefab 实例/保存状态；
 - Bottom Panel 可见但内容为空；
 - Secondary Side Bar 只有属性页。
 

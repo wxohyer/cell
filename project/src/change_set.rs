@@ -236,7 +236,15 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
         self.merge_key.as_deref()
     }
 
-    fn try_merge(&mut self, _newer: &Self) -> bool {
-        false
+    fn try_merge(&mut self, newer: &Self) -> bool {
+        if self.merge_key != newer.merge_key
+            || self.merge_key.is_none()
+            || self.affected_assets != newer.affected_assets
+            || !self.operations.try_merge(&newer.operations)
+        {
+            return false;
+        }
+        self.forward_changes.clone_from(&newer.forward_changes);
+        true
     }
 }

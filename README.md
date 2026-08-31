@@ -56,6 +56,7 @@ cargo test --workspace --all-targets
 | `render/` | wgpu 渲染上下文、场景和绘制能力 |
 | `editor/` | 平台无关的蓝图编辑状态与图编译 |
 | `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
+| `scene_editor/` | 轻量 Scene/Prefab 文档、稳定 Entity/Component ID 与项目适配 |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |

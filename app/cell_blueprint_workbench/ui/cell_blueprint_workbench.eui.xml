@@ -16,7 +16,21 @@
       </SideBarPage>
     </SideBarHost>
   </PrimarySideBar>
-  <EditorArea><Frame id="editor-area" class="bpw-empty-editor"><Label class="bpw-editor-caption" bind="blueprint.workspace-caption"/></Frame></EditorArea>
+  <EditorArea>
+    <Frame id="editor-area" class="bpw-empty-editor">
+      <VBox class="bpw-blueprint-workspace">
+        <Label class="bpw-editor-caption" bind="blueprint.workspace-caption"/>
+        <HBox class="bpw-blueprint-toolbar">
+          <Button class="bpw-editor-action" text="添加节点" on-click="blueprint-add-node"/>
+          <Button class="bpw-editor-action" text="连接" on-click="blueprint-connect"/>
+          <Button class="bpw-editor-action" text="移动" on-click="blueprint-move-node"/>
+          <Button class="bpw-editor-action danger" text="删除节点" on-click="blueprint-delete-node"/>
+          <Button class="bpw-editor-action primary" text="保存" on-click="blueprint-save"/>
+        </HBox>
+        <Label class="bpw-blueprint-status" bind="blueprint.document-status"/>
+      </VBox>
+    </Frame>
+  </EditorArea>
   <SecondarySideBar>
     <SideBarHost id="secondary-side-bar" selected-key="properties">
       <SideBarPage key="properties" title="属性" icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">

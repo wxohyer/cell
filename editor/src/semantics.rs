@@ -75,6 +75,82 @@ pub struct BlueprintNodeRegistry {
     definitions: Vec<BlueprintNodeDefinition>,
 }
 
+pub struct BlueprintEditSession {
+    document: CellId,
+    revision: u64,
+    editor: BlueprintEditor,
+    registry: BlueprintNodeRegistry,
+}
+
+impl BlueprintEditSession {
+    pub fn new(document: CellId, revision: u64, editor: BlueprintEditor) -> Self {
+        Self {
+            document,
+            revision,
+            editor,
+            registry: BlueprintNodeRegistry::new(),
+        }
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn editor(&self) -> &BlueprintEditor {
+        &self.editor
+    }
+
+    pub fn into_editor(self) -> BlueprintEditor {
+        self.editor
+    }
+
+    fn adapter(&self) -> BlueprintSemanticAdapter<'_> {
+        BlueprintSemanticAdapter::new(self.document, self.revision, &self.editor, &self.registry)
+    }
+}
+
+impl SemanticProvider for BlueprintEditSession {
+    fn domain(&self) -> SemanticName {
+        self.adapter().domain()
+    }
+
+    fn snapshot(&self, query: &SemanticQuery) -> Result<SemanticSnapshot, SemanticProviderError> {
+        self.adapter().snapshot(query)
+    }
+
+    fn validate_action(
+        &self,
+        request: &SemanticActionRequest,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        self.adapter().validate_action(request)
+    }
+
+    fn apply_action(
+        &mut self,
+        request: &SemanticActionRequest,
+    ) -> Result<SemanticActionResult, SemanticProviderError> {
+        let validation = self.validate_action(request)?;
+        if validation.status != ActionStatus::Validated || request.dry_run {
+            return Ok(validation);
+        }
+        let before = self.snapshot(&SemanticQuery::default())?;
+        crate::project_adapter::apply_semantic_request(&mut self.editor, &self.registry, request)
+            .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
+        let after = self.snapshot(&SemanticQuery::default())?;
+        Ok(SemanticActionResult {
+            request_id: request.request_id,
+            status: ActionStatus::Applied,
+            revision: Some(self.revision),
+            diff: crate::project_adapter::snapshot_diff(&before, &after),
+            diagnostics: Vec::new(),
+        })
+    }
+}
+
 impl Default for BlueprintNodeRegistry {
     fn default() -> Self {
         let definitions = NodeTemplate::ALL.into_iter().map(node_definition).collect();
@@ -344,6 +420,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 explain_node_action(),
                 move_node_action(),
                 set_property_action(),
+                delete_node_action(),
             ],
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_node"),
@@ -660,6 +737,16 @@ fn set_property_action() -> SemanticActionDescriptor {
                 },
             },
         ],
+    )
+}
+
+fn delete_node_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.node_delete",
+        "删除节点",
+        ActionRisk::Reversible,
+        true,
+        Vec::new(),
     )
 }
 
@@ -1039,6 +1126,54 @@ mod tests {
         assert_eq!(
             result.diagnostics[0].code,
             semantic_name("semantic.revision_conflict")
+        );
+    }
+
+    #[test]
+    fn edit_session_applies_revisioned_actions_without_owning_undo_history() {
+        let mut session = BlueprintEditSession::new(document_id(), 0, BlueprintEditor::new());
+        let graph = session
+            .snapshot(&SemanticQuery::default())
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|node| node.kind == semantic_name("blueprint.graph.main"))
+            .unwrap()
+            .reference;
+        let request = SemanticActionRequest {
+            request_id: request_id(),
+            target: graph,
+            operation: semantic_name("blueprint.node_create"),
+            arguments: BTreeMap::from([
+                (
+                    semantic_name("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.flow.branch".into()),
+                ),
+                (
+                    semantic_name("blueprint.position_x"),
+                    SemanticValue::Number(100.0),
+                ),
+                (
+                    semantic_name("blueprint.position_y"),
+                    SemanticValue::Number(120.0),
+                ),
+            ]),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+
+        let result = session.apply_action(&request).unwrap();
+
+        assert_eq!(result.status, ActionStatus::Applied);
+        assert_eq!(result.revision, Some(1));
+        assert_eq!(session.revision(), 1);
+        assert_eq!(session.editor().nodes.len(), 1);
+        assert!(
+            result
+                .diff
+                .changes
+                .iter()
+                .any(|change| matches!(change, cell_semantics::SemanticChange::NodeAdded { .. }))
         );
     }
 }

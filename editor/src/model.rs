@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use blueprint::{Graph, Node, NodeKind as RuntimeNodeKind, Value};
 use math::{Rect, Vec2};
+use serde::{Deserialize, Serialize};
 
 pub type NodeId = u64;
 
@@ -153,7 +154,8 @@ impl NodeCategory {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NodeTemplate {
     BeginPlay,
     Branch,
@@ -386,7 +388,8 @@ impl PinDefinition {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
 pub enum NodeProperty {
     Float(f64),
     Integer(i64),
@@ -400,7 +403,8 @@ pub enum NodeProperty {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PrintStringColor {
     Cyan,
     Yellow,
@@ -437,7 +441,7 @@ impl PrintStringColor {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PrintStringProperty {
     pub text: String,
     pub print_to_screen: bool,
@@ -721,6 +725,38 @@ impl BlueprintEditor {
             run_state: RunState::Idle,
             next_node_id: 1,
         }
+    }
+
+    pub(crate) fn from_document_parts(
+        view: CanvasView,
+        nodes: Vec<BlueprintNode>,
+        connections: Vec<BlueprintConnection>,
+    ) -> Self {
+        let next_node_id = nodes
+            .iter()
+            .map(|node| node.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        Self {
+            view,
+            nodes,
+            connections,
+            selected_node: None,
+            run_state: RunState::Idle,
+            next_node_id,
+        }
+    }
+
+    pub fn remove_node(&mut self, id: NodeId) -> Option<BlueprintNode> {
+        let index = self.nodes.iter().position(|node| node.id == id)?;
+        let node = self.nodes.remove(index);
+        self.connections
+            .retain(|connection| connection.from_node != id && connection.to_node != id);
+        if self.selected_node == Some(id) {
+            self.selected_node = None;
+        }
+        Some(node)
     }
 
     pub fn add_node(&mut self, template: NodeTemplate, position: Vec2) -> NodeId {

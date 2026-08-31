@@ -6,6 +6,7 @@ mod adapter;
 mod change_set;
 mod command;
 mod diff;
+mod domain;
 mod error;
 mod explorer_projection;
 mod history;
@@ -32,6 +33,7 @@ pub use command::{
     ProjectCommandStatus,
 };
 pub use diff::{ProjectChange, ProjectDiff};
+pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
     ProjectExplorerSnapshot, project_explorer_snapshot,
@@ -47,7 +49,7 @@ pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProje
 pub use registry::DesktopProjectSessionRegistry;
 pub use resource_operation::{
     ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
-    ProjectResourceTombstone,
+    ProjectResourceTombstone, ProjectWorkingCopy,
 };
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session::{ProjectAccessMode, ProjectSessionCore};
@@ -62,7 +64,9 @@ pub use staging::{
 pub(crate) use staging::{
     commit_resource_state, initialize_resource_state, recover_resource_state,
 };
-pub(crate) use transaction::prepare_resource_change_set;
+pub(crate) use transaction::{
+    prepare_commit_working_copy, prepare_domain_change_set, prepare_resource_change_set,
+};
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;

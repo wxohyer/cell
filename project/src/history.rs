@@ -5,13 +5,14 @@ use cell_storage::{
 };
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::{
     ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
-    ProjectErrorCode, ProjectHistoryState, ProjectResourceState, ProjectRevision,
-    commit_resource_state, initialize_resource_state, prepare_resource_change_set,
-    recover_resource_state,
+    ProjectDomainAdapter, ProjectErrorCode, ProjectHistoryState, ProjectResourceState,
+    ProjectRevision, commit_resource_state, initialize_resource_state, prepare_commit_working_copy,
+    prepare_domain_change_set, prepare_resource_change_set, recover_resource_state,
 };
 
 pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
@@ -32,6 +33,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
+    domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -89,6 +91,7 @@ where
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
+            domain_adapters: Vec::new(),
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
         Ok(session)
@@ -122,6 +125,7 @@ where
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
+            domain_adapters: Vec::new(),
         })
     }
 
@@ -153,6 +157,38 @@ where
         self.storage
     }
 
+    pub fn register_domain_adapter(
+        &mut self,
+        adapter: Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectCommandError> {
+        if self
+            .domain_adapters
+            .iter()
+            .any(|existing| existing.domain() == adapter.domain())
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                format!("domain adapter {} is already registered", adapter.domain()),
+            ));
+        }
+        self.domain_adapters.push(adapter);
+        Ok(())
+    }
+
+    pub async fn replace_policies_from_trusted_host(
+        &mut self,
+        policies: cell_permission::PolicySet,
+    ) -> Result<(), ProjectResourceSessionError> {
+        if self.state.catalog.policies == policies {
+            return Ok(());
+        }
+        let mut candidate = self.state.clone();
+        candidate.catalog.policies = policies;
+        initialize_resource_state(&self.storage, self.revision, &candidate).await?;
+        self.state = candidate;
+        Ok(())
+    }
+
     pub fn prepare(
         &self,
         request: &ProjectCommandRequest,
@@ -165,13 +201,7 @@ where
             ));
         }
         let mut ids = self.ids.clone();
-        prepare_resource_change_set(
-            &self.state,
-            &request.command,
-            &request.label,
-            request.merge_key.clone(),
-            &mut ids,
-        )
+        self.prepare_change_set(request, &mut ids)
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
@@ -183,13 +213,7 @@ where
             ProjectCommand::Redo => self.redo(request).await,
             _ => {
                 let mut next_ids = self.ids.clone();
-                let change_set = match prepare_resource_change_set(
-                    &self.state,
-                    &request.command,
-                    &request.label,
-                    request.merge_key.clone(),
-                    &mut next_ids,
-                ) {
+                let change_set = match self.prepare_change_set(request, &mut next_ids) {
                     Ok(change_set) => change_set,
                     Err(error) => return self.failure(request, error),
                 };
@@ -211,6 +235,76 @@ where
                 }
             }
         }
+    }
+
+    fn prepare_change_set(
+        &self,
+        request: &ProjectCommandRequest,
+        ids: &mut G,
+    ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        match &request.command {
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: action,
+            } => {
+                let adapter = self.adapter_for(*asset)?;
+                prepare_domain_change_set(
+                    &self.state,
+                    *asset,
+                    action,
+                    &request.label,
+                    request.merge_key.clone(),
+                    adapter.as_ref(),
+                    ids,
+                )
+            }
+            ProjectCommand::CommitWorkingCopy { asset, .. } => {
+                let adapter = self.adapter_for(*asset)?;
+                prepare_commit_working_copy(
+                    &self.state,
+                    *asset,
+                    &request.label,
+                    adapter.as_ref(),
+                    request.principal.principal(),
+                    ids,
+                )
+            }
+            _ => prepare_resource_change_set(
+                &self.state,
+                &request.command,
+                &request.label,
+                request.merge_key.clone(),
+                ids,
+            ),
+        }
+    }
+
+    fn adapter_for(
+        &self,
+        asset: db::AssetId,
+    ) -> Result<Arc<dyn ProjectDomainAdapter>, ProjectCommandError> {
+        let kind = &self
+            .state
+            .catalog
+            .assets
+            .get(&asset)
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::TargetNotFound,
+                    format!("asset {asset} does not exist"),
+                )
+            })?
+            .kind;
+        self.domain_adapters
+            .iter()
+            .find(|adapter| adapter.supports(kind))
+            .cloned()
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    format!("no domain adapter is registered for {kind:?}"),
+                )
+            })
     }
 
     #[doc(hidden)]
@@ -309,6 +403,7 @@ where
             &self.storage,
             self.revision,
             next_revision,
+            &self.state,
             &candidate_state,
         )
         .await
@@ -357,6 +452,7 @@ where
             &self.storage,
             self.revision,
             next_revision,
+            &self.state,
             &candidate_state,
         )
         .await

@@ -139,13 +139,76 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     storage: &S,
     before_revision: ProjectRevision,
     after_revision: ProjectRevision,
-    state: &ProjectResourceState,
+    before_state: &ProjectResourceState,
+    after_state: &ProjectResourceState,
 ) -> Result<ProjectCommitId, ProjectCommitError> {
-    let plan = ProjectCommitPlan::for_resource_state(before_revision, after_revision, state)?;
+    let mut plan =
+        ProjectCommitPlan::for_resource_state(before_revision, after_revision, after_state)?;
+    let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
+    let assets = before_state
+        .catalog
+        .assets
+        .keys()
+        .chain(after_state.catalog.assets.keys())
+        .copied()
+        .collect::<BTreeSet<_>>();
+    for asset in assets {
+        let before_asset = before_state.catalog.assets.get(&asset);
+        let after_asset = after_state.catalog.assets.get(&asset);
+        if let Some(before_asset) = before_asset
+            && after_asset.is_none_or(|after| after.path != before_asset.path)
+        {
+            sources.insert(content_path(&before_asset.path)?, None);
+        }
+        if let (Some(after_asset), Some(copy)) =
+            (after_asset, after_state.working_copies.get(&asset))
+            && !copy.dirty
+        {
+            let changed = before_asset.is_none_or(|before| before.path != after_asset.path)
+                || before_state
+                    .working_copies
+                    .get(&asset)
+                    .is_none_or(|before| before.dirty || before.bytes != copy.bytes);
+            if changed {
+                sources.insert(content_path(&after_asset.path)?, Some(copy.bytes.clone()));
+            }
+        }
+    }
+    for (revision_id, revision) in &after_state.catalog.revisions {
+        if before_state.catalog.revisions.contains_key(revision_id) {
+            continue;
+        }
+        let Some(copy) = after_state.working_copies.get(&revision.asset_id) else {
+            continue;
+        };
+        for blob in &revision.blobs {
+            if db::BlobId::for_bytes(&copy.bytes) == blob.blob {
+                sources.insert(object_path(blob.blob)?, Some(copy.bytes.clone()));
+            }
+        }
+    }
+    for (path, bytes) in sources {
+        plan = match bytes {
+            Some(bytes) => plan.write(path, bytes),
+            None => plan.remove(path),
+        };
+    }
     let mut staging = ProjectStaging::with_system_ids(BorrowedStorage(storage));
     let prepared = staging.prepare(plan).await?;
     staging.publish(prepared).await?;
     Ok(prepared.id)
+}
+
+fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {
+    VirtualPath::new(StorageScheme::Project, format!("Content/{}", path.as_str()))
+}
+
+fn object_path(blob: db::BlobId) -> Result<VirtualPath, StorageError> {
+    let hash = blob.hex();
+    VirtualPath::new(
+        StorageScheme::Project,
+        format!(".cell/objects/{}/{}", &hash[..2], hash),
+    )
 }
 
 pub(crate) async fn initialize_resource_state<S: AsyncStorage>(

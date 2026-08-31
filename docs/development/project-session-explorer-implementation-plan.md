@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A、M4B 和 M4C 已完成；后续严格按 Stop Gate 推进，当前进入 M5。
+> M4A、M4B、M4C 和 M5 已完成；后续严格按 Stop Gate 推进，当前进入 M6U。
 
 ## 目标
 
@@ -549,7 +549,7 @@ Escape 或失焦取消。视图状态按 ProjectId + `CARGO_PKG_NAME` 写入 `us
 
 提交：`feat(explorer): connect resource actions and project history`
 
-## M5：Blueprint 接入
+## M5：Blueprint 接入（已完成）
 
 目标：Blueprint 写操作进入项目会话和同一历史。
 
@@ -570,6 +570,12 @@ Escape 或失焦取消。视图状态按 ProjectId + `CARGO_PKG_NAME` 写入 `us
 运行：仅 `cell_blueprint_workbench`，执行真实节点操作和项目文件操作。
 
 Stop Gate：不存在第二套可写 Blueprint 历史；旧入口不能绕过 Session。
+
+实现说明：`BlueprintEditSession` 只负责 Revision 化语义写入，不保存 Undo 栈；
+`BlueprintProjectAdapter` 把稳定文档路径、编码工作副本、SemanticDiff 和编译校验接到
+ProjectResourceSession。节点 Create/Move/Property/Connect/Delete、Explorer Rename 和保存进入同一
+OperationHistory；保存写作者可见 Content、内容寻址 Blob 和不可变 AssetRevision。Blueprint
+Workbench 的 M5 工具栏用于实际运行验证，完整图画布仍由后续产品阶段组合。
 
 提交：`feat(blueprint): route edits through project session`
 

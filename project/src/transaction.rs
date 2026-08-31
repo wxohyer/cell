@@ -2,13 +2,188 @@ use std::collections::BTreeSet;
 
 use cell_id::{IdGenerator, IdGeneratorExt};
 use chrono::Utc;
-use db::{AssetId, AssetPath, AssetRecord, ChangeSetId};
+use db::{
+    AssetId, AssetPath, AssetRecord, AssetRevision, AssetRevisionId, BlobId, BlobReference,
+    ChangeSetId,
+};
 
 use crate::{
     ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError, ProjectDependencyImpact,
-    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState, ProjectErrorCode,
-    ProjectResourceState, ProjectResourceTombstone,
+    ProjectDomainAdapter, ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot,
+    ProjectEntryState, ProjectErrorCode, ProjectResourceState, ProjectResourceTombstone,
+    ProjectWorkingCopy,
 };
+
+pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
+    state: &ProjectResourceState,
+    asset: AssetId,
+    request: &cell_semantics::SemanticActionRequest,
+    label: &str,
+    merge_key: Option<String>,
+    adapter: &dyn ProjectDomainAdapter,
+    ids: &mut G,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    let record = state
+        .catalog
+        .assets
+        .get(&asset)
+        .ok_or_else(|| not_found(format!("asset {asset}")))?;
+    if !adapter.supports(&record.kind) {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            format!(
+                "adapter {} does not support {:?}",
+                adapter.domain(),
+                record.kind
+            ),
+        ));
+    }
+    let before_copy = match state.working_copies.get(&asset) {
+        Some(copy) => copy.clone(),
+        None => ProjectWorkingCopy {
+            domain: adapter.domain().to_string(),
+            revision: 0,
+            bytes: adapter.create_document(asset)?,
+            dirty: false,
+        },
+    };
+    if before_copy.domain != adapter.domain().to_string() {
+        return Err(invalid(format!(
+            "working copy domain {} does not match {}",
+            before_copy.domain,
+            adapter.domain()
+        )));
+    }
+    let applied = adapter.apply_action(asset, &before_copy.bytes, before_copy.revision, request)?;
+    adapter.validate_document(&applied.bytes)?;
+    let next_revision = before_copy
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| invalid("working copy revision overflow"))?;
+    let mut after = state.clone();
+    after.working_copies.insert(
+        asset,
+        ProjectWorkingCopy {
+            domain: before_copy.domain.clone(),
+            revision: next_revision,
+            bytes: applied.bytes,
+            dirty: true,
+        },
+    );
+    let forward = vec![
+        ProjectChange::Semantic {
+            asset,
+            diff: applied.diff.clone(),
+        },
+        ProjectChange::WorkingCopyChanged { asset, dirty: true },
+    ];
+    let reverse = vec![
+        ProjectChange::Semantic {
+            asset,
+            diff: applied.reverse_diff,
+        },
+        ProjectChange::WorkingCopyChanged {
+            asset,
+            dirty: before_copy.dirty,
+        },
+    ];
+    Ok(ProjectChangeSet::from_states(
+        ids.generate::<ChangeSetId>(),
+        label,
+        merge_key,
+        state,
+        &after,
+        forward,
+        reverse,
+        "project.domain.edit",
+        ProjectDependencyImpact {
+            affected_assets: vec![asset],
+            blocking_dependents: Vec::new(),
+        },
+    ))
+}
+
+pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
+    state: &ProjectResourceState,
+    asset: AssetId,
+    label: &str,
+    adapter: &dyn ProjectDomainAdapter,
+    author: cell_permission::PrincipalId,
+    ids: &mut G,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    let before = state
+        .working_copies
+        .get(&asset)
+        .cloned()
+        .ok_or_else(|| not_found(format!("working copy {asset}")))?;
+    adapter.validate_commit(&before.bytes)?;
+    if !before.dirty {
+        return Err(invalid("working copy is already clean"));
+    }
+    let mut after = state.clone();
+    let before_revision = after.catalog.assets[&asset].current_revision;
+    let revision_id = ids.generate::<AssetRevisionId>();
+    let blob = BlobId::for_bytes(&before.bytes);
+    after.catalog.revisions.insert(
+        revision_id,
+        AssetRevision {
+            id: revision_id,
+            asset_id: asset,
+            parent: before_revision,
+            author,
+            created_at: Utc::now(),
+            message: label.to_owned(),
+            blobs: vec![BlobReference {
+                role: "content".into(),
+                blob,
+                len: before.bytes.len() as u64,
+            }],
+        },
+    );
+    after
+        .catalog
+        .assets
+        .get_mut(&asset)
+        .expect("working copy asset was validated")
+        .current_revision = Some(revision_id);
+    after.catalog.updated_at = Utc::now();
+    after
+        .working_copies
+        .get_mut(&asset)
+        .expect("working copy was validated")
+        .dirty = false;
+    Ok(ProjectChangeSet::from_states(
+        ids.generate::<ChangeSetId>(),
+        label,
+        None,
+        state,
+        &after,
+        vec![
+            ProjectChange::AssetRevisionChanged {
+                asset,
+                before: before_revision,
+                after: Some(revision_id),
+            },
+            ProjectChange::WorkingCopyChanged {
+                asset,
+                dirty: false,
+            },
+        ],
+        vec![
+            ProjectChange::AssetRevisionChanged {
+                asset,
+                before: Some(revision_id),
+                after: before_revision,
+            },
+            ProjectChange::WorkingCopyChanged { asset, dirty: true },
+        ],
+        "project.domain.commit",
+        ProjectDependencyImpact {
+            affected_assets: vec![asset],
+            blocking_dependents: Vec::new(),
+        },
+    ))
+}
 
 pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     state: &ProjectResourceState,
@@ -289,6 +464,9 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 for role in tombstone.entrypoints.keys() {
                     after.entrypoints.remove(role);
                 }
+                for asset in tombstone.working_copies.keys() {
+                    after.working_copies.remove(asset);
+                }
                 after.tombstones.push(tombstone.clone());
                 after
                     .tombstones
@@ -330,6 +508,9 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                         )));
                     }
                     after.entrypoints.insert(role.clone(), *asset);
+                }
+                for (asset, copy) in &tombstone.working_copies {
+                    after.working_copies.insert(*asset, copy.clone());
                 }
                 for folder in &tombstone.folders {
                     after.folders.insert(folder.clone());
@@ -460,11 +641,22 @@ fn collect_tombstone(
         .filter(|(_, asset)| ids.contains(asset))
         .map(|(role, asset)| (role.clone(), *asset))
         .collect();
+    let working_copies = ids
+        .iter()
+        .filter_map(|asset| {
+            state
+                .working_copies
+                .get(asset)
+                .cloned()
+                .map(|copy| (*asset, copy))
+        })
+        .collect();
     Ok(ProjectResourceTombstone {
         target: target.clone(),
         folders,
         assets,
         entrypoints,
+        working_copies,
     })
 }
 

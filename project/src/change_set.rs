@@ -123,6 +123,43 @@ impl ProjectChangeSet {
             });
         }
 
+        let working_copy_assets = before
+            .working_copies
+            .keys()
+            .chain(after.working_copies.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for asset in working_copy_assets {
+            let old = before.working_copies.get(&asset);
+            let new = after.working_copies.get(&asset);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetWorkingCopy {
+                    asset,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
+        }
+
+        let revision_ids = before
+            .catalog
+            .revisions
+            .keys()
+            .chain(after.catalog.revisions.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for id in revision_ids {
+            let old = before.catalog.revisions.get(&id);
+            let new = after.catalog.revisions.get(&id);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetRevisionRecord {
+                    id,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
+        }
+
         let affected_assets = dependency_impact.affected_assets.clone();
         Self {
             id,

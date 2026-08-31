@@ -5,6 +5,7 @@
 //! front-ends can share exactly the same editor behaviour.
 
 mod model;
+mod project_adapter;
 mod semantics;
 
 pub use model::{
@@ -12,7 +13,8 @@ pub use model::{
     CompiledBlueprint, ConnectionError, NodeCategory, NodeId, NodeProperty, NodeTemplate,
     PinDefinition, PinDirection, PinType, PrintStringColor, PrintStringProperty, RunState,
 };
+pub use project_adapter::BlueprintProjectAdapter;
 pub use semantics::{
-    BlueprintNodeDefinition, BlueprintNodeRegistry, BlueprintPortDefinition,
+    BlueprintEditSession, BlueprintNodeDefinition, BlueprintNodeRegistry, BlueprintPortDefinition,
     BlueprintSemanticAdapter, NodeIntent,
 };

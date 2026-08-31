@@ -1,15 +1,16 @@
 # Cell Blueprint Workbench
 
 `cell_blueprint_workbench` 是 Blueprint 编辑器的新应用组合根。当前已接入共享的可写
-`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo，但尚未接入现有
-`cell_blueprint` 的图、运行时或调试业务。
+`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M5 已接入
+`editor::BlueprintProjectAdapter`：节点创建、移动、连接、删除和保存与 Explorer 操作共享同一
+ProjectSession 历史；完整节点画布和调试器仍未接入。
 
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；
 - Activity Bar 底部固定“用户”和“设置”；
 - Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
-- Editor Area 保留为空白 Blueprint 工作区；
+- Editor Area 提供 M5 领域事务验证工具栏和工作副本 Revision/节点/连线/保存状态；
 - Bottom Panel 可见但内容为空；
 - Secondary Side Bar 只有属性页。
 

@@ -24,6 +24,8 @@ const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.resource.delete",
     "project.resource.restore",
     "project.resource.set_entrypoint",
+    "project.domain.edit",
+    "project.domain.commit",
 ];
 
 pub struct DesktopProjectSession {
@@ -71,7 +73,7 @@ impl DesktopProjectSession {
             let root_storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, workspace.layout().root())
                 .build()?;
-            let session = match ProjectResourceSession::open_with_system_ids(
+            let mut session = match ProjectResourceSession::open_with_system_ids(
                 root_storage,
                 ProjectAccessMode::Writable,
             )
@@ -97,6 +99,11 @@ impl DesktopProjectSession {
                 }
                 Err(error) => return Err(error.into()),
             };
+            let mut authorized_catalog = session.state().catalog.clone();
+            bootstrap_local_permissions(&mut authorized_catalog, &principal)?;
+            session
+                .replace_policies_from_trusted_host(authorized_catalog.policies)
+                .await?;
             Some(Mutex::new(session))
         } else {
             None
@@ -193,6 +200,32 @@ impl DesktopProjectSession {
             })
     }
 
+    pub fn current_catalog(&self) -> ResourceCatalog {
+        self.resource.as_ref().map_or_else(
+            || self.catalog.clone(),
+            |resource| {
+                resource
+                    .lock()
+                    .expect("project resource session poisoned")
+                    .state()
+                    .catalog
+                    .clone()
+            },
+        )
+    }
+
+    pub fn working_copy(&self, asset: db::AssetId) -> Option<crate::ProjectWorkingCopy> {
+        self.resource.as_ref().and_then(|resource| {
+            resource
+                .lock()
+                .expect("project resource session poisoned")
+                .state()
+                .working_copies
+                .get(&asset)
+                .cloned()
+        })
+    }
+
     pub fn revision(&self) -> ProjectRevision {
         self.resource
             .as_ref()
@@ -232,6 +265,19 @@ impl DesktopProjectSession {
         };
         Ok(pollster::block_on(resource.execute(&request)))
     }
+
+    pub fn register_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
+    ) -> Result<(), DesktopProjectCommandError> {
+        self.resource
+            .as_ref()
+            .ok_or(DesktopProjectCommandError::ReadOnly)?
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .register_domain_adapter(adapter)
+            .map_err(DesktopProjectCommandError::Command)
+    }
 }
 
 fn local_principal(project: db::ProjectId) -> PrincipalContext {
@@ -243,18 +289,24 @@ fn bootstrap_local_permissions(
     catalog: &mut ResourceCatalog,
     principal: &PrincipalContext,
 ) -> Result<(), DesktopProjectOpenError> {
-    if catalog.policies.rules().next().is_some() {
-        return Ok(());
-    }
     let generator = NamespacedIdGenerator::new(catalog.project_id.into_raw());
     let scope = "project"
         .parse::<ScopePath>()?
         .child(catalog.project_id.to_string())?;
     for capability in LOCAL_RESOURCE_CAPABILITIES {
+        let capability_id = capability.parse()?;
+        if catalog.policies.rules().any(|rule| {
+            rule.subject == SubjectSelector::Principal(principal.principal())
+                && rule.capability == capability_id
+                && rule.scope == scope
+                && rule.effect == Effect::Allow
+        }) {
+            continue;
+        }
         catalog.policies.insert(PolicyRule::new(
             generator.derive::<PolicyId>(format!("desktop-local-owner:{capability}")),
             SubjectSelector::Principal(principal.principal()),
-            capability.parse()?,
+            capability_id,
             scope.clone(),
             Effect::Allow,
         ))?;
@@ -268,6 +320,8 @@ pub enum DesktopProjectCommandError {
     ReadOnly,
     #[error("project session state lock is poisoned")]
     Poisoned,
+    #[error(transparent)]
+    Command(#[from] crate::ProjectCommandError),
 }
 
 #[derive(Debug, thiserror::Error)]

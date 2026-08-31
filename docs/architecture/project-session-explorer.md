@@ -3,7 +3,8 @@
 > 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
 > MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer、
 > 三个独立应用的可写 Explorer 接入、M4A 同后端资源事务、M4B Catalog/Content 联合发布和
-> M4C 全局资源历史已经实现；领域编辑器、Web 跨 Tab 租约、外部变化恢复和统一编辑器尚未实现。长期决策记录见
+> M4C 全局资源历史和 M5 Blueprint 领域接入已经实现；UI/Scene 领域、Web 跨 Tab 租约、外部
+> 变化恢复和统一编辑器尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -51,7 +52,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调 | 大文件分块、跨 Tab 租约和外部写入合并仍未实现 |
 | 操作历史 | M4C 已把三个 Explorer 的 Create/Rename/Duplicate/Delete/Undo/Redo 接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | Blueprint、UI 与 Scene 领域写操作尚未接入 |
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
-| 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
+| 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider；M5 BlueprintEditSession/ProjectAdapter 已支持 Create/Move/Property/Connect/Delete | UI 与 Scene Provider 尚未接入项目会话 |
 | TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
 | ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
 | 应用 | 三个 Workbench 分别拥有自己的 Rust UI、XML、CSS 和本地 ProjectExplorerController；可通过 `CELL_PROJECT_PATH` 可写打开，视图状态按 ProjectId + app key 写 `user://` | 尚未接入领域编辑器；最终统一组合根尚未创建 |

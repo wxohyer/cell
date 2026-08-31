@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use db::{AssetId, AssetPath, AssetRecord, ResourceCatalog, ReversibleOperation};
+use db::{
+    AssetId, AssetPath, AssetRecord, AssetRevision, AssetRevisionId, ResourceCatalog,
+    ReversibleOperation,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ProjectEntryRef;
@@ -25,6 +28,8 @@ pub struct ProjectResourceTombstone {
     pub folders: Vec<AssetPath>,
     pub assets: Vec<AssetRecord>,
     pub entrypoints: BTreeMap<String, AssetId>,
+    #[serde(default)]
+    pub working_copies: BTreeMap<AssetId, ProjectWorkingCopy>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -33,6 +38,16 @@ pub struct ProjectResourceState {
     pub folders: BTreeSet<AssetPath>,
     pub tombstones: Vec<ProjectResourceTombstone>,
     pub entrypoints: BTreeMap<String, AssetId>,
+    #[serde(default)]
+    pub working_copies: BTreeMap<AssetId, ProjectWorkingCopy>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectWorkingCopy {
+    pub domain: String,
+    pub revision: u64,
+    pub bytes: Vec<u8>,
+    pub dirty: bool,
 }
 
 impl ProjectResourceState {
@@ -52,6 +67,7 @@ impl ProjectResourceState {
             folders,
             tombstones: Vec::new(),
             entrypoints,
+            working_copies: BTreeMap::new(),
         };
         state.validate()?;
         Ok(state)
@@ -104,6 +120,13 @@ impl ProjectResourceState {
             if !self.catalog.assets.contains_key(asset) {
                 return Err(ProjectResourceOperationError::Invariant(format!(
                     "entrypoint {role} refers to missing asset {asset}"
+                )));
+            }
+        }
+        for asset in self.working_copies.keys() {
+            if !self.catalog.assets.contains_key(asset) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "working copy refers to missing asset {asset}"
                 )));
             }
         }
@@ -160,6 +183,16 @@ pub enum ProjectResourceOperation {
         before: DateTime<Utc>,
         after: DateTime<Utc>,
     },
+    SetWorkingCopy {
+        asset: AssetId,
+        before: Option<Box<ProjectWorkingCopy>>,
+        after: Option<Box<ProjectWorkingCopy>>,
+    },
+    SetRevisionRecord {
+        id: AssetRevisionId,
+        before: Option<Box<AssetRevision>>,
+        after: Option<Box<AssetRevision>>,
+    },
     InjectedFailure {
         message: String,
     },
@@ -190,6 +223,14 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                 }
                 Self::SetEntrypoint { role, .. } => role.len(),
                 Self::SetCatalogUpdatedAt { .. } => std::mem::size_of::<DateTime<Utc>>() * 2,
+                Self::SetWorkingCopy { before, after, .. } => {
+                    before.as_deref().map_or(0, estimate_working_copy)
+                        + after.as_deref().map_or(0, estimate_working_copy)
+                }
+                Self::SetRevisionRecord { before, after, .. } => {
+                    before.as_deref().map_or(0, estimate_revision)
+                        + after.as_deref().map_or(0, estimate_revision)
+                }
                 Self::InjectedFailure { message } => message.len(),
             }
     }
@@ -293,6 +334,46 @@ impl ProjectResourceOperation {
                 target.catalog.updated_at = *replacement;
                 Ok(())
             }
+            Self::SetWorkingCopy {
+                asset,
+                before,
+                after,
+            } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                if target.working_copies.get(asset) != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "working copy {asset} changed while applying a prepared transaction"
+                    )));
+                }
+                match replacement {
+                    Some(copy) => {
+                        target.working_copies.insert(*asset, (**copy).clone());
+                    }
+                    None => {
+                        target.working_copies.remove(asset);
+                    }
+                }
+                Ok(())
+            }
+            Self::SetRevisionRecord { id, before, after } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                if target.catalog.revisions.get(id) != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "asset revision {id} changed while applying a prepared transaction"
+                    )));
+                }
+                match replacement {
+                    Some(revision) => {
+                        target.catalog.revisions.insert(*id, (**revision).clone());
+                    }
+                    None => {
+                        target.catalog.revisions.remove(id);
+                    }
+                }
+                Ok(())
+            }
             Self::InjectedFailure { message } => {
                 Err(ProjectResourceOperationError::Injected(message.clone()))
             }
@@ -360,6 +441,25 @@ fn estimate_tombstone(tombstone: &ProjectResourceTombstone) -> usize {
             .sum::<usize>()
         + tombstone.assets.iter().map(estimate_asset).sum::<usize>()
         + tombstone.entrypoints.keys().map(String::len).sum::<usize>()
+        + tombstone
+            .working_copies
+            .values()
+            .map(estimate_working_copy)
+            .sum::<usize>()
+}
+
+fn estimate_working_copy(copy: &ProjectWorkingCopy) -> usize {
+    std::mem::size_of::<ProjectWorkingCopy>() + copy.domain.len() + copy.bytes.len()
+}
+
+fn estimate_revision(revision: &AssetRevision) -> usize {
+    std::mem::size_of::<AssetRevision>()
+        + revision.message.len()
+        + revision
+            .blobs
+            .iter()
+            .map(|blob| blob.role.len())
+            .sum::<usize>()
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -10,10 +10,13 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow = { workspace = true }
 cell_project = { workspace = true }
+cell_id = { workspace = true }
+cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
+editor = { path = "../../editor" }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }

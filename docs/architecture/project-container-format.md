@@ -55,15 +55,15 @@ MyProject.cell/
 
 ## Explorer 投影边界
 
-待评审的 Project Explorer 默认以项目名称为唯一根节点，并把 `Content/` 下的 UI、Blueprints、
+已批准的 Project Explorer 目标默认以项目名称为唯一根节点，并把 `Content/` 下的 UI、Blueprints、
 Documents、Scenes 和 Assets 扁平显示在项目根下；`.cell/`、`project.json`、对象存储、恢复日志
 和缓存默认隐藏。该树是 ProjectManifest、Content 组织、ResourceCatalog、WorkingCopy 与权限的
 展示投影，不是第二份权威目录。
 
 Explorer 的重命名、移动、删除和导入不得直接调用文件系统。目标流程必须通过项目事务同时更新
 Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案见
-[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，交互稿见
-[Project Explorer 组件设计](../../design/components/project-explorer/README.md)。当前工程格式只
+[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，已确认交互见
+[Project Explorer 产品规范](../product/ui/project-explorer.md)。当前工程格式只
 实现目录创建和校验，尚未实现上述 Explorer 事务。
 
 ## `project.json`

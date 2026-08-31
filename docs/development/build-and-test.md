@@ -33,6 +33,10 @@ cargo check -p cell_blueprint --target wasm32-unknown-unknown
 
 具体应用可能还需要 Trunk。参见[桌面与 Web](desktop-and-web.md)。
 
+项目会话、单一 Explorer、统一事务和三个编辑器接入的阶段性命令、Stop Gate 与运行验收见
+[项目会话与 Explorer 实施计划](project-session-explorer-implementation-plan.md)。该计划要求每个
+里程碑独立测试、实际运行和提交，不能直接跳到统一应用。
+
 ## 结果报告
 
 交付时分开列出：

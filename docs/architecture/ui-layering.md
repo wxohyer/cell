@@ -96,7 +96,7 @@ View 复制和 Floating Window 是跨层操作：ViewGrid 生成带稳定 View/G
 只在单个应用出现、仍快速变化或必须直接操作领域服务的界面继续保留在应用或 Arena，
 待契约稳定后再迁移。
 
-## 待评审：共享 ProjectExplorer
+## 已接受目标：共享 ProjectExplorer
 
 项目 Explorer 适合在契约稳定后进入 `eui_components`，因为它会被 Blueprint、UI、Scene 和
 最终统一编辑器复用；但只允许共享纯展示模型、树交互和 `ExplorerAction`。项目会话、Catalog、
@@ -105,5 +105,5 @@ View 复制和 Floating Window 是跨层操作：ViewGrid 生成带稳定 View/G
 
 详细边界、实施顺序和当前能力差距见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，视觉与交互稿见
-[Project Explorer 组件设计](../../design/components/project-explorer/README.md)。两者当前均处于
-待评审状态。
+[Project Explorer 组件设计](../../design/components/project-explorer/README.md)，已确认 UI 行为见
+[Project Explorer 产品规范](../product/ui/project-explorer.md)。目标已批准但组件尚未实现。

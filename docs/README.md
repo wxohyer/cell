@@ -27,7 +27,7 @@
 - [跨平台存储系统](architecture/storage-system.md)
 - [文档与资源管理系统](architecture/document-resource-system.md)
 - [工程容器格式](architecture/project-container-format.md)
-- [项目会话、单一 Explorer 与统一事务系统（待评审）](architecture/project-session-explorer.md)
+- [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
@@ -40,6 +40,7 @@
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
 - [性能基准测试](development/performance-benchmarking.md)
+- [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
 - [文档维护规则](development/documentation-guide.md)
 
 ## 决策

@@ -23,4 +23,4 @@ components/
 - [Cell 小图标系统 v1](cell-icon-system/README.md)（`review`）
 - [Cell 控制台 v1](cell-console/README.md)（`draft`）
 - [EUI Workbench](eui-workbench/README.md)（`implemented`）
-- [Cell Project Explorer](project-explorer/README.md)（`review`）
+- [Cell Project Explorer](project-explorer/README.md)（`approved`）

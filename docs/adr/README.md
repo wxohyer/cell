@@ -44,3 +44,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0014：EUI Console 抽屉与宿主帧策略分层](0014-eui-console-and-frame-policy.md)
 - [ADR-0015：统一语义协议与领域语义适配](0015-cell-semantic-system.md)
 - [ADR-0016：EUI 平台能力矩阵与条件编译边界](0016-eui-platform-capability-matrix.md)
+- [ADR-0017：每项目单一会话、Explorer 与事务历史](0017-project-session-single-explorer.md)

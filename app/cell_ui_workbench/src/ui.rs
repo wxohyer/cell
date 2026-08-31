@@ -8,7 +8,7 @@ use eui_components::{ActivityBar, Workbench, WorkbenchStylePatch, register_decla
 use eui_winit::{EuiApplication, FrameOutput, PlatformCapabilities, WindowChromeHitTest};
 use math::Vec2;
 
-pub const APPLICATION_NAME: &str = "Cell UI Workbench";
+pub const APPLICATION_NAME: &str = "界面编辑器";
 const LAYOUT_XML: &str = include_str!("../ui/cell_ui_workbench.eui.xml");
 const LAYOUT_CSS: &str = include_str!("../ui/cell_ui_workbench.eui.css");
 

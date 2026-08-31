@@ -1,0 +1,802 @@
+# 项目会话、单一 Explorer 与统一事务系统
+
+> 状态：已批准架构，尚未实现。批准日期：2026-08-31。本文描述目标架构和实施顺序，不表示
+> 相关类型、crate、恢复日志、统一编辑器或 Explorer 已经实现。长期决策记录见
+> [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
+> [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
+
+## 目标
+
+Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，后续将它们合并到一个
+项目级工作台。目标系统必须满足：
+
+- 一个打开的项目只有一个权威 `ProjectSession`；
+- 一个项目工作台只有一个 Explorer；
+- Explorer 与所有编辑器读取同一份项目快照；
+- Explorer、Blueprint、UI、Scene 和后续编辑器的所有数据修改都经过同一事务入口；
+- 撤销/重做属于项目，而不是属于某个 View、Panel 或编辑器实例；
+- 重命名、移动和撤销不改变持久资源的 `AssetId`；
+- 三个应用在过渡期保留独立 XML/CSS，不共享页面布局；
+- 统一应用只组合已验证的系统和编辑器，不通过复制状态完成合并。
+
+对应 Explorer 视觉稿见
+[Project Explorer 组件设计](../../design/components/project-explorer/README.md)，已确认 UI 行为见
+[Project Explorer 产品规范](../product/ui/project-explorer.md)。底层工程和资源格式见
+[工程容器格式](project-container-format.md)与[文档与资源管理系统](document-resource-system.md)。
+
+## 已批准决策
+
+本架构采用以下决策：
+
+1. 新增正式 `cell_project` crate，负责项目会话编排，不把 `ProjectSession` 放入 `db` 或应用；
+2. 一个 `ProjectId` 在一个宿主进程中最多对应一个可写 `ProjectSession`；
+3. 当前三个独立应用使用同一会话契约，最终统一组合根只创建一个会话与一个 Explorer；
+4. 项目级写操作统一提交 `ProjectChangeSet`，并进入一个 `OperationHistory`；
+5. 领域编辑使用 `cell_semantics` 的类型化 Action，但由 `ProjectSession` 提供权限、Revision、
+   事务和历史边界；
+6. Explorer 是项目快照的展示投影，不直接扫描并修改磁盘；
+7. 项目内容采用单写者租约，过渡期不允许三个独立进程同时写同一 `.cell/` 工程；
+8. `rollback`、会话 Undo/Redo、恢复日志和永久 Checkpoint 保持不同生命周期。
+
+## 当前实现基线
+
+| 范围 | 当前事实 | 与目标的差距 |
+| --- | --- | --- |
+| 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
+| 资源目录 | `ResourceCatalog`、`AssetRecord`、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | Explorer 所需的目录投影、文件夹元数据和增量 Diff 尚未形成公共契约 |
+| 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约 | 跨多个可编辑源文件与目录发布的完整项目事务仍需设计和实现 |
+| 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现 | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |
+| 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
+| 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
+| TreeView | EUI `TreeView` 支持层级、展开、单选和基础 Action | 缺少类型图标、激活、右键目标、内联重命名、拖放和延迟子树协议 |
+| 应用 | 三个 Workbench 应用已分别拥有自己的 Rust UI、XML 和 CSS | 尚未接入 `db`、项目会话或共享 Explorer；最终统一组合根尚未创建 |
+| 恢复与发布 | `.cellarchive`、`.cellpack`、journal 目录已经定义 | 归档、发布包挂载和崩溃恢复尚未实现 |
+
+实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。
+
+## 范围
+
+### 本文负责
+
+- 项目会话的所有权、生命周期和 Revision；
+- 项目命令、事务、Diff、Undo/Redo 与 Checkpoint 交接；
+- Explorer 的只读投影和修改 Action；
+- Blueprint、UI、Scene 领域适配器的注册方式；
+- 三个独立应用到一个统一项目工作台的迁移路径；
+- Desktop/Web 的单写者、刷新和故障边界；
+- 分阶段实现、测试、运行和验收计划。
+
+### 本文不负责
+
+- 具体 Blueprint 节点、UI 控件或 Scene 组件的业务规则；
+- `.cellarchive` 压缩算法和 `.cellpack` 签名格式；
+- 多用户实时协作、远程分支合并和服务器协议；
+- 最终品牌视觉稿和每种资源图标的完整设计；
+- 在评审前创建新 crate、修改 Cargo 依赖或迁移现有应用。
+
+## 目标系统
+
+```mermaid
+flowchart TD
+    UnifiedApp["未来统一编辑器组合根"]
+    TransitionalApps["当前三个独立 Workbench 应用"]
+    Explorer["eui_components::ProjectExplorer<br/>展示模型 + ExplorerAction"]
+    Editors["Blueprint / UI / Scene Editors"]
+    Project["cell_project::ProjectSession"]
+    Semantics["cell_semantics<br/>Action / Snapshot / Diff"]
+    Adapters["领域适配器注册表"]
+    DB["db<br/>Catalog / Revision / ChangeSet / Checkpoint"]
+    Storage["cell_storage<br/>project:// / user:// / cache://"]
+    Permission["cell_permission"]
+
+    UnifiedApp --> Explorer
+    UnifiedApp --> Editors
+    TransitionalApps --> Explorer
+    TransitionalApps --> Editors
+    Explorer -->|ExplorerAction| Project
+    Editors -->|ProjectCommand / SemanticAction| Project
+    Project --> Semantics
+    Project --> Adapters
+    Project --> DB
+    Project --> Permission
+    DB --> Storage
+    Adapters --> Semantics
+```
+
+箭头表示运行时调用或适配关系，不全部代表新的 Cargo 依赖。具体依赖规则如下。
+
+## 依赖与模块边界
+
+### `cell_project`（已批准目标，尚未实现）
+
+批准在根目录新增 `project/`，Cargo package 名为 `cell_project`。它是 UI 无关的项目会话
+编排层，负责：
+
+- `ProjectSession` 生命周期和单写者租约；
+- 当前项目 Revision、工作副本和打开资源注册表；
+- `ProjectCommand` 验证、权限、事务和执行；
+- `ProjectChangeSet`、全局 Undo/Redo 和历史预算；
+- 多个领域 `SemanticProvider` / 资源适配器注册；
+- `ProjectSnapshot`、`ProjectDiff` 和订阅；
+- Explorer 目录投影所需的 UI 无关查询；
+- Checkpoint、自动保存和恢复日志的上层调度。
+
+允许依赖：`cell_id`、`cell_permission`、`cell_storage`、`cell_semantics`、`db` 和必要序列化库。
+不允许依赖：`eui`、`eui_components`、`eui_winit`、`render`、`app/*`、Blueprint/UI/Scene
+具体实现。
+
+`cell_project` 不直接依赖各领域 crate。领域规则通过应用注册的 adapter/provider 进入，避免
+形成 `project -> blueprint/editor -> project` 的循环。
+
+### `db`
+
+继续负责持久化资源内核：
+
+- 稳定 ID、Catalog、Revision、Blob、Dependency 和 Checkpoint；
+- 可逆操作与历史容器；
+- 资源读写、校验、目录发布和持久化策略；
+- 权限持久化和受控资源访问。
+
+`db` 不持有活动编辑器、Explorer、Widget、打开页签或 ProjectSession 生命周期。
+
+### `cell_semantics`
+
+继续只定义协议：
+
+- `SemanticActionRequest`、expected Revision、dry-run；
+- `SemanticActionResult`、`SemanticDiff` 与 Diagnostic；
+- Snapshot、Affordance 和 Provider trait。
+
+它不执行事务、不记录历史，也不选择编辑器。`ProjectSession` 是多个 Provider 的高层编排者。
+
+### 领域模块与适配器
+
+Blueprint、UI、Scene 各自拥有领域规则和可逆操作。应用组合根将它们注册为项目资源适配器：
+
+```text
+AssetKind + SemanticName
+        -> ProjectResourceAdapter
+        -> validate / apply / revert / enumerate_dependencies / encode
+```
+
+适配器不得直接提交 Catalog。它只在 `ProjectTransactionContext` 提供的工作副本中执行，最终由
+`ProjectSession` 一次性提交。
+
+### `eui_components::ProjectExplorer`
+
+共享组件只负责：
+
+- 渲染 `ProjectExplorerModel`；
+- 树选择、展开、激活、内联重命名、菜单和拖放；
+- 输出 `ExplorerAction`；
+- 保存纯视图状态，如展开 key、选择、滚动和过滤文本。
+
+它不依赖 `cell_project`、`db` 或 `cell_storage`。应用把项目快照转换成 ViewModel，并把 Action
+交回 `ProjectSession`。
+
+### 三个独立应用与未来统一应用
+
+- 当前三个应用保留独立 XML/CSS 和编辑器布局；
+- 三者复用 `ProjectExplorer` 组件与 `ProjectSession` 系统契约；
+- 过渡期每个进程独立创建一个会话，但同一工程只允许一个可写会话；
+- 最终统一应用只创建一个 `ProjectSession` 和一个 Explorer；
+- 编辑器由 `EditorRegistry` 根据 `AssetKind` 选择，不通过复制 Explorer 或会话完成切换。
+
+## ProjectSession
+
+目标结构示意，不是已实现 API：
+
+```rust
+pub struct ProjectSession {
+    project_id: ProjectId,
+    revision: ProjectRevision,
+    workspace: ProjectWorkspaceHandle,
+    catalog: ProjectCatalogSnapshot,
+    working_copies: WorkingCopyRegistry,
+    adapters: ProjectResourceAdapterRegistry,
+    transactions: ProjectTransactionManager,
+    history: OperationHistory<ProjectChangeSet>,
+    subscribers: ProjectDiffSubscribers,
+    write_lease: ProjectWriteLease,
+}
+```
+
+### 生命周期
+
+```text
+Closed
+  -> OpeningMetadata
+  -> ReadOnly | Writable
+  -> Dirty
+  -> Saving
+  -> Writable
+  -> Closing
+  -> Closed
+
+任意可写状态
+  -> Conflict | RecoveryRequired | Faulted
+```
+
+规则：
+
+- 打开先读取 `project.json` 和 Catalog，不加载全部资源正文；
+- 只有取得写租约后才能进入 `Writable`；
+- `Dirty` 表示存在未建立永久 Revision 的工作副本，不等同于事务正在执行；
+- 关闭前必须明确保存、丢弃或保留恢复日志；
+- `Faulted` 会话不得继续接受写命令；
+- 只读 `.cellpack` 永远不进入可写状态。
+
+### 项目 Revision
+
+会话维护单调递增的 `ProjectRevision`，用于并发和陈旧请求检测。它与持久化
+`AssetRevisionId`、`ProjectCheckpointId` 不同：
+
+| 标识 | 生命周期 | 用途 |
+| --- | --- | --- |
+| `ProjectRevision` | 当前会话 | expected Revision、Diff 顺序和 UI 同步 |
+| `AssetRevisionId` | 永久 | 指向不可变资源内容版本 |
+| `ProjectCheckpointId` | 永久 | 固定一组资源 Revision |
+
+每个成功的写事务、Undo 或 Redo 只推进一次 ProjectRevision。失败、dry-run 和权限拒绝不推进。
+
+## 项目命令
+
+目标命令分三组。
+
+### 资源与 Explorer 命令
+
+- `CreateFolder`
+- `CreateAsset`
+- `RenameEntry`
+- `MoveEntries`
+- `DuplicateAssets`
+- `DeleteEntries`
+- `ImportFiles`
+- `ReplaceAssetContent`
+- `RestoreEntries`
+- `SetEntrypoint`
+
+### 领域编辑命令
+
+- `ApplySemanticAction`：把类型化 `SemanticActionRequest` 路由到对应 Provider；
+- `ApplyDomainChangeSet`：应用已由领域编辑器构造、可验证的可逆操作；
+- `CommitWorkingCopy`：把工作副本建立为新的 Asset Revision。
+
+### 会话命令
+
+- `Undo`
+- `Redo`
+- `CreateCheckpoint`
+- `SaveAll`
+- `ReloadExternalChanges`
+- `CloseProject`
+
+目标请求信封：
+
+```rust
+pub struct ProjectCommandRequest {
+    pub command_id: ProjectCommandId,
+    pub expected_revision: ProjectRevision,
+    pub principal: PrincipalContext,
+    pub label: String,
+    pub merge_key: Option<String>,
+    pub dry_run: bool,
+    pub command: ProjectCommand,
+}
+```
+
+所有 UI、自动化和 Agent 入口最终使用同一命令，不提供绕过事务的 Widget 专用写接口。
+
+## 事务模型
+
+### 提交流程
+
+```mermaid
+stateDiagram-v2
+    [*] --> Received
+    Received --> Validated: schema / target / revision
+    Validated --> Authorized: permission
+    Authorized --> Prepared: dependency + path + budget
+    Prepared --> Applied: apply to isolated working state
+    Applied --> Persisted: stage blobs / catalog / source files
+    Persisted --> Published: publish authoritative refs
+    Published --> Recorded: append history / audit
+    Recorded --> Emitted: emit ProjectDiff
+    Emitted --> [*]
+
+    Validated --> Rejected
+    Authorized --> Rejected
+    Prepared --> RolledBack
+    Applied --> RolledBack
+    Persisted --> RecoveryRequired
+    Rejected --> [*]
+    RolledBack --> [*]
+    RecoveryRequired --> [*]
+```
+
+详细规则：
+
+1. 校验命令参数、目标存在性和 expected Revision；
+2. 通过 `cell_permission` 重新授权；
+3. 解析依赖、引用影响、目标路径和资源预算；
+4. 在隔离工作状态中执行适配器操作；
+5. 在同级 staging 或底层存储事务中写入新正文和 Catalog；
+6. 只在全部写入成功后发布新的权威引用；
+7. 记录 `ProjectChangeSet`、审计和历史预算；
+8. 推进一次 ProjectRevision 并广播一个有序 `ProjectDiff`。
+
+任一步骤失败不得发布部分 Diff。第一阶段若底层无法为跨多个物理文件提供完整原子性，必须
+通过 staging、提交清单和恢复标记保证“旧版本或新版本可识别”，不能假装多文件 rename 已经
+具备数据库事务语义。
+
+### ProjectChangeSet
+
+```rust
+pub struct ProjectChangeSet {
+    pub id: ChangeSetId,
+    pub label: String,
+    pub merge_key: Option<String>,
+    pub affected_assets: Vec<AssetId>,
+    pub operations: Vec<ProjectOperation>,
+    pub estimated_bytes: usize,
+}
+```
+
+一个命令可以修改多个资源，但只能进入一个 ChangeSet。典型示例：移动一个文件夹时，同时更新
+目录投影、多个 AssetPath、入口角色和必要的派生索引，任一子操作失败则全部回退。
+
+### 删除
+
+删除默认是可恢复操作：
+
+- 从活动 Catalog/目录投影移除条目；
+- 保留原 `AssetId`、Revision 和 Blob 可达信息，直到历史与回收策略允许清理；
+- 源文件使用事务 staging/tombstone，而不是立即不可恢复删除；
+- Undo 恢复同一 `AssetId` 和原父目录；
+- 存在外部引用时按策略拒绝、级联或创建明确的修复 ChangeSet，不能静默破坏引用。
+
+永久清理属于垃圾回收和维护操作，不进入普通 Explorer 删除路径。
+
+## Undo、Redo、Rollback、恢复和版本
+
+| 机制 | 触发者 | 生命周期 | 是否推进 ProjectRevision |
+| --- | --- | --- | --- |
+| Rollback | 事务失败、取消、Drop | 单次事务 | 否 |
+| Undo/Redo | 用户或受权命令 | 当前项目会话 | 是 |
+| Recovery journal | 异常退出恢复 | 跨进程重启 | 恢复后统一决定 |
+| Asset Revision | 提交资源版本 | 永久 | 由提交事务推进 |
+| Project Checkpoint | 里程碑、发布、显式保存 | 永久 | 由创建事务推进 |
+
+规则：
+
+- 项目只维护一个 Undo/Redo 历史；
+- Explorer、Blueprint、UI、Scene 的 ChangeSet 进入同一时间序列；
+- 新操作发生在 Undo 之后时清空旧 Redo 分支；
+- 连续文字输入、节点拖动和 Transform 拖动使用 `merge_key` 合并；
+- 合并只允许相同目标、相同语义和相邻操作，不跨授权边界；
+- Undo 重新执行权限检查，不能借历史绕过当前策略；
+- Undo/Redo 也通过事务、持久化和 Diff 流程，不直接改 UI；
+- 历史预算超限时压缩为 Checkpoint 或淘汰最旧操作，不克隆整个项目。
+
+## ProjectDiff
+
+目标 Diff 是 UI、编辑器、Agent 和测试同步的唯一提交结果：
+
+```rust
+pub struct ProjectDiff {
+    pub from_revision: ProjectRevision,
+    pub to_revision: ProjectRevision,
+    pub changes: Vec<ProjectChange>,
+    pub history: ProjectHistoryState,
+}
+```
+
+变化至少包括：
+
+- 条目创建、删除、重命名、移动和排序变化；
+- Asset 当前 Revision 变化；
+- 属性、关系和入口角色变化；
+- WorkingCopy dirty/clean 状态；
+- 权限、只读、冲突和诊断状态；
+- Undo/Redo 可用性变化。
+
+订阅者按 Revision 顺序应用 Diff。发现缺号或旧 Revision 时停止增量更新并请求新 Snapshot，
+不能猜测补丁顺序。
+
+## Explorer 投影
+
+Explorer 不直接以磁盘路径为权威。目标投影来自：
+
+```text
+ProjectManifest
++ Content 组织结构
++ ResourceCatalog / AssetRecord
++ WorkingCopy 状态
++ Permission affordances
++ 当前 Diagnostic
+= ProjectExplorerSnapshot
+```
+
+### 节点身份
+
+| 节点 | UI 稳定身份 | 说明 |
+| --- | --- | --- |
+| 项目根 | `ProjectId` | 一个项目一个根 |
+| 受管资源 | `AssetId` | 重命名和移动保持不变 |
+| 文件夹 | 规范化相对路径或未来 `DirectoryId` | 第一阶段路径仅用于组织，重命名事务需迁移视图状态 |
+| 临时状态 | Session key | Loading、Error、Importing 等不持久化 |
+
+### 默认可见树
+
+- 项目根显示项目名称和 `project-identity-thumbnail` 图标；
+- 默认将 `Content/` 扁平为项目根下的 UI、Blueprints、Documents、Scenes 和 Assets；
+- 默认隐藏 `.cell/`、`project.json`、缓存、对象存储和恢复数据；
+- “显示系统文件”是高级只读视图，不允许绕过资源命令直接编辑内部文件；
+- 文件夹在前，条目按自然名称排序；
+- 资源图标由 `AssetKind` 决定，不以扩展名作为权威类型。
+
+### 加载
+
+- 打开项目只加载 MetadataOnly Snapshot；
+- 子目录第一次展开时按需加载，返回 generation；
+- 选择不重建完整树；
+- 刷新保留能通过稳定 ID 重定位的选择、展开和滚动；
+- 失效 generation 的异步结果直接丢弃。
+
+### ExplorerAction
+
+`ProjectExplorer` 输出纯语义 Action：
+
+- `Select`
+- `OpenPreview`
+- `OpenPinned`
+- `Create`
+- `Rename`
+- `Move`
+- `Duplicate`
+- `Delete`
+- `Import`
+- `Refresh`
+- `RevealNative`
+- `CopyPath`
+- `CopyAssetId`
+
+应用把修改 Action 转成 `ProjectCommandRequest`。选择、展开、滚动等视图状态不进入项目历史。
+
+## 编辑器路由与统一工作台
+
+目标 `EditorRegistry` 位于应用组合层：
+
+```rust
+AssetKind -> EditorDescriptor {
+    editor_kind,
+    open_mode,
+    factory,
+    supported_actions,
+}
+```
+
+当前三个应用：
+
+- 共享 ProjectSession 与 ProjectExplorer 契约；
+- 各自只注册自身成熟的 EditorDescriptor；
+- 打开不支持的资源时产生明确 `OpenInEditor` 请求或只读通用预览；
+- 不复制项目数据、Explorer Model 或 History。
+
+最终统一应用：
+
+- 一个 Workbench；
+- 一个 ProjectSession；
+- 一个 Explorer；
+- 一个 EditorRegistry；
+- 多个资源编辑 View；
+- 一个项目级 Undo/Redo 命令入口。
+
+合并时只改变应用组合和路由，不迁移项目格式，也不合并三份历史。
+
+## 单写者、外部变化与冲突
+
+### 过渡期三个进程
+
+第一阶段采用单写者租约：
+
+- 第一个可写会话取得工程租约；
+- 第二个进程默认只读打开或提示用户切换；
+- 租约记录宿主、进程、时间和心跳，但不能只凭 PID 判断有效性；
+- 异常退出后的租约回收必须结合 journal、宿主身份和超时；
+- 强制接管前先检查恢复状态并明确提示风险。
+
+### 最终统一进程
+
+同一进程内通过 `ProjectId -> ProjectSessionHandle` 注册表保证唯一会话。打开同一项目只返回
+现有 Handle，不创建第二份 Catalog 或 History。
+
+### 外部变化
+
+- Desktop 通过文件监控把外部变化转换为候选事件；
+- Web 通过 IndexedDB generation、BroadcastChannel 或宿主消息检测其它 Tab；
+- 有未提交工作副本时不得静默 reload；
+- reload、keep-local、compare 和 conflict 都是明确命令；
+- 第一阶段可以限制为单进程/单 Tab，并把外部写入标为不支持，不能假装已解决合并。
+
+## 权限与审计
+
+- `ProjectExplorerModel.capabilities` 只用于展示禁用状态，不是安全边界；
+- 所有命令在 `ProjectSession` 中重新调用 `cell_permission`；
+- Create、Rename、Move、Delete、Import、Undo、Redo、Checkpoint 和接管租约分别声明能力；
+- Snapshot 和 Diff 在输出前执行权限过滤；
+- 审计记录 command id、principal、目标、Revision、结果、拒绝原因和恢复步骤；
+- 受保护资源可以显示但隐藏实现或禁用结构修改，具体由策略决定。
+
+## Desktop 与 Web
+
+共享契约：
+
+- `ProjectCommandRequest`、Snapshot、Diff、History 状态和 Adapter；
+- `cell_storage::AsyncStorage`；
+- Explorer ViewModel 与 Action；
+- 权限和 expected Revision。
+
+平台差异：
+
+| 能力 | Desktop | Web |
+| --- | --- | --- |
+| 工程容器 | 本地 `.cell/` 目录 | IndexedDB/宿主目录授权映射 |
+| 单写者 | 锁文件/宿主租约 | generation + Tab 租约 |
+| RevealNative | Finder/Explorer | 不可用或宿主提供 |
+| 外部监控 | 文件 watcher | IndexedDB/宿主事件 |
+| 外部拖入 | 文件系统路径/句柄 | Browser File API |
+| 原子发布 | staging + rename + journal | IndexedDB transaction |
+
+平台适配不得改变 ProjectSession 的命令和 Diff 语义。
+
+## 性能与容量
+
+目标策略：
+
+- MetadataOnly 打开不读取全部正文；
+- Explorer 子树分页或延迟加载；
+- Snapshot 确定性排序，Diff 只包含变化条目；
+- 选择和 Hover 只重绘受影响行；
+- 展开/折叠才使树布局失效；
+- 资源类型图标复用缓存；
+- 大文件导入不把完整字节复制进 Undo 记录；
+- 历史按操作数和估算字节双预算限制。
+
+最低基准场景：
+
+| 场景 | Small | Medium | Large | Stress |
+| --- | ---: | ---: | ---: | ---: |
+| Explorer 条目 | 100 | 1,000 | 10,000 | 100,000 Catalog、按需展开 |
+| 单次跨资源事务 | 1 | 10 | 100 | 1,000 个受影响资源 |
+| Undo 历史 | 100 | 1,000 | 10,000 或预算上限 | 长时间编辑会话 |
+
+阈值应由同一机器和固定 Fixture 建立，不在设计文档中虚构绝对毫秒数。
+
+## 一致性不变量
+
+实现和测试必须始终维护：
+
+1. 一个会话 Revision 只对应一个完整提交状态；
+2. 失败、拒绝、dry-run 和 Revision 冲突零副作用；
+3. 一个命令最多发布一个 ProjectDiff；
+4. Diff 的 `from_revision` 必须等于订阅者当前 Revision；
+5. 重命名、移动和 Undo 不改变 AssetId；
+6. Explorer 不能比 Catalog/WorkingCopy 更权威；
+7. Undo/Redo 不直接修改 Widget；
+8. 领域适配器不能绕过 ProjectSession 发布 Catalog；
+9. 同一项目最多一个可写会话；
+10. UI 视图状态不进入持久项目历史；
+11. Checkpoint、Undo 历史和恢复日志不能互相冒充；
+12. 权限拒绝不能被 Undo、导入或恢复绕过。
+
+## 建议源码映射
+
+已批准的目标源码映射，当前尚未创建：
+
+```text
+project/
+├── Cargo.toml
+└── src/
+    ├── lib.rs
+    ├── session.rs
+    ├── command.rs
+    ├── transaction.rs
+    ├── change_set.rs
+    ├── diff.rs
+    ├── snapshot.rs
+    ├── history.rs
+    ├── explorer_projection.rs
+    ├── adapter.rs
+    ├── lease.rs
+    └── error.rs
+
+eui_components/src/
+├── project_explorer.rs
+└── declarative.rs             # 注册 ProjectExplorer factory
+
+app/cell_*_workbench/src/
+├── project_controller.rs      # 过渡期 app 适配
+├── editor_registry.rs
+└── ui.rs
+```
+
+最终统一应用目录和名称在合并里程碑前单独评审，不在本文预先固定。
+
+## 实施规划
+
+每个里程碑都遵循“实现、测试、实际运行、视觉/交互检查、提交”顺序。没有完成当前里程碑的
+验收，不进入下一阶段。
+
+### M0：评审与 ADR
+
+交付：
+
+- 评审本文和 Project Explorer 设计；
+- 确认 `cell_project` crate、单写者、Content 扁平和单一项目历史；
+- 记录 ADR；
+- 固定术语和模块边界；
+- 为后续工作建立 Issue/Milestone，不把待办留在权威文档正文。
+
+验证：文档链接、术语一致性、依赖图评审。无代码变更。
+
+### M1：`cell_project` 契约骨架
+
+交付：
+
+- 新建 `cell_project`；
+- 定义 ProjectRevision、CommandRequest/Result、Snapshot、Diff、Session 状态和 Adapter trait；
+- 建立 mock adapter 与内存测试后端；
+- 不接 UI、不迁移任何现有编辑器。
+
+测试：JSON 往返、Revision 冲突、dry-run、权限拒绝零副作用、Diff 顺序和依赖边界。
+
+### M2：只读 ProjectSession 与单写者
+
+交付：
+
+- 接入 `ProjectWorkspace`、ResourceCatalog 和 MetadataOnly 打开；
+- 建立进程内唯一会话注册表；
+- Desktop 单写者租约第一版；
+- 输出只读 ProjectSnapshot 与 ExplorerSnapshot；
+- 不实现写操作。
+
+测试：重复打开返回同一 Handle、租约拒绝、只读回退、损坏 Manifest、未知版本和 10k Catalog
+按需投影。运行三个应用读取同一 Fixture。
+
+### M3：共享 ProjectExplorer 只读组件
+
+交付：
+
+- 补齐 TreeView 通用图标、激活、右键目标和稳定映射；
+- 新建 `ProjectExplorerModel`、`ProjectExplorer` 和 `ExplorerAction`；
+- 三个应用分别在自己的 XML/CSS 中组合同一组件；
+- 支持展开、选择、Preview/Pinned 打开、刷新和 Collapse All；
+- 不实现重命名、删除和拖放。
+
+测试：三应用结构测试、键盘/语义测试、1k/10k 节点性能、Desktop/Web 构建和三个桌面视觉检查。
+
+### M4：资源事务与项目级 Undo/Redo
+
+交付：
+
+- CreateFolder、CreateAsset、Rename、Move、Duplicate、Delete 和 Restore；
+- ProjectChangeSet 和统一 OperationHistory；
+- source/Catalog staging、恢复 tombstone 和 ProjectDiff；
+- Explorer Action 接入命令；
+- 全局 Undo/Redo 状态栏与菜单命令。
+
+测试：每个操作 apply/revert、跨资源原子性、失败 rollback、权限、路径安全、引用保护、历史预算、
+Undo 后新操作清 Redo。运行并手工检查新建/重命名/删除/撤销。
+
+### M5：Blueprint 接入
+
+交付：
+
+- Blueprint Adapter 实现 validate/apply/revert/encode；
+- Blueprint 编辑行为进入 ProjectSession 历史；
+- Explorer 与 Blueprint Editor 根据同一 Diff 更新；
+- 移除或隔离旧的独立快照历史入口。
+
+测试：节点创建、移动、属性、连线、资源重命名引用、跨 Explorer/Blueprint Undo 顺序、运行图编译
+回归。实际运行 Blueprint Workbench。
+
+### M6：UI 与 Scene 接入
+
+先 UI、后 Scene，分别一个可独立回退的提交：
+
+- UI 层级、属性、绑定和资源引用进入统一事务；
+- Scene 实体、组件、Transform 和资源引用进入统一事务；
+- 每个领域建立固定 Fixture 和 Diff/Undo golden test；
+- 三个独立应用达到相同项目命令契约。
+
+不得一次提交同时迁移 UI 与 Scene，以便定位领域适配问题。
+
+### M7：统一应用组合根
+
+交付：
+
+- 新建统一应用组合根；
+- 一个 ProjectSession、一个 Explorer、一个 EditorRegistry；
+- Blueprint/UI/Scene 作为不同 Editor View；
+- 统一打开、切换、保存、Undo/Redo 和关闭流程；
+- 保留三个独立应用作为有期限的诊断入口，或经评审后移入 `arena/`。
+
+测试：跨三类资源打开、编辑、Undo/Redo、关闭重开、布局恢复、Desktop/Web 和真实视觉交互。
+
+### M8：恢复、外部变化和导入拖放
+
+交付：
+
+- journal/checkpoint 恢复；
+- Desktop watcher 与 Web generation；
+- 外部导入、树内拖放、多选和批量事务；
+- 冲突诊断与显式解决流程。
+
+该阶段不能与 M4 的基本事务混在一起，以免恢复语义掩盖基础原子性问题。
+
+## 迁移映射
+
+| 当前 | 目标 | 迁移方式 |
+| --- | --- | --- |
+| 三个应用各自持有业务状态 | 一个 ProjectSession，应用持 Handle | 先接只读，再逐领域迁移写操作 |
+| 当前项目管理空页 | `ProjectExplorer` | 每个 app 独立 XML 中替换内容，不共享布局文件 |
+| 旧 `ProjectRepository` 快照历史 | ProjectChangeSet + OperationHistory | 保留只读导入，停止新增调用后删除旧写路径 |
+| 领域直接修改模型 | ProjectCommand + Adapter | 增加适配层，完成测试后关闭旧入口 |
+| UI 根据本地模型刷新 | 应用 ProjectDiff | 先双写断言一致，随后移除旧通知 |
+| 三个应用独立打开项目 | 会话契约一致、单写者 | 过渡期只允许一个可写进程 |
+| 三个应用 | 统一应用 + EditorRegistry | 最后只迁移组合，不迁移数据格式 |
+
+“双写”仅指在测试期间比较新旧结果，不允许同时向两套持久化权威写入。
+
+## 验证矩阵
+
+| 层 | 自动化 | 运行时 | 视觉/交互 |
+| --- | --- | --- | --- |
+| cell_project | 状态机、Revision、权限、事务、Diff、History | 内存与 Desktop Storage Fixture | 不适用 |
+| db | Catalog、Blob、Revision、Checkpoint、故障注入 | 实际 `.cell/` 重开 | 不适用 |
+| ProjectExplorer | ViewModel、Action、键盘、语义树、大树 | Desktop/Web EUI | Dark/Light、DPI、长名称、空/错/只读 |
+| Blueprint Adapter | 语义 Action、Diff、Undo、编译 | Blueprint Workbench | 节点与 Explorer 同步 |
+| UI Adapter | 层级/属性/绑定、Undo、序列化 | UI Workbench | 画布与 Explorer 同步 |
+| Scene Adapter | 实体/组件/Transform、Undo、序列化 | Scene Workbench | Viewport 与 Explorer 同步 |
+| 统一应用 | 跨领域命令、布局恢复、关闭重开 | Desktop/Web | 单 Explorer、跨编辑器 Undo 顺序 |
+
+## 风险与缓解
+
+| 风险 | 后果 | 缓解 |
+| --- | --- | --- |
+| Content 文件与 Catalog 形成双权威 | 树和引用不一致 | ProjectSession 统一投影和提交，禁止 UI 直接 fs 修改 |
+| 新 `cell_project` 反向依赖领域 | crate 循环、边界失控 | Adapter trait + app 注册，核心不依赖领域 crate |
+| 多文件事务被误认为原子 | 崩溃后半完成 | staging、提交清单、恢复标记和故障注入测试 |
+| 三个进程同时写 | Catalog、历史和源文件冲突 | 单写者租约，第二会话只读 |
+| Undo 保存大二进制副本 | 内存爆炸 | 保存 Blob/Revision 引用和可逆元数据，不复制正文 |
+| Explorer 大树全量重建 | 选择卡顿 | 延迟子树、稳定映射、增量 Diff、性能 Fixture |
+| 领域迁移一次完成 | 难定位、难回退 | Blueprint、UI、Scene 分里程碑接入 |
+| UI affordance 被当作权限 | 安全绕过 | 会话层每次重新授权 |
+| 统一应用过早创建 | 把三套临时状态硬拼接 | 先统一系统契约和历史，最后合并组合根 |
+
+## 已解决的评审问题
+
+| 问题 | 结论 |
+| --- | --- |
+| `cell_project` | 新增正式 UI 无关 crate |
+| Explorer 根 | 默认扁平显示 `Content/`，隐藏系统内部目录 |
+| 文件夹身份 | 第一阶段使用规范化相对路径并在重命名事务中迁移视图状态；出现文件夹引用、独立 ACL 或跨会话稳定身份需求时再引入 `DirectoryId` |
+| 第二进程 | 默认只读打开并说明当前写入者；不静默抢占租约 |
+| 删除保留 | 至少保留到 Undo 历史淘汰、Checkpoint/Revision 不可达且恢复窗口允许 GC；第一阶段不设置武断固定天数 |
+| 打开行为 | 单击 Preview，双击或 Enter 固定 Tab |
+| 三个独立应用 | 统一应用完成并通过一个完整里程碑后迁入 `arena/` 作为诊断入口；后续是否删除单独评审 |
+| M4 事务范围 | 先完成同一存储后端内的资源事务，再扩展到 Content 源文件与跨后端 staging |
+| 统一应用命名 | 延迟到 M7 开始前确认，避免提前固定组合根名称 |
+| ADR 与 UI 规范 | 使用 ADR-0017，并将已确认 Explorer 行为提升到 `docs/product/ui/project-explorer.md` |
+
+## 实施前置条件
+
+- 所有模块所有权和依赖方向无歧义；
+- 当前事实与目标能力分开；
+- 一项目一会话、一 Explorer、一历史的原则被明确接受；
+- 跨资源事务、失败回退和删除恢复策略可测试；
+- 三个独立应用到统一应用的迁移不要求改变项目格式；
+- Desktop/Web 的差异有明确适配层；
+- 每个里程碑可单独实现、测试、运行、视觉检查和回退；
+- 具体 M1–M8 工作项、提交边界和停止条件已形成可审阅实施计划。

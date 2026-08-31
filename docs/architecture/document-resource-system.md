@@ -15,6 +15,10 @@
 [ADR-0006：统一文档与资源存储](../adr/0006-document-resource-storage.md)，权限设计见
 [统一权限系统](permission-system.md)。
 
+项目级会话、单一 Explorer、跨领域命令和统一撤销历史的待评审编排方案见
+[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该提案位于 `db` 之上，
+不改变 `db` 不拥有 UI、活动编辑器和应用生命周期的边界。
+
 ## 需求范围
 
 | 资源 | 权威内容 | 可重建产物 |
@@ -53,6 +57,10 @@ PPT 第一阶段按“原文件加预览产物”管理。只有确定需要在 
 
 领域模块提供资源编解码、分块、迁移和可逆操作适配器；应用组合根注册适配器并提供
 资源浏览器、编辑器和发布流程。
+
+目标 ProjectSession 不能直接放入 `db`：`db` 提供 Catalog、Revision、ChangeSet、Checkpoint
+和持久化原语；会话编排、单写者、多个领域 Provider、打开资源注册表和 Diff 订阅属于更高层。
+这项分层仍待评审，当前代码没有 `cell_project` crate。
 
 ## 核心数据模型
 

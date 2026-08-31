@@ -22,6 +22,9 @@
 Scene 编辑器共享页面结构。未来跨编辑器复用应位于文档存储、事务、撤销/重做和资源组织等
 系统层，而不是布局层。
 
+单一 ProjectSession、共享 Explorer、项目级事务历史和最终统一应用的待评审方案见
+[`项目会话、单一 Explorer 与统一事务系统`](../../docs/architecture/project-session-explorer.md)。
+
 ## 运行
 
 ```bash

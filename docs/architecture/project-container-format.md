@@ -53,6 +53,19 @@ MyProject.cell/
 `AssetId`，版本正文仍进入内容寻址的 `objects/`。应用或领域适配器负责把可编辑源文件
 注册为资源，`db` 不解释 UI、Blueprint 或 Markdown 的业务语义。
 
+## Explorer 投影边界
+
+待评审的 Project Explorer 默认以项目名称为唯一根节点，并把 `Content/` 下的 UI、Blueprints、
+Documents、Scenes 和 Assets 扁平显示在项目根下；`.cell/`、`project.json`、对象存储、恢复日志
+和缓存默认隐藏。该树是 ProjectManifest、Content 组织、ResourceCatalog、WorkingCopy 与权限的
+展示投影，不是第二份权威目录。
+
+Explorer 的重命名、移动、删除和导入不得直接调用文件系统。目标流程必须通过项目事务同时更新
+Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案见
+[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，交互稿见
+[Project Explorer 组件设计](../../design/components/project-explorer/README.md)。当前工程格式只
+实现目录创建和校验，尚未实现上述 Explorer 事务。
+
 ## `project.json`
 
 第一版示例：
@@ -116,4 +129,3 @@ exports/
 
 旧 RON `ProjectRepository` 和旧工程导入接口继续保留。本阶段没有自动把旧工程移动到
 `.cell/`，迁移必须通过明确的导入流程完成。
-

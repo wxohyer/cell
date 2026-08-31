@@ -127,3 +127,10 @@ flowchart TD
 [Cell Console 系统](console-system.md)、[Cell 语义系统](semantic-system.md)、
 [ADR-0005](../adr/0005-shared-permission-foundation.md)和
 [ADR-0006](../adr/0006-document-resource-storage.md)。
+
+## 待评审的项目会话演进
+
+Blueprint、UI 与 Scene 当前仍以独立应用开发。关于后续统一为一个项目工作台、每项目只保留
+一个 ProjectSession、一个 Explorer 和一套项目级事务/撤销历史的详细提案，见
+[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该文档尚未成为已接受
+架构，不应据此声称 `cell_project`、统一 Explorer 或统一应用已经实现。

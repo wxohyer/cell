@@ -1,8 +1,8 @@
 # 项目会话与 Explorer 实施计划
 
-> 状态：待执行确认。架构和 UI 方向已于 2026-08-31 批准，见
-> [ADR-0017](../adr/0017-project-session-single-explorer.md)。本文只制定具体任务、提交边界和验收；
-> 用户再次明确同意本计划前，不创建 `cell_project`、不修改 TreeView、不接入应用业务。
+> 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
+> [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
+> M2–M8 的 Stop Gate 推进。
 
 ## 目标
 
@@ -144,7 +144,7 @@ git diff --check
 
 不包含：任何 Rust、Cargo、XML、CSS 或运行时行为变更。
 
-## M1：`cell_project` 契约骨架
+## M1：`cell_project` 契约骨架（实施中）
 
 目标：先固定 UI 无关的类型和依赖边界，不接 `db` 实际打开工程。
 

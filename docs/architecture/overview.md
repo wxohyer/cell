@@ -17,6 +17,8 @@ flowchart TD
     EUIComponents["eui_components"]
     Blueprint["blueprint"]
     Document["db"]
+    Project["cell_project"]
+    Semantics["cell_semantics"]
     Math["math"]
     Id["cell_id"]
     Permission["cell_permission"]
@@ -31,6 +33,8 @@ flowchart TD
     Apps --> EUI
     Apps --> EUIComponents
     Apps --> Core
+    Apps --> Project
+    Apps --> Semantics
     Arena --> Render
     Arena --> EUI
     Arena --> EUIComponents
@@ -54,6 +58,12 @@ flowchart TD
     EUIComponents --> Math
     Blueprint --> Core
     Document --> Core
+    Project --> Id
+    Project --> Permission
+    Project --> Storage
+    Project --> Document
+    Project --> Semantics
+    Semantics --> Id
     Math --> Core
     Permission --> Id
     Core --> Id
@@ -72,11 +82,12 @@ flowchart TD
 4. **统一基础层**：`cell_core`，依赖 ID 与权限基础层。
 5. **数学基础层**：`math`，依赖 `cell_core`。
 6. **领域层**：`blueprint`、`db`。
-7. **框架层**：`input`、`eui`、`render`、`animation`。
-8. **UI 组合层**：`eui_components`。
-9. **编辑层**：`editor`。
-10. **组合层**：`app/*`。
-11. **实验层**：`arena/*`。
+7. **项目会话编排层**：`cell_project`；M1 当前只提供协议和内存状态机。
+8. **框架层**：`input`、`eui`、`render`、`animation`。
+9. **UI 组合层**：`eui_components`。
+10. **编辑层**：`editor`。
+11. **组合层**：`app/*`。
+12. **实验层**：`arena/*`。
 
 分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
 manifest 和依赖策略共同决定。
@@ -133,4 +144,5 @@ flowchart TD
 Blueprint、UI 与 Scene 当前仍以独立应用开发。关于后续统一为一个项目工作台、每项目只保留
 一个 ProjectSession、一个 Explorer 和一套项目级事务/撤销历史的详细提案，见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该架构已经批准，但
-`cell_project`、统一 Explorer 和统一应用仍未实现，当前状态以源码和 Cargo 为准。
+`cell_project` 的 M1 Revision、Command、Snapshot、Diff、Adapter 和内存状态机契约已经建立；
+真实工程打开、单写者、统一 Explorer 和统一应用仍未实现，当前状态以源码和 Cargo 为准。

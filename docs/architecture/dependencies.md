@@ -13,6 +13,7 @@
 | `cell_semantics` | `cell_id` |
 | `cell_permission` | `cell_id` |
 | `cell_storage` | 无 |
+| `cell_project` | `cell_id`、`cell_permission`、`cell_semantics`、`cell_storage`、`db` |
 | `cell_core` | `cell_id`、`cell_permission` |
 | `cell_console` | `cell_core` |
 | `math`、`blueprint`、`cell_perf` | `cell_core` |
@@ -41,6 +42,8 @@ cargo metadata --no-deps --format-version 1
   领域模块通过 Provider 适配公共协议。
 - `cell_permission` 只允许依赖 `cell_id`。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
+- `cell_project` 是 UI 无关的项目会话编排层；允许依赖 ID、权限、存储、语义协议和 `db`，
+  不得依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现。M1 当前只实现契约和内存状态机。
 - `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。
 - 除 `cell_id`、`cell_permission`、`cell_storage` 等独立基础节点外，运行时、领域、框架和
   应用项目直接声明 `cell_core = { workspace = true }`。

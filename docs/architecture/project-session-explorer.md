@@ -1,7 +1,8 @@
 # 项目会话、单一 Explorer 与统一事务系统
 
-> 状态：已批准架构，尚未实现。批准日期：2026-08-31。本文描述目标架构和实施顺序，不表示
-> 相关类型、crate、恢复日志、统一编辑器或 Explorer 已经实现。长期决策记录见
+> 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 已建立 `cell_project` 的
+> Revision、Command、Snapshot、Diff、Adapter 和内存状态机契约；真实工程会话、租约、持久化
+> 事务、恢复日志、统一编辑器和 Explorer 尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -43,6 +44,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 范围 | 当前事实 | 与目标的差距 |
 | --- | --- | --- |
 | 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
+| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter 和内存状态机 | 尚未打开真实工程、持久化事务、记录真实历史或接入应用 |
 | 资源目录 | `ResourceCatalog`、`AssetRecord`、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | Explorer 所需的目录投影、文件夹元数据和增量 Diff 尚未形成公共契约 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约 | 跨多个可编辑源文件与目录发布的完整项目事务仍需设计和实现 |
 | 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现 | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |
@@ -107,9 +109,9 @@ flowchart TD
 
 ## 依赖与模块边界
 
-### `cell_project`（已批准目标，尚未实现）
+### `cell_project`（M1 契约已实现，后续能力待实施）
 
-批准在根目录新增 `project/`，Cargo package 名为 `cell_project`。它是 UI 无关的项目会话
+根目录 `project/`、Cargo package `cell_project` 已创建。它是 UI 无关的项目会话
 编排层，负责：
 
 - `ProjectSession` 生命周期和单写者租约；

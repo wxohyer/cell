@@ -15,14 +15,3 @@ thiserror = { workspace = true }
 math = { path = "../math" }
 anyhow = { workspace = true, optional = true }
 gltf = { workspace = true, optional = true }
-
-[dev-dependencies]
-eui = { path = "../eui" }
-input = { path = "../input" }
-render = { path = "../render" }
-wgpu = { workspace = true }
-winit = { workspace = true }
-pollster = { workspace = true }
-env_logger = { workspace = true }
-log = { workspace = true }
-bytemuck = { workspace = true }

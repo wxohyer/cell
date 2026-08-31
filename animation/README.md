@@ -18,7 +18,8 @@
 - 高频 UI 状态过渡优先使用值类型 `Transition<T>`，避免为每个控件建立闭包和
   trait object。
 - 视觉目标通过 `AnimTarget` 绑定，不把具体应用类型写入动画核心。
-- `eui`、`input`、`render` 和窗口/GPU 依赖仅供示例使用，不进入正式依赖图。
+- `animation` 不依赖 `eui`、`input`、`render` 或窗口/GPU；EUI 集成示例位于
+  `examples/animation`，由独立应用组合这些能力。
 - glTF 导入由默认启用的 `gltf` feature 提供；只需要曲线和补间的下游可以关闭
   default features。
 

@@ -67,7 +67,8 @@ cargo metadata --no-deps --format-version 1
 - `cell_console` 依赖 Control 的结构化客户端接口，不得拥有另一套设置或命令注册表；
   远程传输位于独立适配层。
 - `animation` 的正式 API 保持 UI/窗口/GPU 无关，使 `eui` 可以复用缓动与补间而不
-  形成循环依赖；相关集成示例使用 dev-dependencies。
+  形成循环依赖；相关集成由 `examples/animation` 独立应用组合，不使用
+  `animation` 的 dev-dependencies 反向引入 EUI。
 
 ## 第三方依赖
 

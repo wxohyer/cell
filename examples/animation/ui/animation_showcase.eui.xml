@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SizeBox class="root" width="960" height="620">
+  <DockPanel class="shell">
+    <Top size="86">
+      <Frame class="header-surface">
+        <HBox class="header">
+          <VBox class="brand">
+            <Label class="eyebrow">CELL FOUNDATION</Label>
+            <Label class="title">Animation Showcase</Label>
+          </VBox>
+          <SizeBox class="header-spacer" width="260" height="1"/>
+          <Button class="button secondary" text="反向播放" on-click="play-reverse"/>
+          <Button class="button secondary" text="重播" on-click="restart"/>
+          <Button class="button primary" text="正向播放" on-click="play-forward"/>
+        </HBox>
+      </Frame>
+    </Top>
+    <Bottom size="42">
+      <Frame class="status-surface">
+        <Label class="status" bind="animation.state"/>
+      </Frame>
+    </Bottom>
+    <Center>
+      <VBox class="content">
+        <VBox class="intro">
+          <Label class="section-title">轻量补间，由宿主推进</Label>
+          <Label class="description">animation 只计算时间、缓动和插值；EUI 负责输入、窗口与呈现。</Label>
+        </VBox>
+        <Frame class="preview-card">
+          <VBox class="preview-content">
+            <HBox class="readout-row">
+              <Label class="readout-label">Transition&lt;f32&gt;</Label>
+              <SizeBox width="460" height="1"/>
+              <Label class="readout-value" bind="animation.value"/>
+            </HBox>
+            <ProgressBar class="progress" bind="animation.progress" min="0" max="100" value="0"/>
+            <HBox class="scale-row">
+              <Label class="scale">0</Label>
+              <SizeBox width="680" height="1"/>
+              <Label class="scale">100</Label>
+            </HBox>
+          </VBox>
+        </Frame>
+        <UniformGridPanel class="boundary-grid" columns="3">
+          <Frame class="boundary-card" row="0" column="0">
+            <VBox class="card-content">
+              <Label class="card-index">01</Label>
+              <Label class="card-title">Animation</Label>
+              <Label class="card-text">Transition、Easing、序列与骨骼动画。</Label>
+            </VBox>
+          </Frame>
+          <Frame class="boundary-card" row="0" column="1">
+            <VBox class="card-content">
+              <Label class="card-index">02</Label>
+              <Label class="card-title">Host</Label>
+              <Label class="card-text">提供 delta time，并决定何时持续重绘。</Label>
+            </VBox>
+          </Frame>
+          <Frame class="boundary-card" row="0" column="2">
+            <VBox class="card-content">
+              <Label class="card-index">03</Label>
+              <Label class="card-title">EUI</Label>
+              <Label class="card-text">消费采样值，负责交互与视觉呈现。</Label>
+            </VBox>
+          </Frame>
+        </UniformGridPanel>
+      </VBox>
+    </Center>
+  </DockPanel>
+</SizeBox>

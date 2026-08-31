@@ -35,6 +35,7 @@ members = [
     "arena/render_demo",
     "arena/render_playground",
     "arena/main_frame",
+    "examples/animation",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
     "examples/eui/workbench",

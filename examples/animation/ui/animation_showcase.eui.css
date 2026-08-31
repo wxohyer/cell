@@ -1,0 +1,43 @@
+.root { padding: 0; background: #0f1218; }
+.shell { padding: 0; background: #0f1218; }
+
+.header-surface { padding: 0; background: #171c25; border-color: #293140; border-width: 1; }
+.header { padding: 16 22; spacing: 10; background: #171c25; border-color: none; }
+.brand { padding: 0; spacing: 2; background: #00000000; border-color: none; }
+.eyebrow { padding: 0; color: #7695c9; font-size: 10; }
+.title { padding: 0; color: #f0f4fb; font-size: 21; }
+.header-spacer { padding: 0; }
+
+.button {
+  min-size: 92 34;
+  padding: 7 14;
+  corner-radius: 6;
+  border-width: 1;
+  font-size: 12;
+}
+.button.secondary { background: #222a36; hover-background: #2c3747; border-color: #3b475a; color: #d8e0ec; }
+.button.primary { background: #3d6fc2; hover-background: #4c82dc; border-color: #6795df; color: #ffffff; }
+
+.content { padding: 34 42; spacing: 22; background: #0f1218; border-color: none; }
+.intro { padding: 0; spacing: 7; background: #00000000; border-color: none; }
+.section-title { padding: 0; color: #f0f4fb; font-size: 24; }
+.description { padding: 0; color: #8f9aae; font-size: 13; }
+
+.preview-card { padding: 0; background: #171d27; border-color: #2c3544; border-width: 1; corner-radius: 10; }
+.preview-content { padding: 24; spacing: 18; background: #171d27; border-color: none; }
+.readout-row { padding: 0; spacing: 8; background: #00000000; border-color: none; }
+.readout-label { padding: 0; color: #a9b5c8; font-size: 13; }
+.readout-value { padding: 0; color: #8ab4ff; font-size: 18; }
+.progress { size: 800 18; background: #262e3b; color: #5186df; border-color: #354154; }
+.scale-row { padding: 0; spacing: 0; background: #00000000; border-color: none; }
+.scale { padding: 0; color: #667389; font-size: 10; }
+
+.boundary-grid { padding: 0; spacing: 14; background: #00000000; border-color: none; }
+.boundary-card { padding: 0; background: #151a23; border-color: #293241; border-width: 1; corner-radius: 8; }
+.card-content { padding: 17; spacing: 6; background: #151a23; border-color: none; }
+.card-index { padding: 0; color: #597bb3; font-size: 10; }
+.card-title { padding: 0; color: #dce4f0; font-size: 15; }
+.card-text { padding: 0; color: #7e8a9d; font-size: 11; }
+
+.status-surface { padding: 0; background: #131820; border-color: #293140; border-width: 1; }
+.status { padding: 12 18; color: #8793a6; font-size: 11; }

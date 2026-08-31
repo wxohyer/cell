@@ -1033,26 +1033,32 @@ impl Widget for TreeView {
                 trailing_x = badge_rect.min.x - self.style.trailing_gap;
             }
             if let Some(secondary) = &row.secondary {
-                let width = estimate_text_size(secondary, self.style.secondary_font_size).x;
-                renderer.draw_text(
-                    Vec2::new(
-                        trailing_x - width,
-                        row.bounds.min.y
-                            + (self.style.row_height - self.style.secondary_font_size) * 0.5,
-                    ),
-                    secondary,
-                    self.style.secondary_text_color,
-                    self.style.secondary_font_size,
-                    Some(width),
-                );
-                trailing_x -= width + self.style.trailing_gap;
+                let available = (trailing_x - row.text_origin.x - 48.0).clamp(0.0, 120.0);
+                let text = ellipsize_text(secondary, self.style.secondary_font_size, available);
+                if !text.is_empty() {
+                    let width = estimate_text_size(&text, self.style.secondary_font_size).x;
+                    renderer.draw_text(
+                        Vec2::new(
+                            trailing_x - width,
+                            row.bounds.min.y
+                                + (self.style.row_height - self.style.secondary_font_size) * 0.5,
+                        ),
+                        &text,
+                        self.style.secondary_text_color,
+                        self.style.secondary_font_size,
+                        None,
+                    );
+                    trailing_x -= width + self.style.trailing_gap;
+                }
             }
+            let available = (trailing_x - row.text_origin.x).max(0.0);
+            let label = ellipsize_text(&row.label, self.style.font_size, available);
             renderer.draw_text(
                 row.text_origin,
-                &row.label,
+                &label,
                 text_color,
                 self.style.font_size,
-                Some((trailing_x - row.text_origin.x).max(0.0)),
+                None,
             );
         }
     }
@@ -1250,6 +1256,31 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {
+    if max_width <= 0.0 {
+        return String::new();
+    }
+    if estimate_text_size(text, font_size).x <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "…";
+    if estimate_text_size(ellipsis, font_size).x > max_width {
+        return String::new();
+    }
+    let mut output = String::new();
+    for character in text.chars() {
+        let mut candidate = output.clone();
+        candidate.push(character);
+        candidate.push('…');
+        if estimate_text_size(&candidate, font_size).x > max_width {
+            break;
+        }
+        output.push(character);
+    }
+    output.push('…');
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use input::UiModifiers;
@@ -1398,5 +1429,13 @@ mod tests {
                 ..
             }) if key == "project-root"
         ));
+    }
+
+    #[test]
+    fn long_tree_labels_are_ellipsized_without_wrapping() {
+        let text = ellipsize_text("PlayerControllerWithAVeryLongName", 14.0, 90.0);
+        assert!(text.ends_with('…'));
+        assert!(estimate_text_size(&text, 14.0).x <= 90.0);
+        assert!(!text.contains('\n'));
     }
 }

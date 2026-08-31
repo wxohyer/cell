@@ -4,9 +4,14 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
     UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
 };
-use eui_components::{ActivityBar, Workbench, WorkbenchStylePatch, register_declarative_factories};
+use eui_components::{
+    ActivityBar, ProjectExplorer, ProjectExplorerAction, Workbench, WorkbenchStylePatch,
+    register_declarative_factories,
+};
 use eui_winit::{EuiApplication, FrameOutput, PlatformCapabilities, WindowChromeHitTest};
 use math::Vec2;
+
+use crate::project_controller::ProjectController;
 
 pub const APPLICATION_NAME: &str = "Cell Blueprint Workbench";
 const LAYOUT_XML: &str = include_str!("../ui/cell_blueprint_workbench.eui.xml");
@@ -20,12 +25,14 @@ struct BlueprintWorkbenchIds {
     primary_side_bar: WidgetId,
     secondary_side_bar: WidgetId,
     panel: WidgetId,
+    project_explorer: WidgetId,
 }
 
 pub struct CellBlueprintWorkbench {
     declarative: DeclarativeUi,
     ids: BlueprintWorkbenchIds,
     platform: PlatformCapabilities,
+    _project_controller: ProjectController,
 }
 
 impl CellBlueprintWorkbench {
@@ -37,7 +44,7 @@ impl CellBlueprintWorkbench {
         let theme = ThemeDefinition::dark()
             .resolve()
             .expect("Cell Blueprint Workbench theme must remain valid");
-        let declarative = DeclarativeUi::new_with_theme(
+        let mut declarative = DeclarativeUi::new_with_theme(
             LAYOUT_XML,
             LAYOUT_CSS,
             &factories,
@@ -45,10 +52,6 @@ impl CellBlueprintWorkbench {
                 (
                     "blueprint.workspace-caption".into(),
                     UiValue::Text("Blueprint 编辑器".into()),
-                ),
-                (
-                    "blueprint.project-empty".into(),
-                    UiValue::Text("暂无打开的项目".into()),
                 ),
                 (
                     "blueprint.properties-empty".into(),
@@ -61,10 +64,23 @@ impl CellBlueprintWorkbench {
         .expect("failed to build Cell Blueprint Workbench layout");
         let ids = BlueprintWorkbenchIds::from_output(declarative.output())
             .expect("Cell Blueprint Workbench layout is missing required ids");
+        let project_controller = ProjectController::new();
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(ids.project_explorer, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .expect("project-explorer id must reference ProjectExplorer")
+                    .set_model(project_controller.model().clone())
+                    .expect("project session projection must form a valid explorer model");
+            });
         let mut app = Self {
             declarative,
             ids,
             platform,
+            _project_controller: project_controller,
         };
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -118,6 +134,34 @@ impl CellBlueprintWorkbench {
             })
             .unwrap_or(false)
     }
+
+    fn explorer_actions(&self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_explorer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectExplorer>()
+                    .expect("project-explorer id must reference ProjectExplorer")
+                    .actions_from_ui(action)
+            })
+            .unwrap_or_default()
+    }
+
+    fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
+        let status = match action {
+            ProjectExplorerAction::Select { key } => format!("已选择 {key}"),
+            ProjectExplorerAction::OpenPreview { key } => format!("Preview {key}"),
+            ProjectExplorerAction::OpenPinned { key } => format!("打开 {key}"),
+            ProjectExplorerAction::ContextRequested { key } => format!("菜单 {key}"),
+            ProjectExplorerAction::Expanded { key } => format!("展开 {key}"),
+            ProjectExplorerAction::Collapsed { key } => format!("折叠 {key}"),
+            ProjectExplorerAction::Refresh => "刷新项目树".into(),
+            ProjectExplorerAction::CollapseAll => "折叠全部".into(),
+        };
+        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+    }
 }
 
 impl Default for CellBlueprintWorkbench {
@@ -148,6 +192,10 @@ impl EuiApplication for CellBlueprintWorkbench {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
+            for explorer_action in self.explorer_actions(action) {
+                self.handle_explorer_action(explorer_action);
+                changed = true;
+            }
             if action.source == self.ids.activity_bar
                 && action.kind == UiActionKind::SelectionChanged
                 && matches!(
@@ -194,6 +242,7 @@ impl BlueprintWorkbenchIds {
             primary_side_bar: id("primary-side-bar")?,
             secondary_side_bar: id("secondary-side-bar")?,
             panel: id("empty-panel")?,
+            project_explorer: id("project-explorer")?,
         })
     }
 }
@@ -253,6 +302,13 @@ mod tests {
             .unwrap();
         assert_eq!(primary, vec!["project".to_owned()]);
         assert_eq!(secondary, vec!["properties".to_owned()]);
+        assert!(
+            scene
+                .with_widget(app.ids.project_explorer, |widget| {
+                    widget.as_any().downcast_ref::<ProjectExplorer>().is_some()
+                })
+                .unwrap()
+        );
         assert!(
             scene
                 .with_widget(app.ids.panel, |widget| {

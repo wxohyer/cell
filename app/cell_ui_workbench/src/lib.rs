@@ -1,5 +1,6 @@
 //! Workbench-based composition root for the future Cell UI editor.
 
+mod project_controller;
 mod ui;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};

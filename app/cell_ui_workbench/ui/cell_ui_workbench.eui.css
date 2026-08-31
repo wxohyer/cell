@@ -14,6 +14,7 @@ Label { font-family: system-ui, sans-serif; }
   layout-control-corner-radius: token(metric.corner-radius);
 }
 .uiw-activity { width: 48; item-height: 48; icon-size: 24; }
+.uiw-project-explorer { preferred-width: 260; header-height: 35; }
 .uiw-side-page, .uiw-side-content { background: token(color.surface); border-color: none; }
 .uiw-side-page { padding: 0; }
 .uiw-side-content { padding: 10 12; spacing: 8; }

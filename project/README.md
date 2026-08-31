@@ -31,3 +31,9 @@ Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session �
 cargo test -p cell_project
 cargo check -p cell_project --target wasm32-unknown-unknown
 ```
+
+创建用于三个 Workbench 只读运行检查的临时工程：
+
+```bash
+cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
+```

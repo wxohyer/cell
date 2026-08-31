@@ -1,8 +1,8 @@
 # 项目会话、单一 Explorer 与统一事务系统
 
 > 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
-> MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影已经实现；资源写事务、Web
-> 跨 Tab 租约、恢复日志、统一编辑器和 Explorer Widget 尚未实现。长期决策记录见
+> MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer 和
+> 三个独立应用的只读接入已经实现；资源写事务、Web 跨 Tab 租约、恢复日志和统一编辑器尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -52,8 +52,8 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
 | TreeView | M3A 已支持稳定 key、Glyph/SVG 图标、辅助文字、Badge、Tooltip、Activated、右键目标、键盘导航和视图状态 | 内联重命名、拖放和延迟子树协议由 ProjectExplorer/后续阶段实现 |
-| ProjectExplorer | M3B 已实现纯 ViewModel、树投影、只读状态、Preview/Pinned/Context/Refresh/Collapse Action、声明式 factory 和 10k 模型测试 | 尚未接 `cell_project` Snapshot、资源写 Action 或三个应用 |
-| 应用 | 三个 Workbench 应用已分别拥有自己的 Rust UI、XML 和 CSS | 尚未接入 `db`、项目会话或共享 Explorer；最终统一组合根尚未创建 |
+| ProjectExplorer | M3B 已实现纯 ViewModel、树投影、只读状态、Preview/Pinned/Context/Refresh/Collapse Action、声明式 factory 和 10k 模型测试；M3C 已由三个应用各自把 Session Snapshot 投影为同一组件 | 尚未接资源写 Action；视图状态持久化随 M4C 修改控制器一起完成 |
+| 应用 | 三个 Workbench 应用分别拥有自己的 Rust UI、XML、CSS 和薄 ProjectExplorerController，并可通过 `CELL_PROJECT_PATH` 只读打开同一工程 | 尚未接入领域编辑器与项目写事务；最终统一组合根尚未创建 |
 | 恢复与发布 | `.cellarchive`、`.cellpack`、journal 目录已经定义 | 归档、发布包挂载和崩溃恢复尚未实现 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。

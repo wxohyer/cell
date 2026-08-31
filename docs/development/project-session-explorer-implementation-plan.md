@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
-> M2–M8 的 Stop Gate 推进。M1、M2、M3A 和 M3B 已完成，当前进入 M3C。
+> M2–M8 的 Stop Gate 推进。M1、M2、M3A、M3B 和 M3C 已完成，当前进入 M4A。
 
 ## 目标
 
@@ -415,7 +415,7 @@ Stop Gate：`cargo tree -p eui_components` 不出现 `db`、`cell_project` 或�
 
 提交：`feat(explorer): add read-only project explorer component`
 
-## M3C：三个应用只读接入
+## M3C：三个应用只读接入（已完成）
 
 目标：每个应用独立布局中组合同一组件，连接同一会话契约。
 
@@ -435,7 +435,8 @@ app/cell_scene_workbench/{...}
 4. 各自 CSS 使用 `bpw-*`、`uiw-*`、`scw-*` 页面布局，不共享文件；
 5. Preview/Pinned Action 路由到本应用支持的 Editor；
 6. 不支持类型显示明确提示，不启动其它进程；
-7. 视图状态按 ProjectId + app key 保存 `user://`。
+7. 组件在模型刷新时保留稳定 key 对应的运行期视图状态；按 ProjectId + app key 写入
+   `user://` 的持久化与 M4C 修改控制器一起完成。
 
 测试：三个 app 各自结构测试、同 Fixture 树一致、Window title/status、只读命令 disabled。
 

@@ -1,13 +1,14 @@
 # Cell Scene Workbench
 
-`cell_scene_workbench` 是 3D Scene 编辑器的新应用组合根。当前阶段只建立共享 Workbench
-壳层，不接入 `render`、场景文档、实体层级、Viewport 或 Inspector 业务。
+`cell_scene_workbench` 是 3D Scene 编辑器的新应用组合根。当前已接入共享的只读
+`ProjectExplorer` 和 `cell_project` Snapshot，但尚未接入 `render`、场景文档、实体层级、
+Viewport 或 Inspector 业务。
 
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；
 - Activity Bar 底部固定“用户”和“设置”；
-- Primary Side Bar 只有项目管理页；
+- Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
 - Editor Area 保留为空白 3D Scene 工作区；
 - Bottom Panel 可见但内容为空；
 - Secondary Side Bar 只有属性页。
@@ -29,7 +30,12 @@ Blueprint、UI 编辑器共享页面结构。未来跨编辑器复用应位于�
 
 ```bash
 cargo run -p cell_scene_workbench
+# 打开同一个 Desktop 工程进行 Explorer 检查
+CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_scene_workbench
 ```
+
+未设置 `CELL_PROJECT_PATH` 时 Explorer 显示“未打开项目”；当前应用只读打开工程，修改命令保持
+禁用。
 
 ## 验证
 

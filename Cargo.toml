@@ -26,6 +26,7 @@ members = [
     "app/cell_blueprint_workbench",
     "app/cell_ui_workbench",
     "app/cell_scene_workbench",
+    "app/cell_editor",
     "app/cell_ui_editor",
     "arena/sdf",
     "arena/altas",

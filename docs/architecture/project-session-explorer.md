@@ -3,8 +3,8 @@
 > 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
 > MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer、
 > 三个独立应用的可写 Explorer 接入、M4A 同后端资源事务、M4B Catalog/Content 联合发布和
-> M4C 全局资源历史以及 Blueprint、UI、Scene 三个领域接入已经实现；Web 跨 Tab 租约、外部
-> 变化恢复和统一编辑器尚未实现。长期决策记录见
+> M4C 全局资源历史以及 Blueprint、UI、Scene 三个领域接入已经实现；M7 `cell_editor` 已完成单一
+> 组合根；Web 跨 Tab 租约和外部变化恢复尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -55,7 +55,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider；Blueprint、UI 与全新 Scene ProjectAdapter 已接入 | 最终统一 Editor Registry 尚未组合 |
 | TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
 | ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
-| 应用 | 三个 Workbench 分别拥有自己的 Rust UI、XML、CSS 和本地 ProjectExplorerController；可通过 `CELL_PROJECT_PATH` 可写打开，视图状态按 ProjectId + app key 写 `user://` | 尚未接入领域编辑器；最终统一组合根尚未创建 |
+| 应用 | 三个领域 Workbench 保留独立布局；M7 `cell_editor` 已组合一个 Session、Explorer、History 和 AssetKind EditorRegistry | M8 恢复/外部变化/DnD 后再进入发布验收 |
 | 恢复与发布 | M4B 已实现带 generation、before/after、phase 和完成标记的资源提交 journal，以及 Applied/Reverted 幂等重放 | 归档、发布包挂载、租约失效和外部变化恢复仍未实现 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。

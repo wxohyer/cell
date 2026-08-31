@@ -1,0 +1,24 @@
+//! Unified Cell editor composition root with one project session and Explorer.
+
+mod editor_registry;
+mod project_controller;
+mod ui;
+
+use eui_winit::{PlatformCapabilities, WindowSpec, run_app};
+pub use ui::CellEditor;
+
+pub fn run() -> anyhow::Result<()> {
+    let platform = PlatformCapabilities::current();
+    let mut spec = WindowSpec::new(ui::APPLICATION_NAME, (1440, 900)).with_min_size(900, 620);
+    if platform.supports_title_bar_overlay() {
+        spec = spec.with_title_bar_overlay();
+    }
+    run_app::<CellEditor>(spec)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
+    console_error_panic_hook::set_once();
+    run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+}

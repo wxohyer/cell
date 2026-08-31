@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A、M4B、M4C、M5、M6U、M6S-0 和 M6S 已完成；后续严格按 Stop Gate 推进，当前进入 M7。
+> M4A、M4B、M4C、M5、M6U、M6S-0、M6S 和 M7 已完成；后续严格按 Stop Gate 推进，当前进入 M8。
 
 ## 目标
 
@@ -644,7 +644,7 @@ Fixture 已通过。Scene Workbench 的工作区与属性摘要都投影同一 W
 
 提交：`feat(scene): route edits through project session`
 
-## M7：统一应用组合根
+## M7：统一应用组合根（已完成）
 
 开始前先确认应用名称和目录。建议候选：`app/cell_editor` 或 `app/cell_workbench`，不得与
 `eui_components::Workbench` 概念混淆。
@@ -678,6 +678,11 @@ Stop Gate：统一应用中只有一个 Explorer、一个 ProjectSession 和一�
 feat(app): add unified editor composition root
 refactor(app): move standalone editor workbenches to arena
 ```
+
+实现说明：采用批准建议名 `app/cell_editor`。统一 app 拥有独立 `ce-*` XML/CSS，不复用三个过渡
+app 的页面布局；只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个 History 和一个
+EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，AssetKind 路由不会重开项目
+或重建 Undo。三个独立 app 暂时保留为领域开发和回归入口，移动/删除另行评审。
 
 ## M8：恢复、外部变化、拖放与导入
 

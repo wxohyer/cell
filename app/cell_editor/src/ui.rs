@@ -1,0 +1,495 @@
+use std::collections::BTreeMap;
+
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
+    UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
+};
+use eui_components::{
+    ActivityBar, ProjectExplorer, ProjectExplorerAction, Workbench, WorkbenchStylePatch,
+    register_declarative_factories,
+};
+use eui_winit::{EuiApplication, FrameOutput, PlatformCapabilities, WindowChromeHitTest};
+use math::Vec2;
+
+use crate::project_controller::{ProjectController, ProjectControllerOutcome};
+
+pub const APPLICATION_NAME: &str = "Cell Editor";
+const LAYOUT_XML: &str = include_str!("../ui/cell_editor.eui.xml");
+const LAYOUT_CSS: &str = include_str!("../ui/cell_editor.eui.css");
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy)]
+struct CellEditorIds {
+    workbench: WidgetId,
+    activity_bar: WidgetId,
+    primary_side_bar: WidgetId,
+    secondary_side_bar: WidgetId,
+    panel: WidgetId,
+    project_explorer: WidgetId,
+}
+
+pub struct CellEditor {
+    declarative: DeclarativeUi,
+    ids: CellEditorIds,
+    platform: PlatformCapabilities,
+    project_controller: ProjectController,
+}
+
+impl CellEditor {
+    pub fn new() -> Self {
+        let platform = PlatformCapabilities::current();
+        let mut factories = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut factories)
+            .expect("failed to register Cell Editor factories");
+        let theme = ThemeDefinition::dark()
+            .resolve()
+            .expect("Cell Editor theme must remain valid");
+        let mut declarative = DeclarativeUi::new_with_theme(
+            LAYOUT_XML,
+            LAYOUT_CSS,
+            &factories,
+            BTreeMap::from([
+                (
+                    "editor.workspace-caption".into(),
+                    UiValue::Text("Cell Editor · Unified Workbench".into()),
+                ),
+                (
+                    "editor.properties-empty".into(),
+                    UiValue::Text("请选择一个对象".into()),
+                ),
+                (
+                    "editor.active-status".into(),
+                    UiValue::Text(
+                        "Scene Editor · Hierarchy、Component、Prefab 与 Transform".into(),
+                    ),
+                ),
+            ]),
+            theme,
+            FontAtlas::default(),
+        )
+        .expect("failed to build Cell Editor layout");
+        let ids = CellEditorIds::from_output(declarative.output())
+            .expect("Cell Editor layout is missing required ids");
+        let project_controller = ProjectController::new();
+        declarative.view_model_mut().insert(
+            "editor.active-status".into(),
+            UiValue::Text(project_controller.active_editor_status()),
+        );
+        declarative.apply_bindings();
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(ids.project_explorer, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .expect("project-explorer id must reference ProjectExplorer")
+                    .set_model(project_controller.model().clone())
+                    .expect("project session projection must form a valid explorer model");
+                if let Some(state) = project_controller.restored_tree_state() {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .restore_tree_state(&state);
+                }
+            });
+        let mut app = Self {
+            declarative,
+            ids,
+            platform,
+            project_controller,
+        };
+        app.with_workbench_mut(|workbench| {
+            let chrome = workbench.chrome_mut();
+            chrome.application_name = APPLICATION_NAME.into();
+            chrome.status_left = "就绪".into();
+            chrome.status_right = "Cell Editor".into();
+            workbench.apply_style_patch(WorkbenchStylePatch {
+                title_bar_leading_inset: Some(platform.title_bar_leading_inset()),
+                ..WorkbenchStylePatch::default()
+            });
+        });
+        app
+    }
+
+    fn with_workbench_mut(&mut self, apply: impl FnOnce(&mut Workbench)) -> bool {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.workbench, |widget| {
+                let Some(workbench) = widget.as_any_mut().downcast_mut::<Workbench>() else {
+                    return false;
+                };
+                apply(workbench);
+                true
+            })
+            .unwrap_or(false)
+    }
+
+    fn reset_global_activity(&mut self) -> bool {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.activity_bar, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ActivityBar>()
+                    .is_some_and(|activity| activity.set_active_key(Some("project")))
+            })
+            .unwrap_or(false)
+    }
+
+    fn title_bar_drag_region(&self, position: Vec2) -> bool {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .is_some_and(|workbench| workbench.is_title_bar_drag_region(position))
+            })
+            .unwrap_or(false)
+    }
+
+    fn explorer_actions(&self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_explorer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectExplorer>()
+                    .expect("project-explorer id must reference ProjectExplorer")
+                    .actions_from_ui(action)
+            })
+            .unwrap_or_default()
+    }
+
+    fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
+        let outcome = self.project_controller.handle(action);
+        self.apply_project_outcome(outcome);
+    }
+
+    fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if outcome.model_changed || outcome.finish_rename {
+            let model = self.project_controller.model().clone();
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer");
+                    if outcome.model_changed {
+                        explorer
+                            .set_model(model)
+                            .expect("project diff must form a valid explorer model");
+                    }
+                    if outcome.finish_rename {
+                        explorer.finish_rename();
+                    }
+                },
+            );
+        }
+        self.with_workbench_mut(|workbench| {
+            workbench.chrome_mut().status_left = outcome.status;
+        });
+    }
+
+    fn handle_editor_command(&mut self, command: &str) {
+        let outcome = self.project_controller.activate_editor(command);
+        let status = self.project_controller.active_editor_status();
+        self.declarative
+            .view_model_mut()
+            .insert("editor.active-status".into(), UiValue::Text(status.clone()));
+        self.declarative
+            .view_model_mut()
+            .insert("editor.properties-empty".into(), UiValue::Text(status));
+        self.apply_project_outcome(outcome);
+    }
+
+    fn persist_explorer_state(&self) {
+        if let Some(state) =
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.project_explorer, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .tree_state()
+                })
+        {
+            self.project_controller.save_tree_state(&state);
+        }
+    }
+}
+
+impl Default for CellEditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EuiApplication for CellEditor {
+    fn init() -> Self {
+        Self::new()
+    }
+
+    fn runtime(&self) -> &UiRuntime {
+        self.declarative.runtime()
+    }
+
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        self.declarative.runtime_mut()
+    }
+
+    fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        if input.undo_requested() {
+            self.handle_explorer_action(ProjectExplorerAction::Undo);
+        } else if input.redo_requested() {
+            self.handle_explorer_action(ProjectExplorerAction::Redo);
+        }
+        let shortcut_action = if input.rename_requested() {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .begin_selected_rename_action()
+                },
+            )
+        } else if input.duplicate_requested() {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.project_explorer, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .selected_duplicate_action()
+                })
+        } else if input.delete_count() > 0 {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer");
+                    (explorer.rename_target().is_none())
+                        .then(|| explorer.request_selected_delete_action())
+                        .flatten()
+                },
+            )
+        } else {
+            None
+        }
+        .flatten();
+        if let Some(action) = shortcut_action {
+            self.handle_explorer_action(action);
+        }
+        if input.cancel_requested() {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .cancel_rename();
+                },
+            );
+        }
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        let mut changed = self.declarative.capture_bindings(&frame);
+        for action in &frame.actions {
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
+                && command.starts_with("editor-")
+            {
+                self.handle_editor_command(&command);
+                changed = true;
+            }
+            for explorer_action in self.explorer_actions(action) {
+                let persist_state = matches!(
+                    explorer_action,
+                    ProjectExplorerAction::Select { .. }
+                        | ProjectExplorerAction::Expanded { .. }
+                        | ProjectExplorerAction::Collapsed { .. }
+                        | ProjectExplorerAction::CollapseAll
+                );
+                self.handle_explorer_action(explorer_action);
+                if persist_state {
+                    self.persist_explorer_state();
+                }
+                changed = true;
+            }
+            if action.source == self.ids.activity_bar
+                && action.kind == UiActionKind::SelectionChanged
+                && matches!(
+                    &action.value,
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::Text(value)),
+                        ..
+                    } if value == "user" || value == "settings"
+                )
+            {
+                changed |= self.reset_global_activity();
+            }
+        }
+        let mesh_changed = changed || frame.mesh_changed;
+        let mesh = if changed {
+            self.declarative.apply_bindings();
+            self.declarative.runtime_mut().render(size)
+        } else {
+            frame.mesh
+        };
+        FrameOutput::new(mesh, mesh_changed)
+    }
+
+    fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+        if self.platform.supports_title_bar_overlay() && self.title_bar_drag_region(position) {
+            WindowChromeHitTest::DragRegion
+        } else {
+            WindowChromeHitTest::Client
+        }
+    }
+}
+
+impl CellEditorIds {
+    fn from_output(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
+                tag: "CellEditor".into(),
+                message: format!("required id '{name}' is missing"),
+            })
+        };
+        Ok(Self {
+            workbench: id("workbench")?,
+            activity_bar: id("activity-bar")?,
+            primary_side_bar: id("primary-side-bar")?,
+            secondary_side_bar: id("secondary-side-bar")?,
+            panel: id("empty-panel")?,
+            project_explorer: id("project-explorer")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui_components::{ActivityGroup, SideBarHost};
+
+    #[test]
+    fn unified_layout_owns_one_explorer_and_independent_page_structure() {
+        let app = CellEditor::new();
+        let scene = app.declarative.runtime().scene();
+        let activity = scene
+            .with_widget(app.ids.activity_bar, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ActivityBar>()
+                    .unwrap()
+                    .items()
+                    .iter()
+                    .map(|item| (item.key.clone(), item.group))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(
+            activity,
+            vec![
+                ("project".into(), ActivityGroup::Primary),
+                ("user".into(), ActivityGroup::Global),
+                ("settings".into(), ActivityGroup::Global),
+            ]
+        );
+        let primary = scene
+            .with_widget(app.ids.primary_side_bar, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        let secondary = scene
+            .with_widget(app.ids.secondary_side_bar, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(primary, vec!["project".to_owned()]);
+        assert_eq!(secondary, vec!["properties".to_owned()]);
+        assert!(
+            scene
+                .with_widget(app.ids.project_explorer, |widget| {
+                    widget.as_any().downcast_ref::<ProjectExplorer>().is_some()
+                })
+                .unwrap()
+        );
+        assert!(
+            scene
+                .with_widget(app.ids.panel, |widget| {
+                    widget.as_any().downcast_ref::<SideBarHost>().is_none()
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn unified_layout_renders_a_visible_first_frame() {
+        let mut app = CellEditor::new();
+        let mesh = app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+        assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn editor_switches_use_one_registry_without_rebuilding_explorer() {
+        let mut app = CellEditor::new();
+        let explorer_id = app.ids.project_explorer;
+        app.handle_editor_command("editor-blueprint");
+        assert!(
+            app.project_controller
+                .active_editor_status()
+                .contains("Blueprint")
+        );
+        app.handle_editor_command("editor-ui");
+        assert!(
+            app.project_controller
+                .active_editor_status()
+                .contains("UI Editor")
+        );
+        app.handle_editor_command("editor-scene");
+        assert!(
+            app.project_controller
+                .active_editor_status()
+                .contains("Scene Editor")
+        );
+        assert_eq!(app.ids.project_explorer, explorer_id);
+    }
+}

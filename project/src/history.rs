@@ -175,6 +175,10 @@ where
         Ok(())
     }
 
+    pub fn domain_adapter_count(&self) -> usize {
+        self.domain_adapters.len()
+    }
+
     pub async fn replace_policies_from_trusted_host(
         &mut self,
         policies: cell_permission::PolicySet,

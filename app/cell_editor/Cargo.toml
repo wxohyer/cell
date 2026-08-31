@@ -1,0 +1,35 @@
+[package]
+name = "cell_editor"
+version = "0.1.0"
+edition = "2024"
+default-run = "cell_editor"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = { workspace = true }
+cell_project = { workspace = true }
+cell_id = { workspace = true }
+cell_semantics = { workspace = true }
+cell_storage = { workspace = true }
+db = { path = "../../db" }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+editor = { path = "../../editor" }
+math = { path = "../../math" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+scene_editor = { path = "../../scene_editor" }
+ui_editor = { path = "../../ui_editor" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

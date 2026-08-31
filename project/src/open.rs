@@ -287,6 +287,15 @@ impl DesktopProjectSession {
             .register_domain_adapter(adapter)
             .map_err(DesktopProjectCommandError::Command)
     }
+
+    pub fn registered_domain_adapter_count(&self) -> usize {
+        self.resource.as_ref().map_or(0, |resource| {
+            resource
+                .lock()
+                .expect("project resource session poisoned")
+                .domain_adapter_count()
+        })
+    }
 }
 
 fn local_principal(project: db::ProjectId) -> PrincipalContext {

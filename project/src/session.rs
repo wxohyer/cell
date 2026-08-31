@@ -6,6 +6,12 @@ use crate::{
     ProjectRevision, ProjectSessionState, ProjectSnapshot,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectAccessMode {
+    ReadOnly,
+    Writable,
+}
+
 pub struct ProjectSessionCore {
     project_id: ProjectId,
     project_name: String,
@@ -42,13 +48,20 @@ impl ProjectSessionCore {
     }
 
     pub fn snapshot(&self) -> ProjectSnapshot {
+        self.snapshot_with_entries(Vec::new())
+    }
+
+    pub fn snapshot_with_entries(
+        &self,
+        entries: Vec<crate::ProjectEntrySnapshot>,
+    ) -> ProjectSnapshot {
         ProjectSnapshot::new(
             self.project_id,
             self.project_name.clone(),
             self.revision,
             self.state,
             self.history,
-            Vec::new(),
+            entries,
         )
     }
 

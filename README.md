@@ -42,7 +42,7 @@ cargo test --workspace --all-targets
 | `semantics/` | 跨领域语义快照、类型化 Action、Diff 与 Provider 协议 |
 | `permission/` | 全工作区共享的能力、作用域、策略与权限判定 |
 | `storage/` | 虚拟路径、跨平台字节存储、原子替换与范围读取 |
-| `project/` | UI 无关的项目会话 Revision、Command、Snapshot、Diff 与领域 Adapter 契约 |
+| `project/` | UI 无关的项目会话契约、MetadataOnly 打开、单写者租约与 Explorer 投影 |
 | `core/` | 全工作区共享的 ECS、运行时变量、命令与控制事件 |
 | `console/` | 平台无关的 Console 会话、脱敏历史、输出与补全展示模型 |
 | `math/` | 数学、几何、算法和网格基础类型 |

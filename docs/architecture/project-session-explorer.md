@@ -1,8 +1,8 @@
 # 项目会话、单一 Explorer 与统一事务系统
 
-> 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 已建立 `cell_project` 的
-> Revision、Command、Snapshot、Diff、Adapter 和内存状态机契约；真实工程会话、租约、持久化
-> 事务、恢复日志、统一编辑器和 Explorer 尚未实现。长期决策记录见
+> 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
+> MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影已经实现；资源写事务、Web
+> 跨 Tab 租约、恢复日志、统一编辑器和 Explorer Widget 尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -44,7 +44,8 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 范围 | 当前事实 | 与目标的差距 |
 | --- | --- | --- |
 | 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
-| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter 和内存状态机 | 尚未打开真实工程、持久化事务、记录真实历史或接入应用 |
+| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter 和内存状态机 | 尚未执行资源写事务、记录真实项目历史或接入应用 |
+| 只读项目会话 | Desktop 已实现 MetadataOnly 打开、规范化路径 Registry、非抢占单写者租约和 ExplorerSnapshot | 资源写事务、租约心跳/接管、Web 跨 Tab 租约和应用接入尚未实现 |
 | 资源目录 | `ResourceCatalog`、`AssetRecord`、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | Explorer 所需的目录投影、文件夹元数据和增量 Diff 尚未形成公共契约 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约 | 跨多个可编辑源文件与目录发布的完整项目事务仍需设计和实现 |
 | 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现 | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |

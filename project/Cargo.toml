@@ -12,7 +12,10 @@ cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../db" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+chrono = { workspace = true }
+pollster = { workspace = true }
+tempfile = { workspace = true }

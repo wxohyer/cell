@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
-> M2–M8 的 Stop Gate 推进。
+> M2–M8 的 Stop Gate 推进。M1 与 M2 已完成，当前进入 M3A。
 
 ## 目标
 
@@ -144,7 +144,7 @@ git diff --check
 
 不包含：任何 Rust、Cargo、XML、CSS 或运行时行为变更。
 
-## M1：`cell_project` 契约骨架（实施中）
+## M1：`cell_project` 契约骨架（已完成）
 
 目标：先固定 UI 无关的类型和依赖边界，不接 `db` 实际打开工程。
 
@@ -246,7 +246,7 @@ Stop Gate：依赖边界无领域/UI 反向依赖；所有拒绝路径 Revision 
 
 回退：单独 revert 该提交即可，不影响现有应用。
 
-## M2：只读会话、唯一 Session 与单写者
+## M2：只读会话、唯一 Session 与单写者（已完成）
 
 目标：可以安全打开现有 `.cell/`，输出 MetadataOnly Snapshot，但不允许资源写操作。
 

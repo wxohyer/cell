@@ -144,5 +144,6 @@ flowchart TD
 Blueprint、UI 与 Scene 当前仍以独立应用开发。关于后续统一为一个项目工作台、每项目只保留
 一个 ProjectSession、一个 Explorer 和一套项目级事务/撤销历史的详细提案，见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该架构已经批准，但
-`cell_project` 的 M1 Revision、Command、Snapshot、Diff、Adapter 和内存状态机契约已经建立；
-真实工程打开、单写者、统一 Explorer 和统一应用仍未实现，当前状态以源码和 Cargo 为准。
+`cell_project` 的 M1 契约和 M2 Desktop MetadataOnly 打开、进程内唯一 Session、单写者租约、
+Explorer 投影已经建立；资源写事务、Web 跨 Tab 租约、统一 Explorer 和统一应用仍未实现，当前
+状态以源码和 Cargo 为准。

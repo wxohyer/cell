@@ -3,6 +3,9 @@
 `animation` 提供曲线、缓动、轻量补间、目标绑定、动画序列和按帧调度。它只依赖
 `math` 等基础能力，可以由 EUI、渲染和应用层共同复用。
 
+详细的模块分层、依赖方向和 feature 规则见
+[Animation 架构](docs/architecture.md)。
+
 ## 职责
 
 - `core`：插值、缓动曲线、关键帧和时间工具；

@@ -1,8 +1,8 @@
 # 项目会话与 Explorer 实施计划
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
-> [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
-> M2–M8 的 Stop Gate 推进。M1、M2、M3A、M3B 和 M3C 已完成，当前进入 M4A。
+> [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C 和
+> M4A 已完成；后续严格按 Stop Gate 推进，当前进入 M4B。
 
 ## 目标
 
@@ -453,7 +453,7 @@ Stop Gate：三 app 无共享 XML/CSS；Explorer 数据来自 Session，不是�
 
 提交：`feat(workbench): mount explorer in the three editor apps`
 
-## M4A：同一存储后端内的资源事务
+## M4A：同一存储后端内的资源事务（已完成）
 
 目标：先建立可靠项目 ChangeSet，不同时解决 Content 多文件原子发布。
 
@@ -486,6 +486,10 @@ RestoreEntries、SetEntrypoint。操作范围限制在 ResourceCatalog/对象存
 AssetId 保持、Undo 后新操作清 Redo、历史预算。
 
 Stop Gate：任意注入失败后重新打开得到旧状态或明确 RecoveryRequired，不出现无标记半提交。
+
+实现说明：M4A 使用单个原子替换的 `project://session/resource-state.json` 验证隔离候选状态、
+ChangeSet、History 和失败重开的完整语义；它不宣称现有 `catalog.json` 与作者可见 Content 已经
+联合发布。后者严格留给 M4B staging 协议。
 
 提交：`feat(project): add reversible resource transactions`
 

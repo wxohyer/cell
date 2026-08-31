@@ -1,8 +1,9 @@
 # 项目会话、单一 Explorer 与统一事务系统
 
 > 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
-> MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer 和
-> 三个独立应用的只读接入已经实现；资源写事务、Web 跨 Tab 租约、恢复日志和统一编辑器尚未实现。长期决策记录见
+> MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer、
+> 三个独立应用的只读接入和 M4A 同后端资源事务已经实现；Content 联合发布、Web 跨 Tab 租约、
+> 恢复日志和统一编辑器尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -44,11 +45,11 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 范围 | 当前事实 | 与目标的差距 |
 | --- | --- | --- |
 | 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
-| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter 和内存状态机 | 尚未执行资源写事务、记录真实项目历史或接入应用 |
+| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter；M4A `ProjectResourceSession` 已执行资源元数据事务和统一 OperationHistory | 尚未把事务状态与 Desktop 权威 Catalog、Content staging 和应用修改 Action 联合发布 |
 | 只读项目会话 | Desktop 已实现 MetadataOnly 打开、规范化路径 Registry、非抢占单写者租约和 ExplorerSnapshot | 资源写事务、租约心跳/接管、Web 跨 Tab 租约和应用接入尚未实现 |
 | 资源目录 | `ResourceCatalog`、`AssetRecord`、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | Explorer 所需的目录投影、文件夹元数据和增量 Diff 尚未形成公共契约 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约 | 跨多个可编辑源文件与目录发布的完整项目事务仍需设计和实现 |
-| 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现 | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |
+| 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现；M4A 已用于 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint 和权限重检的 Undo/Redo | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
 | TreeView | M3A 已支持稳定 key、Glyph/SVG 图标、辅助文字、Badge、Tooltip、Activated、右键目标、键盘导航和视图状态 | 内联重命名、拖放和延迟子树协议由 ProjectExplorer/后续阶段实现 |

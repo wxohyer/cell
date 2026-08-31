@@ -4,7 +4,8 @@ use db::{AssetPath, ProjectId, ProjectManifest, ResourceCatalog};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState, ProjectRevision,
+    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState,
+    ProjectResourceState, ProjectRevision,
 };
 
 const DEFAULT_FOLDERS: &[&str] = &[
@@ -33,6 +34,31 @@ pub fn project_explorer_snapshot(
     revision: ProjectRevision,
     read_only: bool,
 ) -> ProjectExplorerSnapshot {
+    project_explorer_snapshot_with_folders(manifest, catalog, None, revision, read_only)
+}
+
+pub fn project_explorer_snapshot_from_resource_state(
+    manifest: &ProjectManifest,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    read_only: bool,
+) -> ProjectExplorerSnapshot {
+    project_explorer_snapshot_with_folders(
+        manifest,
+        &state.catalog,
+        Some(&state.folders),
+        revision,
+        read_only,
+    )
+}
+
+fn project_explorer_snapshot_with_folders(
+    manifest: &ProjectManifest,
+    catalog: &ResourceCatalog,
+    explicit_folders: Option<&BTreeSet<AssetPath>>,
+    revision: ProjectRevision,
+    read_only: bool,
+) -> ProjectExplorerSnapshot {
     let root = ProjectEntryRef::Project {
         id: manifest.project_id,
     };
@@ -40,6 +66,9 @@ pub fn project_explorer_snapshot(
         .iter()
         .map(|path| (*path).to_owned())
         .collect::<BTreeSet<_>>();
+    if let Some(explicit_folders) = explicit_folders {
+        folder_paths.extend(explicit_folders.iter().map(|path| path.as_str().to_owned()));
+    }
     for asset in catalog.assets.values() {
         let mut current = asset.path.as_str();
         while let Some((parent, _)) = current.rsplit_once('/') {
@@ -220,5 +249,32 @@ mod tests {
             10_000
         );
         assert_eq!(snapshot.generation, 0);
+    }
+
+    #[test]
+    fn resource_state_projection_includes_empty_explicit_folders() {
+        let mut ids = SequenceIdGenerator::default();
+        let project = ids.generate();
+        let manifest = ProjectManifest::new(project, "Folders");
+        let catalog = ResourceCatalog::new(project, "Folders");
+        let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        state
+            .folders
+            .insert(AssetPath::new("Documents/Empty").unwrap());
+
+        let snapshot = project_explorer_snapshot_from_resource_state(
+            &manifest,
+            &state,
+            ProjectRevision::new(3),
+            false,
+        );
+
+        assert!(snapshot.entries.iter().any(|entry| {
+            entry
+                .relative_path
+                .as_ref()
+                .is_some_and(|path| path.as_str() == "Documents/Empty")
+                && entry.kind == ProjectEntryKind::Folder
+        }));
     }
 }

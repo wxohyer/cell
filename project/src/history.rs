@@ -1,0 +1,532 @@
+use cell_id::{IdGenerator, SystemIdGenerator};
+use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, ScopePath};
+use cell_storage::{
+    AsyncStorage, OperationContext, StorageCapabilities, StorageScheme, VirtualPath,
+};
+use db::{HistoryLimits, OperationHistory, OperationHistoryError};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
+    ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
+    ProjectErrorCode, ProjectHistoryState, ProjectResourceState, ProjectRevision,
+    prepare_resource_change_set,
+};
+
+const RESOURCE_STATE_PATH: &str = "session/resource-state.json";
+const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredProjectResourceState {
+    schema_version: u32,
+    revision: ProjectRevision,
+    state: ProjectResourceState,
+}
+
+pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
+    storage: S,
+    ids: G,
+    state: ProjectResourceState,
+    revision: ProjectRevision,
+    history: OperationHistory<ProjectChangeSet>,
+    access_mode: ProjectAccessMode,
+}
+
+impl<S> ProjectResourceSession<S, SystemIdGenerator>
+where
+    S: AsyncStorage,
+{
+    pub async fn create_with_system_ids(
+        storage: S,
+        state: ProjectResourceState,
+        access_mode: ProjectAccessMode,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        Self::create(
+            storage,
+            state,
+            access_mode,
+            SystemIdGenerator,
+            HistoryLimits::default(),
+        )
+        .await
+    }
+
+    pub async fn open_with_system_ids(
+        storage: S,
+        access_mode: ProjectAccessMode,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        Self::open(
+            storage,
+            access_mode,
+            SystemIdGenerator,
+            HistoryLimits::default(),
+        )
+        .await
+    }
+}
+
+impl<S, G> ProjectResourceSession<S, G>
+where
+    S: AsyncStorage,
+    G: IdGenerator + Clone,
+{
+    pub async fn create(
+        storage: S,
+        state: ProjectResourceState,
+        access_mode: ProjectAccessMode,
+        ids: G,
+        limits: HistoryLimits,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        state.validate()?;
+        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
+        let session = Self {
+            storage,
+            ids,
+            state,
+            revision: ProjectRevision::INITIAL,
+            history: OperationHistory::new(limits),
+            access_mode,
+        };
+        session.persist(&session.state, session.revision).await?;
+        Ok(session)
+    }
+
+    pub async fn open(
+        storage: S,
+        access_mode: ProjectAccessMode,
+        ids: G,
+        limits: HistoryLimits,
+    ) -> Result<Self, ProjectResourceSessionError> {
+        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
+        let path = resource_state_path()?;
+        let bytes = storage
+            .read_async(&path, &OperationContext::default())
+            .await?;
+        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
+        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
+            return Err(ProjectResourceSessionError::UnsupportedSchema {
+                expected: RESOURCE_STATE_SCHEMA_VERSION,
+                actual: stored.schema_version,
+            });
+        }
+        stored.state.validate()?;
+        Ok(Self {
+            storage,
+            ids,
+            state: stored.state,
+            revision: stored.revision,
+            history: OperationHistory::new(limits),
+            access_mode,
+        })
+    }
+
+    pub fn state(&self) -> &ProjectResourceState {
+        &self.state
+    }
+
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
+    pub const fn revision(&self) -> ProjectRevision {
+        self.revision
+    }
+
+    pub const fn access_mode(&self) -> ProjectAccessMode {
+        self.access_mode
+    }
+
+    pub fn history_state(&self) -> ProjectHistoryState {
+        history_state(&self.history)
+    }
+
+    pub fn into_storage(self) -> S {
+        self.storage
+    }
+
+    pub fn prepare(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        self.validate_request(request)?;
+        if matches!(request.command, ProjectCommand::Undo | ProjectCommand::Redo) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "Undo and Redo are prepared from project history",
+            ));
+        }
+        let mut ids = self.ids.clone();
+        prepare_resource_change_set(
+            &self.state,
+            &request.command,
+            &request.label,
+            request.merge_key.clone(),
+            &mut ids,
+        )
+    }
+
+    pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        if let Err(error) = self.validate_request(request) {
+            return self.failure(request, error);
+        }
+        match request.command {
+            ProjectCommand::Undo => self.undo(request).await,
+            ProjectCommand::Redo => self.redo(request).await,
+            _ => {
+                let mut next_ids = self.ids.clone();
+                let change_set = match prepare_resource_change_set(
+                    &self.state,
+                    &request.command,
+                    &request.label,
+                    request.merge_key.clone(),
+                    &mut next_ids,
+                ) {
+                    Ok(change_set) => change_set,
+                    Err(error) => return self.failure(request, error),
+                };
+                if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+                    return self.failure(request, error);
+                }
+                if request.dry_run {
+                    return self.validated(request);
+                }
+                let forward = change_set.forward_changes().to_vec();
+                match self
+                    .commit_change_set(change_set, next_ids, forward, false)
+                    .await
+                {
+                    Ok((revision, changes, history)) => {
+                        self.applied(request, revision, changes, history)
+                    }
+                    Err(error) => self.failure(request, error),
+                }
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    pub async fn execute_with_operation_failure(
+        &mut self,
+        request: &ProjectCommandRequest,
+        applied_operations: usize,
+    ) -> ProjectCommandResult {
+        if let Err(error) = self.validate_request(request) {
+            return self.failure(request, error);
+        }
+        let mut next_ids = self.ids.clone();
+        let mut change_set = match prepare_resource_change_set(
+            &self.state,
+            &request.command,
+            &request.label,
+            request.merge_key.clone(),
+            &mut next_ids,
+        ) {
+            Ok(change_set) => change_set,
+            Err(error) => return self.failure(request, error),
+        };
+        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+            return self.failure(request, error);
+        }
+        if request.dry_run {
+            return self.validated(request);
+        }
+        change_set.inject_failure_after(applied_operations);
+        let changes = change_set.forward_changes().to_vec();
+        match self
+            .commit_change_set(change_set, next_ids, changes, false)
+            .await
+        {
+            Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
+            Err(error) => self.failure(request, error),
+        }
+    }
+
+    async fn undo(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        let Some(change_set) = self.history.next_undo() else {
+            return self.failure(
+                request,
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to undo"),
+            );
+        };
+        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+            return self.failure(request, error);
+        }
+        if request.dry_run {
+            return self.validated(request);
+        }
+        let changes = change_set.reverse_changes().to_vec();
+        match self.commit_history_move(changes, true).await {
+            Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
+            Err(error) => self.failure(request, error),
+        }
+    }
+
+    async fn redo(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        let Some(change_set) = self.history.next_redo() else {
+            return self.failure(
+                request,
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to redo"),
+            );
+        };
+        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+            return self.failure(request, error);
+        }
+        if request.dry_run {
+            return self.validated(request);
+        }
+        let changes = change_set.forward_changes().to_vec();
+        match self.commit_history_move(changes, false).await {
+            Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
+            Err(error) => self.failure(request, error),
+        }
+    }
+
+    async fn commit_change_set(
+        &mut self,
+        change_set: ProjectChangeSet,
+        next_ids: G,
+        changes: Vec<ProjectChange>,
+        _history_move: bool,
+    ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
+    {
+        let next_revision = self.next_revision()?;
+        let mut candidate_state = self.state.clone();
+        let mut candidate_history = self.history.clone();
+        candidate_history
+            .execute(&mut candidate_state, change_set)
+            .map_err(history_error)?;
+        candidate_state.validate().map_err(operation_error)?;
+        self.persist(&candidate_state, next_revision)
+            .await
+            .map_err(persistence_error)?;
+        self.state = candidate_state;
+        self.history = candidate_history;
+        self.ids = next_ids;
+        self.revision = next_revision;
+        Ok((next_revision, changes, self.history_state()))
+    }
+
+    async fn commit_history_move(
+        &mut self,
+        changes: Vec<ProjectChange>,
+        undo: bool,
+    ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
+    {
+        let next_revision = self.next_revision()?;
+        let mut candidate_state = self.state.clone();
+        let mut candidate_history = self.history.clone();
+        let changed = if undo {
+            candidate_history.undo(&mut candidate_state)
+        } else {
+            candidate_history.redo(&mut candidate_state)
+        }
+        .map_err(history_error)?;
+        if !changed {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                if undo {
+                    "nothing to undo"
+                } else {
+                    "nothing to redo"
+                },
+            ));
+        }
+        candidate_state.validate().map_err(operation_error)?;
+        self.persist(&candidate_state, next_revision)
+            .await
+            .map_err(persistence_error)?;
+        self.state = candidate_state;
+        self.history = candidate_history;
+        self.revision = next_revision;
+        Ok((next_revision, changes, self.history_state()))
+    }
+
+    fn validate_request(&self, request: &ProjectCommandRequest) -> Result<(), ProjectCommandError> {
+        if request.expected_revision != self.revision {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                format!(
+                    "expected revision {}, current revision {}",
+                    request.expected_revision.value(),
+                    self.revision.value()
+                ),
+            ));
+        }
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                "project resource session is read-only",
+            ));
+        }
+        Ok(())
+    }
+
+    fn authorize(
+        &self,
+        principal: &PrincipalContext,
+        capability: &str,
+    ) -> Result<(), ProjectCommandError> {
+        let capability = capability.parse::<CapabilityId>().map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+        })?;
+        let scope = project_scope(self.state.catalog.project_id)?;
+        let request = AuthorizationRequest::new(principal, &capability, &scope);
+        let decision = self.state.catalog.policies.authorize(request);
+        if decision.is_allowed() {
+            Ok(())
+        } else {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                format!("permission denied for {capability} on {scope}"),
+            ))
+        }
+    }
+
+    fn next_revision(&self) -> Result<ProjectRevision, ProjectCommandError> {
+        self.revision.next().map_err(|_| {
+            ProjectCommandError::new(
+                ProjectErrorCode::RevisionOverflow,
+                "project revision overflow",
+            )
+        })
+    }
+
+    async fn persist(
+        &self,
+        state: &ProjectResourceState,
+        revision: ProjectRevision,
+    ) -> Result<(), ProjectResourceSessionError> {
+        let bytes = serde_json::to_vec(&StoredProjectResourceState {
+            schema_version: RESOURCE_STATE_SCHEMA_VERSION,
+            revision,
+            state: state.clone(),
+        })?;
+        self.storage
+            .write_atomic_async(
+                &resource_state_path()?,
+                &bytes,
+                &OperationContext::default(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    fn validated(&self, request: &ProjectCommandRequest) -> ProjectCommandResult {
+        ProjectCommandResult {
+            command_id: request.command_id,
+            status: ProjectCommandStatus::Validated,
+            revision: self.revision,
+            diff: crate::ProjectDiff::empty(self.revision, self.history_state()),
+            history: self.history_state(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn applied(
+        &self,
+        request: &ProjectCommandRequest,
+        revision: ProjectRevision,
+        changes: Vec<ProjectChange>,
+        history: ProjectHistoryState,
+    ) -> ProjectCommandResult {
+        ProjectCommandResult {
+            command_id: request.command_id,
+            status: ProjectCommandStatus::Applied,
+            revision,
+            diff: crate::ProjectDiff {
+                from_revision: ProjectRevision::new(revision.value() - 1),
+                to_revision: revision,
+                changes,
+                history,
+            },
+            history,
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn failure(
+        &self,
+        request: &ProjectCommandRequest,
+        error: ProjectCommandError,
+    ) -> ProjectCommandResult {
+        let status = match error.code {
+            ProjectErrorCode::RevisionConflict => ProjectCommandStatus::Conflict,
+            ProjectErrorCode::Unsupported => ProjectCommandStatus::Unsupported,
+            _ => ProjectCommandStatus::Rejected,
+        };
+        ProjectCommandResult {
+            command_id: request.command_id,
+            status,
+            revision: self.revision,
+            diff: crate::ProjectDiff::empty(self.revision, self.history_state()),
+            history: self.history_state(),
+            diagnostics: vec![ProjectDiagnostic::new(error.code, error.message)],
+        }
+    }
+}
+
+fn history_state(history: &OperationHistory<ProjectChangeSet>) -> ProjectHistoryState {
+    ProjectHistoryState {
+        can_undo: history.can_undo(),
+        can_redo: history.can_redo(),
+        undo_len: history.undo_len(),
+        redo_len: history.redo_len(),
+    }
+}
+
+fn require_atomic_replace(
+    capabilities: StorageCapabilities,
+) -> Result<(), ProjectResourceSessionError> {
+    if capabilities.read_only || !capabilities.atomic_replace {
+        Err(ProjectResourceSessionError::AtomicReplaceRequired)
+    } else {
+        Ok(())
+    }
+}
+
+fn resource_state_path() -> Result<VirtualPath, cell_storage::StorageError> {
+    VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)
+}
+
+fn project_scope(project: db::ProjectId) -> Result<ScopePath, ProjectCommandError> {
+    "project"
+        .parse::<ScopePath>()
+        .and_then(|scope| scope.child(project.to_string()))
+        .map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+        })
+}
+
+fn history_error<E: std::error::Error>(error: OperationHistoryError<E>) -> ProjectCommandError {
+    match error {
+        OperationHistoryError::OperationTooLarge { estimated, limit } => ProjectCommandError::new(
+            ProjectErrorCode::InvalidRequest,
+            format!("operation history size {estimated} exceeds budget {limit}"),
+        ),
+        OperationHistoryError::Operation(error) => {
+            ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+        }
+    }
+}
+
+fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+}
+
+fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectResourceSessionError {
+    #[error(transparent)]
+    Storage(#[from] cell_storage::StorageError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Operation(#[from] crate::ProjectResourceOperationError),
+    #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
+    UnsupportedSchema { expected: u32, actual: u32 },
+    #[error("resource transaction storage must provide writable atomic replacement")]
+    AtomicReplaceRequired,
+}

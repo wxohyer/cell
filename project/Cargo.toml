@@ -10,12 +10,12 @@ cell_id = { workspace = true }
 cell_permission = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
+chrono = { workspace = true }
 db = { path = "../db" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
 pollster = { workspace = true }
 tempfile = { workspace = true }

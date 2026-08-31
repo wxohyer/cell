@@ -1,0 +1,756 @@
+use std::collections::BTreeSet;
+
+use cell_id::{IdGenerator, IdGeneratorExt};
+use chrono::Utc;
+use db::{AssetId, AssetPath, AssetRecord, ChangeSetId};
+
+use crate::{
+    ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError, ProjectDependencyImpact,
+    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState, ProjectErrorCode,
+    ProjectResourceState, ProjectResourceTombstone,
+};
+
+pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
+    state: &ProjectResourceState,
+    command: &ProjectCommand,
+    label: &str,
+    merge_key: Option<String>,
+    ids: &mut G,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    let mut after = state.clone();
+    let mut forward = Vec::new();
+    let mut reverse = Vec::new();
+    let mut affected = BTreeSet::new();
+    let mut blockers = BTreeSet::new();
+    let capability = match command {
+        ProjectCommand::CreateFolder { parent, name } => {
+            let path = child_path(&after, parent, name)?;
+            if !after.path_is_available(&path) {
+                return Err(path_conflict(&path));
+            }
+            after.folders.insert(path.clone());
+            let entry = folder_snapshot(after.catalog.project_id, path.clone());
+            forward.push(ProjectChange::EntryCreated {
+                entry: Box::new(entry.clone()),
+            });
+            reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            "project.resource.create"
+        }
+        ProjectCommand::CreateAsset { parent, name, kind } => {
+            let path = child_path(&after, parent, name)?;
+            if !after.path_is_available(&path) {
+                return Err(path_conflict(&path));
+            }
+            let id = ids.generate::<AssetId>();
+            let now = Utc::now();
+            let asset = AssetRecord {
+                id,
+                kind: kind.clone(),
+                path,
+                display_name: name.clone(),
+                tags: BTreeSet::new(),
+                current_revision: None,
+                created_at: now,
+                updated_at: now,
+            };
+            let entry = asset_snapshot(after.catalog.project_id, &asset);
+            after.catalog.assets.insert(id, asset);
+            affected.insert(id);
+            forward.push(ProjectChange::EntryCreated {
+                entry: Box::new(entry.clone()),
+            });
+            reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            "project.resource.create"
+        }
+        ProjectCommand::RenameEntry { target, name } => {
+            validate_name(name)?;
+            match target {
+                ProjectEntryRef::Asset { id } => {
+                    let asset = after
+                        .catalog
+                        .assets
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| not_found(format!("asset {id}")))?;
+                    let parent = parent_path(asset.path.as_str());
+                    let path = join_optional(parent, name)?;
+                    ensure_available_except(&after, &path, Some(*id), None)?;
+                    let mut renamed = asset.clone();
+                    renamed.path = path;
+                    renamed.display_name = name.clone();
+                    renamed.updated_at = Utc::now();
+                    after.catalog.assets.insert(*id, renamed);
+                    affected.insert(*id);
+                    forward.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: asset.display_name.clone(),
+                        after: name.clone(),
+                    });
+                    reverse.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: name.clone(),
+                        after: asset.display_name,
+                    });
+                }
+                ProjectEntryRef::Folder { path } => {
+                    if !after.folder_exists(path) {
+                        return Err(not_found(format!("folder {}", path.as_str())));
+                    }
+                    let parent = parent_path(path.as_str());
+                    let renamed = join_optional(parent, name)?;
+                    ensure_available_except(&after, &renamed, None, Some(path))?;
+                    rewrite_folder_prefix(&mut after, path, &renamed, &mut affected)?;
+                    forward.push(ProjectChange::EntryRenamed {
+                        target: target.clone(),
+                        before: leaf_name(path.as_str()).to_owned(),
+                        after: name.clone(),
+                    });
+                    reverse.push(ProjectChange::EntryRenamed {
+                        target: ProjectEntryRef::Folder {
+                            path: renamed.clone(),
+                        },
+                        before: name.clone(),
+                        after: leaf_name(path.as_str()).to_owned(),
+                    });
+                }
+                ProjectEntryRef::Project { .. } => {
+                    return Err(invalid(
+                        "project root cannot be renamed by a resource command",
+                    ));
+                }
+            }
+            "project.resource.rename"
+        }
+        ProjectCommand::MoveEntries {
+            targets,
+            destination,
+        } => {
+            validate_target_batch(targets)?;
+            let destination_path = destination_folder(&after, destination)?;
+            for target in targets {
+                match target {
+                    ProjectEntryRef::Asset { id } => {
+                        let asset = after
+                            .catalog
+                            .assets
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| not_found(format!("asset {id}")))?;
+                        let path = join_optional(
+                            destination_path.as_deref(),
+                            leaf_name(asset.path.as_str()),
+                        )?;
+                        ensure_available_except(&after, &path, Some(*id), None)?;
+                        let before_parent =
+                            entry_parent(after.catalog.project_id, asset.path.as_str());
+                        let mut moved = asset;
+                        moved.path = path;
+                        moved.updated_at = Utc::now();
+                        after.catalog.assets.insert(*id, moved);
+                        affected.insert(*id);
+                        forward.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(before_parent.clone()),
+                            after_parent: Some(destination.clone()),
+                        });
+                        reverse.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(destination.clone()),
+                            after_parent: Some(before_parent),
+                        });
+                    }
+                    ProjectEntryRef::Folder { path } => {
+                        if !after.folder_exists(path) {
+                            return Err(not_found(format!("folder {}", path.as_str())));
+                        }
+                        if destination_path.as_deref().is_some_and(|destination| {
+                            destination == path.as_str()
+                                || destination.starts_with(&format!("{}/", path.as_str()))
+                        }) {
+                            return Err(invalid("folder cannot be moved into itself"));
+                        }
+                        let moved =
+                            join_optional(destination_path.as_deref(), leaf_name(path.as_str()))?;
+                        ensure_available_except(&after, &moved, None, Some(path))?;
+                        let before_parent = entry_parent(after.catalog.project_id, path.as_str());
+                        rewrite_folder_prefix(&mut after, path, &moved, &mut affected)?;
+                        forward.push(ProjectChange::EntryMoved {
+                            target: target.clone(),
+                            before_parent: Some(before_parent.clone()),
+                            after_parent: Some(destination.clone()),
+                        });
+                        reverse.push(ProjectChange::EntryMoved {
+                            target: ProjectEntryRef::Folder { path: moved },
+                            before_parent: Some(destination.clone()),
+                            after_parent: Some(before_parent),
+                        });
+                    }
+                    ProjectEntryRef::Project { .. } => {
+                        return Err(invalid("project root cannot be moved"));
+                    }
+                }
+            }
+            "project.resource.move"
+        }
+        ProjectCommand::DuplicateAssets {
+            assets,
+            destination,
+        } => {
+            if assets.is_empty() {
+                return Err(invalid("at least one asset is required"));
+            }
+            let destination_path = destination_folder(&after, destination)?;
+            let mut unique = BTreeSet::new();
+            for id in assets {
+                if !unique.insert(*id) {
+                    return Err(invalid("duplicate asset selection"));
+                }
+                let source = after
+                    .catalog
+                    .assets
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| not_found(format!("asset {id}")))?;
+                let path = next_copy_path(&after, destination_path.as_deref(), &source.path)?;
+                let new_id = ids.generate::<AssetId>();
+                let now = Utc::now();
+                let mut duplicate = source;
+                duplicate.id = new_id;
+                duplicate.path = path;
+                duplicate.display_name = leaf_name(duplicate.path.as_str()).to_owned();
+                duplicate.created_at = now;
+                duplicate.updated_at = now;
+                let entry = asset_snapshot(after.catalog.project_id, &duplicate);
+                after.catalog.assets.insert(new_id, duplicate);
+                affected.insert(new_id);
+                forward.push(ProjectChange::EntryCreated {
+                    entry: Box::new(entry.clone()),
+                });
+                reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            }
+            "project.resource.duplicate"
+        }
+        ProjectCommand::DeleteEntries { targets } => {
+            validate_target_batch(targets)?;
+            let mut tombstones = Vec::with_capacity(targets.len());
+            for target in targets {
+                if after.tombstone(target).is_some() {
+                    return Err(invalid(format!("target {target:?} is already deleted")));
+                }
+                let tombstone = collect_tombstone(&after, target)?;
+                tombstones.push(tombstone);
+            }
+            let mut selected_assets = BTreeSet::new();
+            let mut selected_folders = BTreeSet::new();
+            for tombstone in &tombstones {
+                if tombstone
+                    .assets
+                    .iter()
+                    .any(|asset| !selected_assets.insert(asset.id))
+                    || tombstone
+                        .folders
+                        .iter()
+                        .any(|folder| !selected_folders.insert(folder.clone()))
+                {
+                    return Err(invalid(
+                        "overlapping entries cannot be deleted in one command",
+                    ));
+                }
+            }
+            let deleted_ids = tombstones
+                .iter()
+                .flat_map(|tombstone| tombstone.assets.iter().map(|asset| asset.id))
+                .collect::<BTreeSet<_>>();
+            for dependency in &after.catalog.dependencies {
+                if deleted_ids.contains(&dependency.target)
+                    && !deleted_ids.contains(&dependency.source)
+                    && after.catalog.assets.contains_key(&dependency.source)
+                {
+                    blockers.insert(dependency.source);
+                }
+            }
+            if !blockers.is_empty() {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    format!(
+                        "delete would break dependencies from {} active assets",
+                        blockers.len()
+                    ),
+                ));
+            }
+            affected.extend(deleted_ids);
+            for tombstone in tombstones {
+                for asset in &tombstone.assets {
+                    after.catalog.assets.remove(&asset.id);
+                }
+                for folder in &tombstone.folders {
+                    after.folders.remove(folder);
+                }
+                for role in tombstone.entrypoints.keys() {
+                    after.entrypoints.remove(role);
+                }
+                after.tombstones.push(tombstone.clone());
+                after
+                    .tombstones
+                    .sort_by(|left, right| left.target.cmp(&right.target));
+                forward.push(ProjectChange::EntryRemoved {
+                    target: tombstone.target.clone(),
+                });
+                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                    reverse.push(ProjectChange::EntryCreated {
+                        entry: Box::new(entry),
+                    });
+                }
+            }
+            "project.resource.delete"
+        }
+        ProjectCommand::RestoreEntries { targets } => {
+            validate_target_batch(targets)?;
+            for target in targets {
+                let tombstone = after
+                    .tombstone(target)
+                    .cloned()
+                    .ok_or_else(|| not_found(format!("tombstone for {target:?}")))?;
+                for folder in &tombstone.folders {
+                    if !after.path_is_available(folder) {
+                        return Err(path_conflict(folder));
+                    }
+                }
+                for asset in &tombstone.assets {
+                    if !after.path_is_available(&asset.path)
+                        || after.catalog.assets.contains_key(&asset.id)
+                    {
+                        return Err(path_conflict(&asset.path));
+                    }
+                }
+                for (role, asset) in &tombstone.entrypoints {
+                    if after.entrypoints.contains_key(role) {
+                        return Err(invalid(format!(
+                            "entrypoint role {role} is already assigned"
+                        )));
+                    }
+                    after.entrypoints.insert(role.clone(), *asset);
+                }
+                for folder in &tombstone.folders {
+                    after.folders.insert(folder.clone());
+                }
+                for asset in &tombstone.assets {
+                    after.catalog.assets.insert(asset.id, asset.clone());
+                    affected.insert(asset.id);
+                }
+                after
+                    .tombstones
+                    .retain(|candidate| &candidate.target != target);
+                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                    forward.push(ProjectChange::EntryCreated {
+                        entry: Box::new(entry),
+                    });
+                }
+                reverse.push(ProjectChange::EntryRemoved {
+                    target: target.clone(),
+                });
+            }
+            "project.resource.restore"
+        }
+        ProjectCommand::SetEntrypoint { role, asset } => {
+            validate_entrypoint_role(role)?;
+            if let Some(asset) = asset
+                && !after.catalog.assets.contains_key(asset)
+            {
+                return Err(not_found(format!("asset {asset}")));
+            }
+            let before = after.entrypoints.get(role).copied();
+            if before == *asset {
+                return Err(invalid("entrypoint is already set to that asset"));
+            }
+            match asset {
+                Some(asset) => {
+                    after.entrypoints.insert(role.clone(), *asset);
+                    affected.insert(*asset);
+                }
+                None => {
+                    after.entrypoints.remove(role);
+                }
+            }
+            forward.push(ProjectChange::EntrypointChanged {
+                role: role.clone(),
+                before,
+                after: *asset,
+            });
+            reverse.push(ProjectChange::EntrypointChanged {
+                role: role.clone(),
+                before: *asset,
+                after: before,
+            });
+            "project.resource.set_entrypoint"
+        }
+        _ => {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "command is not a reversible resource metadata operation",
+            ));
+        }
+    };
+
+    after.catalog.updated_at = Utc::now();
+    after.validate().map_err(operation_error)?;
+    let impact = ProjectDependencyImpact {
+        affected_assets: affected.into_iter().collect(),
+        blocking_dependents: blockers.into_iter().collect(),
+    };
+    Ok(ProjectChangeSet::from_states(
+        ids.generate::<ChangeSetId>(),
+        label,
+        merge_key,
+        state,
+        &after,
+        forward,
+        reverse,
+        capability,
+        impact,
+    ))
+}
+
+fn collect_tombstone(
+    state: &ProjectResourceState,
+    target: &ProjectEntryRef,
+) -> Result<ProjectResourceTombstone, ProjectCommandError> {
+    let (folders, assets) = match target {
+        ProjectEntryRef::Asset { id } => (
+            Vec::new(),
+            vec![
+                state
+                    .catalog
+                    .assets
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| not_found(format!("asset {id}")))?,
+            ],
+        ),
+        ProjectEntryRef::Folder { path } => {
+            if !state.folder_exists(path) {
+                return Err(not_found(format!("folder {}", path.as_str())));
+            }
+            let prefix = format!("{}/", path.as_str());
+            let folders = state
+                .folders
+                .iter()
+                .filter(|candidate| {
+                    candidate.as_str() == path.as_str() || candidate.as_str().starts_with(&prefix)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let assets = state
+                .catalog
+                .assets
+                .values()
+                .filter(|asset| asset.path.as_str().starts_with(&prefix))
+                .cloned()
+                .collect::<Vec<_>>();
+            (folders, assets)
+        }
+        ProjectEntryRef::Project { .. } => {
+            return Err(invalid("project root cannot be deleted"));
+        }
+    };
+    let ids = assets.iter().map(|asset| asset.id).collect::<BTreeSet<_>>();
+    let entrypoints = state
+        .entrypoints
+        .iter()
+        .filter(|(_, asset)| ids.contains(asset))
+        .map(|(role, asset)| (role.clone(), *asset))
+        .collect();
+    Ok(ProjectResourceTombstone {
+        target: target.clone(),
+        folders,
+        assets,
+        entrypoints,
+    })
+}
+
+fn rewrite_folder_prefix(
+    state: &mut ProjectResourceState,
+    before: &AssetPath,
+    after: &AssetPath,
+    affected: &mut BTreeSet<AssetId>,
+) -> Result<(), ProjectCommandError> {
+    let prefix = format!("{}/", before.as_str());
+    let folders = state
+        .folders
+        .iter()
+        .filter(|path| path.as_str() == before.as_str() || path.as_str().starts_with(&prefix))
+        .cloned()
+        .collect::<Vec<_>>();
+    let moving_folders = folders.iter().cloned().collect::<BTreeSet<_>>();
+    let outside_folders = state
+        .folders
+        .difference(&moving_folders)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let rewritten_folders = folders
+        .iter()
+        .map(|folder| {
+            let suffix = folder.as_str().strip_prefix(before.as_str()).unwrap();
+            AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if rewritten_folders
+        .iter()
+        .any(|path| outside_folders.contains(path))
+    {
+        return Err(path_conflict(
+            rewritten_folders
+                .iter()
+                .find(|path| outside_folders.contains(*path))
+                .expect("a colliding path was detected"),
+        ));
+    }
+    let moving_assets = state
+        .catalog
+        .assets
+        .values()
+        .filter(|asset| asset.path.as_str().starts_with(&prefix))
+        .map(|asset| asset.id)
+        .collect::<BTreeSet<_>>();
+    let outside_asset_paths = state
+        .catalog
+        .assets
+        .values()
+        .filter(|asset| !moving_assets.contains(&asset.id))
+        .map(|asset| asset.path.clone())
+        .collect::<BTreeSet<_>>();
+    for asset in state
+        .catalog
+        .assets
+        .values()
+        .filter(|asset| moving_assets.contains(&asset.id))
+    {
+        let suffix = asset.path.as_str().strip_prefix(before.as_str()).unwrap();
+        let rewritten =
+            AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)?;
+        if outside_folders.contains(&rewritten) || outside_asset_paths.contains(&rewritten) {
+            return Err(path_conflict(&rewritten));
+        }
+    }
+    for folder in &folders {
+        state.folders.remove(folder);
+    }
+    for folder in rewritten_folders {
+        state.folders.insert(folder);
+    }
+    for asset in state.catalog.assets.values_mut() {
+        if asset.path.as_str().starts_with(&prefix) {
+            let suffix = asset.path.as_str().strip_prefix(before.as_str()).unwrap();
+            asset.path =
+                AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)?;
+            asset.updated_at = Utc::now();
+            affected.insert(asset.id);
+        }
+    }
+    Ok(())
+}
+
+fn child_path(
+    state: &ProjectResourceState,
+    parent: &ProjectEntryRef,
+    name: &str,
+) -> Result<AssetPath, ProjectCommandError> {
+    validate_name(name)?;
+    let parent = destination_folder(state, parent)?;
+    join_optional(parent.as_deref(), name)
+}
+
+fn destination_folder(
+    state: &ProjectResourceState,
+    target: &ProjectEntryRef,
+) -> Result<Option<String>, ProjectCommandError> {
+    match target {
+        ProjectEntryRef::Project { id } if *id == state.catalog.project_id => Ok(None),
+        ProjectEntryRef::Folder { path } if state.folder_exists(path) => {
+            Ok(Some(path.as_str().to_owned()))
+        }
+        ProjectEntryRef::Project { .. } => Err(not_found("project root")),
+        ProjectEntryRef::Folder { path } => Err(not_found(format!("folder {}", path.as_str()))),
+        ProjectEntryRef::Asset { .. } => Err(invalid("destination must be a folder or project")),
+    }
+}
+
+fn validate_target_batch(targets: &[ProjectEntryRef]) -> Result<(), ProjectCommandError> {
+    if targets.is_empty() {
+        return Err(invalid("at least one target is required"));
+    }
+    let unique = targets.iter().cloned().collect::<BTreeSet<_>>();
+    if unique.len() != targets.len() {
+        return Err(invalid("duplicate target selection"));
+    }
+    let folders = targets
+        .iter()
+        .filter_map(|target| match target {
+            ProjectEntryRef::Folder { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if folders.iter().enumerate().any(|(index, left)| {
+        folders.iter().skip(index + 1).any(|right| {
+            left.starts_with(&format!("{right}/")) || right.starts_with(&format!("{left}/"))
+        })
+    }) {
+        return Err(invalid("nested folders cannot be selected in one command"));
+    }
+    Ok(())
+}
+
+fn ensure_available_except(
+    state: &ProjectResourceState,
+    path: &AssetPath,
+    asset: Option<AssetId>,
+    folder: Option<&AssetPath>,
+) -> Result<(), ProjectCommandError> {
+    if state
+        .catalog
+        .asset_by_path(path)
+        .is_some_and(|existing| Some(existing.id) != asset)
+        || (state.folder_exists(path) && folder != Some(path))
+    {
+        Err(path_conflict(path))
+    } else {
+        Ok(())
+    }
+}
+
+fn next_copy_path(
+    state: &ProjectResourceState,
+    destination: Option<&str>,
+    source: &AssetPath,
+) -> Result<AssetPath, ProjectCommandError> {
+    let leaf = leaf_name(source.as_str());
+    let (stem, extension) = leaf
+        .rsplit_once('.')
+        .map_or((leaf, ""), |(stem, extension)| (stem, extension));
+    for index in 1..=10_000 {
+        let suffix = if index == 1 {
+            " Copy".to_owned()
+        } else {
+            format!(" Copy {index}")
+        };
+        let leaf = if extension.is_empty() {
+            format!("{stem}{suffix}")
+        } else {
+            format!("{stem}{suffix}.{extension}")
+        };
+        let candidate = join_optional(destination, &leaf)?;
+        if state.path_is_available(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("could not allocate a duplicate asset name"))
+}
+
+fn tombstone_entries(
+    project_id: db::ProjectId,
+    tombstone: &ProjectResourceTombstone,
+) -> Vec<ProjectEntrySnapshot> {
+    let mut entries = tombstone
+        .folders
+        .iter()
+        .cloned()
+        .map(|path| folder_snapshot(project_id, path))
+        .collect::<Vec<_>>();
+    entries.extend(
+        tombstone
+            .assets
+            .iter()
+            .map(|asset| asset_snapshot(project_id, asset)),
+    );
+    entries
+}
+
+fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySnapshot {
+    ProjectEntrySnapshot {
+        key: ProjectEntryRef::Folder { path: path.clone() },
+        parent: Some(entry_parent(project_id, path.as_str())),
+        display_name: leaf_name(path.as_str()).to_owned(),
+        relative_path: Some(path),
+        kind: ProjectEntryKind::Folder,
+        state: ProjectEntryState::Clean,
+    }
+}
+
+fn asset_snapshot(project_id: db::ProjectId, asset: &AssetRecord) -> ProjectEntrySnapshot {
+    ProjectEntrySnapshot {
+        key: ProjectEntryRef::Asset { id: asset.id },
+        parent: Some(entry_parent(project_id, asset.path.as_str())),
+        display_name: asset.display_name.clone(),
+        relative_path: Some(asset.path.clone()),
+        kind: ProjectEntryKind::Asset {
+            asset_kind: asset.kind.clone(),
+        },
+        state: ProjectEntryState::Clean,
+    }
+}
+
+fn entry_parent(project_id: db::ProjectId, path: &str) -> ProjectEntryRef {
+    parent_path(path).map_or(ProjectEntryRef::Project { id: project_id }, |parent| {
+        ProjectEntryRef::Folder {
+            path: AssetPath::new(parent).expect("validated asset path has a valid parent"),
+        }
+    })
+}
+
+fn validate_name(name: &str) -> Result<(), ProjectCommandError> {
+    if name.is_empty()
+        || name.trim() != name
+        || name.len() > 255
+        || name.contains(['/', '\\', '\0'])
+        || matches!(name, "." | "..")
+    {
+        Err(invalid(format!("invalid entry name {name:?}")))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_entrypoint_role(role: &str) -> Result<(), ProjectCommandError> {
+    if !role.is_empty()
+        && role.len() <= 128
+        && role
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_' | b'.'))
+    {
+        Ok(())
+    } else {
+        Err(invalid(format!("invalid entrypoint role {role:?}")))
+    }
+}
+
+fn join_optional(parent: Option<&str>, leaf: &str) -> Result<AssetPath, ProjectCommandError> {
+    let value = parent.map_or_else(|| leaf.to_owned(), |parent| format!("{parent}/{leaf}"));
+    AssetPath::new(value).map_err(operation_error)
+}
+
+fn parent_path(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+fn leaf_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
+}
+
+fn invalid(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
+}
+
+fn not_found(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::TargetNotFound, message)
+}
+
+fn path_conflict(path: &AssetPath) -> ProjectCommandError {
+    ProjectCommandError::new(
+        ProjectErrorCode::PathConflict,
+        format!("path {} is already in use", path.as_str()),
+    )
+}
+
+fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}

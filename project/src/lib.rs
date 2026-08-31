@@ -3,10 +3,12 @@
 //! M1 intentionally contains no filesystem opening, write lease, EUI, or domain implementation.
 
 mod adapter;
+mod change_set;
 mod command;
 mod diff;
 mod error;
 mod explorer_projection;
+mod history;
 mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
@@ -14,20 +16,27 @@ mod lease;
 mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
+mod resource_operation;
 mod revision;
 mod session;
 mod snapshot;
+mod transaction;
 
 pub use adapter::{
     ProjectOperation, ProjectPrepareContext, ProjectResourceAdapter, ProjectTransactionContext,
 };
+pub use change_set::{ProjectChangeSet, ProjectDependencyImpact};
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
     ProjectCommandStatus,
 };
 pub use diff::{ProjectChange, ProjectDiff};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
-pub use explorer_projection::{ProjectExplorerSnapshot, project_explorer_snapshot};
+pub use explorer_projection::{
+    ProjectExplorerSnapshot, project_explorer_snapshot,
+    project_explorer_snapshot_from_resource_state,
+};
+pub use history::{ProjectResourceSession, ProjectResourceSessionError};
 pub use identity::ProjectEntryRef;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
@@ -35,12 +44,17 @@ pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWri
 pub use open::{DesktopProjectOpenError, DesktopProjectSession};
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::DesktopProjectSessionRegistry;
+pub use resource_operation::{
+    ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
+    ProjectResourceTombstone,
+};
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
 };
+pub(crate) use transaction::prepare_resource_change_set;
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;

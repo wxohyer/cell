@@ -73,6 +73,7 @@ pub enum OperationHistoryError<E: Error + 'static> {
 }
 
 /// Operation-based undo/redo storage with bounded memory and merge support.
+#[derive(Clone)]
 pub struct OperationHistory<O> {
     undo: Vec<O>,
     redo: Vec<O>,
@@ -114,6 +115,14 @@ impl<O> OperationHistory<O> {
 
     pub fn estimated_undo_bytes(&self) -> usize {
         self.undo_bytes
+    }
+
+    pub fn next_undo(&self) -> Option<&O> {
+        self.undo.last()
+    }
+
+    pub fn next_redo(&self) -> Option<&O> {
+        self.redo.last()
     }
 
     pub fn clear(&mut self) {

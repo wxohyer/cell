@@ -1,0 +1,648 @@
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
+use cell_project::{
+    ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
+    ProjectCommandStatus, ProjectEntryRef, ProjectErrorCode, ProjectResourceSession,
+    ProjectResourceState, ProjectRevision,
+};
+use cell_storage::MemoryStorage;
+use db::{AssetKind, AssetPath, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
+
+const CAPABILITIES: &[&str] = &[
+    "project.resource.create",
+    "project.resource.rename",
+    "project.resource.move",
+    "project.resource.duplicate",
+    "project.resource.delete",
+    "project.resource.restore",
+    "project.resource.set_entrypoint",
+];
+
+struct Fixture {
+    principal: PrincipalContext,
+    other_principal: PrincipalContext,
+    commands: SequenceIdGenerator,
+    session: ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
+    project: ProjectId,
+}
+
+impl Fixture {
+    async fn new(limits: HistoryLimits) -> Self {
+        let mut ids = SequenceIdGenerator::new(10_000);
+        let project = ids.generate();
+        let principal = PrincipalContext::new(ids.generate());
+        let other_principal = PrincipalContext::new(ids.generate());
+        let mut catalog = ResourceCatalog::new(project, "Transactions");
+        let scope = project_scope(project);
+        for capability in CAPABILITIES {
+            let policy: PolicyId = ids.generate();
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    policy,
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    scope.clone(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let session = ProjectResourceSession::create(
+            MemoryStorage::default(),
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(100_000),
+            limits,
+        )
+        .await
+        .unwrap();
+        Self {
+            principal,
+            other_principal,
+            commands: SequenceIdGenerator::new(200_000),
+            session,
+            project,
+        }
+    }
+
+    fn request(&mut self, command: ProjectCommand) -> ProjectCommandRequest {
+        let label = format!("{command:?}");
+        ProjectCommandRequest {
+            command_id: self.commands.generate::<ProjectCommandId>(),
+            expected_revision: self.session.revision(),
+            principal: self.principal.clone(),
+            label,
+            merge_key: None,
+            dry_run: false,
+            command,
+        }
+    }
+
+    async fn execute(&mut self, command: ProjectCommand) {
+        let request = self.request(command);
+        let result = self.session.execute(&request).await;
+        assert_eq!(
+            result.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            result.diagnostics
+        );
+        assert_eq!(
+            result.diff.from_revision.value() + 1,
+            result.revision.value()
+        );
+        assert_eq!(result.diff.to_revision, result.revision);
+    }
+}
+
+#[test]
+fn every_resource_command_is_reversible_and_preserves_asset_identity() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        fixture
+            .execute(ProjectCommand::CreateFolder {
+                parent: root.clone(),
+                name: "Scratch".into(),
+            })
+            .await;
+        let scratch = ProjectEntryRef::Folder {
+            path: AssetPath::new("Scratch").unwrap(),
+        };
+        fixture
+            .execute(ProjectCommand::CreateAsset {
+                parent: scratch,
+                name: "Player.blueprint".into(),
+                kind: AssetKind::Blueprint,
+            })
+            .await;
+        let asset = fixture
+            .session
+            .state()
+            .catalog
+            .asset_by_path(&AssetPath::new("Scratch/Player.blueprint").unwrap())
+            .unwrap()
+            .id;
+
+        fixture
+            .execute(ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Asset { id: asset },
+                name: "Hero.blueprint".into(),
+            })
+            .await;
+        fixture
+            .execute(ProjectCommand::MoveEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("Blueprints").unwrap(),
+                },
+            })
+            .await;
+        assert_eq!(
+            fixture.session.state().catalog.assets[&asset].path.as_str(),
+            "Blueprints/Hero.blueprint"
+        );
+
+        fixture
+            .execute(ProjectCommand::DuplicateAssets {
+                assets: vec![asset],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("Blueprints").unwrap(),
+                },
+            })
+            .await;
+        assert!(
+            fixture
+                .session
+                .state()
+                .catalog
+                .asset_by_path(&AssetPath::new("Blueprints/Hero Copy.blueprint").unwrap())
+                .is_some()
+        );
+
+        fixture
+            .execute(ProjectCommand::SetEntrypoint {
+                role: "main.blueprint".into(),
+                asset: Some(asset),
+            })
+            .await;
+        fixture
+            .execute(ProjectCommand::DeleteEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+            })
+            .await;
+        assert!(!fixture.session.state().catalog.assets.contains_key(&asset));
+        assert!(
+            !fixture
+                .session
+                .state()
+                .entrypoints
+                .contains_key("main.blueprint")
+        );
+
+        fixture.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            fixture.session.state().catalog.assets[&asset].id,
+            asset,
+            "undo must restore the same persistent asset identity"
+        );
+        assert_eq!(fixture.session.state().entrypoints["main.blueprint"], asset);
+        fixture.execute(ProjectCommand::Redo).await;
+        assert!(!fixture.session.state().catalog.assets.contains_key(&asset));
+
+        fixture
+            .execute(ProjectCommand::RestoreEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+            })
+            .await;
+        assert_eq!(fixture.session.state().catalog.assets[&asset].id, asset);
+        assert!(!fixture.session.history_state().can_redo);
+    });
+}
+
+#[test]
+fn folder_changes_are_atomic_and_dependency_impact_blocks_unsafe_delete() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        fixture
+            .execute(ProjectCommand::CreateFolder {
+                parent: root.clone(),
+                name: "Feature".into(),
+            })
+            .await;
+        let feature = ProjectEntryRef::Folder {
+            path: AssetPath::new("Feature").unwrap(),
+        };
+        fixture
+            .execute(ProjectCommand::CreateAsset {
+                parent: feature.clone(),
+                name: "Target.scene".into(),
+                kind: AssetKind::Scene,
+            })
+            .await;
+        fixture
+            .execute(ProjectCommand::CreateAsset {
+                parent: root.clone(),
+                name: "Source.blueprint".into(),
+                kind: AssetKind::Blueprint,
+            })
+            .await;
+        let target = fixture
+            .session
+            .state()
+            .catalog
+            .asset_by_path(&AssetPath::new("Feature/Target.scene").unwrap())
+            .unwrap()
+            .id;
+        let source = fixture
+            .session
+            .state()
+            .catalog
+            .asset_by_path(&AssetPath::new("Source.blueprint").unwrap())
+            .unwrap()
+            .id;
+        fixture
+            .session
+            .state()
+            .catalog
+            .dependencies
+            .is_empty()
+            .then_some(())
+            .unwrap();
+
+        // Recreate the session with one persisted dependency because catalog mutation is only
+        // allowed before the transaction session starts.
+        let mut state = fixture.session.state().clone();
+        state.catalog.dependencies.push(DependencyEdge {
+            source,
+            target,
+            pinned_revision: None,
+            role: "scene".into(),
+        });
+        let storage = MemoryStorage::default();
+        fixture.session = ProjectResourceSession::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(300_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+
+        let request = fixture.request(ProjectCommand::DeleteEntries {
+            targets: vec![feature.clone()],
+        });
+        let result = fixture.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Rejected);
+        assert_eq!(result.diagnostics[0].code, ProjectErrorCode::InvalidRequest);
+        assert!(fixture.session.state().catalog.assets.contains_key(&target));
+
+        fixture
+            .execute(ProjectCommand::DeleteEntries {
+                targets: vec![feature.clone(), ProjectEntryRef::Asset { id: source }],
+            })
+            .await;
+        assert!(!fixture.session.state().catalog.assets.contains_key(&target));
+        fixture
+            .execute(ProjectCommand::RestoreEntries {
+                targets: vec![feature],
+            })
+            .await;
+        assert_eq!(fixture.session.state().catalog.assets[&target].id, target);
+    });
+}
+
+#[test]
+fn revision_permission_path_and_dry_run_failures_have_zero_side_effects() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+
+        let mut stale = fixture.request(ProjectCommand::CreateFolder {
+            parent: root.clone(),
+            name: "Stale".into(),
+        });
+        stale.expected_revision = ProjectRevision::new(4);
+        let stale_result = fixture.session.execute(&stale).await;
+        assert_eq!(stale_result.status, ProjectCommandStatus::Conflict);
+
+        let mut denied = fixture.request(ProjectCommand::CreateFolder {
+            parent: root.clone(),
+            name: "Denied".into(),
+        });
+        denied.principal = fixture.other_principal.clone();
+        let denied_result = fixture.session.execute(&denied).await;
+        assert_eq!(denied_result.status, ProjectCommandStatus::Rejected);
+        assert_eq!(
+            denied_result.diagnostics[0].code,
+            ProjectErrorCode::PermissionDenied
+        );
+
+        let invalid = fixture.request(ProjectCommand::CreateFolder {
+            parent: root.clone(),
+            name: "../escape".into(),
+        });
+        assert_eq!(
+            fixture.session.execute(&invalid).await.status,
+            ProjectCommandStatus::Rejected
+        );
+
+        let mut dry_run = fixture.request(ProjectCommand::CreateFolder {
+            parent: root,
+            name: "Preview".into(),
+        });
+        dry_run.dry_run = true;
+        let dry_result = fixture.session.execute(&dry_run).await;
+        assert_eq!(dry_result.status, ProjectCommandStatus::Validated);
+        assert_eq!(fixture.session.revision(), ProjectRevision::INITIAL);
+        assert!(!fixture.session.history_state().can_undo);
+        assert!(
+            !fixture
+                .session
+                .state()
+                .folders
+                .contains(&AssetPath::new("Preview").unwrap())
+        );
+    });
+}
+
+#[test]
+fn operation_and_atomic_write_failures_preserve_old_state_after_reopen() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        let request = fixture.request(ProjectCommand::CreateFolder {
+            parent: root.clone(),
+            name: "HalfApplied".into(),
+        });
+        let failed = fixture
+            .session
+            .execute_with_operation_failure(&request, 1)
+            .await;
+        assert_eq!(failed.status, ProjectCommandStatus::Rejected);
+        assert_eq!(fixture.session.revision(), ProjectRevision::INITIAL);
+        assert!(!fixture.session.history_state().can_undo);
+        assert!(
+            !fixture
+                .session
+                .state()
+                .folders
+                .contains(&AssetPath::new("HalfApplied").unwrap())
+        );
+
+        fixture.session.storage().inject_next_write_failure();
+        let request = fixture.request(ProjectCommand::CreateFolder {
+            parent: root,
+            name: "NotPublished".into(),
+        });
+        let failed = fixture.session.execute(&request).await;
+        assert_eq!(failed.status, ProjectCommandStatus::Rejected);
+        assert_eq!(fixture.session.revision(), ProjectRevision::INITIAL);
+
+        let storage = fixture.session.into_storage();
+        let reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(400_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened.revision(), ProjectRevision::INITIAL);
+        assert!(
+            !reopened
+                .state()
+                .folders
+                .contains(&AssetPath::new("NotPublished").unwrap())
+        );
+    });
+}
+
+#[test]
+fn history_limits_trim_old_entries_and_new_edits_clear_redo() {
+    pollster::block_on(async {
+        let limits = HistoryLimits::new(2, 1024 * 1024).unwrap();
+        let mut fixture = Fixture::new(limits).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        for name in ["One", "Two", "Three"] {
+            fixture
+                .execute(ProjectCommand::CreateFolder {
+                    parent: root.clone(),
+                    name: name.into(),
+                })
+                .await;
+        }
+        assert_eq!(fixture.session.history_state().undo_len, 2);
+        fixture.execute(ProjectCommand::Undo).await;
+        assert!(fixture.session.history_state().can_redo);
+        fixture
+            .execute(ProjectCommand::CreateFolder {
+                parent: root,
+                name: "Four".into(),
+            })
+            .await;
+        assert!(!fixture.session.history_state().can_redo);
+    });
+}
+
+#[test]
+fn each_resource_operation_roundtrips_through_the_single_history() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::CreateFolder {
+                parent: root.clone(),
+                name: "Roundtrip".into(),
+            },
+        )
+        .await;
+        let folder = ProjectEntryRef::Folder {
+            path: AssetPath::new("Roundtrip").unwrap(),
+        };
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::CreateAsset {
+                parent: folder.clone(),
+                name: "Item.ui".into(),
+                kind: AssetKind::Custom("ui".into()),
+            },
+        )
+        .await;
+        let asset = fixture
+            .session
+            .state()
+            .catalog
+            .asset_by_path(&AssetPath::new("Roundtrip/Item.ui").unwrap())
+            .unwrap()
+            .id;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Asset { id: asset },
+                name: "Renamed.ui".into(),
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::MoveEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("UI").unwrap(),
+                },
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::DuplicateAssets {
+                assets: vec![asset],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("UI").unwrap(),
+                },
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::SetEntrypoint {
+                role: "main.ui".into(),
+                asset: Some(asset),
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::DeleteEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::RestoreEntries {
+                targets: vec![ProjectEntryRef::Asset { id: asset }],
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::RenameEntry {
+                target: folder.clone(),
+                name: "FolderRenamed".into(),
+            },
+        )
+        .await;
+        roundtrip(
+            &mut fixture,
+            ProjectCommand::MoveEntries {
+                targets: vec![ProjectEntryRef::Folder {
+                    path: AssetPath::new("FolderRenamed").unwrap(),
+                }],
+                destination: ProjectEntryRef::Folder {
+                    path: AssetPath::new("Documents").unwrap(),
+                },
+            },
+        )
+        .await;
+    });
+}
+
+#[test]
+fn every_injected_operation_position_rolls_back_and_budget_rejection_is_clean() {
+    pollster::block_on(async {
+        for position in 0..=2 {
+            let mut fixture = Fixture::new(HistoryLimits::default()).await;
+            let request = fixture.request(ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: fixture.project,
+                },
+                name: format!("Failure{position}"),
+            });
+            assert_eq!(
+                fixture
+                    .session
+                    .prepare(&request)
+                    .unwrap()
+                    .operations()
+                    .len(),
+                2
+            );
+            let result = fixture
+                .session
+                .execute_with_operation_failure(&request, position)
+                .await;
+            assert_eq!(result.status, ProjectCommandStatus::Rejected);
+            assert_eq!(fixture.session.revision(), ProjectRevision::INITIAL);
+            assert!(!fixture.session.history_state().can_undo);
+        }
+
+        let mut fixture = Fixture::new(HistoryLimits::new(10, 1).unwrap()).await;
+        let request = fixture.request(ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: fixture.project,
+            },
+            name: "TooLarge".into(),
+        });
+        let result = fixture.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Rejected);
+        assert_eq!(fixture.session.revision(), ProjectRevision::INITIAL);
+        assert!(!fixture.session.history_state().can_undo);
+    });
+}
+
+#[test]
+fn undo_rechecks_permission_and_same_name_conflicts_do_not_mutate_history() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let root = ProjectEntryRef::Project {
+            id: fixture.project,
+        };
+        fixture
+            .execute(ProjectCommand::CreateFolder {
+                parent: root.clone(),
+                name: "Unique".into(),
+            })
+            .await;
+        let before = fixture.session.state().clone();
+        let before_history = fixture.session.history_state();
+
+        let duplicate = fixture.request(ProjectCommand::CreateFolder {
+            parent: root,
+            name: "Unique".into(),
+        });
+        assert_eq!(
+            fixture.session.execute(&duplicate).await.status,
+            ProjectCommandStatus::Rejected
+        );
+        assert_eq!(fixture.session.state(), &before);
+        assert_eq!(fixture.session.history_state(), before_history);
+
+        let mut undo = fixture.request(ProjectCommand::Undo);
+        undo.principal = fixture.other_principal.clone();
+        let denied = fixture.session.execute(&undo).await;
+        assert_eq!(denied.status, ProjectCommandStatus::Rejected);
+        assert_eq!(
+            denied.diagnostics[0].code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert_eq!(fixture.session.state(), &before);
+        assert_eq!(fixture.session.history_state(), before_history);
+    });
+}
+
+async fn roundtrip(fixture: &mut Fixture, command: ProjectCommand) {
+    let before = fixture.session.state().clone();
+    fixture.execute(command).await;
+    let after = fixture.session.state().clone();
+    assert_ne!(before, after);
+    fixture.execute(ProjectCommand::Undo).await;
+    assert_eq!(fixture.session.state(), &before);
+    fixture.execute(ProjectCommand::Redo).await;
+    assert_eq!(fixture.session.state(), &after);
+}
+
+fn project_scope(project: ProjectId) -> ScopePath {
+    "project"
+        .parse::<ScopePath>()
+        .unwrap()
+        .child(project.to_string())
+        .unwrap()
+}

@@ -1,0 +1,205 @@
+use std::collections::BTreeSet;
+
+use db::{AssetId, ChangeSet, ChangeSetError, ChangeSetId, ReversibleOperation};
+
+use crate::{
+    ProjectChange, ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ProjectDependencyImpact {
+    pub affected_assets: Vec<AssetId>,
+    pub blocking_dependents: Vec<AssetId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectChangeSet {
+    pub id: ChangeSetId,
+    pub label: String,
+    pub merge_key: Option<String>,
+    pub affected_assets: Vec<AssetId>,
+    pub dependency_impact: ProjectDependencyImpact,
+    operations: ChangeSet<ProjectResourceOperation>,
+    forward_changes: Vec<ProjectChange>,
+    reverse_changes: Vec<ProjectChange>,
+    capability: String,
+}
+
+impl ProjectChangeSet {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_states(
+        id: ChangeSetId,
+        label: impl Into<String>,
+        merge_key: Option<String>,
+        before: &ProjectResourceState,
+        after: &ProjectResourceState,
+        forward_changes: Vec<ProjectChange>,
+        reverse_changes: Vec<ProjectChange>,
+        capability: impl Into<String>,
+        dependency_impact: ProjectDependencyImpact,
+    ) -> Self {
+        let label = label.into();
+        let mut operations = ChangeSet::new(id, label.clone());
+        if let Some(merge_key) = &merge_key {
+            operations = operations.with_merge_key(merge_key.clone());
+        }
+
+        let folder_paths = before
+            .folders
+            .union(&after.folders)
+            .cloned()
+            .collect::<Vec<_>>();
+        for path in folder_paths {
+            let before_present = before.folders.contains(&path);
+            let after_present = after.folders.contains(&path);
+            if before_present != after_present {
+                operations.push(ProjectResourceOperation::SetFolder {
+                    path,
+                    before: before_present,
+                    after: after_present,
+                });
+            }
+        }
+
+        let asset_ids = before
+            .catalog
+            .assets
+            .keys()
+            .chain(after.catalog.assets.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for id in asset_ids {
+            let old = before.catalog.assets.get(&id);
+            let new = after.catalog.assets.get(&id);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetAsset {
+                    id,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
+        }
+
+        let tombstone_targets = before
+            .tombstones
+            .iter()
+            .chain(&after.tombstones)
+            .map(|tombstone| tombstone.target.clone())
+            .collect::<BTreeSet<_>>();
+        for target in tombstone_targets {
+            let old = before.tombstone(&target);
+            let new = after.tombstone(&target);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetTombstone {
+                    target,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
+        }
+
+        let roles = before
+            .entrypoints
+            .keys()
+            .chain(after.entrypoints.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for role in roles {
+            let old = before.entrypoints.get(&role).copied();
+            let new = after.entrypoints.get(&role).copied();
+            if old != new {
+                operations.push(ProjectResourceOperation::SetEntrypoint {
+                    role,
+                    before: old,
+                    after: new,
+                });
+            }
+        }
+
+        if before.catalog.updated_at != after.catalog.updated_at {
+            operations.push(ProjectResourceOperation::SetCatalogUpdatedAt {
+                before: before.catalog.updated_at,
+                after: after.catalog.updated_at,
+            });
+        }
+
+        let affected_assets = dependency_impact.affected_assets.clone();
+        Self {
+            id,
+            label,
+            merge_key,
+            affected_assets,
+            dependency_impact,
+            operations,
+            forward_changes,
+            reverse_changes,
+            capability: capability.into(),
+        }
+    }
+
+    pub fn operations(&self) -> &[ProjectResourceOperation] {
+        self.operations.operations()
+    }
+
+    pub fn forward_changes(&self) -> &[ProjectChange] {
+        &self.forward_changes
+    }
+
+    pub fn reverse_changes(&self) -> &[ProjectChange] {
+        &self.reverse_changes
+    }
+
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
+
+    #[doc(hidden)]
+    pub fn inject_failure_after(&mut self, applied_operations: usize) {
+        let index = applied_operations.min(self.operations.operations().len());
+        let mut rebuilt = ChangeSet::new(self.id, self.label.clone());
+        if let Some(merge_key) = &self.merge_key {
+            rebuilt = rebuilt.with_merge_key(merge_key.clone());
+        }
+        for (operation_index, operation) in self.operations.operations().iter().cloned().enumerate()
+        {
+            if operation_index == index {
+                rebuilt.push(ProjectResourceOperation::InjectedFailure {
+                    message: format!("after operation {applied_operations}"),
+                });
+            }
+            rebuilt.push(operation);
+        }
+        if index == self.operations.operations().len() {
+            rebuilt.push(ProjectResourceOperation::InjectedFailure {
+                message: format!("after operation {applied_operations}"),
+            });
+        }
+        self.operations = rebuilt;
+    }
+}
+
+impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
+    type Error = ChangeSetError<ProjectResourceOperationError>;
+
+    fn apply(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        self.operations.apply(target)
+    }
+
+    fn revert(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        self.operations.revert(target)
+    }
+
+    fn estimated_bytes(&self) -> usize {
+        self.operations.estimated_bytes()
+            + self.affected_assets.len() * std::mem::size_of::<AssetId>()
+            + self.capability.len()
+    }
+
+    fn merge_key(&self) -> Option<&str> {
+        self.merge_key.as_deref()
+    }
+
+    fn try_merge(&mut self, _newer: &Self) -> bool {
+        false
+    }
+}

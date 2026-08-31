@@ -1,0 +1,375 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, Utc};
+use db::{AssetId, AssetPath, AssetRecord, ResourceCatalog, ReversibleOperation};
+use serde::{Deserialize, Serialize};
+
+use crate::ProjectEntryRef;
+
+const STANDARD_FOLDERS: &[&str] = &[
+    "UI",
+    "Blueprints",
+    "Documents",
+    "Scenes",
+    "Assets",
+    "Assets/Images",
+    "Assets/Fonts",
+    "Assets/Models",
+    "Assets/Materials",
+    "Assets/Audio",
+];
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectResourceTombstone {
+    pub target: ProjectEntryRef,
+    pub folders: Vec<AssetPath>,
+    pub assets: Vec<AssetRecord>,
+    pub entrypoints: BTreeMap<String, AssetId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectResourceState {
+    pub catalog: ResourceCatalog,
+    pub folders: BTreeSet<AssetPath>,
+    pub tombstones: Vec<ProjectResourceTombstone>,
+    pub entrypoints: BTreeMap<String, AssetId>,
+}
+
+impl ProjectResourceState {
+    pub fn new(
+        catalog: ResourceCatalog,
+        entrypoints: BTreeMap<String, AssetId>,
+    ) -> Result<Self, ProjectResourceOperationError> {
+        let mut folders = STANDARD_FOLDERS
+            .iter()
+            .map(|path| AssetPath::new(*path))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        for asset in catalog.assets.values() {
+            insert_parent_paths(&mut folders, asset.path.as_str())?;
+        }
+        let state = Self {
+            catalog,
+            folders,
+            tombstones: Vec::new(),
+            entrypoints,
+        };
+        state.validate()?;
+        Ok(state)
+    }
+
+    pub fn validate(&self) -> Result<(), ProjectResourceOperationError> {
+        let mut paths = BTreeSet::new();
+        for asset in self.catalog.assets.values() {
+            if !paths.insert(asset.path.clone()) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "duplicate active asset path {}",
+                    asset.path.as_str()
+                )));
+            }
+            if let Some(parent) = parent_path(asset.path.as_str()) {
+                let parent = AssetPath::new(parent)?;
+                if !self.folders.contains(&parent) {
+                    return Err(ProjectResourceOperationError::Invariant(format!(
+                        "asset {} has missing parent folder {}",
+                        asset.id,
+                        parent.as_str()
+                    )));
+                }
+            }
+        }
+        for folder in &self.folders {
+            if let Some(parent) = parent_path(folder.as_str()) {
+                let parent = AssetPath::new(parent)?;
+                if !self.folders.contains(&parent) {
+                    return Err(ProjectResourceOperationError::Invariant(format!(
+                        "folder {} has missing parent {}",
+                        folder.as_str(),
+                        parent.as_str()
+                    )));
+                }
+            }
+            if paths.contains(folder) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "folder and asset share path {}",
+                    folder.as_str()
+                )));
+            }
+        }
+        for (role, asset) in &self.entrypoints {
+            if !valid_entrypoint_role(role) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "invalid entrypoint role {role}"
+                )));
+            }
+            if !self.catalog.assets.contains_key(asset) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "entrypoint {role} refers to missing asset {asset}"
+                )));
+            }
+        }
+        let mut tombstones = BTreeSet::new();
+        for tombstone in &self.tombstones {
+            if !tombstones.insert(tombstone.target.clone()) {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "duplicate tombstone for {:?}",
+                    tombstone.target
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn tombstone(&self, target: &ProjectEntryRef) -> Option<&ProjectResourceTombstone> {
+        self.tombstones
+            .iter()
+            .find(|tombstone| &tombstone.target == target)
+    }
+
+    pub fn folder_exists(&self, path: &AssetPath) -> bool {
+        self.folders.contains(path)
+    }
+
+    pub fn path_is_available(&self, path: &AssetPath) -> bool {
+        !self.folders.contains(path) && self.catalog.asset_by_path(path).is_none()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ProjectResourceOperation {
+    SetFolder {
+        path: AssetPath,
+        before: bool,
+        after: bool,
+    },
+    SetAsset {
+        id: AssetId,
+        before: Option<Box<AssetRecord>>,
+        after: Option<Box<AssetRecord>>,
+    },
+    SetTombstone {
+        target: ProjectEntryRef,
+        before: Option<Box<ProjectResourceTombstone>>,
+        after: Option<Box<ProjectResourceTombstone>>,
+    },
+    SetEntrypoint {
+        role: String,
+        before: Option<AssetId>,
+        after: Option<AssetId>,
+    },
+    SetCatalogUpdatedAt {
+        before: DateTime<Utc>,
+        after: DateTime<Utc>,
+    },
+    InjectedFailure {
+        message: String,
+    },
+}
+
+impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
+    type Error = ProjectResourceOperationError;
+
+    fn apply(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        self.transition(target, false)
+    }
+
+    fn revert(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
+        self.transition(target, true)
+    }
+
+    fn estimated_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + match self {
+                Self::SetFolder { path, .. } => path.as_str().len(),
+                Self::SetAsset { before, after, .. } => {
+                    before.as_deref().map_or(0, estimate_asset)
+                        + after.as_deref().map_or(0, estimate_asset)
+                }
+                Self::SetTombstone { before, after, .. } => {
+                    before.as_deref().map_or(0, estimate_tombstone)
+                        + after.as_deref().map_or(0, estimate_tombstone)
+                }
+                Self::SetEntrypoint { role, .. } => role.len(),
+                Self::SetCatalogUpdatedAt { .. } => std::mem::size_of::<DateTime<Utc>>() * 2,
+                Self::InjectedFailure { message } => message.len(),
+            }
+    }
+}
+
+impl ProjectResourceOperation {
+    fn transition(
+        &self,
+        target: &mut ProjectResourceState,
+        reverse: bool,
+    ) -> Result<(), ProjectResourceOperationError> {
+        match self {
+            Self::SetFolder {
+                path,
+                before,
+                after,
+            } => set_presence(
+                &mut target.folders,
+                path,
+                if reverse { *after } else { *before },
+                if reverse { *before } else { *after },
+                "folder",
+            ),
+            Self::SetAsset { id, before, after } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                let actual = target.catalog.assets.get(id);
+                if actual != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "asset {id} changed while applying a prepared transaction"
+                    )));
+                }
+                match replacement {
+                    Some(asset) => {
+                        target.catalog.assets.insert(*id, (**asset).clone());
+                    }
+                    None => {
+                        target.catalog.assets.remove(id);
+                    }
+                }
+                Ok(())
+            }
+            Self::SetTombstone {
+                target: entry,
+                before,
+                after,
+            } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                let position = target
+                    .tombstones
+                    .iter()
+                    .position(|tombstone| &tombstone.target == entry);
+                let actual = position.map(|index| &target.tombstones[index]);
+                if actual != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "tombstone for {entry:?} changed while applying a prepared transaction"
+                    )));
+                }
+                if let Some(index) = position {
+                    target.tombstones.remove(index);
+                }
+                if let Some(tombstone) = replacement {
+                    target.tombstones.push((**tombstone).clone());
+                    target
+                        .tombstones
+                        .sort_by(|left, right| left.target.cmp(&right.target));
+                }
+                Ok(())
+            }
+            Self::SetEntrypoint {
+                role,
+                before,
+                after,
+            } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                if target.entrypoints.get(role).copied() != *expected {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "entrypoint {role} changed while applying a prepared transaction"
+                    )));
+                }
+                match replacement {
+                    Some(asset) => {
+                        target.entrypoints.insert(role.clone(), *asset);
+                    }
+                    None => {
+                        target.entrypoints.remove(role);
+                    }
+                }
+                Ok(())
+            }
+            Self::SetCatalogUpdatedAt { before, after } => {
+                let expected = if reverse { after } else { before };
+                let replacement = if reverse { before } else { after };
+                if &target.catalog.updated_at != expected {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "catalog timestamp changed while applying a prepared transaction".into(),
+                    ));
+                }
+                target.catalog.updated_at = *replacement;
+                Ok(())
+            }
+            Self::InjectedFailure { message } => {
+                Err(ProjectResourceOperationError::Injected(message.clone()))
+            }
+        }
+    }
+}
+
+fn set_presence<T: Ord + Clone>(
+    values: &mut BTreeSet<T>,
+    value: &T,
+    expected: bool,
+    replacement: bool,
+    kind: &str,
+) -> Result<(), ProjectResourceOperationError> {
+    if values.contains(value) != expected {
+        return Err(ProjectResourceOperationError::StateMismatch(format!(
+            "{kind} presence changed while applying a prepared transaction"
+        )));
+    }
+    if replacement {
+        values.insert(value.clone());
+    } else {
+        values.remove(value);
+    }
+    Ok(())
+}
+
+fn insert_parent_paths(
+    folders: &mut BTreeSet<AssetPath>,
+    path: &str,
+) -> Result<(), ProjectResourceOperationError> {
+    let mut current = path;
+    while let Some((parent, _)) = current.rsplit_once('/') {
+        folders.insert(AssetPath::new(parent)?);
+        current = parent;
+    }
+    Ok(())
+}
+
+fn parent_path(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+fn valid_entrypoint_role(role: &str) -> bool {
+    !role.is_empty()
+        && role.len() <= 128
+        && role
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_' | b'.'))
+}
+
+fn estimate_asset(asset: &AssetRecord) -> usize {
+    std::mem::size_of::<AssetRecord>()
+        + asset.path.as_str().len()
+        + asset.display_name.len()
+        + asset.tags.iter().map(String::len).sum::<usize>()
+}
+
+fn estimate_tombstone(tombstone: &ProjectResourceTombstone) -> usize {
+    std::mem::size_of::<ProjectResourceTombstone>()
+        + tombstone
+            .folders
+            .iter()
+            .map(|path| path.as_str().len())
+            .sum::<usize>()
+        + tombstone.assets.iter().map(estimate_asset).sum::<usize>()
+        + tombstone.entrypoints.keys().map(String::len).sum::<usize>()
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectResourceOperationError {
+    #[error(transparent)]
+    Resource(#[from] db::ResourceError),
+    #[error("prepared project resource state mismatch: {0}")]
+    StateMismatch(String),
+    #[error("project resource invariant failed: {0}")]
+    Invariant(String),
+    #[error("injected project resource operation failure: {0}")]
+    Injected(String),
+}

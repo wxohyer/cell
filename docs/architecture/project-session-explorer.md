@@ -2,8 +2,8 @@
 
 > 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
 > MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer、
-> 三个独立应用的只读接入、M4A 同后端资源事务和 M4B Catalog/Content 联合发布已经实现；Web
-> 跨 Tab 租约、外部变化恢复和统一编辑器尚未实现。长期决策记录见
+> 三个独立应用的可写 Explorer 接入、M4A 同后端资源事务、M4B Catalog/Content 联合发布和
+> M4C 全局资源历史已经实现；领域编辑器、Web 跨 Tab 租约、外部变化恢复和统一编辑器尚未实现。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -45,16 +45,16 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 范围 | 当前事实 | 与目标的差距 |
 | --- | --- | --- |
 | 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
-| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter；M4A `ProjectResourceSession` 已执行资源元数据事务和统一 OperationHistory | 尚未把事务状态与 Desktop 权威 Catalog、Content staging 和应用修改 Action 联合发布 |
-| 只读项目会话 | Desktop 已实现 MetadataOnly 打开、规范化路径 Registry、非抢占单写者租约和 ExplorerSnapshot | 资源写事务、租约心跳/接管、Web 跨 Tab 租约和应用接入尚未实现 |
-| 资源目录 | `ResourceCatalog`、`AssetRecord`、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | Explorer 所需的目录投影、文件夹元数据和增量 Diff 尚未形成公共契约 |
+| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter；M4A/M4B/M4C 已执行资源事务、联合发布和统一 OperationHistory | 尚未接 Blueprint/UI/Scene 领域 Adapter 与工作副本 |
+| Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 租约心跳/过期接管、Web 跨 Tab 租约和外部变化仍未实现 |
+| 资源目录 | `ResourceCatalog`、显式文件夹投影、tombstone、AssetRecord、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | 文件夹仍以规范化路径为身份；延迟子树与增量索引待大项目阶段 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调 | 大文件分块、跨 Tab 租约和外部写入合并仍未实现 |
-| 操作历史 | `db::OperationHistory`、`ChangeSet` 与 `ReversibleOperation` 已实现；M4A 已用于 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint 和权限重检的 Undo/Redo | 尚未统一接入 Explorer、Blueprint、UI 与 Scene |
+| 操作历史 | M4C 已把三个 Explorer 的 Create/Rename/Duplicate/Delete/Undo/Redo 接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | Blueprint、UI 与 Scene 领域写操作尚未接入 |
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
-| TreeView | M3A 已支持稳定 key、Glyph/SVG 图标、辅助文字、Badge、Tooltip、Activated、右键目标、键盘导航和视图状态 | 内联重命名、拖放和延迟子树协议由 ProjectExplorer/后续阶段实现 |
-| ProjectExplorer | M3B 已实现纯 ViewModel、树投影、只读状态、Preview/Pinned/Context/Refresh/Collapse Action、声明式 factory 和 10k 模型测试；M3C 已由三个应用各自把 Session Snapshot 投影为同一组件 | 尚未接资源写 Action；视图状态持久化随 M4C 修改控制器一起完成 |
-| 应用 | 三个 Workbench 应用分别拥有自己的 Rust UI、XML、CSS 和薄 ProjectExplorerController，并可通过 `CELL_PROJECT_PATH` 只读打开同一工程 | 尚未接入领域编辑器与项目写事务；最终统一组合根尚未创建 |
+| TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
+| ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
+| 应用 | 三个 Workbench 分别拥有自己的 Rust UI、XML、CSS 和本地 ProjectExplorerController；可通过 `CELL_PROJECT_PATH` 可写打开，视图状态按 ProjectId + app key 写 `user://` | 尚未接入领域编辑器；最终统一组合根尚未创建 |
 | 恢复与发布 | M4B 已实现带 generation、before/after、phase 和完成标记的资源提交 journal，以及 Applied/Reverted 幂等重放 | 归档、发布包挂载、租约失效和外部变化恢复仍未实现 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。

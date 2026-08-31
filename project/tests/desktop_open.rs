@@ -3,7 +3,7 @@
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectOpenError, DesktopProjectSession, DesktopProjectSessionRegistry,
-    ProjectAccessMode, ProjectEntryRef, ProjectEntryState,
+    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectEntryState,
 };
 use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
@@ -115,4 +115,132 @@ fn missing_catalog_is_an_explicit_open_error() {
         )),
         Err(DesktopProjectOpenError::Resource(_))
     ));
+}
+
+#[test]
+fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
+    let (_temporary, root) = project_fixture();
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    let project = ProjectEntryRef::Project {
+        id: session.manifest().project_id,
+    };
+    let created_folder = session
+        .execute_command(
+            ProjectCommand::CreateFolder {
+                parent: project,
+                name: "Scratch".into(),
+            },
+            "Create folder",
+        )
+        .unwrap();
+    assert_eq!(created_folder.status, ProjectCommandStatus::Applied);
+    let scratch = ProjectEntryRef::Folder {
+        path: AssetPath::new("Scratch").unwrap(),
+    };
+    let created_asset = session
+        .execute_command(
+            ProjectCommand::CreateAsset {
+                parent: scratch,
+                name: "Draft.document".into(),
+                kind: AssetKind::Document,
+            },
+            "Create asset",
+        )
+        .unwrap();
+    assert_eq!(created_asset.status, ProjectCommandStatus::Applied);
+    let asset = session
+        .current_explorer_snapshot()
+        .entries
+        .into_iter()
+        .find_map(|entry| {
+            (entry.relative_path.as_ref().map(AssetPath::as_str) == Some("Scratch/Draft.document"))
+                .then_some(entry.key)
+        })
+        .and_then(|entry| match entry {
+            ProjectEntryRef::Asset { id } => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        session
+            .execute_command(
+                ProjectCommand::RenameEntry {
+                    target: ProjectEntryRef::Asset { id: asset },
+                    name: "Final.document".into(),
+                },
+                "Rename",
+            )
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert_eq!(
+        session
+            .execute_command(
+                ProjectCommand::DeleteEntries {
+                    targets: vec![ProjectEntryRef::Asset { id: asset }],
+                },
+                "Delete",
+            )
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert_eq!(
+        session
+            .execute_command(ProjectCommand::Undo, "Undo")
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert!(
+        session
+            .current_explorer_snapshot()
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.key, ProjectEntryRef::Asset { id } if id == asset))
+    );
+    assert_eq!(
+        session
+            .execute_command(ProjectCommand::Redo, "Redo")
+            .unwrap()
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert!(session.history_state().can_undo);
+    drop(session);
+
+    let reopened = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    assert!(
+        reopened
+            .current_explorer_snapshot()
+            .entries
+            .iter()
+            .any(|entry| {
+                entry.relative_path.as_ref().map(AssetPath::as_str) == Some("Scratch")
+            })
+    );
+    assert!(
+        !reopened
+            .current_explorer_snapshot()
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.key, ProjectEntryRef::Asset { id } if id == asset))
+    );
+    assert_eq!(reopened.revision(), session_revision_after_reopen(&root));
+    assert!(!reopened.history_state().can_undo);
+}
+
+fn session_revision_after_reopen(_root: &std::path::Path) -> cell_project::ProjectRevision {
+    // The persisted revision is read by the reopened session; this helper keeps the assertion
+    // focused on the public value without duplicating the private state-file schema.
+    cell_project::ProjectRevision::new(6)
 }

@@ -2,7 +2,7 @@
 
 ## 元数据
 
-- 状态：`approved`
+- 状态：`implemented`
 - 最后更新：2026-08-31
 - 目标平台：macOS / Windows / Linux / Web
 - 目标区域：Workbench Primary Side Bar
@@ -12,8 +12,8 @@
 - 关联 ADR：[ADR-0017](../../adr/0017-project-session-single-explorer.md)
 - 参考：VS Code Explorer 的空间组织和文件操作逻辑
 
-本文是已批准的 UI 行为规范，但不表示 `ProjectExplorer`、TreeView 扩展、文件事务或统一应用
-已经实现。实现状态以 crate README、Cargo 和实际源码为准。
+本文是已批准的 UI 行为规范。M3/M4 已实现 `ProjectExplorer`、TreeView 扩展、资源事务和三个
+独立应用接入；领域编辑器与最终统一应用仍以 crate README、Cargo 和实际源码为准。
 
 ## 目标
 
@@ -36,7 +36,7 @@
 
 ```text
 ┌────────────────────────────────────┐
-│ EXPLORER               ＋ ▣ ↻  …  │ 35 px
+│ EXPLORER  F+ A+ R D X ← → C ↻    │ 35 px
 ├────────────────────────────────────┤
 │ ▼ MyProject.cell                   │
 │   ▼ UI                             │
@@ -56,10 +56,13 @@
 
 顶部工具栏：
 
-1. 新建资源；
-2. 新建文件夹；
-3. 刷新；
-4. More 菜单：Collapse All、过滤、显示系统文件、Reveal Native 等。
+1. 新建文件夹、新建通用资源；
+2. 重命名、复制、二次确认删除；
+3. 项目级 Undo/Redo；
+4. Collapse All 与刷新。
+
+首版以紧凑文字符号保证字体可用性；类型菜单、过滤、显示系统文件和 Reveal Native 仍属于后续
+More 菜单。
 
 第一版不显示 VS Code 的 Open Editors 分组；打开资源由 Workbench Editor Tab 表达，避免同一信息
 重复出现。后续如需要最近打开资源，单独评审。
@@ -232,7 +235,7 @@ Explorer 视图状态；只有出现文件夹引用、独立 ACL 或跨会话稳
 
 - F2、慢速二次点击或菜单进入；
 - 输入框只替换名称部分，扩展名是否可编辑由资源类型决定；
-- Enter 提交，Escape 取消，失焦默认提交还是取消需评审；
+- Enter 提交，Escape 或失焦取消；
 - 提交前做字符、保留名、同名冲突、路径长度和权限校验；
 - 异步提交期间显示 Pending，不提前改变 stable key；
 - 失败恢复原显示名并展示原因；
@@ -412,12 +415,12 @@ XML/CSS 仍属于各应用；ProjectExplorer 的内部交互和 ViewModel 契约
 
 - [x] 架构提案已批准并记录 ADR；
 - [x] 当前能力与目标能力边界明确；
-- [ ] 三个应用共享组件而不共享布局文件；
-- [ ] 所有修改 Action 路由到 ProjectSession；
+- [x] 三个应用共享组件而不共享布局文件；
+- [x] 所有已实现修改 Action 路由到 ProjectSession；
 - [x] 资源 ID、路径和目录投影规则明确；
 - [x] 空、加载、错误、只读和冲突状态已覆盖；
 - [x] 键盘、无障碍和上下文菜单已定义；
-- [ ] 1k/10k 节点性能 Fixture 已建立；
+- [x] 1k/10k 节点性能 Fixture 已建立；
 - [ ] Desktop/Web 构建通过；
 - [ ] 三个独立应用完成视觉检查；
 - [ ] 最终统一应用验证只有一个 Explorer。

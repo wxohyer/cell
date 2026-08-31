@@ -10,10 +10,13 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow = { workspace = true }
 cell_project = { workspace = true }
+cell_storage = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 math = { path = "../../math" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 db = { path = "../../db" }
@@ -22,3 +25,7 @@ pollster = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"
 wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+cell_id = { workspace = true }
+tempfile = { workspace = true }

@@ -42,7 +42,7 @@ pub use identity::ProjectEntryRef;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
 #[cfg(not(target_arch = "wasm32"))]
-pub use open::{DesktopProjectOpenError, DesktopProjectSession};
+pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession};
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::DesktopProjectSessionRegistry;
 pub use resource_operation::{

@@ -1,12 +1,30 @@
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use cell_storage::{DesktopFsStorage, StorageScheme};
+use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+use cell_permission::{
+    Effect, PolicyId, PolicyRule, PrincipalContext, PrincipalId, ScopePath, SubjectSelector,
+};
+use cell_storage::{DesktopFsStorage, StorageError, StorageScheme};
 use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
 
 use crate::{
-    ProjectAccessMode, ProjectExplorerSnapshot, ProjectRevision, ProjectSessionCore,
+    ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
+    ProjectCommandResult, ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
+    ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionCore,
     ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
+    project_explorer_snapshot_from_resource_state,
 };
+
+const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
+    "project.resource.create",
+    "project.resource.rename",
+    "project.resource.move",
+    "project.resource.duplicate",
+    "project.resource.delete",
+    "project.resource.restore",
+    "project.resource.set_entrypoint",
+];
 
 pub struct DesktopProjectSession {
     root: PathBuf,
@@ -15,6 +33,9 @@ pub struct DesktopProjectSession {
     access_mode: ProjectAccessMode,
     snapshot: ProjectSnapshot,
     explorer: ProjectExplorerSnapshot,
+    principal: PrincipalContext,
+    resource: Option<Mutex<ProjectResourceSession<DesktopFsStorage>>>,
+    command_ids: Mutex<SystemIdGenerator>,
     _lease: Option<ProjectWriteLease>,
 }
 
@@ -45,6 +66,41 @@ impl DesktopProjectSession {
                 workspace.manifest().project_id,
             )?),
         };
+        let principal = local_principal(workspace.manifest().project_id);
+        let resource = if access_mode == ProjectAccessMode::Writable {
+            let root_storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, workspace.layout().root())
+                .build()?;
+            let session = match ProjectResourceSession::open_with_system_ids(
+                root_storage,
+                ProjectAccessMode::Writable,
+            )
+            .await
+            {
+                Ok(session) => session,
+                Err(ProjectResourceSessionError::Storage(StorageError::NotFound(_))) => {
+                    let root_storage = DesktopFsStorage::builder()
+                        .mount(StorageScheme::Project, workspace.layout().root())
+                        .build()?;
+                    let mut writable_catalog = catalog.clone();
+                    bootstrap_local_permissions(&mut writable_catalog, &principal)?;
+                    let state = ProjectResourceState::new(
+                        writable_catalog,
+                        workspace.manifest().entrypoints.clone(),
+                    )?;
+                    ProjectResourceSession::create_with_system_ids(
+                        root_storage,
+                        state,
+                        ProjectAccessMode::Writable,
+                    )
+                    .await?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            Some(Mutex::new(session))
+        } else {
+            None
+        };
         let mut core = ProjectSessionCore::new(
             workspace.manifest().project_id,
             workspace.manifest().name.clone(),
@@ -53,11 +109,24 @@ impl DesktopProjectSession {
             ProjectAccessMode::ReadOnly => crate::ProjectSessionState::ReadOnly,
             ProjectAccessMode::Writable => crate::ProjectSessionState::Writable,
         });
-        let explorer = project_explorer_snapshot(
-            workspace.manifest(),
-            &catalog,
-            ProjectRevision::INITIAL,
-            access_mode == ProjectAccessMode::ReadOnly,
+        let explorer = resource.as_ref().map_or_else(
+            || {
+                project_explorer_snapshot(
+                    workspace.manifest(),
+                    &catalog,
+                    ProjectRevision::INITIAL,
+                    true,
+                )
+            },
+            |resource| {
+                let resource = resource.lock().expect("project resource session poisoned");
+                project_explorer_snapshot_from_resource_state(
+                    workspace.manifest(),
+                    resource.state(),
+                    resource.revision(),
+                    false,
+                )
+            },
         );
         let snapshot = core.snapshot_with_entries(explorer.entries.clone());
         Ok(Self {
@@ -67,6 +136,9 @@ impl DesktopProjectSession {
             access_mode,
             snapshot,
             explorer,
+            principal,
+            resource,
+            command_ids: Mutex::new(SystemIdGenerator),
             _lease: lease,
         })
     }
@@ -94,6 +166,108 @@ impl DesktopProjectSession {
     pub fn explorer_snapshot(&self) -> &ProjectExplorerSnapshot {
         &self.explorer
     }
+
+    pub fn current_explorer_snapshot(&self) -> ProjectExplorerSnapshot {
+        self.resource.as_ref().map_or_else(
+            || self.explorer.clone(),
+            |resource| {
+                let resource = resource.lock().expect("project resource session poisoned");
+                project_explorer_snapshot_from_resource_state(
+                    &self.manifest,
+                    resource.state(),
+                    resource.revision(),
+                    false,
+                )
+            },
+        )
+    }
+
+    pub fn history_state(&self) -> ProjectHistoryState {
+        self.resource
+            .as_ref()
+            .map_or_else(ProjectHistoryState::default, |resource| {
+                resource
+                    .lock()
+                    .expect("project resource session poisoned")
+                    .history_state()
+            })
+    }
+
+    pub fn revision(&self) -> ProjectRevision {
+        self.resource
+            .as_ref()
+            .map_or(ProjectRevision::INITIAL, |resource| {
+                resource
+                    .lock()
+                    .expect("project resource session poisoned")
+                    .revision()
+            })
+    }
+
+    pub fn execute_command(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+    ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or(DesktopProjectCommandError::ReadOnly)?;
+        let command_id = self
+            .command_ids
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .generate::<ProjectCommandId>();
+        let mut resource = resource
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        let request = ProjectCommandRequest {
+            command_id,
+            expected_revision: resource.revision(),
+            principal: self.principal.clone(),
+            label: label.into(),
+            merge_key: None,
+            dry_run: false,
+            command,
+        };
+        Ok(pollster::block_on(resource.execute(&request)))
+    }
+}
+
+fn local_principal(project: db::ProjectId) -> PrincipalContext {
+    let generator = NamespacedIdGenerator::new(project.into_raw());
+    PrincipalContext::new(generator.derive::<PrincipalId>("desktop-local-owner"))
+}
+
+fn bootstrap_local_permissions(
+    catalog: &mut ResourceCatalog,
+    principal: &PrincipalContext,
+) -> Result<(), DesktopProjectOpenError> {
+    if catalog.policies.rules().next().is_some() {
+        return Ok(());
+    }
+    let generator = NamespacedIdGenerator::new(catalog.project_id.into_raw());
+    let scope = "project"
+        .parse::<ScopePath>()?
+        .child(catalog.project_id.to_string())?;
+    for capability in LOCAL_RESOURCE_CAPABILITIES {
+        catalog.policies.insert(PolicyRule::new(
+            generator.derive::<PolicyId>(format!("desktop-local-owner:{capability}")),
+            SubjectSelector::Principal(principal.principal()),
+            capability.parse()?,
+            scope.clone(),
+            Effect::Allow,
+        ))?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DesktopProjectCommandError {
+    #[error("project session is read-only")]
+    ReadOnly,
+    #[error("project session state lock is poisoned")]
+    Poisoned,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,6 +278,12 @@ pub enum DesktopProjectOpenError {
     Storage(#[from] cell_storage::StorageError),
     #[error(transparent)]
     Resource(#[from] db::ResourceError),
+    #[error(transparent)]
+    ResourceSession(#[from] ProjectResourceSessionError),
+    #[error(transparent)]
+    ResourceOperation(#[from] crate::ProjectResourceOperationError),
+    #[error(transparent)]
+    Permission(#[from] cell_permission::PermissionError),
     #[error(transparent)]
     Lease(#[from] crate::ProjectLeaseError),
     #[error("project identity differs between manifest {manifest} and catalog {catalog}")]

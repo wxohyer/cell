@@ -2,7 +2,7 @@
 
 ## 元数据
 
-- 状态：`implemented`
+- 状态：`verified`
 - 最后更新：2026-08-31
 - 目标平台：macOS / Windows / Linux / Web
 - 目标区域：Workbench Primary Side Bar
@@ -25,16 +25,18 @@
 - Explorer 只输出 Action，所有修改由 ProjectSession 事务执行；
 - 多选、拖放和外部导入延后到基础事务稳定后的里程碑。
 
-## 后续视觉资产
+## 已验证视觉覆盖
 
-实现 ProjectExplorer 前应补充：
+M3/M4 已在实际 UI Workbench 中检查：
 
 - 默认、Hover、Selected、Focused 行视觉；
 - Folder open/closed 与 Blueprint、UI、Scene、Code、Model、Material、Image 等类型图标；
 - Dirty、ReadOnly、Error、Conflict 和 Pending Badge；
 - 未打开、Loading、空项目、Error、ReadOnly、Conflict 状态稿；
-- 内联重命名、Delete Impact、Drop Target 和 Import Progress；
-- 260 px 默认宽度与最小宽度、高 DPI、Dark/Light 对比。
+- 内联重命名、Delete Impact、Undo/Redo；
+- 260 px 默认宽度、Dark 主题和长名称单行省略。
+
+尚待 M8/后续视觉回归：Drop Target、Import Progress、Light 主题和多 DPI 对比。
 
 新增稿件继续使用 `draft -> review -> approved -> implemented -> verified` 状态流程，不覆盖已批准
 快照。

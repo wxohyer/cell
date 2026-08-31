@@ -389,6 +389,8 @@ fn example_explorer_model() -> ProjectExplorerModel {
         state: ProjectExplorerState::ReadOnly,
         title: "EXPLORER".into(),
         message: String::new(),
+        can_undo: false,
+        can_redo: false,
         items: vec![
             ProjectExplorerItem {
                 key: "project:demo".into(),

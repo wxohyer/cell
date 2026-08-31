@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eui::{
-    EventState, SemanticsRole, TreeNode, TreeNodeIcon, TreeView, TreeViewState, UiAction,
-    UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
+    EventState, SemanticsRole, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
     WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
@@ -104,6 +104,10 @@ pub struct ProjectExplorerModel {
     pub title: String,
     pub message: String,
     pub items: Vec<ProjectExplorerItem>,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub can_redo: bool,
 }
 
 impl Default for ProjectExplorerModel {
@@ -114,6 +118,8 @@ impl Default for ProjectExplorerModel {
             title: "EXPLORER".into(),
             message: "尚未打开项目".into(),
             items: Vec::new(),
+            can_undo: false,
+            can_redo: false,
         }
     }
 }
@@ -124,6 +130,15 @@ pub enum ProjectExplorerAction {
     OpenPreview { key: String },
     OpenPinned { key: String },
     ContextRequested { key: String },
+    CreateFolder { parent_key: String },
+    CreateAsset { parent_key: String },
+    BeginRename { key: String },
+    CommitRename { key: String, name: String },
+    Duplicate { key: String },
+    DeleteImpactRequested { key: String },
+    DeleteConfirmed { key: String },
+    Undo,
+    Redo,
     Expanded { key: String },
     Collapsed { key: String },
     Refresh,
@@ -195,10 +210,13 @@ pub struct ProjectExplorer {
     style: ProjectExplorerStyle,
     style_patch: ProjectExplorerStylePatch,
     bounds: Rect,
-    refresh_bounds: Rect,
-    collapse_bounds: Rect,
+    toolbar_bounds: [Rect; 9],
     hovered_toolbar: Option<usize>,
     pressed_toolbar: Option<usize>,
+    rename_input: TextInput,
+    rename_target: Option<String>,
+    rename_was_focused: bool,
+    pending_delete: Option<String>,
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
@@ -220,10 +238,13 @@ impl ProjectExplorer {
             style: ProjectExplorerStyle::default(),
             style_patch: ProjectExplorerStylePatch::default(),
             bounds: zero_rect(),
-            refresh_bounds: zero_rect(),
-            collapse_bounds: zero_rect(),
+            toolbar_bounds: [zero_rect(); 9],
             hovered_toolbar: None,
             pressed_toolbar: None,
+            rename_input: TextInput::new(),
+            rename_target: None,
+            rename_was_focused: false,
+            pending_delete: None,
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
@@ -277,6 +298,20 @@ impl ProjectExplorer {
         }
         self.items = items;
         self.model = model;
+        if self
+            .rename_target
+            .as_ref()
+            .is_some_and(|key| !self.items.contains_key(key))
+        {
+            self.cancel_rename();
+        }
+        if self
+            .pending_delete
+            .as_ref()
+            .is_some_and(|key| !self.items.contains_key(key))
+        {
+            self.pending_delete = None;
+        }
         self.layout_dirty = true;
         self.dirty = true;
         Ok(())
@@ -296,8 +331,61 @@ impl ProjectExplorer {
     }
 
     pub fn actions_from_ui(&self, action: &UiAction) -> Vec<ProjectExplorerAction> {
+        if action.source == self.rename_input.id() && action.kind == UiActionKind::Submitted {
+            let Some(key) = self.rename_target.clone() else {
+                return Vec::new();
+            };
+            let UiActionValue::Text(name) = &action.value else {
+                return Vec::new();
+            };
+            if name.trim().is_empty() {
+                return Vec::new();
+            }
+            return vec![ProjectExplorerAction::CommitRename {
+                key,
+                name: name.clone(),
+            }];
+        }
         if action.source == self.id && action.kind == UiActionKind::Activated {
             return match &action.value {
+                UiActionValue::Text(command) if command == "create_folder" => self
+                    .creation_parent_key()
+                    .map(|parent_key| ProjectExplorerAction::CreateFolder { parent_key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "create_asset" => self
+                    .creation_parent_key()
+                    .map(|parent_key| ProjectExplorerAction::CreateAsset { parent_key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "begin_rename" => self
+                    .rename_target
+                    .clone()
+                    .map(|key| ProjectExplorerAction::BeginRename { key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "duplicate" => self
+                    .selected_key()
+                    .map(|key| ProjectExplorerAction::Duplicate { key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "delete_impact" => self
+                    .pending_delete
+                    .clone()
+                    .map(|key| ProjectExplorerAction::DeleteImpactRequested { key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "delete_confirmed" => self
+                    .selected_key()
+                    .map(|key| ProjectExplorerAction::DeleteConfirmed { key })
+                    .into_iter()
+                    .collect(),
+                UiActionValue::Text(command) if command == "undo" => {
+                    vec![ProjectExplorerAction::Undo]
+                }
+                UiActionValue::Text(command) if command == "redo" => {
+                    vec![ProjectExplorerAction::Redo]
+                }
                 UiActionValue::Text(command) if command == "refresh" => {
                     vec![ProjectExplorerAction::Refresh]
                 }
@@ -340,6 +428,149 @@ impl ProjectExplorer {
         self.model.items.len()
     }
 
+    pub fn begin_rename(&mut self, key: impl Into<String>) -> bool {
+        let key = key.into();
+        let Some(item) = self.items.get(&key) else {
+            return false;
+        };
+        if !item.capabilities.rename {
+            return false;
+        }
+        self.rename_input.set_text(item.label.clone());
+        self.rename_input.set_placeholder("输入新名称");
+        self.rename_target = Some(key);
+        self.rename_was_focused = false;
+        self.layout_dirty = true;
+        self.dirty = true;
+        true
+    }
+
+    pub fn finish_rename(&mut self) {
+        self.rename_target = None;
+        self.rename_was_focused = false;
+        self.rename_input.set_text(String::new());
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn cancel_rename(&mut self) {
+        self.finish_rename();
+    }
+
+    pub fn rename_target(&self) -> Option<&str> {
+        self.rename_target.as_deref()
+    }
+
+    pub fn begin_selected_rename_action(&mut self) -> Option<ProjectExplorerAction> {
+        let key = self.selected_key()?;
+        self.begin_rename(key.clone())
+            .then_some(ProjectExplorerAction::BeginRename { key })
+    }
+
+    pub fn selected_duplicate_action(&self) -> Option<ProjectExplorerAction> {
+        let item = self.selected_item()?;
+        (item.capabilities.duplicate && !matches!(item.kind, ProjectExplorerItemKind::Folder)).then(
+            || ProjectExplorerAction::Duplicate {
+                key: item.key.clone(),
+            },
+        )
+    }
+
+    pub fn request_selected_delete_action(&mut self) -> Option<ProjectExplorerAction> {
+        let item = self.selected_item()?;
+        if !item.capabilities.delete {
+            return None;
+        }
+        let key = item.key.clone();
+        if self.pending_delete.as_deref() == Some(key.as_str()) {
+            self.pending_delete = None;
+            Some(ProjectExplorerAction::DeleteConfirmed { key })
+        } else {
+            self.pending_delete = Some(key.clone());
+            Some(ProjectExplorerAction::DeleteImpactRequested { key })
+        }
+    }
+
+    fn selected_key(&self) -> Option<String> {
+        self.tree.state().selected_key
+    }
+
+    fn selected_item(&self) -> Option<&ProjectExplorerItem> {
+        self.selected_key().and_then(|key| self.items.get(&key))
+    }
+
+    fn creation_parent_key(&self) -> Option<String> {
+        let selected = self.selected_item();
+        if let Some(item) = selected {
+            return match item.kind {
+                ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+                    if item.capabilities.create =>
+                {
+                    Some(item.key.clone())
+                }
+                _ => item.parent_key.clone(),
+            };
+        }
+        self.model
+            .items
+            .iter()
+            .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+            .map(|item| item.key.clone())
+    }
+
+    fn toolbar_enabled(&self, index: usize) -> bool {
+        let selected = self.selected_item();
+        match index {
+            0 | 1 => self
+                .creation_parent_key()
+                .and_then(|key| self.items.get(&key))
+                .is_some_and(|item| item.capabilities.create),
+            2 => selected.is_some_and(|item| item.capabilities.rename),
+            3 => selected.is_some_and(|item| {
+                item.capabilities.duplicate && !matches!(item.kind, ProjectExplorerItemKind::Folder)
+            }),
+            4 => selected.is_some_and(|item| item.capabilities.delete),
+            5 => self.model.can_undo,
+            6 => self.model.can_redo,
+            7 | 8 => !self.model.items.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn activate_toolbar(&mut self, index: usize) -> Option<&'static str> {
+        if !self.toolbar_enabled(index) {
+            return None;
+        }
+        match index {
+            0 => Some("create_folder"),
+            1 => Some("create_asset"),
+            2 => {
+                let key = self.selected_key()?;
+                self.begin_rename(key);
+                Some("begin_rename")
+            }
+            3 => Some("duplicate"),
+            4 => {
+                let key = self.selected_key()?;
+                if self.pending_delete.as_deref() == Some(key.as_str()) {
+                    self.pending_delete = None;
+                    Some("delete_confirmed")
+                } else {
+                    self.pending_delete = Some(key);
+                    Some("delete_impact")
+                }
+            }
+            5 => Some("undo"),
+            6 => Some("redo"),
+            7 => {
+                self.collapse_all();
+                Some("collapse_all")
+            }
+            8 => Some("refresh"),
+            _ => None,
+        }
+    }
+
     fn collapse_all(&mut self) {
         fn collapse(nodes: &mut [TreeNode]) {
             for node in nodes {
@@ -374,28 +605,39 @@ impl Widget for ProjectExplorer {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        let rename_height = if self.rename_target.is_some() {
+            30.0
+        } else {
+            0.0
+        };
         Vec2::new(
             self.style.preferred_width,
-            self.style.header_height + self.tree.preferred_size().y,
+            self.style.header_height + rename_height + self.tree.preferred_size().y,
         )
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
-        let button_size = 24.0;
+        let button_size = 20.0;
         let y = origin.y + (self.style.header_height - button_size) * 0.5;
-        self.collapse_bounds = Rect::from_min_max(
-            Vec2::new(self.bounds.max.x - button_size * 2.0 - 8.0, y),
-            Vec2::new(self.bounds.max.x - button_size - 8.0, y + button_size),
-        );
-        self.refresh_bounds = Rect::from_min_max(
-            Vec2::new(self.bounds.max.x - button_size - 6.0, y),
-            Vec2::new(self.bounds.max.x - 6.0, y + button_size),
-        );
-        let tree_origin = Vec2::new(origin.x, origin.y + self.style.header_height);
+        let toolbar_start = self.bounds.max.x - button_size * 9.0 - 4.0;
+        for (index, bounds) in self.toolbar_bounds.iter_mut().enumerate() {
+            let x = toolbar_start + index as f32 * button_size;
+            *bounds =
+                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + button_size, y + button_size));
+        }
+        let mut content_y = origin.y + self.style.header_height;
+        if self.rename_target.is_some() {
+            self.rename_input.layout(
+                Vec2::new(origin.x + 8.0, content_y + 2.0),
+                Vec2::new((max_size.x - 16.0).max(0.0), 26.0),
+            );
+            content_y += 30.0;
+        }
+        let tree_origin = Vec2::new(origin.x, content_y);
         self.tree.layout(
             tree_origin,
-            Vec2::new(max_size.x, (max_size.y - self.style.header_height).max(0.0)),
+            Vec2::new(max_size.x, (self.bounds.max.y - content_y).max(0.0)),
         );
         self.layout_dirty = false;
         self.dirty = true;
@@ -403,6 +645,24 @@ impl Widget for ProjectExplorer {
 
     fn bounds(&self) -> Rect {
         self.bounds
+    }
+
+    fn update_frame(
+        &mut self,
+        _delta_seconds: f32,
+        _motion_theme: eui::MotionTheme,
+    ) -> WidgetUpdate {
+        if self.rename_target.is_some() {
+            if self.rename_was_focused && !self.rename_input.is_focused() {
+                self.cancel_rename();
+                return WidgetUpdate {
+                    layout_requested: true,
+                    ..WidgetUpdate::default()
+                };
+            }
+            self.rename_was_focused |= self.rename_input.is_focused();
+        }
+        WidgetUpdate::default()
     }
 
     fn render(&self, renderer: &mut eui::Renderer) {
@@ -420,12 +680,16 @@ impl Widget for ProjectExplorer {
             &self.model.title,
             self.style.text,
             11.0,
-            Some((header.width() - 78.0).max(0.0)),
+            Some((header.width() - 190.0).max(0.0)),
         );
-        for (index, (bounds, glyph)) in [(self.collapse_bounds, "⇈"), (self.refresh_bounds, "↻")]
-            .into_iter()
+        for (index, (bounds, glyph)) in self
+            .toolbar_bounds
+            .iter()
+            .copied()
+            .zip(["F+", "A+", "R", "D", "X", "←", "→", "C", "↻"])
             .enumerate()
         {
+            let enabled = self.toolbar_enabled(index);
             let background = if self.pressed_toolbar == Some(index) {
                 Some(self.style.pressed)
             } else if self.hovered_toolbar == Some(index) {
@@ -442,16 +706,30 @@ impl Widget for ProjectExplorer {
             renderer.draw_text(
                 bounds.min + Vec2::new(6.0, 5.0),
                 glyph,
-                self.style.muted,
-                13.0,
-                Some(bounds.width() - 12.0),
+                if enabled {
+                    self.style.muted
+                } else {
+                    self.style.border
+                },
+                10.0,
+                Some(bounds.width() - 4.0),
             );
+        }
+        if self.rename_target.is_some() {
+            renderer.render_widget(&self.rename_input);
         }
         if let Some(message) = self.body_message() {
             renderer.draw_text(
                 Vec2::new(
                     self.bounds.min.x + 14.0,
-                    self.bounds.min.y + self.style.header_height + 18.0,
+                    self.bounds.min.y
+                        + self.style.header_height
+                        + if self.rename_target.is_some() {
+                            30.0
+                        } else {
+                            0.0
+                        }
+                        + 18.0,
                 ),
                 message,
                 if self.model.state == ProjectExplorerState::Error {
@@ -475,7 +753,8 @@ impl Widget for ProjectExplorer {
     ) -> WidgetUpdate {
         let mut update = WidgetUpdate::default();
         if let Some(pointer) = interaction.pointer {
-            let hovered = [self.collapse_bounds, self.refresh_bounds]
+            let hovered = self
+                .toolbar_bounds
                 .iter()
                 .position(|bounds| rect_contains(*bounds, pointer.position));
             if self.hovered_toolbar != hovered {
@@ -488,22 +767,15 @@ impl Widget for ProjectExplorer {
             }
             if pointer.released {
                 let pressed = self.pressed_toolbar.take();
-                if pressed == hovered {
-                    match pressed {
-                        Some(0) => {
-                            self.collapse_all();
-                            update.actions.push(
-                                UiAction::new(self.id, UiActionKind::Activated)
-                                    .with_value(UiActionValue::Text("collapse_all".into())),
-                            );
-                            update.layout_requested = true;
-                        }
-                        Some(1) => update.actions.push(
-                            UiAction::new(self.id, UiActionKind::Activated)
-                                .with_value(UiActionValue::Text("refresh".into())),
-                        ),
-                        _ => {}
-                    }
+                if pressed == hovered
+                    && let Some(index) = pressed
+                    && let Some(command) = self.activate_toolbar(index)
+                {
+                    update.actions.push(
+                        UiAction::new(self.id, UiActionKind::Activated)
+                            .with_value(UiActionValue::Text(command.into())),
+                    );
+                    update.layout_requested |= index == 2 || index == 7;
                 }
                 self.dirty = true;
             }
@@ -542,10 +814,16 @@ impl Widget for ProjectExplorer {
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.tree);
+        if self.rename_target.is_some() {
+            visitor(&self.rename_input);
+        }
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.tree);
+        if self.rename_target.is_some() {
+            visitor(&mut self.rename_input);
+        }
     }
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
@@ -559,6 +837,7 @@ impl Widget for ProjectExplorer {
             }
             self.style = style;
             self.tree.apply_theme(theme);
+            self.rename_input.apply_theme(theme);
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -731,6 +1010,8 @@ mod tests {
             state: ProjectExplorerState::Ready,
             title: "EXPLORER".into(),
             message: String::new(),
+            can_undo: false,
+            can_redo: false,
             items: vec![
                 ProjectExplorerItem {
                     key: "project".into(),
@@ -862,5 +1143,91 @@ mod tests {
 
         assert_eq!(explorer.visible_item_count(), 10_003);
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+
+    #[test]
+    fn writable_toolbar_maps_to_semantic_actions_and_rename_cancel_is_non_mutating() {
+        let mut model = ready_model();
+        model.can_undo = true;
+        model.can_redo = true;
+        model.items[0].capabilities.create = true;
+        model.items[1].capabilities.create = true;
+        model.items[1].capabilities.rename = true;
+        model.items[1].capabilities.delete = true;
+        model.items[2].capabilities.rename = true;
+        model.items[2].capabilities.duplicate = true;
+        model.items[2].capabilities.delete = true;
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: Some("asset:player".into()),
+            expanded_keys: vec!["project".into(), "folder:Blueprints".into()],
+        });
+
+        assert_eq!(explorer.activate_toolbar(2), Some("begin_rename"));
+        assert_eq!(explorer.rename_target(), Some("asset:player"));
+        let begin = UiAction::new(explorer.id(), UiActionKind::Activated)
+            .with_value(UiActionValue::Text("begin_rename".into()));
+        assert_eq!(
+            explorer.actions_from_ui(&begin),
+            vec![ProjectExplorerAction::BeginRename {
+                key: "asset:player".into()
+            }]
+        );
+        let submit = UiAction::new(explorer.rename_input.id(), UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("Hero".into()));
+        assert_eq!(
+            explorer.actions_from_ui(&submit),
+            vec![ProjectExplorerAction::CommitRename {
+                key: "asset:player".into(),
+                name: "Hero".into(),
+            }]
+        );
+        explorer.rename_input.apply_event_state(
+            EventState {
+                focus: true,
+                ..EventState::default()
+            },
+            0.0,
+            eui::MotionTheme::default(),
+        );
+        explorer.update_frame(0.0, eui::MotionTheme::default());
+        explorer.rename_input.apply_event_state(
+            EventState::default(),
+            0.0,
+            eui::MotionTheme::default(),
+        );
+        explorer.update_frame(0.0, eui::MotionTheme::default());
+        assert_eq!(explorer.rename_target(), None);
+        assert_eq!(explorer.model().items[2].label, "Player");
+
+        assert_eq!(explorer.activate_toolbar(4), Some("delete_impact"));
+        let impact = UiAction::new(explorer.id(), UiActionKind::Activated)
+            .with_value(UiActionValue::Text("delete_impact".into()));
+        assert_eq!(
+            explorer.actions_from_ui(&impact),
+            vec![ProjectExplorerAction::DeleteImpactRequested {
+                key: "asset:player".into()
+            }]
+        );
+        assert_eq!(explorer.activate_toolbar(4), Some("delete_confirmed"));
+        let confirmed = UiAction::new(explorer.id(), UiActionKind::Activated)
+            .with_value(UiActionValue::Text("delete_confirmed".into()));
+        assert_eq!(
+            explorer.actions_from_ui(&confirmed),
+            vec![ProjectExplorerAction::DeleteConfirmed {
+                key: "asset:player".into()
+            }]
+        );
+
+        for (index, expected) in [
+            (5, ProjectExplorerAction::Undo),
+            (6, ProjectExplorerAction::Redo),
+        ] {
+            let command = explorer.activate_toolbar(index).unwrap();
+            let action = UiAction::new(explorer.id(), UiActionKind::Activated)
+                .with_value(UiActionValue::Text(command.into()));
+            assert_eq!(explorer.actions_from_ui(&action), vec![expected]);
+        }
     }
 }

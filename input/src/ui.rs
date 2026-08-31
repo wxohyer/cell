@@ -52,6 +52,10 @@ pub struct UiInputFrame {
     copy: bool,
     cut: bool,
     paste: bool,
+    undo: bool,
+    redo: bool,
+    rename: bool,
+    duplicate: bool,
     paste_text: Option<String>,
     modifiers: UiModifiers,
     window_focused: Option<bool>,
@@ -169,6 +173,22 @@ impl UiInputFrame {
         self.paste
     }
 
+    pub fn undo_requested(&self) -> bool {
+        self.undo
+    }
+
+    pub fn redo_requested(&self) -> bool {
+        self.redo
+    }
+
+    pub fn rename_requested(&self) -> bool {
+        self.rename
+    }
+
+    pub fn duplicate_requested(&self) -> bool {
+        self.duplicate
+    }
+
     pub fn paste_text(&self) -> Option<&str> {
         self.paste_text.as_deref()
     }
@@ -219,6 +239,10 @@ pub struct UiInputCollector {
     copy: bool,
     cut: bool,
     paste: bool,
+    undo: bool,
+    redo: bool,
+    rename: bool,
+    duplicate: bool,
     modifiers: ModifiersState,
     window_focused: Option<bool>,
     ime_preedit: Option<UiImePreedit>,
@@ -266,6 +290,28 @@ impl UiInputCollector {
             return;
         }
         let command_or_control = self.modifiers.super_key() || self.modifiers.control_key();
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("z"))
+        {
+            if self.modifiers.shift_key() {
+                self.redo = true;
+            } else {
+                self.undo = true;
+            }
+            return;
+        }
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("y"))
+        {
+            self.redo = true;
+            return;
+        }
+        if command_or_control
+            && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("d"))
+        {
+            self.duplicate = true;
+            return;
+        }
         if command_or_control
             && matches!(&event.logical_key, Key::Character(value) if value.eq_ignore_ascii_case("a"))
         {
@@ -322,6 +368,9 @@ impl UiInputCollector {
             }
             NamedKey::Delete => {
                 self.delete = self.delete.saturating_add(1);
+            }
+            NamedKey::F2 => {
+                self.rename = true;
             }
             NamedKey::ArrowLeft => {
                 self.move_left = self.move_left.saturating_add(1);
@@ -421,6 +470,10 @@ impl UiInputCollector {
             copy: self.copy,
             cut: self.cut,
             paste: self.paste,
+            undo: self.undo,
+            redo: self.redo,
+            rename: self.rename,
+            duplicate: self.duplicate,
             paste_text: None,
             modifiers: UiModifiers {
                 shift: self.modifiers.shift_key(),
@@ -452,6 +505,10 @@ impl UiInputCollector {
         self.copy = false;
         self.cut = false;
         self.paste = false;
+        self.undo = false;
+        self.redo = false;
+        self.rename = false;
+        self.duplicate = false;
         frame
     }
 
@@ -601,5 +658,26 @@ mod tests {
         assert_eq!(frame.paste_text(), Some("clipboard"));
         assert!(!collector.next_frame(None).cut_requested());
         assert!(!collector.next_frame(None).paste_requested());
+    }
+
+    #[test]
+    fn undo_and_redo_requests_are_emitted_once() {
+        let mut collector = UiInputCollector {
+            undo: true,
+            redo: true,
+            rename: true,
+            duplicate: true,
+            ..UiInputCollector::default()
+        };
+        let frame = collector.next_frame(None);
+        assert!(frame.undo_requested());
+        assert!(frame.redo_requested());
+        assert!(frame.rename_requested());
+        assert!(frame.duplicate_requested());
+        let next = collector.next_frame(None);
+        assert!(!next.undo_requested());
+        assert!(!next.redo_requested());
+        assert!(!next.rename_requested());
+        assert!(!next.duplicate_requested());
     }
 }

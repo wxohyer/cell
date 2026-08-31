@@ -32,7 +32,7 @@ pub struct CellSceneWorkbench {
     declarative: DeclarativeUi,
     ids: SceneWorkbenchIds,
     platform: PlatformCapabilities,
-    _project_controller: ProjectController,
+    project_controller: ProjectController,
 }
 
 impl CellSceneWorkbench {
@@ -75,12 +75,19 @@ impl CellSceneWorkbench {
                     .expect("project-explorer id must reference ProjectExplorer")
                     .set_model(project_controller.model().clone())
                     .expect("project session projection must form a valid explorer model");
+                if let Some(state) = project_controller.restored_tree_state() {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .restore_tree_state(&state);
+                }
             });
         let mut app = Self {
             declarative,
             ids,
             platform,
-            _project_controller: project_controller,
+            project_controller,
         };
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -150,17 +157,47 @@ impl CellSceneWorkbench {
     }
 
     fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
-        let status = match action {
-            ProjectExplorerAction::Select { key } => format!("已选择 {key}"),
-            ProjectExplorerAction::OpenPreview { key } => format!("Preview {key}"),
-            ProjectExplorerAction::OpenPinned { key } => format!("打开 {key}"),
-            ProjectExplorerAction::ContextRequested { key } => format!("菜单 {key}"),
-            ProjectExplorerAction::Expanded { key } => format!("展开 {key}"),
-            ProjectExplorerAction::Collapsed { key } => format!("折叠 {key}"),
-            ProjectExplorerAction::Refresh => "刷新项目树".into(),
-            ProjectExplorerAction::CollapseAll => "折叠全部".into(),
-        };
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+        let outcome = self.project_controller.handle(action);
+        if outcome.model_changed || outcome.finish_rename {
+            let model = self.project_controller.model().clone();
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer");
+                    if outcome.model_changed {
+                        explorer
+                            .set_model(model)
+                            .expect("project diff must form a valid explorer model");
+                    }
+                    if outcome.finish_rename {
+                        explorer.finish_rename();
+                    }
+                },
+            );
+        }
+        self.with_workbench_mut(|workbench| {
+            workbench.chrome_mut().status_left = outcome.status;
+        });
+    }
+
+    fn persist_explorer_state(&self) {
+        if let Some(state) =
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.project_explorer, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .tree_state()
+                })
+        {
+            self.project_controller.save_tree_state(&state);
+        }
     }
 }
 
@@ -184,6 +221,65 @@ impl EuiApplication for CellSceneWorkbench {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        if input.undo_requested() {
+            self.handle_explorer_action(ProjectExplorerAction::Undo);
+        } else if input.redo_requested() {
+            self.handle_explorer_action(ProjectExplorerAction::Redo);
+        }
+        let shortcut_action = if input.rename_requested() {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .begin_selected_rename_action()
+                },
+            )
+        } else if input.duplicate_requested() {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.project_explorer, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .selected_duplicate_action()
+                })
+        } else if input.delete_count() > 0 {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer");
+                    (explorer.rename_target().is_none())
+                        .then(|| explorer.request_selected_delete_action())
+                        .flatten()
+                },
+            )
+        } else {
+            None
+        }
+        .flatten();
+        if let Some(action) = shortcut_action {
+            self.handle_explorer_action(action);
+        }
+        if input.cancel_requested() {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.project_explorer,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .expect("project-explorer id must reference ProjectExplorer")
+                        .cancel_rename();
+                },
+            );
+        }
         self.declarative
             .runtime_mut()
             .update_with_input(size, input)
@@ -193,7 +289,17 @@ impl EuiApplication for CellSceneWorkbench {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
             for explorer_action in self.explorer_actions(action) {
+                let persist_state = matches!(
+                    explorer_action,
+                    ProjectExplorerAction::Select { .. }
+                        | ProjectExplorerAction::Expanded { .. }
+                        | ProjectExplorerAction::Collapsed { .. }
+                        | ProjectExplorerAction::CollapseAll
+                );
                 self.handle_explorer_action(explorer_action);
+                if persist_state {
+                    self.persist_explorer_state();
+                }
                 changed = true;
             }
             if action.source == self.ids.activity_bar

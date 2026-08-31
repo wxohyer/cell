@@ -1,8 +1,8 @@
 # Cell Blueprint Workbench
 
-`cell_blueprint_workbench` 是 Blueprint 编辑器的新应用组合根。当前已接入共享的只读
-`ProjectExplorer` 和 `cell_project` Snapshot，但尚未接入现有 `cell_blueprint` 的图、运行时或
-调试业务。
+`cell_blueprint_workbench` 是 Blueprint 编辑器的新应用组合根。当前已接入共享的可写
+`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo，但尚未接入现有
+`cell_blueprint` 的图、运行时或调试业务。
 
 ## 当前布局
 
@@ -34,8 +34,10 @@ cargo run -p cell_blueprint_workbench
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_blueprint_workbench
 ```
 
-未设置 `CELL_PROJECT_PATH` 时 Explorer 显示“未打开项目”；当前应用只读打开工程，修改命令保持
-禁用。
+未设置 `CELL_PROJECT_PATH` 时 Explorer 显示“未打开项目”。设置后应用获取单写者租约，支持新建
+文件夹/资源、内联重命名、复制、二次确认删除和项目级 Undo/Redo；同一项目不能同时由三个独立
+进程写入。Explorer 展开/选择状态按 `ProjectId + app key` 写入 `user://`，可用
+`CELL_USER_DATA_PATH` 覆盖 Desktop 用户数据根。
 
 ## 验证
 

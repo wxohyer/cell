@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A 和 M4B 已完成；后续严格按 Stop Gate 推进，当前进入 M4C。
+> M4A、M4B 和 M4C 已完成；后续严格按 Stop Gate 推进，当前进入 M5。
 
 ## 目标
 
@@ -520,7 +520,7 @@ ChangeSet、History 和失败重开的完整语义；它不宣称现有 `catalog
 
 提交：`feat(project): stage content and catalog mutations atomically`
 
-## M4C：Explorer 修改与全局历史
+## M4C：Explorer 修改与全局历史（已完成）
 
 目标：把 ProjectExplorer 的修改 Action 接入 M4 事务。
 
@@ -541,6 +541,11 @@ ChangeSet、History 和失败重开的完整语义；它不宣称现有 `catalog
 运行：三个应用逐一完成“新建 → 重命名 → 删除 → Undo → Redo → 关闭重开”。
 
 Stop Gate：Explorer 不直接修改 TreeNode 作为提交结果；所有成功变化来自 ProjectDiff。
+
+实现说明：三个应用各自保留 controller/UI 文件，通过同一 DesktopProjectSession 执行资源命令；
+ProjectExplorer 只发语义 Action，成功后 controller 重新投影 Session Snapshot。工具栏与 F2、Delete、
+Cmd/Ctrl+D、Cmd/Ctrl+Z、Shift+Cmd/Ctrl+Z 共享相同命令路径；删除需要二次确认，Enter 提交重命名，
+Escape 或失焦取消。视图状态按 ProjectId + `CARGO_PKG_NAME` 写入 `user://`。
 
 提交：`feat(explorer): connect resource actions and project history`
 

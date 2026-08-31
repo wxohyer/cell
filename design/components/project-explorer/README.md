@@ -2,7 +2,7 @@
 
 ## 元数据
 
-- 状态：`approved`
+- 状态：`implemented`
 - 最后更新：2026-08-31
 - 目标平台：macOS / Windows / Linux / Web
 - 目标区域：Workbench Primary Side Bar

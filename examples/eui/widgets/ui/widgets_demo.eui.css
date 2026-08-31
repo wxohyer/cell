@@ -308,6 +308,11 @@
   selection-indicator-color: #3fb2ff;
 }
 
+.project-explorer-demo {
+  preferred-width: 320;
+  header-height: 35;
+}
+
 .badge-row { padding: 10 0; spacing: 28; }
 .badge-standalone-row { padding: 6 0; spacing: 20; }
 .badge-status-row { padding: 6 0; spacing: 24; }

@@ -287,6 +287,9 @@
         </Tab>
         <Tab title="只读展示">
           <VBox class="tab-page">
+            <Label class="section-title">ProjectExplorer · Read-only</Label>
+            <ProjectExplorer id="project-explorer-demo" class="project-explorer-demo"
+                             state="ready" title="EXPLORER"/>
             <Label class="section-title">当前状态</Label>
             <Label class="field-label">名称</Label>
             <Label class="readout" bind="widgets.name"/>

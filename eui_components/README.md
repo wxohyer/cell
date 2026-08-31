@@ -21,6 +21,8 @@
   跨组移动、拖到四边创建 Group、Drop Zone、Group sash、锁定和布局快照恢复。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
+- `ProjectExplorer`：共享的只读项目树展示组件；消费纯 ViewModel，提供项目/文件夹/类型节点、
+  状态 Badge、Preview/Pinned、刷新、Collapse All 和右键 Action，不依赖项目服务或存储；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
   `Workbench` 会显式启用紧凑单行页签。
 

@@ -8,14 +8,71 @@ use std::sync::Arc;
 use crate::{
     ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
     ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
-    EditorWorkspaceShell, LogView, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection,
-    Workbench, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
+    EditorWorkspaceShell, LogView, ProjectExplorer, ProjectExplorerModel, ProjectExplorerState,
+    ProjectExplorerStylePatch, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection, Workbench,
+    WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
     WorkbenchView, WorkbenchViewGrid, WorkspacePane,
 };
 
 pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
+    let mut explorer_descriptor = WidgetDescriptor::custom("ProjectExplorer");
+    explorer_descriptor.properties = ["state", "title", "message"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    explorer_descriptor.style_properties = ["preferred-width", "header-height"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    explorer_descriptor.actions = [
+        UiActionKind::Activated,
+        UiActionKind::ContextRequested,
+        UiActionKind::SelectionChanged,
+        UiActionKind::Expanded,
+        UiActionKind::Collapsed,
+    ]
+    .to_vec();
+    explorer_descriptor.child_policy = WidgetChildPolicy::None;
+    registry.register_composite_descriptor(explorer_descriptor, |_context, element, style| {
+        let mut explorer = ProjectExplorer::new();
+        let mut patch = ProjectExplorerStylePatch::default();
+        if let Some(value) = property(element, style, "preferred-width") {
+            patch.preferred_width = Some(number(value, element, "preferred-width")?);
+        }
+        if let Some(value) = property(element, style, "header-height") {
+            patch.header_height = Some(number(value, element, "header-height")?);
+        }
+        explorer.apply_style_patch(patch);
+        let state = match element.attribute("state").unwrap_or("no-project") {
+            "no-project" => ProjectExplorerState::NoProject,
+            "loading" => ProjectExplorerState::Loading,
+            "ready" => ProjectExplorerState::Ready,
+            "read-only" => ProjectExplorerState::ReadOnly,
+            "error" => ProjectExplorerState::Error,
+            "conflict" => ProjectExplorerState::Conflict,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("ProjectExplorer state is invalid: '{value}'"),
+                ));
+            }
+        };
+        explorer
+            .set_model(ProjectExplorerModel {
+                state,
+                title: element.attribute("title").unwrap_or("EXPLORER").into(),
+                message: element
+                    .attribute("message")
+                    .unwrap_or("尚未打开项目")
+                    .into(),
+                ..ProjectExplorerModel::default()
+            })
+            .map_err(|error| build_error(element, error.to_string()))?;
+        Ok(Box::new(explorer))
+    })?;
+
     let mut activity_descriptor = WidgetDescriptor::custom("ActivityBar");
     activity_descriptor.properties = ["selected-key", "sidebar-visible"]
         .into_iter()
@@ -887,6 +944,27 @@ mod tests {
         let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
         let root = output.take_root();
         assert!(root.as_any().downcast_ref::<eui::DockPanel>().is_some());
+    }
+
+    #[test]
+    fn project_explorer_factory_builds_empty_loading_and_read_only_states() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        for (state, expected) in [
+            ("loading", ProjectExplorerState::Loading),
+            ("read-only", ProjectExplorerState::ReadOnly),
+            ("error", ProjectExplorerState::Error),
+        ] {
+            let document = UiDocument::parse(&format!(
+                r#"<ProjectExplorer state="{state}" title="PROJECT" message="state"/>"#
+            ))
+            .unwrap();
+            let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+            let root = output.take_root();
+            let explorer = root.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+            assert_eq!(explorer.model().state, expected);
+            assert_eq!(explorer.model().title, "PROJECT");
+        }
     }
 
     #[test]

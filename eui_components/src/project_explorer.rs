@@ -1,0 +1,866 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use eui::{
+    EventState, SemanticsRole, TreeNode, TreeNodeIcon, TreeView, TreeViewState, UiAction,
+    UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
+    WidgetSemantics, WidgetUpdate,
+};
+use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+const PROJECT_ICON_SVG: &str = r##"<svg viewBox="0 0 24 24"><path d="M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M3 16 H21 M6 13 L9 10 L12 13 L14 11 L18 16 M18 8 A1.5 1.5 0 1 0 15 8 A1.5 1.5 0 1 0 18 8 M6 18 H13" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectExplorerState {
+    #[default]
+    NoProject,
+    Loading,
+    Ready,
+    ReadOnly,
+    Error,
+    Conflict,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectExplorerItemKind {
+    ProjectRoot,
+    Folder,
+    Blueprint,
+    UiDocument,
+    Scene,
+    Code,
+    Model,
+    Material,
+    Texture,
+    Image,
+    Font,
+    Audio,
+    Document,
+    Binary,
+    Custom(String),
+    Loading,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectExplorerItemState {
+    #[default]
+    Clean,
+    Dirty,
+    ReadOnly,
+    Missing,
+    Conflict,
+    Generated,
+    Loading,
+    Error,
+    Pending,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectExplorerCapabilities {
+    pub select: bool,
+    pub open: bool,
+    pub context_menu: bool,
+    pub create: bool,
+    pub rename: bool,
+    pub duplicate: bool,
+    pub delete: bool,
+}
+
+impl Default for ProjectExplorerCapabilities {
+    fn default() -> Self {
+        Self {
+            select: true,
+            open: true,
+            context_menu: true,
+            create: false,
+            rename: false,
+            duplicate: false,
+            delete: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectExplorerItem {
+    pub key: String,
+    pub parent_key: Option<String>,
+    pub label: String,
+    pub secondary: Option<String>,
+    pub tooltip: Option<String>,
+    pub kind: ProjectExplorerItemKind,
+    pub state: ProjectExplorerItemState,
+    pub capabilities: ProjectExplorerCapabilities,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectExplorerModel {
+    pub generation: u64,
+    pub state: ProjectExplorerState,
+    pub title: String,
+    pub message: String,
+    pub items: Vec<ProjectExplorerItem>,
+}
+
+impl Default for ProjectExplorerModel {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            state: ProjectExplorerState::NoProject,
+            title: "EXPLORER".into(),
+            message: "尚未打开项目".into(),
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProjectExplorerAction {
+    Select { key: String },
+    OpenPreview { key: String },
+    OpenPinned { key: String },
+    ContextRequested { key: String },
+    Expanded { key: String },
+    Collapsed { key: String },
+    Refresh,
+    CollapseAll,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectExplorerStyle {
+    pub preferred_width: f32,
+    pub header_height: f32,
+    pub background: Color32,
+    pub header_background: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub hover: Color32,
+    pub pressed: Color32,
+    pub accent: Color32,
+    pub corner_radius: f32,
+}
+
+impl ProjectExplorerStyle {
+    pub fn from_theme(theme: &eui::Theme) -> Self {
+        Self {
+            preferred_width: 260.0,
+            header_height: 35.0,
+            background: theme.palette.surface,
+            header_background: theme.palette.surface,
+            border: theme.palette.border,
+            text: theme.palette.text,
+            muted: theme.palette.muted,
+            hover: theme.palette.elevated,
+            pressed: theme.palette.field,
+            accent: theme.palette.accent,
+            corner_radius: theme.metrics.corner_radius,
+        }
+    }
+}
+
+impl Default for ProjectExplorerStyle {
+    fn default() -> Self {
+        Self::from_theme(&eui::Theme::default())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProjectExplorerStylePatch {
+    pub preferred_width: Option<f32>,
+    pub header_height: Option<f32>,
+}
+
+#[derive(Debug, thiserror::Error, Eq, PartialEq)]
+pub enum ProjectExplorerModelError {
+    #[error("project explorer item key cannot be empty")]
+    EmptyKey,
+    #[error("duplicate project explorer item key: {0}")]
+    DuplicateKey(String),
+    #[error("project explorer parent does not exist: {0}")]
+    MissingParent(String),
+    #[error("project explorer hierarchy contains a cycle at: {0}")]
+    Cycle(String),
+}
+
+pub struct ProjectExplorer {
+    id: WidgetId,
+    model: ProjectExplorerModel,
+    items: BTreeMap<String, ProjectExplorerItem>,
+    tree: TreeView,
+    style: ProjectExplorerStyle,
+    style_patch: ProjectExplorerStylePatch,
+    bounds: Rect,
+    refresh_bounds: Rect,
+    collapse_bounds: Rect,
+    hovered_toolbar: Option<usize>,
+    pressed_toolbar: Option<usize>,
+    theme_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for ProjectExplorer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProjectExplorer {
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            model: ProjectExplorerModel::default(),
+            items: BTreeMap::new(),
+            tree: TreeView::new(),
+            style: ProjectExplorerStyle::default(),
+            style_patch: ProjectExplorerStylePatch::default(),
+            bounds: zero_rect(),
+            refresh_bounds: zero_rect(),
+            collapse_bounds: zero_rect(),
+            hovered_toolbar: None,
+            pressed_toolbar: None,
+            theme_managed: true,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn model(&self) -> &ProjectExplorerModel {
+        &self.model
+    }
+
+    pub fn tree_id(&self) -> WidgetId {
+        self.tree.id()
+    }
+
+    pub fn tree_state(&self) -> TreeViewState {
+        self.tree.state()
+    }
+
+    pub fn restore_tree_state(&mut self, state: &TreeViewState) {
+        self.tree.restore_state(state);
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_model(
+        &mut self,
+        model: ProjectExplorerModel,
+    ) -> Result<(), ProjectExplorerModelError> {
+        let previous_state = self.tree.state();
+        let preserve_state = !self.items.is_empty();
+        let mut items = BTreeMap::new();
+        for item in &model.items {
+            if item.key.is_empty() {
+                return Err(ProjectExplorerModelError::EmptyKey);
+            }
+            if items.insert(item.key.clone(), item.clone()).is_some() {
+                return Err(ProjectExplorerModelError::DuplicateKey(item.key.clone()));
+            }
+        }
+        for item in items.values() {
+            if let Some(parent) = &item.parent_key
+                && !items.contains_key(parent)
+            {
+                return Err(ProjectExplorerModelError::MissingParent(parent.clone()));
+            }
+        }
+        let roots = build_roots(&items)?;
+        self.tree.set_roots(roots);
+        if preserve_state {
+            self.tree.restore_state(&previous_state);
+        }
+        self.items = items;
+        self.model = model;
+        self.layout_dirty = true;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn apply_style_patch(&mut self, patch: ProjectExplorerStylePatch) {
+        if let Some(value) = patch.preferred_width {
+            self.style.preferred_width = value.max(120.0);
+            self.style_patch.preferred_width = Some(value.max(120.0));
+        }
+        if let Some(value) = patch.header_height {
+            self.style.header_height = value.max(24.0);
+            self.style_patch.header_height = Some(value.max(24.0));
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn actions_from_ui(&self, action: &UiAction) -> Vec<ProjectExplorerAction> {
+        if action.source == self.id && action.kind == UiActionKind::Activated {
+            return match &action.value {
+                UiActionValue::Text(command) if command == "refresh" => {
+                    vec![ProjectExplorerAction::Refresh]
+                }
+                UiActionValue::Text(command) if command == "collapse_all" => {
+                    vec![ProjectExplorerAction::CollapseAll]
+                }
+                _ => Vec::new(),
+            };
+        }
+        if action.source != self.tree.id() {
+            return Vec::new();
+        }
+        let Some(key) = selection_key(&action.value) else {
+            return Vec::new();
+        };
+        let Some(item) = self.items.get(&key) else {
+            return Vec::new();
+        };
+        match action.kind {
+            UiActionKind::SelectionChanged if item.capabilities.select => {
+                let mut actions = vec![ProjectExplorerAction::Select { key: key.clone() }];
+                if item.capabilities.open && is_openable(&item.kind) {
+                    actions.push(ProjectExplorerAction::OpenPreview { key });
+                }
+                actions
+            }
+            UiActionKind::Activated if item.capabilities.open && is_openable(&item.kind) => {
+                vec![ProjectExplorerAction::OpenPinned { key }]
+            }
+            UiActionKind::ContextRequested if item.capabilities.context_menu => {
+                vec![ProjectExplorerAction::ContextRequested { key }]
+            }
+            UiActionKind::Expanded => vec![ProjectExplorerAction::Expanded { key }],
+            UiActionKind::Collapsed => vec![ProjectExplorerAction::Collapsed { key }],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn visible_item_count(&self) -> usize {
+        self.model.items.len()
+    }
+
+    fn collapse_all(&mut self) {
+        fn collapse(nodes: &mut [TreeNode]) {
+            for node in nodes {
+                node.expanded = false;
+                collapse(&mut node.children);
+            }
+        }
+        collapse(self.tree.roots_mut());
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    fn body_message(&self) -> Option<&str> {
+        if self.model.items.is_empty()
+            || matches!(
+                self.model.state,
+                ProjectExplorerState::NoProject
+                    | ProjectExplorerState::Loading
+                    | ProjectExplorerState::Error
+            )
+        {
+            Some(self.model.message.as_str())
+        } else {
+            None
+        }
+    }
+}
+
+impl Widget for ProjectExplorer {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(
+            self.style.preferred_width,
+            self.style.header_height + self.tree.preferred_size().y,
+        )
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        let button_size = 24.0;
+        let y = origin.y + (self.style.header_height - button_size) * 0.5;
+        self.collapse_bounds = Rect::from_min_max(
+            Vec2::new(self.bounds.max.x - button_size * 2.0 - 8.0, y),
+            Vec2::new(self.bounds.max.x - button_size - 8.0, y + button_size),
+        );
+        self.refresh_bounds = Rect::from_min_max(
+            Vec2::new(self.bounds.max.x - button_size - 6.0, y),
+            Vec2::new(self.bounds.max.x - 6.0, y + button_size),
+        );
+        let tree_origin = Vec2::new(origin.x, origin.y + self.style.header_height);
+        self.tree.layout(
+            tree_origin,
+            Vec2::new(max_size.x, (max_size.y - self.style.header_height).max(0.0)),
+        );
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut eui::Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        let header = Rect::from_min_max(
+            self.bounds.min,
+            Vec2::new(
+                self.bounds.max.x,
+                self.bounds.min.y + self.style.header_height,
+            ),
+        );
+        renderer.draw_rect(header, Some(self.style.header_background), None);
+        renderer.draw_text(
+            header.min + Vec2::new(12.0, 11.0),
+            &self.model.title,
+            self.style.text,
+            11.0,
+            Some((header.width() - 78.0).max(0.0)),
+        );
+        for (index, (bounds, glyph)) in [(self.collapse_bounds, "⇈"), (self.refresh_bounds, "↻")]
+            .into_iter()
+            .enumerate()
+        {
+            let background = if self.pressed_toolbar == Some(index) {
+                Some(self.style.pressed)
+            } else if self.hovered_toolbar == Some(index) {
+                Some(self.style.hover)
+            } else {
+                None
+            };
+            renderer.draw_rounded_rect(
+                bounds,
+                CornerRadii::same(self.style.corner_radius),
+                background,
+                None,
+            );
+            renderer.draw_text(
+                bounds.min + Vec2::new(6.0, 5.0),
+                glyph,
+                self.style.muted,
+                13.0,
+                Some(bounds.width() - 12.0),
+            );
+        }
+        if let Some(message) = self.body_message() {
+            renderer.draw_text(
+                Vec2::new(
+                    self.bounds.min.x + 14.0,
+                    self.bounds.min.y + self.style.header_height + 18.0,
+                ),
+                message,
+                if self.model.state == ProjectExplorerState::Error {
+                    self.style.accent
+                } else {
+                    self.style.muted
+                },
+                11.0,
+                Some((self.bounds.width() - 28.0).max(0.0)),
+            );
+        } else {
+            renderer.render_widget(&self.tree);
+        }
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: eui::MotionTheme,
+    ) -> WidgetUpdate {
+        let mut update = WidgetUpdate::default();
+        if let Some(pointer) = interaction.pointer {
+            let hovered = [self.collapse_bounds, self.refresh_bounds]
+                .iter()
+                .position(|bounds| rect_contains(*bounds, pointer.position));
+            if self.hovered_toolbar != hovered {
+                self.hovered_toolbar = hovered;
+                self.dirty = true;
+            }
+            if pointer.pressed {
+                self.pressed_toolbar = hovered;
+                self.dirty = true;
+            }
+            if pointer.released {
+                let pressed = self.pressed_toolbar.take();
+                if pressed == hovered {
+                    match pressed {
+                        Some(0) => {
+                            self.collapse_all();
+                            update.actions.push(
+                                UiAction::new(self.id, UiActionKind::Activated)
+                                    .with_value(UiActionValue::Text("collapse_all".into())),
+                            );
+                            update.layout_requested = true;
+                        }
+                        Some(1) => update.actions.push(
+                            UiAction::new(self.id, UiActionKind::Activated)
+                                .with_value(UiActionValue::Text("refresh".into())),
+                        ),
+                        _ => {}
+                    }
+                }
+                self.dirty = true;
+            }
+        } else if self.hovered_toolbar.take().is_some() {
+            self.dirty = true;
+        }
+        update
+    }
+
+    fn is_focusable(&self) -> bool {
+        false
+    }
+
+    fn semantics(&self) -> WidgetSemantics {
+        WidgetSemantics::with_role(SemanticsRole::Group).with_label("Project Explorer")
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.tree);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.tree);
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.theme_managed {
+            let mut style = ProjectExplorerStyle::from_theme(theme);
+            if let Some(value) = self.style_patch.preferred_width {
+                style.preferred_width = value;
+            }
+            if let Some(value) = self.style_patch.header_height {
+                style.header_height = value;
+            }
+            self.style = style;
+            self.tree.apply_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+fn build_roots(
+    items: &BTreeMap<String, ProjectExplorerItem>,
+) -> Result<Vec<TreeNode>, ProjectExplorerModelError> {
+    let mut children = BTreeMap::<Option<String>, Vec<String>>::new();
+    for item in items.values() {
+        children
+            .entry(item.parent_key.clone())
+            .or_default()
+            .push(item.key.clone());
+    }
+    for keys in children.values_mut() {
+        keys.sort_by(|left, right| item_sort_key(&items[left]).cmp(&item_sort_key(&items[right])));
+    }
+    let mut visiting = BTreeSet::new();
+    let mut completed = BTreeSet::new();
+    let mut roots = Vec::new();
+    for key in children.get(&None).cloned().unwrap_or_default() {
+        roots.push(build_node(
+            &key,
+            items,
+            &children,
+            &mut visiting,
+            &mut completed,
+        )?);
+    }
+    if completed.len() != items.len() {
+        let unresolved = items
+            .keys()
+            .find(|key| !completed.contains(*key))
+            .cloned()
+            .unwrap_or_else(|| "unknown".into());
+        return Err(ProjectExplorerModelError::Cycle(unresolved));
+    }
+    Ok(roots)
+}
+
+fn build_node(
+    key: &str,
+    items: &BTreeMap<String, ProjectExplorerItem>,
+    children: &BTreeMap<Option<String>, Vec<String>>,
+    visiting: &mut BTreeSet<String>,
+    completed: &mut BTreeSet<String>,
+) -> Result<TreeNode, ProjectExplorerModelError> {
+    if !visiting.insert(key.to_owned()) {
+        return Err(ProjectExplorerModelError::Cycle(key.to_owned()));
+    }
+    let item = &items[key];
+    let mut node = TreeNode::new(item.label.clone())
+        .with_key(item.key.clone())
+        .with_icon(item_icon(&item.kind));
+    node.enabled = item.capabilities.select;
+    node.secondary = item.secondary.clone();
+    node.tooltip = item.tooltip.clone();
+    node.badge = item_badge(item.state).map(str::to_owned);
+    for child in children
+        .get(&Some(key.to_owned()))
+        .cloned()
+        .unwrap_or_default()
+    {
+        node.add_child(build_node(&child, items, children, visiting, completed)?);
+    }
+    visiting.remove(key);
+    completed.insert(key.to_owned());
+    Ok(node)
+}
+
+fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
+    let rank = match item.kind {
+        ProjectExplorerItemKind::ProjectRoot => 0,
+        ProjectExplorerItemKind::Folder => 1,
+        _ => 2,
+    };
+    (rank, item.label.to_lowercase(), item.key.as_str())
+}
+
+fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
+    if matches!(kind, ProjectExplorerItemKind::ProjectRoot) {
+        return TreeNodeIcon::svg_stroke(
+            std::sync::Arc::new(
+                SvgIcon::parse(PROJECT_ICON_SVG).expect("built-in project icon must remain valid"),
+            ),
+            1.75,
+        );
+    }
+    TreeNodeIcon::glyph(match kind {
+        ProjectExplorerItemKind::ProjectRoot => unreachable!(),
+        ProjectExplorerItemKind::Folder => "▱",
+        ProjectExplorerItemKind::Blueprint => "B",
+        ProjectExplorerItemKind::UiDocument => "U",
+        ProjectExplorerItemKind::Scene => "S",
+        ProjectExplorerItemKind::Code => "</>",
+        ProjectExplorerItemKind::Model => "3D",
+        ProjectExplorerItemKind::Material => "M",
+        ProjectExplorerItemKind::Texture | ProjectExplorerItemKind::Image => "I",
+        ProjectExplorerItemKind::Font => "F",
+        ProjectExplorerItemKind::Audio => "A",
+        ProjectExplorerItemKind::Document => "D",
+        ProjectExplorerItemKind::Binary => "•",
+        ProjectExplorerItemKind::Custom(_) => "C",
+        ProjectExplorerItemKind::Loading => "…",
+        ProjectExplorerItemKind::Error => "!",
+    })
+}
+
+fn item_badge(state: ProjectExplorerItemState) -> Option<&'static str> {
+    match state {
+        ProjectExplorerItemState::Clean => None,
+        ProjectExplorerItemState::Dirty => Some("●"),
+        ProjectExplorerItemState::ReadOnly => Some("R"),
+        ProjectExplorerItemState::Missing => Some("?"),
+        ProjectExplorerItemState::Conflict => Some("!"),
+        ProjectExplorerItemState::Generated => Some("G"),
+        ProjectExplorerItemState::Loading => Some("…"),
+        ProjectExplorerItemState::Error => Some("!"),
+        ProjectExplorerItemState::Pending => Some("…"),
+    }
+}
+
+fn is_openable(kind: &ProjectExplorerItemKind) -> bool {
+    !matches!(
+        kind,
+        ProjectExplorerItemKind::ProjectRoot
+            | ProjectExplorerItemKind::Folder
+            | ProjectExplorerItemKind::Loading
+            | ProjectExplorerItemKind::Error
+    )
+}
+
+fn selection_key(value: &UiActionValue) -> Option<String> {
+    match value {
+        UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } => Some(key.clone()),
+        _ => None,
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
+#[cfg(test)]
+mod tests {
+    use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+
+    use super::*;
+
+    fn ready_model() -> ProjectExplorerModel {
+        ProjectExplorerModel {
+            generation: 1,
+            state: ProjectExplorerState::Ready,
+            title: "EXPLORER".into(),
+            message: String::new(),
+            items: vec![
+                ProjectExplorerItem {
+                    key: "project".into(),
+                    parent_key: None,
+                    label: "Demo".into(),
+                    secondary: None,
+                    tooltip: Some("Demo.cell".into()),
+                    kind: ProjectExplorerItemKind::ProjectRoot,
+                    state: ProjectExplorerItemState::Clean,
+                    capabilities: ProjectExplorerCapabilities::default(),
+                },
+                ProjectExplorerItem {
+                    key: "folder:Blueprints".into(),
+                    parent_key: Some("project".into()),
+                    label: "Blueprints".into(),
+                    secondary: None,
+                    tooltip: None,
+                    kind: ProjectExplorerItemKind::Folder,
+                    state: ProjectExplorerItemState::Clean,
+                    capabilities: ProjectExplorerCapabilities::default(),
+                },
+                ProjectExplorerItem {
+                    key: "asset:player".into(),
+                    parent_key: Some("folder:Blueprints".into()),
+                    label: "Player".into(),
+                    secondary: Some("Blueprint".into()),
+                    tooltip: None,
+                    kind: ProjectExplorerItemKind::Blueprint,
+                    state: ProjectExplorerItemState::Dirty,
+                    capabilities: ProjectExplorerCapabilities::default(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn model_builds_hierarchy_and_preserves_state_by_key() {
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(ready_model()).unwrap();
+        let mut state = explorer.tree_state();
+        state.selected_key = Some("asset:player".into());
+        state.expanded_keys = vec!["folder:Blueprints".into(), "project".into()];
+        explorer.restore_tree_state(&state);
+
+        let mut updated = ready_model();
+        updated.generation = 2;
+        updated.items[2].label = "Player Controller".into();
+        explorer.set_model(updated).unwrap();
+
+        assert_eq!(explorer.tree_state(), state);
+        assert_eq!(explorer.visible_item_count(), 3);
+    }
+
+    #[test]
+    fn selection_maps_to_select_and_preview_while_activation_pins() {
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(ready_model()).unwrap();
+        let selection = UiAction::new(explorer.tree_id(), UiActionKind::SelectionChanged)
+            .with_value(UiActionValue::Selection {
+                index: 2,
+                key: Some(UiSelectionKey::Text("asset:player".into())),
+            });
+        assert_eq!(
+            explorer.actions_from_ui(&selection),
+            vec![
+                ProjectExplorerAction::Select {
+                    key: "asset:player".into()
+                },
+                ProjectExplorerAction::OpenPreview {
+                    key: "asset:player".into()
+                }
+            ]
+        );
+
+        let activation = UiAction::new(explorer.tree_id(), UiActionKind::Activated).with_value(
+            UiActionValue::Selection {
+                index: 2,
+                key: Some(UiSelectionKey::Text("asset:player".into())),
+            },
+        );
+        assert_eq!(
+            explorer.actions_from_ui(&activation),
+            vec![ProjectExplorerAction::OpenPinned {
+                key: "asset:player".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn invalid_models_reject_missing_parents_and_cycles() {
+        let mut explorer = ProjectExplorer::new();
+        let mut model = ready_model();
+        model.items[1].parent_key = Some("missing".into());
+        assert_eq!(
+            explorer.set_model(model),
+            Err(ProjectExplorerModelError::MissingParent("missing".into()))
+        );
+
+        let mut model = ready_model();
+        model.items[0].parent_key = Some("folder:Blueprints".into());
+        assert!(matches!(
+            explorer.set_model(model),
+            Err(ProjectExplorerModelError::Cycle(_))
+        ));
+    }
+
+    #[test]
+    fn first_frame_and_large_model_are_visible() {
+        let mut explorer = ProjectExplorer::new();
+        let mut model = ready_model();
+        for index in 0..10_000 {
+            model.items.push(ProjectExplorerItem {
+                key: format!("asset:{index}"),
+                parent_key: Some("folder:Blueprints".into()),
+                label: format!("Asset {index:05}"),
+                secondary: None,
+                tooltip: None,
+                kind: ProjectExplorerItemKind::Binary,
+                state: ProjectExplorerItemState::Clean,
+                capabilities: ProjectExplorerCapabilities::default(),
+            });
+        }
+        explorer.set_model(model).unwrap();
+        explorer.layout(Vec2::ZERO, Vec2::new(260.0, 700.0));
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = eui::Renderer::new(&mut font, None);
+        explorer.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(explorer.visible_item_count(), 10_003);
+        assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+    }
+}

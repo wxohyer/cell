@@ -7,5 +7,6 @@ edition = "2024"
 cell_core = { workspace = true }
 anyhow = { workspace = true }
 eui = { path = "../../../eui" }
+eui_components = { path = "../../../eui_components" }
 eui_winit = { workspace = true }
 math = { path = "../../../math" }

@@ -52,6 +52,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider | 当前 Blueprint Provider 的修改能力仍不完整，多个 Provider 的项目级事务编排尚未实现 |
 | TreeView | M3A 已支持稳定 key、Glyph/SVG 图标、辅助文字、Badge、Tooltip、Activated、右键目标、键盘导航和视图状态 | 内联重命名、拖放和延迟子树协议由 ProjectExplorer/后续阶段实现 |
+| ProjectExplorer | M3B 已实现纯 ViewModel、树投影、只读状态、Preview/Pinned/Context/Refresh/Collapse Action、声明式 factory 和 10k 模型测试 | 尚未接 `cell_project` Snapshot、资源写 Action 或三个应用 |
 | 应用 | 三个 Workbench 应用已分别拥有自己的 Rust UI、XML 和 CSS | 尚未接入 `db`、项目会话或共享 Explorer；最终统一组合根尚未创建 |
 | 恢复与发布 | `.cellarchive`、`.cellpack`、journal 目录已经定义 | 归档、发布包挂载和崩溃恢复尚未实现 |
 

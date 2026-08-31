@@ -297,6 +297,21 @@ impl TreeView {
         id
     }
 
+    pub fn set_roots(&mut self, roots: Vec<TreeNode>) {
+        self.roots = roots;
+        self.hovered = None;
+        self.press_target = None;
+        self.pointer_down = false;
+        self.cached_preferred_size.set(None);
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn clear_roots(&mut self) {
+        self.set_roots(Vec::new());
+        self.selected = None;
+    }
+
     pub fn roots(&self) -> &[TreeNode] {
         &self.roots
     }

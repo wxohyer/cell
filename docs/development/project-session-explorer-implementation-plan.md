@@ -2,7 +2,7 @@
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0 已提交，M1 正在实施；后续严格按
-> M2–M8 的 Stop Gate 推进。M1、M2 和 M3A 已完成，当前进入 M3B。
+> M2–M8 的 Stop Gate 推进。M1、M2、M3A 和 M3B 已完成，当前进入 M3C。
 
 ## 目标
 
@@ -375,7 +375,7 @@ Stop Gate：选择/hover 不使全树结构失效；无 Project 依赖进入 EUI
 
 提交：`feat(eui): extend tree view for explorer presentation`
 
-## M3B：只读 ProjectExplorer 组件
+## M3B：只读 ProjectExplorer 组件（已完成）
 
 目标：共享组件读取纯 ViewModel 并输出 Action，不依赖 ProjectSession。
 

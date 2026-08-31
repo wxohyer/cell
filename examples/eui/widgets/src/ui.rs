@@ -4,6 +4,11 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Message, MessageConfig, MessageKind,
     UiActionKind, UiActionValue, UiFrame, UiRuntime, UiValue, WidgetFactoryRegistry, WidgetId,
 };
+use eui_components::{
+    ProjectExplorer, ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemKind,
+    ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
+    register_declarative_factories,
+};
 use eui_winit::{EuiApplication, FrameOutput};
 use math::{Color32, Vec2};
 
@@ -33,6 +38,7 @@ struct WidgetIds {
     promo_ribbon: WidgetId,
     settings_collapse: WidgetId,
     feedback_message: WidgetId,
+    project_explorer: WidgetId,
 }
 
 pub struct WidgetsDemo {
@@ -47,10 +53,13 @@ impl WidgetsDemo {
     }
 
     fn new_with_size(_size: Vec2) -> Self {
-        let declarative = DeclarativeUi::new(
+        let mut factories = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut factories)
+            .expect("failed to register eui_components factories");
+        let mut declarative = DeclarativeUi::new(
             WIDGETS_XML,
             WIDGETS_CSS,
-            &WidgetFactoryRegistry::new(),
+            &factories,
             default_view_model(),
             Color32::from_rgb(16, 20, 27),
             FontAtlas::default(),
@@ -58,6 +67,17 @@ impl WidgetsDemo {
         .expect("failed to build declarative EUI widgets example");
         let ids = WidgetIds::from_output(declarative.output())
             .expect("declarative widgets example is missing required ids");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(ids.project_explorer, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .expect("project-explorer-demo must be ProjectExplorer")
+                    .set_model(example_explorer_model())
+                    .expect("example explorer model must remain valid");
+            });
         Self { declarative, ids }
     }
 
@@ -351,7 +371,76 @@ impl WidgetIds {
             promo_ribbon: id("promo-ribbon")?,
             settings_collapse: id("settings-collapse")?,
             feedback_message: id("feedback-message")?,
+            project_explorer: id("project-explorer-demo")?,
         })
+    }
+}
+
+fn example_explorer_model() -> ProjectExplorerModel {
+    let read_only = ProjectExplorerCapabilities {
+        create: false,
+        rename: false,
+        duplicate: false,
+        delete: false,
+        ..ProjectExplorerCapabilities::default()
+    };
+    ProjectExplorerModel {
+        generation: 1,
+        state: ProjectExplorerState::ReadOnly,
+        title: "EXPLORER".into(),
+        message: String::new(),
+        items: vec![
+            ProjectExplorerItem {
+                key: "project:demo".into(),
+                parent_key: None,
+                label: "Demo.cell".into(),
+                secondary: None,
+                tooltip: Some("Read-only project fixture".into()),
+                kind: ProjectExplorerItemKind::ProjectRoot,
+                state: ProjectExplorerItemState::ReadOnly,
+                capabilities: read_only,
+            },
+            ProjectExplorerItem {
+                key: "folder:blueprints".into(),
+                parent_key: Some("project:demo".into()),
+                label: "Blueprints".into(),
+                secondary: None,
+                tooltip: None,
+                kind: ProjectExplorerItemKind::Folder,
+                state: ProjectExplorerItemState::ReadOnly,
+                capabilities: read_only,
+            },
+            ProjectExplorerItem {
+                key: "asset:player".into(),
+                parent_key: Some("folder:blueprints".into()),
+                label: "PlayerController".into(),
+                secondary: Some("Blueprint".into()),
+                tooltip: None,
+                kind: ProjectExplorerItemKind::Blueprint,
+                state: ProjectExplorerItemState::Dirty,
+                capabilities: read_only,
+            },
+            ProjectExplorerItem {
+                key: "folder:ui".into(),
+                parent_key: Some("project:demo".into()),
+                label: "UI".into(),
+                secondary: None,
+                tooltip: None,
+                kind: ProjectExplorerItemKind::Folder,
+                state: ProjectExplorerItemState::ReadOnly,
+                capabilities: read_only,
+            },
+            ProjectExplorerItem {
+                key: "asset:login".into(),
+                parent_key: Some("folder:ui".into()),
+                label: "LoginPanel".into(),
+                secondary: Some("UI".into()),
+                tooltip: None,
+                kind: ProjectExplorerItemKind::UiDocument,
+                state: ProjectExplorerItemState::ReadOnly,
+                capabilities: read_only,
+            },
+        ],
     }
 }
 
@@ -368,7 +457,11 @@ mod tests {
         found
     }
 
-    fn with_widget<T: 'static, R>(scene: &UiScene, id: WidgetId, map: impl FnOnce(&T) -> R) -> Option<R> {
+    fn with_widget<T: 'static, R>(
+        scene: &UiScene,
+        id: WidgetId,
+        map: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
         let mut out = None;
         scene.with_widget(id, |widget| {
             if let Some(widget) = widget.as_any().downcast_ref::<T>() {
@@ -378,7 +471,11 @@ mod tests {
         out
     }
 
-    fn with_widget_mut<T: 'static, R>(scene: &mut UiScene, id: WidgetId, map: impl FnOnce(&mut T) -> R) -> Option<R> {
+    fn with_widget_mut<T: 'static, R>(
+        scene: &mut UiScene,
+        id: WidgetId,
+        map: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
         let mut out = None;
         scene.with_widget_mut(id, |widget| {
             if let Some(widget) = widget.as_any_mut().downcast_mut::<T>() {
@@ -394,14 +491,35 @@ mod tests {
         let scene = demo.declarative.runtime().scene();
 
         assert!(has_widget_type::<eui::SizeBox>(&scene, demo.ids.root));
-        assert!(has_widget_type::<eui::Slider>(&scene, demo.ids.volume_slider));
+        assert!(has_widget_type::<eui::Slider>(
+            &scene,
+            demo.ids.volume_slider
+        ));
         assert!(has_widget_type::<eui::Switch>(&scene, demo.ids.dark_switch));
-        assert!(has_widget_type::<eui::TextInput>(&scene, demo.ids.name_input));
-        assert!(has_widget_type::<eui::InputNumber>(&scene, demo.ids.count_input));
-        assert!(has_widget_type::<eui::TimePicker>(&scene, demo.ids.time_picker));
-        assert!(has_widget_type::<eui::DatePicker>(&scene, demo.ids.date_picker));
-        assert!(has_widget_type::<eui::Select>(&scene, demo.ids.target_select));
-        assert!(has_widget_type::<eui::ColorPicker>(&scene, demo.ids.accent_picker));
+        assert!(has_widget_type::<eui::TextInput>(
+            &scene,
+            demo.ids.name_input
+        ));
+        assert!(has_widget_type::<eui::InputNumber>(
+            &scene,
+            demo.ids.count_input
+        ));
+        assert!(has_widget_type::<eui::TimePicker>(
+            &scene,
+            demo.ids.time_picker
+        ));
+        assert!(has_widget_type::<eui::DatePicker>(
+            &scene,
+            demo.ids.date_picker
+        ));
+        assert!(has_widget_type::<eui::Select>(
+            &scene,
+            demo.ids.target_select
+        ));
+        assert!(has_widget_type::<eui::ColorPicker>(
+            &scene,
+            demo.ids.accent_picker
+        ));
         assert_eq!(
             with_widget::<eui::Select, _>(&scene, demo.ids.target_select, |widget| {
                 widget.value().map(ToString::to_string)
@@ -416,15 +534,39 @@ mod tests {
             .flatten(),
             Some(Color32::from_rgb(0x3f, 0xb2, 0xff))
         );
-        assert!(has_widget_type::<eui::SegmentedControl>(&scene, demo.ids.mode_segmented));
-        assert!(has_widget_type::<eui::Dropdown>(&scene, demo.ids.theme_dropdown));
-        assert!(has_widget_type::<eui::TabView>(&scene, demo.ids.widget_tabs));
+        assert!(has_widget_type::<eui::SegmentedControl>(
+            &scene,
+            demo.ids.mode_segmented
+        ));
+        assert!(has_widget_type::<eui::Dropdown>(
+            &scene,
+            demo.ids.theme_dropdown
+        ));
+        assert!(has_widget_type::<eui::TabView>(
+            &scene,
+            demo.ids.widget_tabs
+        ));
         assert!(has_widget_type::<eui::Menu>(&scene, demo.ids.sidebar_menu));
-        assert!(has_widget_type::<eui::TreeView>(&scene, demo.ids.project_tree));
-        assert!(has_widget_type::<eui::ListView>(&scene, demo.ids.event_list));
-        assert!(has_widget_type::<eui::Badge>(&scene, demo.ids.dynamic_badge));
-        assert!(has_widget_type::<eui::BadgeRibbon>(&scene, demo.ids.promo_ribbon));
-        assert!(has_widget_type::<eui::Message>(&scene, demo.ids.feedback_message));
+        assert!(has_widget_type::<eui::TreeView>(
+            &scene,
+            demo.ids.project_tree
+        ));
+        assert!(has_widget_type::<eui::ListView>(
+            &scene,
+            demo.ids.event_list
+        ));
+        assert!(has_widget_type::<eui::Badge>(
+            &scene,
+            demo.ids.dynamic_badge
+        ));
+        assert!(has_widget_type::<eui::BadgeRibbon>(
+            &scene,
+            demo.ids.promo_ribbon
+        ));
+        assert!(has_widget_type::<eui::Message>(
+            &scene,
+            demo.ids.feedback_message
+        ));
     }
 
     #[test]
@@ -493,9 +635,11 @@ mod tests {
     fn collapse_tab_builds_container_items_and_active_keys() {
         let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         let collapse_tab = {
-            with_widget::<eui::TabView, _>(&demo.declarative.runtime().scene(), demo.ids.widget_tabs, |tabs| {
-                tabs.pages()[4].id()
-            })
+            with_widget::<eui::TabView, _>(
+                &demo.declarative.runtime().scene(),
+                demo.ids.widget_tabs,
+                |tabs| tabs.pages()[4].id(),
+            )
             .unwrap()
         };
         let _ = with_widget_mut::<eui::TabView, ()>(
@@ -521,21 +665,26 @@ mod tests {
                 },
             )
             .unwrap();
-        let has_general_key =
-            with_widget::<eui::Collapse, _>(&demo.declarative.runtime().scene(), demo.ids.settings_collapse, |collapse| {
-                collapse.active_keys().iter().any(|key| *key == "general")
-            })
-            .unwrap();
-        let has_advanced_key =
-            with_widget::<eui::Collapse, _>(&demo.declarative.runtime().scene(), demo.ids.settings_collapse, |collapse| {
-                collapse.active_keys().iter().any(|key| *key == "advanced")
-            })
-            .unwrap();
+        let has_general_key = with_widget::<eui::Collapse, _>(
+            &demo.declarative.runtime().scene(),
+            demo.ids.settings_collapse,
+            |collapse| collapse.active_keys().iter().any(|key| *key == "general"),
+        )
+        .unwrap();
+        let has_advanced_key = with_widget::<eui::Collapse, _>(
+            &demo.declarative.runtime().scene(),
+            demo.ids.settings_collapse,
+            |collapse| collapse.active_keys().iter().any(|key| *key == "advanced"),
+        )
+        .unwrap();
         assert_eq!(item_count, 3);
         assert!(general_has_icon);
         assert!(has_general_key);
         assert!(has_advanced_key);
-        assert_eq!(advanced_icon_mode, eui::CollapseIconMode::Stroke { width: 1.5 });
+        assert_eq!(
+            advanced_icon_mode,
+            eui::CollapseIconMode::Stroke { width: 1.5 }
+        );
         assert_eq!(advanced_trigger, eui::CollapseTrigger::Icon);
         assert_eq!(disabled_trigger, eui::CollapseTrigger::Disabled);
     }

@@ -10,6 +10,7 @@ mod console_drawer;
 mod declarative;
 mod editor_workspace;
 mod log_view;
+mod project_explorer;
 mod side_bar_host;
 mod stat_overlay;
 mod theme;
@@ -27,6 +28,12 @@ pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
+pub use project_explorer::{
+    ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
+    ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel,
+    ProjectExplorerModelError, ProjectExplorerState, ProjectExplorerStyle,
+    ProjectExplorerStylePatch,
+};
 pub use side_bar_host::{
     SideBarHost, SideBarHostStyle, SideBarPage, SideBarPageInfo, SideBarView, SideBarViewPlacement,
 };

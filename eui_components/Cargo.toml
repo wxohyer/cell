@@ -9,6 +9,7 @@ readme = "README.md"
 eui = { path = "../eui" }
 math = { path = "../math" }
 serde = { workspace = true }
+thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4", "js"] }
 
 [dev-dependencies]

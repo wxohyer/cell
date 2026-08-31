@@ -305,7 +305,7 @@ Explorer 视图状态；只有出现文件夹引用、独立 ACL 或跨会话稳
 
 ## 拖放
 
-第一阶段只读 Explorer 不实现拖放。事务稳定后再加入：
+M8 已实现平台无关的多选、drag payload、Drop Move/Copy 和外部 Import Action：
 
 - 树内拖动默认 Move；
 - 按住 Option/Ctrl 复制；
@@ -315,6 +315,9 @@ Explorer 视图状态；只有出现文件夹引用、独立 ACL 或跨会话稳
 - 大文件导入支持进度和取消；
 - 多项拖放只形成一个 ChangeSet；
 - 不能放入自身后代、只读目录或无权限目标。
+
+Desktop/Web 宿主的原生文件选择器、拖动预览和进度浮层继续作为平台 UI 适配，不改变 Explorer
+Action 或 ProjectSession 契约。
 
 ## 过滤与搜索
 

@@ -12,7 +12,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
     ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
-    ProjectExplorerSnapshot, ProjectHistoryState,
+    ProjectExplorerSnapshot, ProjectExternalChangeState, ProjectHistoryState, ProjectImportFile,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRequestId, SemanticValue};
@@ -476,16 +476,31 @@ impl ProjectController {
                     )
                 },
             ),
+            ProjectExplorerAction::DropEntries {
+                keys,
+                destination_key,
+                copy,
+            } => self.execute_drop(keys, &destination_key, copy),
+            ProjectExplorerAction::ImportFiles {
+                destination_key,
+                files,
+            } => self.execute(
+                ProjectCommand::ImportFiles {
+                    destination: self.entry_or_root(&destination_key),
+                    files: files
+                        .into_iter()
+                        .map(|file| ProjectImportFile {
+                            name: file.name,
+                            bytes: file.bytes,
+                        })
+                        .collect(),
+                },
+                "导入资源",
+                false,
+            ),
             ProjectExplorerAction::Undo => self.execute(ProjectCommand::Undo, "撤销", false),
             ProjectExplorerAction::Redo => self.execute(ProjectCommand::Redo, "重做", false),
-            ProjectExplorerAction::Refresh => {
-                self.refresh();
-                ProjectControllerOutcome {
-                    status: "已从 ProjectSession 刷新项目树".into(),
-                    model_changed: true,
-                    ..ProjectControllerOutcome::default()
-                }
-            }
+            ProjectExplorerAction::Refresh => self.refresh_external(),
             ProjectExplorerAction::BeginRename { key } => outcome(format!("正在重命名 {key}")),
             ProjectExplorerAction::Select { key } => outcome(format!("已选择 {key}")),
             ProjectExplorerAction::OpenPreview { key } => outcome(format!("Preview {key}")),
@@ -534,9 +549,95 @@ impl ProjectController {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn execute_drop(
+        &mut self,
+        keys: Vec<String>,
+        destination_key: &str,
+        copy: bool,
+    ) -> ProjectControllerOutcome {
+        let targets = keys
+            .iter()
+            .filter_map(|key| self.entry(key))
+            .collect::<Vec<_>>();
+        if targets.len() != keys.len() {
+            return outcome("拖放目标已变化，请刷新后重试");
+        }
+        let destination = self.entry_or_root(destination_key);
+        if copy {
+            let assets = targets
+                .iter()
+                .filter_map(|target| match target {
+                    ProjectEntryRef::Asset { id } => Some(*id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if assets.len() != targets.len() {
+                return outcome("第一阶段只支持复制资源，文件夹请使用移动");
+            }
+            self.execute(
+                ProjectCommand::DuplicateAssets {
+                    assets,
+                    destination,
+                },
+                "拖放复制",
+                false,
+            )
+        } else {
+            self.execute(
+                ProjectCommand::MoveEntries {
+                    targets,
+                    destination,
+                },
+                "拖放移动",
+                false,
+            )
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn refresh(&mut self) {
         if let Some(session) = &self.session {
             self.model = model_from_session(session);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn refresh_external(&mut self) -> ProjectControllerOutcome {
+        let Some(session) = self.session.clone() else {
+            return outcome("未打开项目");
+        };
+        match session.poll_external_changes() {
+            Ok(ProjectExternalChangeState::Unchanged) => {
+                self.refresh();
+                ProjectControllerOutcome {
+                    status: "已从 ProjectSession 刷新项目树".into(),
+                    model_changed: true,
+                    ..ProjectControllerOutcome::default()
+                }
+            }
+            Ok(ProjectExternalChangeState::ReloadAvailable { paths }) => {
+                match session.reload_external_changes() {
+                    Ok(()) => {
+                        self.refresh();
+                        ProjectControllerOutcome {
+                            status: format!("已重新加载 {} 个外部变化", paths.len()),
+                            model_changed: true,
+                            ..ProjectControllerOutcome::default()
+                        }
+                    }
+                    Err(error) => outcome(error.to_string()),
+                }
+            }
+            Ok(ProjectExternalChangeState::Conflict { paths }) => {
+                self.model.state = ProjectExplorerState::Conflict;
+                self.model.message = format!("{} 个外部变化与本地历史冲突", paths.len());
+                ProjectControllerOutcome {
+                    status: self.model.message.clone(),
+                    model_changed: true,
+                    ..ProjectControllerOutcome::default()
+                }
+            }
+            Err(error) => outcome(error.to_string()),
         }
     }
 

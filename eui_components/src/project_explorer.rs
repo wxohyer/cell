@@ -128,23 +128,65 @@ impl Default for ProjectExplorerModel {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProjectExplorerAction {
-    Select { key: String },
-    OpenPreview { key: String },
-    OpenPinned { key: String },
-    ContextRequested { key: String },
-    CreateFolder { parent_key: String },
-    CreateAsset { parent_key: String },
-    BeginRename { key: String },
-    CommitRename { key: String, name: String },
-    Duplicate { key: String },
-    DeleteImpactRequested { key: String },
-    DeleteConfirmed { key: String },
+    Select {
+        key: String,
+    },
+    OpenPreview {
+        key: String,
+    },
+    OpenPinned {
+        key: String,
+    },
+    ContextRequested {
+        key: String,
+    },
+    CreateFolder {
+        parent_key: String,
+    },
+    CreateAsset {
+        parent_key: String,
+    },
+    BeginRename {
+        key: String,
+    },
+    CommitRename {
+        key: String,
+        name: String,
+    },
+    Duplicate {
+        key: String,
+    },
+    DeleteImpactRequested {
+        key: String,
+    },
+    DeleteConfirmed {
+        key: String,
+    },
     Undo,
     Redo,
-    Expanded { key: String },
-    Collapsed { key: String },
+    DropEntries {
+        keys: Vec<String>,
+        destination_key: String,
+        copy: bool,
+    },
+    ImportFiles {
+        destination_key: String,
+        files: Vec<ProjectExplorerImportFile>,
+    },
+    Expanded {
+        key: String,
+    },
+    Collapsed {
+        key: String,
+    },
     Refresh,
     CollapseAll,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectExplorerImportFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,6 +244,8 @@ pub enum ProjectExplorerModelError {
     MissingParent(String),
     #[error("project explorer hierarchy contains a cycle at: {0}")]
     Cycle(String),
+    #[error("project explorer selection does not exist: {0}")]
+    InvalidSelection(String),
 }
 
 pub struct ProjectExplorer {
@@ -219,6 +263,8 @@ pub struct ProjectExplorer {
     rename_target: Option<String>,
     rename_was_focused: bool,
     pending_delete: Option<String>,
+    multi_selected_keys: BTreeSet<String>,
+    drag_keys: Vec<String>,
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
@@ -247,6 +293,8 @@ impl ProjectExplorer {
             rename_target: None,
             rename_was_focused: false,
             pending_delete: None,
+            multi_selected_keys: BTreeSet::new(),
+            drag_keys: Vec::new(),
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
@@ -300,6 +348,9 @@ impl ProjectExplorer {
         }
         self.items = items;
         self.model = model;
+        self.multi_selected_keys
+            .retain(|key| self.items.contains_key(key));
+        self.drag_keys.retain(|key| self.items.contains_key(key));
         if self
             .rename_target
             .as_ref()
@@ -491,6 +542,81 @@ impl ProjectExplorer {
             self.pending_delete = Some(key.clone());
             Some(ProjectExplorerAction::DeleteImpactRequested { key })
         }
+    }
+
+    pub fn set_multi_selection(
+        &mut self,
+        keys: impl IntoIterator<Item = String>,
+    ) -> Result<(), ProjectExplorerModelError> {
+        let selected = keys.into_iter().collect::<BTreeSet<_>>();
+        if let Some(missing) = selected.iter().find(|key| !self.items.contains_key(*key)) {
+            return Err(ProjectExplorerModelError::InvalidSelection(missing.clone()));
+        }
+        self.multi_selected_keys = selected;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn selected_keys(&self) -> Vec<String> {
+        if self.multi_selected_keys.is_empty() {
+            self.selected_key().into_iter().collect()
+        } else {
+            self.multi_selected_keys.iter().cloned().collect()
+        }
+    }
+
+    pub fn begin_drag(&mut self) -> bool {
+        let keys = self.selected_keys();
+        if keys.is_empty() {
+            return false;
+        }
+        self.drag_keys = keys;
+        true
+    }
+
+    pub fn cancel_drag(&mut self) {
+        self.drag_keys.clear();
+    }
+
+    pub fn drop_on(
+        &mut self,
+        destination_key: impl Into<String>,
+        copy: bool,
+    ) -> Option<ProjectExplorerAction> {
+        let destination_key = destination_key.into();
+        let destination = self.items.get(&destination_key)?;
+        if !matches!(
+            destination.kind,
+            ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+        ) || self.drag_keys.is_empty()
+        {
+            return None;
+        }
+        let keys = std::mem::take(&mut self.drag_keys);
+        Some(ProjectExplorerAction::DropEntries {
+            keys,
+            destination_key,
+            copy,
+        })
+    }
+
+    pub fn import_files(
+        &self,
+        destination_key: impl Into<String>,
+        files: Vec<ProjectExplorerImportFile>,
+    ) -> Option<ProjectExplorerAction> {
+        let destination_key = destination_key.into();
+        let destination = self.items.get(&destination_key)?;
+        (destination.capabilities.create
+            && matches!(
+                destination.kind,
+                ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+            )
+            && !files.is_empty())
+        .then_some(ProjectExplorerAction::ImportFiles {
+            destination_key,
+            files,
+        })
     }
 
     fn selected_key(&self) -> Option<String> {
@@ -1233,5 +1359,56 @@ mod tests {
                 .with_value(UiActionValue::Text(command.into()));
             assert_eq!(explorer.actions_from_ui(&action), vec![expected]);
         }
+    }
+
+    #[test]
+    fn multi_selection_drag_drop_and_external_import_emit_one_semantic_action() {
+        let mut model = ready_model();
+        model.items[0].capabilities.create = true;
+        model.items[1].capabilities.create = true;
+        model.items[2].capabilities.duplicate = true;
+        model.items.push(ProjectExplorerItem {
+            key: "asset:other".into(),
+            parent_key: Some("folder:Blueprints".into()),
+            label: "Other".into(),
+            secondary: None,
+            tooltip: None,
+            kind: ProjectExplorerItemKind::Blueprint,
+            state: ProjectExplorerItemState::Clean,
+            capabilities: ProjectExplorerCapabilities {
+                duplicate: true,
+                ..ProjectExplorerCapabilities::default()
+            },
+        });
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer
+            .set_multi_selection(["asset:player".into(), "asset:other".into()])
+            .unwrap();
+        assert!(explorer.begin_drag());
+        assert_eq!(
+            explorer.drop_on("folder:Blueprints", true),
+            Some(ProjectExplorerAction::DropEntries {
+                keys: vec!["asset:other".into(), "asset:player".into()],
+                destination_key: "folder:Blueprints".into(),
+                copy: true,
+            })
+        );
+        assert_eq!(
+            explorer.import_files(
+                "folder:Blueprints",
+                vec![ProjectExplorerImportFile {
+                    name: "Imported.prefab".into(),
+                    bytes: vec![1, 2, 3],
+                }]
+            ),
+            Some(ProjectExplorerAction::ImportFiles {
+                destination_key: "folder:Blueprints".into(),
+                files: vec![ProjectExplorerImportFile {
+                    name: "Imported.prefab".into(),
+                    bytes: vec![1, 2, 3],
+                }],
+            })
+        );
     }
 }

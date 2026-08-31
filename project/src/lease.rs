@@ -51,6 +51,10 @@ impl ProjectWriteLease {
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let existing = read_record(&path)?;
+                if existing.host == record.host && !process_is_alive(existing.process_id) {
+                    archive_stale_lease(layout, &path, &existing)?;
+                    return Self::acquire(layout, project_id);
+                }
                 Err(ProjectLeaseError::Busy(existing))
             }
             Err(error) => Err(ProjectLeaseError::Io(error)),
@@ -64,6 +68,22 @@ impl ProjectWriteLease {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn heartbeat(&mut self) -> Result<(), ProjectLeaseError> {
+        self.record.heartbeat_unix_ms = unix_ms()?;
+        let temporary = self
+            .path
+            .with_extension(format!("{}.heartbeat", self.record.lease_id.as_raw()));
+        let bytes = serde_json::to_vec_pretty(&self.record)?;
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, &self.path)?;
+        Ok(())
+    }
 }
 
 impl Drop for ProjectWriteLease {
@@ -76,6 +96,41 @@ impl Drop for ProjectWriteLease {
 
 fn read_record(path: &Path) -> Result<ProjectWriteLeaseRecord, ProjectLeaseError> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+fn archive_stale_lease(
+    layout: &ProjectLayout,
+    path: &Path,
+    record: &ProjectWriteLeaseRecord,
+) -> Result<(), ProjectLeaseError> {
+    let directory = layout
+        .resource_storage_root()
+        .join("journal")
+        .join("stale-leases");
+    fs::create_dir_all(&directory)?;
+    fs::rename(
+        path,
+        directory.join(format!("{}.json", record.lease_id.as_raw())),
+    )?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn process_is_alive(process_id: u32) -> bool {
+    if process_id == 0 || process_id > i32::MAX as u32 {
+        return false;
+    }
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // Signal 0 performs existence/permission checking without delivering a signal.
+    unsafe { kill(process_id as i32, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+fn process_is_alive(_process_id: u32) -> bool {
+    // Conservative fallback: platforms without a safe process probe never steal the lease.
+    true
 }
 
 fn unix_ms() -> Result<u64, ProjectLeaseError> {
@@ -123,5 +178,40 @@ mod tests {
         drop(lease);
         assert!(!path.exists());
         assert!(ProjectWriteLease::acquire(workspace.layout(), project).is_ok());
+    }
+
+    #[test]
+    fn stale_same_host_lease_is_archived_and_replaced() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut ids = SequenceIdGenerator::default();
+        let project = ids.generate();
+        let root = temporary.path().join("Demo.cell");
+        let workspace =
+            ProjectWorkspace::create(&root, ProjectManifest::new(project, "Demo")).unwrap();
+        let stale = ProjectWriteLeaseRecord {
+            lease_id: ids.generate(),
+            project_id: project,
+            host: std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown-host".into()),
+            process_id: u32::MAX,
+            created_unix_ms: 1,
+            heartbeat_unix_ms: 1,
+        };
+        fs::write(
+            workspace.layout().resource_storage_root().join(LEASE_FILE),
+            serde_json::to_vec_pretty(&stale).unwrap(),
+        )
+        .unwrap();
+
+        let lease = ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
+
+        assert_ne!(lease.record().lease_id, stale.lease_id);
+        assert!(
+            workspace
+                .layout()
+                .resource_storage_root()
+                .join("journal/stale-leases")
+                .join(format!("{}.json", stale.lease_id.as_raw()))
+                .exists()
+        );
     }
 }

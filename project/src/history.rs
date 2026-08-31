@@ -149,6 +149,10 @@ where
         history_state(&self.history)
     }
 
+    pub fn has_uncommitted_changes(&self) -> bool {
+        self.history.can_undo() || self.state.working_copies.values().any(|copy| copy.dirty)
+    }
+
     pub const fn recovery_required(&self) -> bool {
         self.recovery_required
     }
@@ -193,6 +197,30 @@ where
         Ok(())
     }
 
+    pub async fn reload_from_storage(&mut self) -> Result<(), ProjectResourceSessionError> {
+        if self.has_uncommitted_changes() {
+            return Err(ProjectResourceSessionError::DirtyExternalReload);
+        }
+        recover_resource_state(&self.storage).await?;
+        let bytes = self
+            .storage
+            .read_async(&resource_state_path()?, &OperationContext::default())
+            .await?;
+        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
+        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
+            return Err(ProjectResourceSessionError::UnsupportedSchema {
+                expected: RESOURCE_STATE_SCHEMA_VERSION,
+                actual: stored.schema_version,
+            });
+        }
+        stored.state.validate()?;
+        self.state = stored.state;
+        self.revision = stored.revision;
+        self.history.clear();
+        self.recovery_required = false;
+        Ok(())
+    }
+
     pub fn prepare(
         &self,
         request: &ProjectCommandRequest,
@@ -215,6 +243,9 @@ where
         match request.command {
             ProjectCommand::Undo => self.undo(request).await,
             ProjectCommand::Redo => self.redo(request).await,
+            ProjectCommand::CreateCheckpoint { ref message } => {
+                self.create_checkpoint(request, message).await
+            }
             _ => {
                 let mut next_ids = self.ids.clone();
                 let change_set = match self.prepare_change_set(request, &mut next_ids) {
@@ -278,6 +309,7 @@ where
                 &request.command,
                 &request.label,
                 request.merge_key.clone(),
+                request.principal.principal(),
                 ids,
             ),
         }
@@ -326,6 +358,7 @@ where
             &request.command,
             &request.label,
             request.merge_key.clone(),
+            request.principal.principal(),
             &mut next_ids,
         ) {
             Ok(change_set) => change_set,
@@ -386,6 +419,64 @@ where
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
             Err(error) => self.failure(request, error),
         }
+    }
+
+    async fn create_checkpoint(
+        &mut self,
+        request: &ProjectCommandRequest,
+        message: &str,
+    ) -> ProjectCommandResult {
+        if let Err(error) = self.authorize(&request.principal, "project.checkpoint") {
+            return self.failure(request, error);
+        }
+        if request.dry_run {
+            return self.validated(request);
+        }
+        let next_revision = match self.next_revision() {
+            Ok(revision) => revision,
+            Err(error) => return self.failure(request, error),
+        };
+        let mut ids = self.ids.clone();
+        let checkpoint = cell_id::IdGeneratorExt::generate::<db::ProjectCheckpointId>(&mut ids);
+        let mut candidate = self.state.clone();
+        candidate.catalog.checkpoints.insert(
+            checkpoint,
+            db::ProjectCheckpoint {
+                id: checkpoint,
+                created_at: chrono::Utc::now(),
+                author: request.principal.principal(),
+                message: message.to_owned(),
+                revisions: candidate
+                    .catalog
+                    .assets
+                    .iter()
+                    .filter_map(|(asset, record)| {
+                        record.current_revision.map(|revision| (*asset, revision))
+                    })
+                    .collect(),
+            },
+        );
+        candidate.catalog.updated_at = chrono::Utc::now();
+        if let Err(error) = commit_resource_state(
+            &self.storage,
+            self.revision,
+            next_revision,
+            &self.state,
+            &candidate,
+        )
+        .await
+        {
+            return self.failure(request, persistence_error(error.into()));
+        }
+        self.state = candidate;
+        self.ids = ids;
+        self.revision = next_revision;
+        self.applied(
+            request,
+            next_revision,
+            vec![ProjectChange::CheckpointCreated { checkpoint }],
+            self.history_state(),
+        )
     }
 
     async fn commit_change_set(
@@ -650,4 +741,6 @@ pub enum ProjectResourceSessionError {
     UnsupportedSchema { expected: u32, actual: u32 },
     #[error("resource transaction storage must provide writable atomic replacement")]
     AtomicReplaceRequired,
+    #[error("dirty project session cannot reload external changes")]
+    DirtyExternalReload,
 }

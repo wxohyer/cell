@@ -190,6 +190,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     command: &ProjectCommand,
     label: &str,
     merge_key: Option<String>,
+    principal: cell_permission::PrincipalId,
     ids: &mut G,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let mut after = state.clone();
@@ -565,6 +566,76 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             });
             "project.resource.set_entrypoint"
         }
+        ProjectCommand::ImportFiles { destination, files } => {
+            if files.is_empty() {
+                return Err(invalid("at least one import file is required"));
+            }
+            let destination_path = destination_folder(&after, destination)?;
+            for file in files {
+                validate_name(&file.name)?;
+                let path = join_optional(destination_path.as_deref(), &file.name)?;
+                if !after.path_is_available(&path) {
+                    return Err(path_conflict(&path));
+                }
+                let id = ids.generate::<AssetId>();
+                let revision_id = ids.generate::<AssetRevisionId>();
+                let blob = BlobId::for_bytes(&file.bytes);
+                let now = Utc::now();
+                let asset = AssetRecord {
+                    id,
+                    kind: imported_kind(&file.name),
+                    path,
+                    display_name: file.name.clone(),
+                    tags: BTreeSet::new(),
+                    current_revision: Some(revision_id),
+                    created_at: now,
+                    updated_at: now,
+                };
+                let entry = asset_snapshot(after.catalog.project_id, &asset);
+                after.catalog.assets.insert(id, asset);
+                after.catalog.revisions.insert(
+                    revision_id,
+                    AssetRevision {
+                        id: revision_id,
+                        asset_id: id,
+                        parent: None,
+                        author: principal,
+                        created_at: now,
+                        message: "Import file".into(),
+                        blobs: vec![BlobReference {
+                            role: "content".into(),
+                            blob,
+                            len: file.bytes.len() as u64,
+                        }],
+                    },
+                );
+                after.working_copies.insert(
+                    id,
+                    ProjectWorkingCopy {
+                        domain: "cell.import".into(),
+                        revision: 0,
+                        bytes: file.bytes.clone(),
+                        dirty: false,
+                    },
+                );
+                affected.insert(id);
+                forward.push(ProjectChange::EntryCreated {
+                    entry: Box::new(entry.clone()),
+                });
+                forward.push(ProjectChange::AssetRevisionChanged {
+                    asset: id,
+                    before: None,
+                    after: Some(revision_id),
+                });
+                reverse.push(ProjectChange::AssetRevisionChanged {
+                    asset: id,
+                    before: Some(revision_id),
+                    after: None,
+                });
+                reverse.push(ProjectChange::EntryRemoved { target: entry.key });
+            }
+            "project.resource.import"
+        }
         _ => {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
@@ -836,6 +907,23 @@ fn next_copy_path(
         }
     }
     Err(invalid("could not allocate a duplicate asset name"))
+}
+
+fn imported_kind(name: &str) -> db::AssetKind {
+    match name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("scene") => db::AssetKind::Scene,
+        Some("prefab") => db::AssetKind::Prefab,
+        Some("material") => db::AssetKind::Material,
+        Some("png" | "jpg" | "jpeg" | "tga" | "hdr") => db::AssetKind::Texture,
+        Some("gltf" | "glb" | "fbx") => db::AssetKind::Model,
+        Some("anim" | "animation") => db::AssetKind::Animation,
+        Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,
+        _ => db::AssetKind::Binary,
+    }
 }
 
 fn tombstone_entries(

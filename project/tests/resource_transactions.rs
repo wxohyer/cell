@@ -5,7 +5,7 @@ use cell_project::{
     ProjectCommandStatus, ProjectEntryRef, ProjectErrorCode, ProjectResourceSession,
     ProjectResourceState, ProjectRevision,
 };
-use cell_storage::MemoryStorage;
+use cell_storage::{MemoryStorage, Storage};
 use db::{AssetKind, AssetPath, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
 
 const CAPABILITIES: &[&str] = &[
@@ -16,6 +16,8 @@ const CAPABILITIES: &[&str] = &[
     "project.resource.delete",
     "project.resource.restore",
     "project.resource.set_entrypoint",
+    "project.resource.import",
+    "project.checkpoint",
 ];
 
 struct Fixture {
@@ -625,6 +627,96 @@ fn undo_rechecks_permission_and_same_name_conflicts_do_not_mutate_history() {
         );
         assert_eq!(fixture.session.state(), &before);
         assert_eq!(fixture.session.history_state(), before_history);
+    });
+}
+
+#[test]
+fn multi_file_import_is_one_change_set_with_content_and_undo() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let before = fixture.session.revision();
+        fixture
+            .execute(ProjectCommand::ImportFiles {
+                destination: ProjectEntryRef::Project {
+                    id: fixture.project,
+                },
+                files: vec![
+                    cell_project::ProjectImportFile {
+                        name: "Robot.prefab".into(),
+                        bytes: b"prefab".to_vec(),
+                    },
+                    cell_project::ProjectImportFile {
+                        name: "Robot.glb".into(),
+                        bytes: b"model".to_vec(),
+                    },
+                ],
+            })
+            .await;
+        assert_eq!(fixture.session.revision().value(), before.value() + 1);
+        assert_eq!(fixture.session.history_state().undo_len, 1);
+        assert!(
+            fixture
+                .session
+                .state()
+                .catalog
+                .assets
+                .values()
+                .any(|asset| {
+                    asset.kind == AssetKind::Prefab && asset.path.as_str() == "Robot.prefab"
+                })
+        );
+        assert!(
+            fixture
+                .session
+                .state()
+                .catalog
+                .assets
+                .values()
+                .any(|asset| {
+                    asset.kind == AssetKind::Model && asset.path.as_str() == "Robot.glb"
+                })
+        );
+        assert_eq!(
+            fixture
+                .session
+                .storage()
+                .read(
+                    &"project://Content/Robot.prefab".parse().unwrap(),
+                    &cell_storage::OperationContext::default()
+                )
+                .unwrap(),
+            b"prefab"
+        );
+
+        fixture.execute(ProjectCommand::Undo).await;
+        assert!(fixture.session.state().catalog.assets.is_empty());
+        fixture.execute(ProjectCommand::Redo).await;
+        assert_eq!(fixture.session.state().catalog.assets.len(), 2);
+    });
+}
+
+#[test]
+fn checkpoint_is_persistent_but_does_not_enter_transient_undo_history() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        fixture
+            .execute(ProjectCommand::CreateCheckpoint {
+                message: "Recovery point".into(),
+            })
+            .await;
+        assert_eq!(fixture.session.state().catalog.checkpoints.len(), 1);
+        assert_eq!(fixture.session.history_state().undo_len, 0);
+        let storage = fixture.session.into_storage();
+        let reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(900_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened.state().catalog.checkpoints.len(), 1);
+        assert!(!reopened.history_state().can_undo);
     });
 }
 

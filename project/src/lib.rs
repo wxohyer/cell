@@ -9,6 +9,8 @@ mod diff;
 mod domain;
 mod error;
 mod explorer_projection;
+#[cfg(not(target_arch = "wasm32"))]
+mod external;
 mod history;
 mod identity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,6 +25,8 @@ mod session;
 mod snapshot;
 mod staging;
 mod transaction;
+#[cfg(target_arch = "wasm32")]
+mod web_external;
 
 pub use adapter::{
     ProjectOperation, ProjectPrepareContext, ProjectResourceAdapter, ProjectTransactionContext,
@@ -30,7 +34,7 @@ pub use adapter::{
 pub use change_set::{ProjectChangeSet, ProjectDependencyImpact};
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
-    ProjectCommandStatus,
+    ProjectCommandStatus, ProjectImportFile,
 };
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult};
@@ -39,6 +43,8 @@ pub use explorer_projection::{
     ProjectExplorerSnapshot, project_explorer_snapshot,
     project_explorer_snapshot_from_resource_state,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
 pub use history::{ProjectResourceSession, ProjectResourceSessionError};
 pub use identity::ProjectEntryRef;
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,6 +73,8 @@ pub(crate) use staging::{
 pub(crate) use transaction::{
     prepare_commit_working_copy, prepare_domain_change_set, prepare_resource_change_set,
 };
+#[cfg(target_arch = "wasm32")]
+pub use web_external::WebProjectGenerationChannel;
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;

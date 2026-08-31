@@ -28,6 +28,9 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
   标记的可恢复 journal。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
+- `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
+  reload 与 dirty conflict；Web 使用 BroadcastChannel 传播最新 ProjectRevision。
+- 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
 `ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与

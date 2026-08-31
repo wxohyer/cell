@@ -9,10 +9,11 @@ use cell_storage::{DesktopFsStorage, StorageError, StorageScheme};
 use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
 
 use crate::{
-    ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
-    ProjectCommandResult, ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
-    ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionCore,
-    ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
+    DesktopProjectWatcher, ProjectAccessMode, ProjectCommand, ProjectCommandId,
+    ProjectCommandRequest, ProjectCommandResult, ProjectExplorerSnapshot,
+    ProjectExternalChangeError, ProjectExternalChangeState, ProjectHistoryState,
+    ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
+    ProjectSessionCore, ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
     project_explorer_snapshot_from_resource_state,
 };
 
@@ -24,8 +25,10 @@ const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.resource.delete",
     "project.resource.restore",
     "project.resource.set_entrypoint",
+    "project.resource.import",
     "project.domain.edit",
     "project.domain.commit",
+    "project.checkpoint",
 ];
 
 pub struct DesktopProjectSession {
@@ -38,6 +41,7 @@ pub struct DesktopProjectSession {
     principal: PrincipalContext,
     resource: Option<Mutex<ProjectResourceSession<DesktopFsStorage>>>,
     command_ids: Mutex<SystemIdGenerator>,
+    external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
 }
 
@@ -136,8 +140,10 @@ impl DesktopProjectSession {
             },
         );
         let snapshot = core.snapshot_with_entries(explorer.entries.clone());
+        let canonical_root = workspace.layout().root().canonicalize()?;
+        let external = DesktopProjectWatcher::new(&canonical_root)?;
         Ok(Self {
-            root: workspace.layout().root().canonicalize()?,
+            root: canonical_root,
             manifest: workspace.manifest().clone(),
             catalog,
             access_mode,
@@ -146,6 +152,7 @@ impl DesktopProjectSession {
             principal,
             resource,
             command_ids: Mutex::new(SystemIdGenerator),
+            external: Mutex::new(external),
             _lease: lease,
         })
     }
@@ -263,6 +270,17 @@ impl DesktopProjectSession {
         let mut resource = resource
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        let external = self
+            .external
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        let external_state = external.poll(resource.has_uncommitted_changes())?;
+        if external_state != ProjectExternalChangeState::Unchanged {
+            return Err(DesktopProjectCommandError::ExternalChangesPending(
+                external_state,
+            ));
+        }
+        drop(external);
         let request = ProjectCommandRequest {
             command_id,
             expected_revision: resource.revision(),
@@ -272,7 +290,14 @@ impl DesktopProjectSession {
             dry_run: false,
             command,
         };
-        Ok(pollster::block_on(resource.execute(&request)))
+        let result = pollster::block_on(resource.execute(&request));
+        if result.status == crate::ProjectCommandStatus::Applied {
+            self.external
+                .lock()
+                .map_err(|_| DesktopProjectCommandError::Poisoned)?
+                .refresh()?;
+        }
+        Ok(result)
     }
 
     pub fn register_domain_adapter(
@@ -295,6 +320,38 @@ impl DesktopProjectSession {
                 .expect("project resource session poisoned")
                 .domain_adapter_count()
         })
+    }
+
+    pub fn poll_external_changes(
+        &self,
+    ) -> Result<ProjectExternalChangeState, DesktopProjectCommandError> {
+        let dirty = self.resource.as_ref().is_some_and(|resource| {
+            resource
+                .lock()
+                .expect("project resource session poisoned")
+                .has_uncommitted_changes()
+        });
+        Ok(self
+            .external
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .poll(dirty)?)
+    }
+
+    pub fn reload_external_changes(&self) -> Result<(), DesktopProjectCommandError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or(DesktopProjectCommandError::ReadOnly)?;
+        let mut resource = resource
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        pollster::block_on(resource.reload_from_storage())?;
+        self.external
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .refresh()?;
+        Ok(())
     }
 }
 
@@ -340,6 +397,12 @@ pub enum DesktopProjectCommandError {
     Poisoned,
     #[error(transparent)]
     Command(#[from] crate::ProjectCommandError),
+    #[error(transparent)]
+    External(#[from] ProjectExternalChangeError),
+    #[error("external project changes require resolution: {0:?}")]
+    ExternalChangesPending(ProjectExternalChangeState),
+    #[error(transparent)]
+    ResourceSession(#[from] ProjectResourceSessionError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -356,6 +419,8 @@ pub enum DesktopProjectOpenError {
     ResourceOperation(#[from] crate::ProjectResourceOperationError),
     #[error(transparent)]
     Permission(#[from] cell_permission::PermissionError),
+    #[error(transparent)]
+    External(#[from] ProjectExternalChangeError),
     #[error(transparent)]
     Lease(#[from] crate::ProjectLeaseError),
     #[error("project identity differs between manifest {manifest} and catalog {catalog}")]

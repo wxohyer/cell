@@ -41,7 +41,7 @@ pub enum ProjectCommand {
     },
     ImportFiles {
         destination: ProjectEntryRef,
-        names: Vec<String>,
+        files: Vec<ProjectImportFile>,
     },
     ReplaceAssetContent {
         asset: AssetId,
@@ -71,6 +71,12 @@ pub enum ProjectCommand {
     SaveAll,
     ReloadExternalChanges,
     CloseProject,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectImportFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

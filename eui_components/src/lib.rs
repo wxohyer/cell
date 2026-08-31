@@ -29,8 +29,8 @@ pub use editor_workspace::{
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
 pub use project_explorer::{
-    ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
-    ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel,
+    ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerImportFile,
+    ProjectExplorerItem, ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel,
     ProjectExplorerModelError, ProjectExplorerState, ProjectExplorerStyle,
     ProjectExplorerStylePatch,
 };

@@ -1,8 +1,8 @@
 # 项目会话与 Explorer 实施计划
 
-> 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
+> 状态：M0–M8 已执行完成。架构和 UI 方向已于 2026-08-31 批准，见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
-> M4A、M4B、M4C、M5、M6U、M6S-0、M6S 和 M7 已完成；后续严格按 Stop Gate 推进，当前进入 M8。
+> M4A、M4B、M4C、M5、M6U、M6S-0、M6S、M7 和 M8 已完成。
 
 ## 目标
 
@@ -684,7 +684,7 @@ app 的页面布局；只创建一个 DesktopProjectSession、一个 ProjectExpl
 EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，AssetKind 路由不会重开项目
 或重建 Undo。三个独立 app 暂时保留为领域开发和回归入口，移动/删除另行评审。
 
-## M8：恢复、外部变化、拖放与导入
+## M8：恢复、外部变化、拖放与导入（已完成）
 
 在基础事务和统一应用稳定后实施：
 
@@ -697,6 +697,9 @@ EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，Ass
 - lease stale takeover；
 - recovery UI。
 
+实现：commit phase journal 已在 M4B 完成；M8 增加持久 checkpoint、同宿主死亡 PID 的 stale
+lease 归档/接管、heartbeat API、corrupt stage 的 RecoveryRequired，以及应用错误/恢复状态展示。
+
 ### M8.2 External changes
 
 - Desktop watcher；
@@ -704,6 +707,10 @@ EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，Ass
 - Reload/Keep Local/Compare；
 - dirty conflict；
 - 不支持结构化合并时明确报告。
+
+实现：DesktopProjectWatcher 对 Manifest、Catalog、Session State 和 Content 做确定性轮询指纹；
+clean 会话可显式 reload，本地存在 Working Copy/History 时进入 Conflict 并拒绝继续写。Web 提供
+ProjectRevision generation 的 BroadcastChannel 通知契约；跨 Tab 实时协作仍不在本计划范围。
 
 ### M8.3 Multi-select / DnD / Import
 
@@ -713,6 +720,11 @@ EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，Ass
 - 进度、取消和预算；
 - 一个批量 ChangeSet；
 - 引用影响。
+
+实现：ProjectExplorer 保存稳定 key 多选与 drag payload，Drop 输出批量 Move/Copy Action；外部文件
+输出带 bytes 的 ImportFiles。Controller 映射为一个 ProjectCommand，ProjectSession 在一个
+ChangeSet 中创建 Asset、Blob、AssetRevision、Content 与 Diff；Undo/Redo 覆盖完整批次。当前应用
+宿主尚未暴露平台文件选择器和进度 UI，但语义、预算、原子性与取消 drag 状态已经与平台事件解耦。
 
 每个子阶段独立提交，不把 recovery、watcher 和 DnD 混成一个功能提交。
 

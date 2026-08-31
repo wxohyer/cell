@@ -4,6 +4,7 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectOpenError, DesktopProjectSession, DesktopProjectSessionRegistry,
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectEntryState,
+    ProjectExternalChangeState,
 };
 use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
@@ -237,6 +238,51 @@ fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
     );
     assert_eq!(reopened.revision(), session_revision_after_reopen(&root));
     assert!(!reopened.history_state().can_undo);
+}
+
+#[test]
+fn external_changes_reload_when_clean_and_conflict_when_local_history_exists() {
+    let (_temporary, root) = project_fixture();
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    std::fs::write(root.join("Content/Documents/external.txt"), "external").unwrap();
+    assert!(matches!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::ReloadAvailable { .. }
+    ));
+    session.reload_external_changes().unwrap();
+    assert_eq!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::Unchanged
+    );
+
+    session
+        .execute_command(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Local".into(),
+            },
+            "Local edit",
+        )
+        .unwrap();
+    std::fs::write(root.join("Content/Documents/conflict.txt"), "conflict").unwrap();
+    assert!(matches!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::Conflict { .. }
+    ));
+    assert!(matches!(
+        session.execute_command(ProjectCommand::Undo, "Undo"),
+        Err(
+            cell_project::DesktopProjectCommandError::ExternalChangesPending(
+                ProjectExternalChangeState::Conflict { .. }
+            )
+        )
+    ));
 }
 
 fn session_revision_after_reopen(_root: &std::path::Path) -> cell_project::ProjectRevision {

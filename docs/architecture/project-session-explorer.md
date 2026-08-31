@@ -1,10 +1,10 @@
 # 项目会话、单一 Explorer 与统一事务系统
 
-> 状态：已批准架构，分阶段实施中。批准日期：2026-08-31。M1 契约和 M2 Desktop
+> 状态：已批准架构，M0–M8 基础实施完成。批准日期：2026-08-31。M1 契约和 M2 Desktop
 > MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer、
 > 三个独立应用的可写 Explorer 接入、M4A 同后端资源事务、M4B Catalog/Content 联合发布和
 > M4C 全局资源历史以及 Blueprint、UI、Scene 三个领域接入已经实现；M7 `cell_editor` 已完成单一
-> 组合根；Web 跨 Tab 租约和外部变化恢复尚未实现。长期决策记录见
+> 组合根；M8 已补齐恢复、外部变化检测和批量 DnD/Import 语义。长期决策记录见
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
@@ -56,7 +56,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
 | ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
 | 应用 | 三个领域 Workbench 保留独立布局；M7 `cell_editor` 已组合一个 Session、Explorer、History 和 AssetKind EditorRegistry | M8 恢复/外部变化/DnD 后再进入发布验收 |
-| 恢复与发布 | M4B 已实现带 generation、before/after、phase 和完成标记的资源提交 journal，以及 Applied/Reverted 幂等重放 | 归档、发布包挂载、租约失效和外部变化恢复仍未实现 |
+| 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict 和 Web generation channel | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。
 

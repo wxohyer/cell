@@ -1,7 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use cell_storage::{
-    AsyncStorage, ByteRange, OperationContext, StorageError, VirtualPath, WebStorage,
+    AsyncStorage, ByteRange, OperationContext, StorageError, StorageMutation, VirtualPath,
+    WebStorage,
 };
 use wasm_bindgen_test::*;
 
@@ -87,5 +88,45 @@ async fn indexed_db_backend_honors_cancellation_and_budget() {
             .read_async(&path, &OperationContext::default().with_budget(2))
             .await,
         Err(StorageError::BudgetExceeded { .. })
+    ));
+}
+
+#[wasm_bindgen_test(async)]
+async fn indexed_db_batch_writes_and_removes_in_one_transaction() {
+    let storage = WebStorage::open(&database_name()).await.unwrap();
+    let first = path("project://batch/first.bin");
+    let second = path("project://batch/second.bin");
+    storage
+        .write_atomic_async(&second, b"remove-me", &OperationContext::default())
+        .await
+        .unwrap();
+    storage
+        .apply_batch_atomic_async(
+            &[
+                StorageMutation::Write {
+                    path: first.clone(),
+                    bytes: b"first".to_vec(),
+                },
+                StorageMutation::Remove {
+                    path: second.clone(),
+                },
+            ],
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        storage
+            .read_async(&first, &OperationContext::default())
+            .await
+            .unwrap(),
+        b"first"
+    );
+    assert!(matches!(
+        storage
+            .read_async(&second, &OperationContext::default())
+            .await,
+        Err(StorageError::NotFound(_))
     ));
 }

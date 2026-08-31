@@ -162,6 +162,7 @@ impl Storage for DesktopFsStorage {
             read_only: mount.read_only,
             range_read: true,
             atomic_replace: true,
+            atomic_batch: false,
             durable_flush: true,
             change_observation: false,
         })

@@ -41,9 +41,9 @@ package://   已挂载的只读发布包
 
 | 后端 | 用途 |
 | --- | --- |
-| `MemoryStorage` | 单元测试、故障注入和确定性回放 |
-| `DesktopFsStorage` | 桌面目录、原子 rename 和范围读取 |
-| `WebStorage` | IndexedDB；OPFS/分块存储待后续性能阶段 |
+| `MemoryStorage` | 单元测试、故障注入、确定性回放和同一锁内的原子批量变更 |
+| `DesktopFsStorage` | 桌面目录、单文件原子 rename 和范围读取；跨文件事务由上层 journal 协调 |
+| `WebStorage` | IndexedDB；多目标批量变更使用单个 read-write transaction；OPFS/分块存储待后续性能阶段 |
 | `PackageStorage` | `.cellpack` 只读随机访问 |
 
 公开接口不把 `std::fs::File`、浏览器对象或平台路径暴露给 `db` 和领域模块。跨平台

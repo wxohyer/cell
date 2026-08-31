@@ -31,6 +31,8 @@ pub enum StorageError {
     IsDirectory(VirtualPath),
     #[error("storage target is not a directory: {0}")]
     NotDirectory(VirtualPath),
+    #[error("storage backend does not support {0}")]
+    Unsupported(&'static str),
     #[error("storage I/O failed during {operation}: {message}")]
     Io {
         operation: &'static str,

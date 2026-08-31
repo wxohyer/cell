@@ -19,7 +19,7 @@ pub use package::PackageStorage;
 pub use path::{StorageScheme, VirtualPath};
 pub use storage::{
     ByteRange, CancellationToken, OperationContext, OperationPriority, Storage,
-    StorageCapabilities, StorageLimits, StorageMetadata,
+    StorageCapabilities, StorageLimits, StorageMetadata, StorageMutation,
 };
 #[cfg(target_arch = "wasm32")]
 pub use web::WebStorage;

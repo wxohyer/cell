@@ -3,7 +3,7 @@ use std::pin::Pin;
 
 use crate::{
     ByteRange, OperationContext, Storage, StorageCapabilities, StorageError, StorageMetadata,
-    StorageScheme, VirtualPath,
+    StorageMutation, StorageScheme, VirtualPath,
 };
 
 pub type StorageFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StorageError>> + 'a>>;
@@ -26,6 +26,11 @@ pub trait AsyncStorage {
         &'a self,
         path: &'a VirtualPath,
         bytes: &'a [u8],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()>;
+    fn apply_batch_atomic_async<'a>(
+        &'a self,
+        mutations: &'a [StorageMutation],
         context: &'a OperationContext,
     ) -> StorageFuture<'a, ()>;
     fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata>;
@@ -78,6 +83,14 @@ impl<T: Storage> AsyncStorage for T {
         context: &'a OperationContext,
     ) -> StorageFuture<'a, ()> {
         Box::pin(async move { self.write_atomic(path, bytes, context) })
+    }
+
+    fn apply_batch_atomic_async<'a>(
+        &'a self,
+        mutations: &'a [StorageMutation],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move { self.apply_batch_atomic(mutations, context) })
     }
 
     fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {

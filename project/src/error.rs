@@ -13,6 +13,7 @@ pub enum ProjectErrorCode {
     AdapterFailure,
     OperationFailed,
     RevisionOverflow,
+    RecoveryRequired,
     FaultedSession,
 }
 

@@ -10,17 +10,18 @@ use crate::{
     ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
     ProjectErrorCode, ProjectHistoryState, ProjectResourceState, ProjectRevision,
-    prepare_resource_change_set,
+    commit_resource_state, initialize_resource_state, prepare_resource_change_set,
+    recover_resource_state,
 };
 
-const RESOURCE_STATE_PATH: &str = "session/resource-state.json";
-const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
+pub(crate) const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct StoredProjectResourceState {
-    schema_version: u32,
-    revision: ProjectRevision,
-    state: ProjectResourceState,
+pub(crate) struct StoredProjectResourceState {
+    pub(crate) schema_version: u32,
+    pub(crate) revision: ProjectRevision,
+    pub(crate) state: ProjectResourceState,
 }
 
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
@@ -30,6 +31,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     revision: ProjectRevision,
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
+    recovery_required: bool,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -86,8 +88,9 @@ where
             revision: ProjectRevision::INITIAL,
             history: OperationHistory::new(limits),
             access_mode,
+            recovery_required: false,
         };
-        session.persist(&session.state, session.revision).await?;
+        initialize_resource_state(&session.storage, session.revision, &session.state).await?;
         Ok(session)
     }
 
@@ -98,6 +101,7 @@ where
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
+        recover_resource_state(&storage).await?;
         let path = resource_state_path()?;
         let bytes = storage
             .read_async(&path, &OperationContext::default())
@@ -117,6 +121,7 @@ where
             revision: stored.revision,
             history: OperationHistory::new(limits),
             access_mode,
+            recovery_required: false,
         })
     }
 
@@ -138,6 +143,10 @@ where
 
     pub fn history_state(&self) -> ProjectHistoryState {
         history_state(&self.history)
+    }
+
+    pub const fn recovery_required(&self) -> bool {
+        self.recovery_required
     }
 
     pub fn into_storage(self) -> S {
@@ -296,9 +305,21 @@ where
             .execute(&mut candidate_state, change_set)
             .map_err(history_error)?;
         candidate_state.validate().map_err(operation_error)?;
-        self.persist(&candidate_state, next_revision)
-            .await
-            .map_err(persistence_error)?;
+        if let Err(error) = commit_resource_state(
+            &self.storage,
+            self.revision,
+            next_revision,
+            &candidate_state,
+        )
+        .await
+        {
+            self.recovery_required |= matches!(
+                error,
+                crate::ProjectCommitError::PublishIncomplete { .. }
+                    | crate::ProjectCommitError::RecoveryRequired { .. }
+            );
+            return Err(persistence_error(error.into()));
+        }
         self.state = candidate_state;
         self.history = candidate_history;
         self.ids = next_ids;
@@ -332,9 +353,21 @@ where
             ));
         }
         candidate_state.validate().map_err(operation_error)?;
-        self.persist(&candidate_state, next_revision)
-            .await
-            .map_err(persistence_error)?;
+        if let Err(error) = commit_resource_state(
+            &self.storage,
+            self.revision,
+            next_revision,
+            &candidate_state,
+        )
+        .await
+        {
+            self.recovery_required |= matches!(
+                error,
+                crate::ProjectCommitError::PublishIncomplete { .. }
+                    | crate::ProjectCommitError::RecoveryRequired { .. }
+            );
+            return Err(persistence_error(error.into()));
+        }
         self.state = candidate_state;
         self.history = candidate_history;
         self.revision = next_revision;
@@ -350,6 +383,12 @@ where
                     request.expected_revision.value(),
                     self.revision.value()
                 ),
+            ));
+        }
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "project session requires journal recovery before accepting commands",
             ));
         }
         if self.access_mode != ProjectAccessMode::Writable {
@@ -389,26 +428,6 @@ where
                 "project revision overflow",
             )
         })
-    }
-
-    async fn persist(
-        &self,
-        state: &ProjectResourceState,
-        revision: ProjectRevision,
-    ) -> Result<(), ProjectResourceSessionError> {
-        let bytes = serde_json::to_vec(&StoredProjectResourceState {
-            schema_version: RESOURCE_STATE_SCHEMA_VERSION,
-            revision,
-            state: state.clone(),
-        })?;
-        self.storage
-            .write_atomic_async(
-                &resource_state_path()?,
-                &bytes,
-                &OperationContext::default(),
-            )
-            .await?;
-        Ok(())
     }
 
     fn validated(&self, request: &ProjectCommandRequest) -> ProjectCommandResult {
@@ -525,6 +544,8 @@ pub enum ProjectResourceSessionError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Operation(#[from] crate::ProjectResourceOperationError),
+    #[error(transparent)]
+    Commit(#[from] crate::ProjectCommitError),
     #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
     UnsupportedSchema { expected: u32, actual: u32 },
     #[error("resource transaction storage must provide writable atomic replacement")]

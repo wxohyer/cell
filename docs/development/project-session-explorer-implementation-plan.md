@@ -1,8 +1,8 @@
 # 项目会话与 Explorer 实施计划
 
 > 状态：执行中。架构和 UI 方向已于 2026-08-31 批准，见
-> [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C 和
-> M4A 已完成；后续严格按 Stop Gate 推进，当前进入 M4B。
+> [ADR-0017](../adr/0017-project-session-single-explorer.md)。M0、M1、M2、M3A、M3B、M3C、
+> M4A 和 M4B 已完成；后续严格按 Stop Gate 推进，当前进入 M4C。
 
 ## 目标
 
@@ -487,13 +487,13 @@ AssetId 保持、Undo 后新操作清 Redo、历史预算。
 
 Stop Gate：任意注入失败后重新打开得到旧状态或明确 RecoveryRequired，不出现无标记半提交。
 
-实现说明：M4A 使用单个原子替换的 `project://session/resource-state.json` 验证隔离候选状态、
+实现说明：M4A 使用单个原子替换的 `project://.cell/session/resource-state.json` 验证隔离候选状态、
 ChangeSet、History 和失败重开的完整语义；它不宣称现有 `catalog.json` 与作者可见 Content 已经
 联合发布。后者严格留给 M4B staging 协议。
 
 提交：`feat(project): add reversible resource transactions`
 
-## M4B：Content 源文件 staging
+## M4B：Content 源文件 staging（已完成）
 
 目标：把作者可见 Content 与 Catalog 统一到一个可恢复提交协议。
 
@@ -512,6 +512,11 @@ ChangeSet、History 和失败重开的完整语义；它不宣称现有 `catalog
 事务。
 
 测试：每个 I/O 点故障注入、进程重开、重复恢复幂等、同名/跨目录、超大文件不进入历史副本。
+
+实现说明：`ProjectCommitPlan` 把 Session State、`.cell/catalog.json` 和 Content mutation 合为同一
+计划。Memory 与 Web 使用原子 batch（Web 为单个 IndexedDB read-write transaction）；Desktop
+先写不可达 before/after stage 与权威 commit manifest，再按 phase 发布，失败重开时幂等完成或
+返回 RecoveryRequired。删除正文保留在 journal before tombstone，Undo History 只需持有提交引用。
 
 提交：`feat(project): stage content and catalog mutations atomically`
 

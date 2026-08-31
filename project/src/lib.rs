@@ -20,6 +20,7 @@ mod resource_operation;
 mod revision;
 mod session;
 mod snapshot;
+mod staging;
 mod transaction;
 
 pub use adapter::{
@@ -53,6 +54,13 @@ pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
+};
+pub use staging::{
+    PreparedProjectCommit, ProjectCommitError, ProjectCommitId, ProjectCommitPhase,
+    ProjectCommitPlan, ProjectRecoveryReport, ProjectStaging,
+};
+pub(crate) use staging::{
+    commit_resource_state, initialize_resource_state, recover_resource_state,
 };
 pub(crate) use transaction::prepare_resource_change_set;
 

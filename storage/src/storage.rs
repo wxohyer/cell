@@ -82,8 +82,23 @@ pub struct StorageCapabilities {
     pub read_only: bool,
     pub range_read: bool,
     pub atomic_replace: bool,
+    pub atomic_batch: bool,
     pub durable_flush: bool,
     pub change_observation: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageMutation {
+    Write { path: VirtualPath, bytes: Vec<u8> },
+    Remove { path: VirtualPath },
+}
+
+impl StorageMutation {
+    pub fn path(&self) -> &VirtualPath {
+        match self {
+            Self::Write { path, .. } | Self::Remove { path } => path,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +138,13 @@ pub trait Storage: Send + Sync {
         bytes: &[u8],
         context: &OperationContext,
     ) -> Result<(), StorageError>;
+    fn apply_batch_atomic(
+        &self,
+        _mutations: &[StorageMutation],
+        _context: &OperationContext,
+    ) -> Result<(), StorageError> {
+        Err(StorageError::Unsupported("atomic batch mutation"))
+    }
     fn metadata(&self, path: &VirtualPath) -> Result<StorageMetadata, StorageError>;
     fn list(&self, directory: &VirtualPath) -> Result<Vec<StorageMetadata>, StorageError>;
     fn copy(

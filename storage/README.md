@@ -1,15 +1,16 @@
 # cell_storage
 
 `cell_storage` 是 Cell 的平台无关字节存储层。它定义 `project://`、`user://`、
-`cache://`、`temp://`、`package://` 虚拟路径，以及整体/范围读取、原子替换、列举、
+`cache://`、`temp://`、`package://` 虚拟路径，以及整体/范围读取、原子替换、原子批量变更、列举、
 复制、移动、受控删除、刷新、取消和字节预算契约。
 
 当前后端：
 
-- `MemoryStorage`：确定性测试、故障注入和 WASM 可用的临时存储；
+- `MemoryStorage`：确定性测试、故障注入和 WASM 可用的临时存储；批量变更在同一锁内全有或全无；
 - `DesktopFsStorage`：桌面目录映射、同目录临时文件 + rename 原子替换、持久化刷新；
 - `PackageStorage`：由包解析器填充的只读随机访问后端。
-- `WebStorage`：WASM 下的 IndexedDB 持久化后端，写入在单个事务中原子替换。
+- `WebStorage`：WASM 下的 IndexedDB 持久化后端，单值替换和多目标批量变更分别在一个
+  read-write transaction 中提交。
 
 跨平台调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端通过 blanket adapter
 同时实现该异步契约，仍保留同步 `Storage` 便捷 API。Web v1 的范围读取会先读取完整

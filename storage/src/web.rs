@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use web_sys::{Event, IdbDatabase, IdbRequest, IdbTransaction, IdbTransactionMode
 
 use crate::{
     AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
-    StorageLimits, StorageMetadata, StorageScheme, VirtualPath,
+    StorageLimits, StorageMetadata, StorageMutation, StorageScheme, VirtualPath,
 };
 
 const STORE_NAME: &str = "files";
@@ -250,6 +250,7 @@ impl AsyncStorage for WebStorage {
                 read_only: false,
                 range_read: true,
                 atomic_replace: true,
+                atomic_batch: true,
                 durable_flush: false,
                 change_observation: false,
             })
@@ -306,6 +307,63 @@ impl AsyncStorage for WebStorage {
         context: &'a OperationContext,
     ) -> StorageFuture<'a, ()> {
         Box::pin(async move { self.write_bytes(path, bytes, context).await })
+    }
+
+    fn apply_batch_atomic_async<'a>(
+        &'a self,
+        mutations: &'a [StorageMutation],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let mut seen = BTreeSet::new();
+            for mutation in mutations {
+                let path = mutation.path();
+                Self::check_scheme(path.scheme())?;
+                if path.is_root() {
+                    return Err(StorageError::IsDirectory(path.clone()));
+                }
+                if !seen.insert(path.clone()) {
+                    return Err(StorageError::InvalidPath(format!(
+                        "duplicate atomic batch target {path}"
+                    )));
+                }
+                if let StorageMutation::Write { bytes, .. } = mutation {
+                    self.check_size(bytes.len() as u64)?;
+                    context.check(bytes.len() as u64)?;
+                } else {
+                    context.check(0)?;
+                }
+            }
+
+            let transaction = self
+                .database
+                .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
+                .map_err(|error| js_error("start IndexedDB batch transaction", error))?;
+            let completion = TransactionFuture::new(transaction.clone());
+            let store = transaction
+                .object_store(STORE_NAME)
+                .map_err(|error| js_error("open IndexedDB object store", error))?;
+            let mut requests = Vec::with_capacity(mutations.len());
+            for mutation in mutations {
+                let request = match mutation {
+                    StorageMutation::Write { path, bytes } => {
+                        let value = Uint8Array::from(bytes.as_slice());
+                        store
+                            .put_with_key(value.as_ref(), &JsValue::from_str(&path.to_string()))
+                            .map_err(|error| js_error("queue IndexedDB batch write", error))?
+                    }
+                    StorageMutation::Remove { path } => store
+                        .delete(&JsValue::from_str(&path.to_string()))
+                        .map_err(|error| js_error("queue IndexedDB batch delete", error))?,
+                };
+                requests.push(request);
+            }
+            for request in requests {
+                RequestFuture::new(request).await?;
+            }
+            completion.await?;
+            Ok(())
+        })
     }
 
     fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {

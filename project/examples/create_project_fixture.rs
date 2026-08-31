@@ -1,9 +1,14 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+#[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{DesktopFsStorage, StorageScheme};
+#[cfg(not(target_arch = "wasm32"))]
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let root = std::env::args_os()
         .nth(1)
@@ -49,4 +54,9 @@ fn main() {
         .expect("failed to create fixture asset");
     }
     println!("{}", root.display());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    panic!("create_project_fixture is a Desktop-only diagnostic example");
 }

@@ -84,6 +84,7 @@ impl Storage for MemoryStorage {
             read_only: self.read_only.contains(&scheme),
             range_read: true,
             atomic_replace: true,
+            atomic_batch: !self.read_only.contains(&scheme),
             durable_flush: false,
             change_observation: false,
         })
@@ -148,6 +149,44 @@ impl Storage for MemoryStorage {
             return Err(StorageError::InjectedFailure("atomic write"));
         }
         self.files()?.insert(path.clone(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn apply_batch_atomic(
+        &self,
+        mutations: &[crate::StorageMutation],
+        context: &OperationContext,
+    ) -> Result<(), StorageError> {
+        let mut seen = BTreeSet::new();
+        for mutation in mutations {
+            let path = mutation.path();
+            self.check_writable(path)?;
+            if !seen.insert(path.clone()) {
+                return Err(StorageError::InvalidPath(format!(
+                    "duplicate atomic batch target {path}"
+                )));
+            }
+            if let crate::StorageMutation::Write { bytes, .. } = mutation {
+                self.check_size(bytes.len() as u64)?;
+                context.check(bytes.len() as u64)?;
+            } else {
+                context.check(0)?;
+            }
+        }
+        if self.fail_next_write.swap(false, Ordering::AcqRel) {
+            return Err(StorageError::InjectedFailure("atomic batch"));
+        }
+        let mut files = self.files()?;
+        for mutation in mutations {
+            match mutation {
+                crate::StorageMutation::Write { path, bytes } => {
+                    files.insert(path.clone(), bytes.clone());
+                }
+                crate::StorageMutation::Remove { path } => {
+                    files.remove(path);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -320,6 +359,55 @@ mod tests {
             storage.read(&path, &OperationContext::default()).unwrap(),
             b"old"
         );
+    }
+
+    #[test]
+    fn atomic_batch_publishes_all_targets_or_none() {
+        let storage = MemoryStorage::default();
+        let first = path("project://first");
+        let second = path("project://second");
+        storage
+            .write_atomic(&first, b"old-first", &OperationContext::default())
+            .unwrap();
+        storage
+            .write_atomic(&second, b"old-second", &OperationContext::default())
+            .unwrap();
+        let mutations = vec![
+            crate::StorageMutation::Write {
+                path: first.clone(),
+                bytes: b"new-first".to_vec(),
+            },
+            crate::StorageMutation::Remove {
+                path: second.clone(),
+            },
+        ];
+
+        storage.inject_next_write_failure();
+        assert!(
+            storage
+                .apply_batch_atomic(&mutations, &OperationContext::default())
+                .is_err()
+        );
+        assert_eq!(
+            storage.read(&first, &OperationContext::default()).unwrap(),
+            b"old-first"
+        );
+        assert_eq!(
+            storage.read(&second, &OperationContext::default()).unwrap(),
+            b"old-second"
+        );
+
+        storage
+            .apply_batch_atomic(&mutations, &OperationContext::default())
+            .unwrap();
+        assert_eq!(
+            storage.read(&first, &OperationContext::default()).unwrap(),
+            b"new-first"
+        );
+        assert!(matches!(
+            storage.read(&second, &OperationContext::default()),
+            Err(StorageError::NotFound(_))
+        ));
     }
 
     #[test]

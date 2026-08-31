@@ -2,9 +2,9 @@
 
 `cell_project` 是 UI 无关的项目会话编排层。M1 已实现 Project Revision、Command、Snapshot、
 Diff、Adapter 和内存状态机契约；M2 已实现 Desktop `.cell/` MetadataOnly 打开、进程内唯一
-Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现同一原子存储对象内的
-可逆资源事务和项目级历史。Content 源文件 staging、Desktop 权威 Catalog 发布以及编辑器领域
-接入仍未实现。
+Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现可逆资源事务和项目级
+历史；M4B 已实现 Catalog、Session State 与 Content 的联合 staging、发布和恢复。Explorer
+修改入口和编辑器领域接入仍未实现。
 
 ## 边界
 
@@ -23,11 +23,15 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
   校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
+- `ProjectCommitPlan` / `ProjectStaging`：把 `.cell/catalog.json`、Session State 和 Content
+  组成一次提交；Memory/Web 使用原子批量变更，Desktop 使用带 generation、before/after 与完成
+  标记的可恢复 journal。
 
-Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。M4A 将候选
-状态写入单个 `project://session/resource-state.json`，原子替换成功后才发布状态、Revision 和
-History；该文件是 M4A 的事务验证边界，不会冒充现有 `catalog.json` 与 Content 已完成联合发布。
-M4B 将把它接入正式 Catalog/Content staging。Web 当前可编译共享事务协议，跨 Tab 租约尚未实现。
+Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
+`ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与
+`project://.cell/catalog.json` 进入同一 M4B 计划；调用方可在同一计划追加 Content 写入或删除。
+发布中断后 `recover` 幂等完成 Applying/Reverting，stage 损坏则显式返回 RecoveryRequired。
+Web 当前已有 IndexedDB 原子批量发布，但跨 Tab 租约尚未实现。
 
 架构见[项目会话、单一 Explorer 与统一事务系统](../docs/architecture/project-session-explorer.md)，
 执行顺序见[实施计划](../docs/development/project-session-explorer-implementation-plan.md)。

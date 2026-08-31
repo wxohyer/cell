@@ -28,6 +28,7 @@
 - [文档与资源管理系统](architecture/document-resource-system.md)
 - [工程容器格式](architecture/project-container-format.md)
 - [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
+- [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)

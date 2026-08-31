@@ -607,6 +607,15 @@ property/binding、Undo/Redo 和提交。提交验证 XML/CSS 并发布 Content/
 
 提交：`feat(ui): route edits through project session`
 
+## M6S-0：新 Scene 文档前置（已完成）
+
+用户明确授权放弃旧 3D Scene/ECS 迁移。新方向记录于
+[轻量 Scene、Prefab 与 3D 资源文档系统](../architecture/scene-document-system.md)和
+[ADR-0018](../adr/0018-lightweight-scene-document.md)：Unity 风格资源组织、Definition/Instance、
+Prefab 实例、稳定 Entity/Component ID、Agent-native Action，以及权威文档与 ECS/GPU 投影分离。
+
+提交：`docs(scene): define lightweight scene and prefab model`
+
 ## M6S：Scene 编辑器接入
 
 前置：Scene 领域文档和稳定 Entity/Component ID 必须先有独立设计与测试；没有成熟模型时停止，不在

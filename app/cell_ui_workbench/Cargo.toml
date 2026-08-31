@@ -1,0 +1,19 @@
+[package]
+name = "cell_ui_workbench"
+version = "0.1.0"
+edition = "2024"
+default-run = "cell_ui_workbench"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = { workspace = true }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = { workspace = true }

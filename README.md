@@ -11,6 +11,14 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 cargo run -p cell_blueprint
 ```
 
+运行三个 Workbench 编辑器壳层：
+
+```bash
+cargo run -p cell_blueprint_workbench
+cargo run -p cell_ui_workbench
+cargo run -p cell_scene_workbench
+```
+
 运行 EUI 验证程序：
 
 ```bash

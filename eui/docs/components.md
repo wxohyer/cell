@@ -212,7 +212,9 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 
 ## TreeView
 
-`TreeView` 用于层级数据。节点内容按 20 px 缩进，但 hover、selection 与命中区域覆盖完整行；
+`TreeView` 用于层级数据。节点内容按 16 px 缩进，但 hover、selection 与命中区域覆盖完整行；
+有子节点的行使用向右/向下 Chevron 表示折叠/展开，普通叶子节点保留类型图标。每一级使用贯穿
+相邻行的连续竖向引导线，不绘制逐行断开的肘形连接器；
 展开状态使用 Chevron 和连接线表达。节点支持调用方稳定 `key`、前置 Glyph/SVG 图标、右对齐
 辅助文字、Badge 和 Tooltip；`TreeViewState` 按 key 保存选择与展开状态。指针选择不显示 Focus
 外环，只有 Tab 导航显示。

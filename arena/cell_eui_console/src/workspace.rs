@@ -571,7 +571,7 @@ fn apply_editor_tree_style(tree: &mut TreeView) {
     style.toggle_background = Color32::from_rgb(27, 27, 27);
     style.toggle_border = Color32::from_rgb(72, 72, 72);
     style.toggle_icon_color = Color32::from_rgb(166, 166, 166);
-    style.connector_color = Color32::from_rgb(55, 55, 55);
+    style.indent_guide_color = Color32::from_rgb(55, 55, 55);
     style.row_corner_radius = 0.0;
     style.focus_ring_color = Color32::from_rgb(22, 139, 210);
 }

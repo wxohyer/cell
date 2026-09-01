@@ -592,7 +592,7 @@ impl TreeView {
             } else {
                 style.toggle_size + style.text_padding.x
             };
-            let icon_space = if node.icon.is_some() {
+            let icon_space = if node.children.is_empty() && node.icon.is_some() {
                 style.icon_size + style.icon_gap
             } else {
                 0.0
@@ -679,7 +679,7 @@ impl TreeView {
                     } else {
                         style.text_padding.x
                     };
-                if node.icon.is_some() {
+                if node.children.is_empty() && node.icon.is_some() {
                     text_x += style.icon_size + style.icon_gap;
                 }
                 let text_y = row_rect.min.y
@@ -699,7 +699,11 @@ impl TreeView {
                     secondary: node.secondary.clone(),
                     badge: node.badge.clone(),
                     tooltip: node.tooltip.clone(),
-                    icon: node.icon.clone(),
+                    icon: if node.children.is_empty() {
+                        node.icon.clone()
+                    } else {
+                        None
+                    },
                     depth,
                     content_x,
                 });
@@ -744,6 +748,41 @@ impl TreeView {
         }
         self.dirty = true;
         self.layout_dirty = false;
+    }
+}
+
+fn row_indent_guides(row: &RowInfo, style: &TreeViewStyle) -> Vec<[Vec2; 2]> {
+    if row.depth == 0 || style.indent <= 0.0 || style.indent_guide_stroke_width <= 0.0 {
+        return Vec::new();
+    }
+    let root_content_x = row.content_x - row.depth as f32 * style.indent;
+    let gap_extension = style.row_spacing.max(0.0) * 0.5;
+    (1..=row.depth)
+        .map(|level| {
+            let x = root_content_x + level as f32 * style.indent - style.indent * 0.5;
+            [
+                Vec2::new(x, row.bounds.min.y - gap_extension),
+                Vec2::new(x, row.bounds.max.y + gap_extension),
+            ]
+        })
+        .collect()
+}
+
+fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
+    let center = (toggle.min + toggle.max) * 0.5;
+    let radius = toggle_size * 0.25;
+    if expanded {
+        [
+            Vec2::new(center.x - radius, center.y - radius * 0.5),
+            Vec2::new(center.x, center.y + radius * 0.5),
+            Vec2::new(center.x + radius, center.y - radius * 0.5),
+        ]
+    } else {
+        [
+            Vec2::new(center.x - radius * 0.5, center.y - radius),
+            Vec2::new(center.x + radius * 0.5, center.y),
+            Vec2::new(center.x - radius * 0.5, center.y + radius),
+        ]
     }
 }
 
@@ -960,43 +999,18 @@ impl Widget for TreeView {
                 );
             }
 
-            if row.depth > 0 {
-                let center_y = (row.bounds.min.y + row.bounds.max.y) * 0.5;
-                let branch_x = row.content_x - self.style.indent * 0.5;
-                let branch_end = row.content_x - self.style.connector_gap;
-                let connector = [
-                    Vec2::new(branch_x, row.bounds.min.y),
-                    Vec2::new(branch_x, center_y),
-                    Vec2::new(branch_end, center_y),
-                ];
+            for guide in row_indent_guides(row, &self.style) {
                 renderer.draw_polyline_aa(
-                    &connector,
+                    &guide,
                     StrokeStyle::new(
-                        self.style.connector_color,
-                        self.style.connector_stroke_width,
+                        self.style.indent_guide_color,
+                        self.style.indent_guide_stroke_width,
                     ),
                 );
             }
 
             if let Some(toggle) = row.toggle {
-                let center = Vec2::new(
-                    (toggle.min.x + toggle.max.x) * 0.5,
-                    (toggle.min.y + toggle.max.y) * 0.5,
-                );
-                let radius = self.style.toggle_size * 0.28;
-                let chevron = if row.expanded {
-                    [
-                        Vec2::new(center.x - radius, center.y - radius * 0.5),
-                        Vec2::new(center.x, center.y + radius * 0.5),
-                        Vec2::new(center.x + radius, center.y - radius * 0.5),
-                    ]
-                } else {
-                    [
-                        Vec2::new(center.x - radius * 0.5, center.y - radius),
-                        Vec2::new(center.x + radius * 0.5, center.y),
-                        Vec2::new(center.x - radius * 0.5, center.y + radius),
-                    ]
-                };
+                let chevron = row_chevron(toggle, row.expanded, self.style.toggle_size);
                 renderer.draw_polyline_aa(
                     &chevron,
                     StrokeStyle::new(self.style.toggle_icon_color, self.style.toggle_stroke_width),
@@ -1128,12 +1142,12 @@ impl TreeViewStyle {
             border_width: 1.0,
             corner_radii: CornerRadii::same(metrics.corner_radius),
             padding: Vec2::new(6.0, 6.0),
-            row_height: 26.0,
+            row_height: 22.0,
             row_spacing: 0.0,
-            font_size: 14.0,
+            font_size: 13.0,
             secondary_font_size: 11.0,
             text_padding: Vec2::new(6.0, 0.0),
-            indent: 20.0,
+            indent: 16.0,
             icon_size: 16.0,
             icon_gap: 5.0,
             trailing_gap: 6.0,
@@ -1146,12 +1160,11 @@ impl TreeViewStyle {
             toggle_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             toggle_border: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             toggle_icon_color: palette.muted,
-            toggle_size: 14.0,
-            toggle_stroke_width: 1.5,
-            connector_color: multiply_alpha(palette.border, 0.75),
-            connector_stroke_width: 1.0,
-            connector_gap: 3.0,
-            row_corner_radius: 5.0,
+            toggle_size: 16.0,
+            toggle_stroke_width: 1.35,
+            indent_guide_color: multiply_alpha(palette.muted, 0.38),
+            indent_guide_stroke_width: 1.0,
+            row_corner_radius: 0.0,
             badge_background: palette.elevated,
             badge_text_color: palette.muted,
             badge_font_size: 9.0,
@@ -1192,9 +1205,8 @@ pub struct TreeViewStyle {
     pub toggle_icon_color: Color32,
     pub toggle_size: f32,
     pub toggle_stroke_width: f32,
-    pub connector_color: Color32,
-    pub connector_stroke_width: f32,
-    pub connector_gap: f32,
+    pub indent_guide_color: Color32,
+    pub indent_guide_stroke_width: f32,
     pub row_corner_radius: f32,
     pub badge_background: Color32,
     pub badge_text_color: Color32,
@@ -1317,17 +1329,66 @@ mod tests {
     }
 
     #[test]
-    fn rows_highlight_full_width_while_content_uses_twenty_pixel_indent() {
+    fn rows_highlight_full_width_while_content_uses_vscode_indent() {
         let mut root = TreeNode::new("Root");
         root.add_child(TreeNode::new("Child"));
         let mut tree = TreeView::new();
         tree.add_root(root);
         tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
 
-        assert_eq!(tree.style().indent, 20.0);
+        assert_eq!(tree.style().indent, 16.0);
         assert_eq!(tree.rows[0].bounds.min.x, tree.rows[1].bounds.min.x);
-        assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 20.0);
+        assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 16.0);
         assert_eq!(tree.rows[1].depth, 1);
+    }
+
+    #[test]
+    fn sibling_indent_guides_are_continuous_across_nested_rows() {
+        let mut root = TreeNode::new("Root");
+        let mut folder = TreeNode::new("Folder");
+        folder.add_child(TreeNode::new("Nested File"));
+        root.add_child(folder);
+        root.add_child(TreeNode::new("Sibling File"));
+        let mut tree = TreeView::new();
+        tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(320.0, 200.0));
+
+        let folder_guides = row_indent_guides(&tree.rows[1], tree.style());
+        let nested_guides = row_indent_guides(&tree.rows[2], tree.style());
+        let sibling_guides = row_indent_guides(&tree.rows[3], tree.style());
+        assert_eq!(folder_guides.len(), 1);
+        assert_eq!(nested_guides.len(), 2);
+        assert_eq!(sibling_guides.len(), 1);
+        assert_eq!(folder_guides[0][1], nested_guides[0][0]);
+        assert_eq!(nested_guides[0][1], sibling_guides[0][0]);
+        assert_eq!(folder_guides[0][0].x, sibling_guides[0][0].x);
+    }
+
+    #[test]
+    fn folder_chevron_points_down_when_open_and_right_when_closed() {
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(16.0, 16.0));
+        let open = row_chevron(bounds, true, 16.0);
+        let closed = row_chevron(bounds, false, 16.0);
+
+        assert!(open[1].y > open[0].y && open[1].y > open[2].y);
+        assert!(closed[1].x > closed[0].x && closed[1].x > closed[2].x);
+    }
+
+    #[test]
+    fn expandable_rows_use_chevrons_while_leaf_rows_keep_type_icons() {
+        let mut folder = TreeNode::new("Folder").with_icon(TreeNodeIcon::glyph("FOLDER"));
+        folder.add_child(TreeNode::new("File").with_icon(TreeNodeIcon::glyph("FILE")));
+        let mut tree = TreeView::new();
+        tree.add_root(folder);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 100.0));
+
+        assert!(tree.rows[0].toggle.is_some());
+        assert!(tree.rows[0].icon.is_none());
+        assert!(tree.rows[1].toggle.is_none());
+        assert!(matches!(
+            tree.rows[1].icon,
+            Some(TreeNodeIcon::Glyph(ref icon)) if icon == "FILE"
+        ));
     }
 
     #[test]

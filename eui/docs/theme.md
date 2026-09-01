@@ -139,7 +139,7 @@ Focus 外环与 hover/press 渐变。Tab 聚焦时显示外环（focus ring）�
 保证与 `TextInput` 在输入反馈与动画契约上保持一致。
 
 `ListView` 使用 32 px 行、完整行 hover/selection 面和 3 px Accent 选择指示条；主文字与
-右对齐辅助文字共享布局。`TreeView` 使用 20 px 层级缩进、Chevron 展开图标、层级连接线和
+右对齐辅助文字共享布局。`TreeView` 使用 16 px 层级缩进、右/下 Chevron 展开图标、连续竖向层级引导线和
 完整行选择面，并支持 16 px 前置图标、辅助文字和紧凑 Badge。两者的 hover、press 与仅键盘
 可见 Focus 均由共享 motion 驱动。
 

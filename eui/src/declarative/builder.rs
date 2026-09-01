@@ -3028,6 +3028,12 @@ impl Builder<'_> {
                 "row-height",
                 "row-spacing",
                 "font-size",
+                "indent",
+                "indent-guide-color",
+                "indent-guide-width",
+                "toggle-size",
+                "toggle-color",
+                "toggle-stroke-width",
                 "color",
                 "hover-background",
                 "selected-background",
@@ -3058,6 +3064,24 @@ impl Builder<'_> {
         }
         if let Some(value) = number(element, style, "font-size")? {
             target.font_size = value;
+        }
+        if let Some(value) = number(element, style, "indent")? {
+            target.indent = value.max(0.0);
+        }
+        if let Some(Some(value)) = color(element, style, "indent-guide-color")? {
+            target.indent_guide_color = value;
+        }
+        if let Some(value) = number(element, style, "indent-guide-width")? {
+            target.indent_guide_stroke_width = value.max(0.0);
+        }
+        if let Some(value) = number(element, style, "toggle-size")? {
+            target.toggle_size = value.max(1.0);
+        }
+        if let Some(Some(value)) = color(element, style, "toggle-color")? {
+            target.toggle_icon_color = value;
+        }
+        if let Some(value) = number(element, style, "toggle-stroke-width")? {
+            target.toggle_stroke_width = value.max(0.1);
         }
         if let Some(value) = number(element, style, "secondary-font-size")? {
             target.secondary_font_size = value;
@@ -6988,10 +7012,12 @@ mod tests {
     #[test]
     fn builds_tree_view_and_inspector_from_xml() {
         let mut output = build(
-            r#"
+            r##"
             <DockPanel>
               <Left size="220">
-                <TreeView id="hierarchy">
+                <TreeView id="hierarchy" indent="18" indent-guide-color="#334455"
+                          indent-guide-width="1.5" toggle-size="15"
+                          toggle-color="#778899" toggle-stroke-width="1.25">
                   <TreeNode key="canvas" label="Canvas" icon="◇" secondary="Root"
                             badge="1" tooltip="Canvas root" expanded="true">
                     <TreeNode label="Button"/>
@@ -7009,7 +7035,7 @@ mod tests {
                 </Inspector>
               </Center>
             </DockPanel>
-            "#,
+            "##,
         );
         let hierarchy = output.id("hierarchy").unwrap();
         let details = output.id("details").unwrap();
@@ -7026,6 +7052,18 @@ mod tests {
         assert_eq!(tree.roots()[0].secondary.as_deref(), Some("Root"));
         assert_eq!(tree.roots()[0].badge.as_deref(), Some("1"));
         assert_eq!(tree.roots()[0].tooltip.as_deref(), Some("Canvas root"));
+        assert_eq!(tree.style().indent, 18.0);
+        assert_eq!(
+            tree.style().indent_guide_color,
+            Color32::from_rgb(51, 68, 85)
+        );
+        assert_eq!(tree.style().indent_guide_stroke_width, 1.5);
+        assert_eq!(tree.style().toggle_size, 15.0);
+        assert_eq!(
+            tree.style().toggle_icon_color,
+            Color32::from_rgb(119, 136, 153)
+        );
+        assert_eq!(tree.style().toggle_stroke_width, 1.25);
         assert!(matches!(
             tree.roots()[0].icon,
             Some(crate::widgets::TreeNodeIcon::Glyph(ref icon)) if icon == "◇"

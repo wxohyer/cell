@@ -1,9 +1,9 @@
 use eui::TreeViewState;
-use eui_components::{ProjectExplorerAction, ProjectExplorerModel};
+use eui_components::{ProjectExplorerAction, ProjectExplorerItemKind, ProjectExplorerModel};
 #[cfg(not(target_arch = "wasm32"))]
 use eui_components::{
-    ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemKind,
-    ProjectExplorerItemState, ProjectExplorerState,
+    ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemState,
+    ProjectExplorerState,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,6 +31,20 @@ pub struct ProjectController {
     view_state: Option<(DesktopFsStorage, VirtualPath)>,
     editor_registry: EditorRegistry,
     active_editor: EditorKind,
+    clipboard: Option<ProjectClipboard>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectAssetTemplate {
+    Blueprint,
+    Ui,
+    Scene,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ProjectClipboard {
+    keys: Vec<String>,
+    cut: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -70,6 +84,7 @@ impl ProjectController {
                                 view_state: None,
                                 editor_registry: EditorRegistry::new(),
                                 active_editor: EditorKind::Scene,
+                                clipboard: None,
                             };
                         }
                         let model = model_from_session(&session);
@@ -79,6 +94,7 @@ impl ProjectController {
                             session: Some(session),
                             editor_registry: EditorRegistry::new(),
                             active_editor: EditorKind::Scene,
+                            clipboard: None,
                         }
                     }
                     Err(error) => Self {
@@ -91,6 +107,7 @@ impl ProjectController {
                         view_state: None,
                         editor_registry: EditorRegistry::new(),
                         active_editor: EditorKind::Scene,
+                        clipboard: None,
                     },
                 };
             }
@@ -100,6 +117,7 @@ impl ProjectController {
                 view_state: None,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
+                clipboard: None,
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -107,6 +125,7 @@ impl ProjectController {
             model: ProjectExplorerModel::default(),
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
+            clipboard: None,
         }
     }
 
@@ -127,6 +146,171 @@ impl ProjectController {
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
         outcome(self.active_editor_status())
+    }
+
+    pub fn save_project(&mut self) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.execute(
+            ProjectCommand::CreateCheckpoint {
+                message: "Cell Editor manual save".into(),
+            },
+            "保存项目",
+            false,
+        );
+        #[cfg(target_arch = "wasm32")]
+        outcome("Web 项目保存会话尚未打开")
+    }
+
+    pub fn create_asset(
+        &mut self,
+        parent_key: Option<&str>,
+        template: ProjectAssetTemplate,
+    ) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.session.is_none() {
+                return outcome("未打开可写项目");
+            }
+            let root_key = self
+                .model
+                .items
+                .iter()
+                .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+                .map(|item| item.key.clone());
+            let parent_key = parent_key
+                .map(str::to_owned)
+                .or(root_key)
+                .unwrap_or_default();
+            let parent = self.entry_or_root(&parent_key);
+            let (stem, extension, kind, label) = match template {
+                ProjectAssetTemplate::Blueprint => (
+                    "New Blueprint",
+                    ".blueprint",
+                    AssetKind::Blueprint,
+                    "创建蓝图",
+                ),
+                ProjectAssetTemplate::Ui => {
+                    ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
+                }
+                ProjectAssetTemplate::Scene => {
+                    ("New Scene", ".scene", AssetKind::Scene, "创建场景")
+                }
+            };
+            let name = self.unique_child_name(&parent_key, stem, extension);
+            return self.execute(
+                ProjectCommand::CreateAsset { parent, name, kind },
+                label,
+                false,
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (parent_key, template);
+            outcome("Web 项目写会话尚未打开")
+        }
+    }
+
+    pub fn copy_entries(&mut self, keys: Vec<String>, cut: bool) -> ProjectControllerOutcome {
+        if keys.is_empty() {
+            return outcome(if cut {
+                "没有可剪切的项目资源"
+            } else {
+                "没有可复制的项目资源"
+            });
+        }
+        let selected = keys
+            .iter()
+            .filter_map(|key| self.model.items.iter().find(|item| item.key == *key))
+            .collect::<Vec<_>>();
+        if selected.len() != keys.len()
+            || selected
+                .iter()
+                .any(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+        {
+            return outcome("项目资源选择已经变化，请重新选择");
+        }
+        if !cut
+            && selected
+                .iter()
+                .any(|item| item.kind == ProjectExplorerItemKind::Folder)
+        {
+            return outcome("当前只支持复制资源；文件夹可使用剪切后粘贴移动");
+        }
+        let count = keys.len();
+        self.clipboard = Some(ProjectClipboard { keys, cut });
+        outcome(format!(
+            "已{} {count} 个项目资源",
+            if cut { "剪切" } else { "复制" }
+        ))
+    }
+
+    pub fn paste_entries(&mut self, destination_key: Option<&str>) -> ProjectControllerOutcome {
+        let Some(clipboard) = self.clipboard.clone() else {
+            return outcome("项目剪贴板为空");
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.session.is_none() {
+                return outcome("未打开可写项目");
+            }
+            let root_key = self
+                .model
+                .items
+                .iter()
+                .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+                .map(|item| item.key.clone());
+            let destination_key = destination_key
+                .map(str::to_owned)
+                .or(root_key)
+                .unwrap_or_default();
+            let targets = clipboard
+                .keys
+                .iter()
+                .filter_map(|key| self.entry(key))
+                .collect::<Vec<_>>();
+            if targets.len() != clipboard.keys.len() {
+                return outcome("项目剪贴板中的资源已经变化");
+            }
+            let destination = self.entry_or_root(&destination_key);
+            let result = if clipboard.cut {
+                self.execute(
+                    ProjectCommand::MoveEntries {
+                        targets,
+                        destination,
+                    },
+                    "粘贴移动",
+                    false,
+                )
+            } else {
+                let assets = targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        ProjectEntryRef::Asset { id } => Some(*id),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if assets.len() != targets.len() {
+                    return outcome("当前只支持复制资源");
+                }
+                self.execute(
+                    ProjectCommand::DuplicateAssets {
+                        assets,
+                        destination,
+                    },
+                    "粘贴复制",
+                    false,
+                )
+            };
+            if clipboard.cut && result.model_changed {
+                self.clipboard = None;
+            }
+            return result;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (clipboard, destination_key);
+            outcome("Web 项目写会话尚未打开")
+        }
     }
 
     pub fn restored_tree_state(&self) -> Option<TreeViewState> {
@@ -730,10 +914,68 @@ mod tests {
             view_state: None,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
+            clipboard: None,
         };
         controller.activate_editor("editor-blueprint");
         assert_eq!(controller.active_editor, EditorKind::Blueprint);
         controller.activate_editor("editor-ui");
         assert_eq!(controller.active_editor, EditorKind::Ui);
+
+        let root_key = controller
+            .model
+            .items
+            .iter()
+            .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+            .unwrap()
+            .key
+            .clone();
+        for template in [
+            ProjectAssetTemplate::Blueprint,
+            ProjectAssetTemplate::Ui,
+            ProjectAssetTemplate::Scene,
+        ] {
+            assert!(
+                controller
+                    .create_asset(Some(&root_key), template)
+                    .model_changed
+            );
+        }
+        let catalog = controller.session.as_ref().unwrap().current_catalog();
+        assert!(
+            catalog
+                .assets
+                .values()
+                .any(|asset| asset.kind == AssetKind::Blueprint)
+        );
+        assert!(
+            catalog
+                .assets
+                .values()
+                .any(|asset| asset.kind == AssetKind::Custom("ui".into()))
+        );
+        assert!(
+            catalog
+                .assets
+                .values()
+                .any(|asset| asset.kind == AssetKind::Scene)
+        );
+
+        let blueprint_key = controller
+            .model
+            .items
+            .iter()
+            .find(|item| item.kind == ProjectExplorerItemKind::Blueprint)
+            .unwrap()
+            .key
+            .clone();
+        assert!(
+            controller
+                .copy_entries(vec![blueprint_key], false)
+                .status
+                .contains("复制")
+        );
+        assert!(controller.paste_entries(Some(&root_key)).model_changed);
+        let save = controller.save_project();
+        assert!(save.status.contains("保存项目"), "{}", save.status);
     }
 }

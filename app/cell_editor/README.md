@@ -26,6 +26,17 @@ EditorRegistry 按 AssetKind 路由：
 M8 增加 stale lease 恢复、checkpoint、Desktop 外部变化检测、Web generation channel，以及
 Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化时进入 Conflict，不静默覆盖。
 
+## 应用菜单
+
+- macOS 使用系统全局菜单栏；
+- Windows、Linux 和 Web 在 Workbench Title Bar 显示“文件 / 编辑 / 帮助”下拉菜单；
+- 两种表现共享同一组 command ID 和处理入口。
+
+“保存项目”创建持久 Checkpoint；“创建蓝图 / UI / 场景”在 Explorer 当前目录创建对应类型资源；
+撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前 Explorer 项目资源。创建项目和打开项目的
+命令入口已经保留，但在跨平台项目路径选择器接入前会显示明确提示，不会虚构项目已创建或打开。
+帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
+
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
 cargo test -p cell_editor

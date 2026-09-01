@@ -565,6 +565,12 @@ impl ProjectExplorer {
         }
     }
 
+    /// Returns the selected folder, or the selected item's parent, as the
+    /// destination for application-owned create and paste commands.
+    pub fn selected_creation_parent_key(&self) -> Option<String> {
+        self.creation_parent_key()
+    }
+
     pub fn begin_drag(&mut self) -> bool {
         let keys = self.selected_keys();
         if keys.is_empty() {

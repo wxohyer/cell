@@ -587,16 +587,7 @@ impl TreeView {
         fn visit(node: &TreeNode, depth: usize, metrics: &mut (f32, usize), style: &TreeViewStyle) {
             metrics.1 += 1;
             let indent = depth as f32 * style.indent;
-            let toggle_space = if node.children.is_empty() {
-                0.0
-            } else {
-                style.toggle_size + style.text_padding.x
-            };
-            let icon_space = if node.children.is_empty() && node.icon.is_some() {
-                style.icon_size + style.icon_gap
-            } else {
-                0.0
-            };
+            let indicator_space = style.toggle_size.max(style.icon_size) + style.icon_gap;
             let text_width = estimate_text_size(&node.label, style.font_size).x;
             let secondary_width = node
                 .secondary
@@ -615,8 +606,7 @@ impl TreeView {
                 })
                 .unwrap_or(0.0);
             let width = indent
-                + toggle_space
-                + icon_space
+                + indicator_space
                 + text_width
                 + secondary_width
                 + badge_width
@@ -659,6 +649,7 @@ impl TreeView {
                 let row_min_x = bounds.min.x + style.padding.x;
                 let row_max_x = bounds.max.x - style.padding.x;
                 let content_x = row_min_x + indent;
+                let indicator_size = style.toggle_size.max(style.icon_size);
                 let row_rect = Rect::from_min_max(
                     Vec2::new(row_min_x, *cursor_y),
                     Vec2::new(row_max_x, *cursor_y + style.row_height),
@@ -668,20 +659,16 @@ impl TreeView {
                 } else {
                     let size = style.toggle_size;
                     let offset_y = (style.row_height - size) * 0.5;
+                    let offset_x = (indicator_size - size) * 0.5;
                     Some(Rect::from_min_max(
-                        Vec2::new(content_x, row_rect.min.y + offset_y),
-                        Vec2::new(content_x + size, row_rect.min.y + offset_y + size),
+                        Vec2::new(content_x + offset_x, row_rect.min.y + offset_y),
+                        Vec2::new(
+                            content_x + offset_x + size,
+                            row_rect.min.y + offset_y + size,
+                        ),
                     ))
                 };
-                let mut text_x = content_x
-                    + if toggle.is_some() {
-                        style.toggle_size + style.text_padding.x
-                    } else {
-                        style.text_padding.x
-                    };
-                if node.children.is_empty() && node.icon.is_some() {
-                    text_x += style.icon_size + style.icon_gap;
-                }
+                let text_x = content_x + indicator_size + style.icon_gap;
                 let text_y = row_rect.min.y
                     + (style.row_height - style.font_size) * 0.5
                     + style.text_padding.y;
@@ -752,12 +739,12 @@ impl TreeView {
 }
 
 fn row_indent_guides(row: &RowInfo, style: &TreeViewStyle) -> Vec<[Vec2; 2]> {
-    if row.depth == 0 || style.indent <= 0.0 || style.indent_guide_stroke_width <= 0.0 {
+    if row.depth <= 1 || style.indent <= 0.0 || style.indent_guide_stroke_width <= 0.0 {
         return Vec::new();
     }
     let root_content_x = row.content_x - row.depth as f32 * style.indent;
     let gap_extension = style.row_spacing.max(0.0) * 0.5;
-    (1..=row.depth)
+    (2..=row.depth)
         .map(|level| {
             let x = root_content_x + level as f32 * style.indent - style.indent * 0.5;
             [
@@ -784,6 +771,15 @@ fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
             Vec2::new(center.x - radius * 0.5, center.y + radius),
         ]
     }
+}
+
+fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
+    let indicator_size = style.toggle_size.max(style.icon_size);
+    let icon_min = Vec2::new(
+        row.content_x + (indicator_size - style.icon_size) * 0.5,
+        row.bounds.min.y + (style.row_height - style.icon_size) * 0.5,
+    );
+    Rect::from_min_max(icon_min, icon_min + Vec2::splat(style.icon_size))
 }
 
 fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionValue {
@@ -1023,15 +1019,7 @@ impl Widget for TreeView {
                 self.style.disabled_text_color
             };
             if let Some(icon) = &row.icon {
-                let icon_min = Vec2::new(
-                    row.text_origin.x - self.style.icon_gap - self.style.icon_size,
-                    row.bounds.min.y + (self.style.row_height - self.style.icon_size) * 0.5,
-                );
-                icon.render(
-                    renderer,
-                    Rect::from_min_max(icon_min, icon_min + Vec2::splat(self.style.icon_size)),
-                    text_color,
-                );
+                icon.render(renderer, row_icon_bounds(row, &self.style), text_color);
             }
             let mut trailing_x = row.bounds.max.x - self.style.text_padding.x;
             if let Some(badge) = &row.badge {
@@ -1164,7 +1152,7 @@ impl TreeViewStyle {
             toggle_stroke_width: 1.35,
             indent_guide_color: multiply_alpha(palette.muted, 0.38),
             indent_guide_stroke_width: 1.0,
-            row_corner_radius: 0.0,
+            row_corner_radius: 4.0,
             badge_background: palette.elevated,
             badge_text_color: palette.muted,
             badge_font_size: 9.0,
@@ -1346,22 +1334,26 @@ mod tests {
     fn sibling_indent_guides_are_continuous_across_nested_rows() {
         let mut root = TreeNode::new("Root");
         let mut folder = TreeNode::new("Folder");
-        folder.add_child(TreeNode::new("Nested File"));
+        let mut nested_folder = TreeNode::new("Nested Folder");
+        nested_folder.add_child(TreeNode::new("Deep File"));
+        folder.add_child(nested_folder);
+        folder.add_child(TreeNode::new("Sibling File"));
         root.add_child(folder);
-        root.add_child(TreeNode::new("Sibling File"));
         let mut tree = TreeView::new();
         tree.add_root(root);
         tree.layout(Vec2::ZERO, Vec2::new(320.0, 200.0));
 
         let folder_guides = row_indent_guides(&tree.rows[1], tree.style());
         let nested_guides = row_indent_guides(&tree.rows[2], tree.style());
-        let sibling_guides = row_indent_guides(&tree.rows[3], tree.style());
-        assert_eq!(folder_guides.len(), 1);
-        assert_eq!(nested_guides.len(), 2);
+        let deep_guides = row_indent_guides(&tree.rows[3], tree.style());
+        let sibling_guides = row_indent_guides(&tree.rows[4], tree.style());
+        assert!(folder_guides.is_empty());
+        assert_eq!(nested_guides.len(), 1);
+        assert_eq!(deep_guides.len(), 2);
         assert_eq!(sibling_guides.len(), 1);
-        assert_eq!(folder_guides[0][1], nested_guides[0][0]);
-        assert_eq!(nested_guides[0][1], sibling_guides[0][0]);
-        assert_eq!(folder_guides[0][0].x, sibling_guides[0][0].x);
+        assert_eq!(nested_guides[0][1], deep_guides[0][0]);
+        assert_eq!(deep_guides[0][1], sibling_guides[0][0]);
+        assert_eq!(nested_guides[0][0].x, sibling_guides[0][0].x);
     }
 
     #[test]
@@ -1376,19 +1368,38 @@ mod tests {
 
     #[test]
     fn expandable_rows_use_chevrons_while_leaf_rows_keep_type_icons() {
+        let mut root = TreeNode::new("Root");
         let mut folder = TreeNode::new("Folder").with_icon(TreeNodeIcon::glyph("FOLDER"));
-        folder.add_child(TreeNode::new("File").with_icon(TreeNodeIcon::glyph("FILE")));
+        folder.add_child(TreeNode::new("Nested").with_icon(TreeNodeIcon::glyph("NESTED")));
+        root.add_child(folder);
+        root.add_child(TreeNode::new("File").with_icon(TreeNodeIcon::glyph("FILE")));
         let mut tree = TreeView::new();
-        tree.add_root(folder);
-        tree.layout(Vec2::ZERO, Vec2::new(260.0, 100.0));
+        tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
 
-        assert!(tree.rows[0].toggle.is_some());
-        assert!(tree.rows[0].icon.is_none());
-        assert!(tree.rows[1].toggle.is_none());
+        let folder = &tree.rows[1];
+        let nested = &tree.rows[2];
+        let file = &tree.rows[3];
+        assert!(folder.toggle.is_some());
+        assert!(folder.icon.is_none());
+        assert!(file.toggle.is_none());
         assert!(matches!(
-            tree.rows[1].icon,
+            file.icon,
             Some(TreeNodeIcon::Glyph(ref icon)) if icon == "FILE"
         ));
+        let toggle = folder.toggle.unwrap();
+        let toggle_center = (toggle.min + toggle.max) * 0.5;
+        let icon = row_icon_bounds(file, tree.style());
+        let icon_center = (icon.min + icon.max) * 0.5;
+        assert_eq!(toggle_center.x, icon_center.x);
+        assert_eq!(folder.text_origin.x, file.text_origin.x);
+        let nested_guide = row_indent_guides(nested, tree.style())[0];
+        let nested_icon = row_icon_bounds(nested, tree.style());
+        assert_eq!(
+            (nested_icon.min.x + nested_icon.max.x) * 0.5 - nested_guide[0].x,
+            tree.style().indent
+        );
+        assert_eq!(tree.style().row_corner_radius, 4.0);
     }
 
     #[test]

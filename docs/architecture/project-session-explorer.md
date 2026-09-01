@@ -47,16 +47,16 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 | --- | --- | --- |
 | 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
 | 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter；M4A/M4B/M4C 已执行资源事务、联合发布和统一 OperationHistory | 尚未接 Blueprint/UI/Scene 领域 Adapter 与工作副本 |
-| Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 租约心跳/过期接管、Web 跨 Tab 租约和外部变化仍未实现 |
+| Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 大项目延迟加载与结构化外部变化合并仍未实现 |
 | 资源目录 | `ResourceCatalog`、显式文件夹投影、tombstone、AssetRecord、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | 文件夹仍以规范化路径为身份；延迟子树与增量索引待大项目阶段 |
-| 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调 | 大文件分块、跨 Tab 租约和外部写入合并仍未实现 |
+| 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调；Web Session 通过 Web Locks 持有跨 Tab 写租约 | 大文件分块和外部写入结构化合并仍未实现 |
 | 操作历史 | M4C 已把三个 Explorer 的 Create/Rename/Duplicate/Delete/Undo/Redo 接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | Blueprint、UI 与 Scene 领域写操作尚未接入 |
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider；Blueprint、UI 与全新 Scene ProjectAdapter 已接入 | 最终统一 Editor Registry 尚未组合 |
 | TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
 | ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
 | 应用 | 三个领域 Workbench 已迁入 `arena/` 并保留独立布局；`cell_editor` 组合一个 Session、Explorer、History 和 AssetKind EditorRegistry | Arena 成熟能力按提升门槛进入正式 crate，再由 `cell_editor` 集成 |
-| 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict 和 Web generation channel | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
+| 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict、Web generation channel 和跨 Tab 非抢占写租约 | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。
 

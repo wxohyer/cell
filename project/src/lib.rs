@@ -29,6 +29,8 @@ mod transaction;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
 #[cfg(target_arch = "wasm32")]
+mod web_lease;
+#[cfg(target_arch = "wasm32")]
 mod web_session;
 
 pub use adapter::{
@@ -78,6 +80,8 @@ pub(crate) use transaction::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use web_external::WebProjectGenerationChannel;
+#[cfg(target_arch = "wasm32")]
+pub use web_lease::{WebProjectLeaseError, WebProjectWriteLease};
 #[cfg(target_arch = "wasm32")]
 pub use web_session::{
     WebProjectError, WebProjectIndex, WebProjectRecord, WebProjectSession,

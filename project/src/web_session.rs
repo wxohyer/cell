@@ -17,7 +17,8 @@ use crate::{
     ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef,
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
     ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
-    WebProjectGenerationChannel, project_explorer_snapshot_from_resource_state,
+    WebProjectGenerationChannel, WebProjectWriteLease,
+    project_explorer_snapshot_from_resource_state,
 };
 
 const INDEX_DATABASE: &str = "cell-editor-project-index-v1";
@@ -129,6 +130,7 @@ pub struct WebProjectSession {
     resource: RefCell<ProjectResourceSession<WebStorage>>,
     command_ids: RefCell<SystemIdGenerator>,
     generation: WebProjectGenerationChannel,
+    _lease: Option<WebProjectWriteLease>,
 }
 
 impl WebProjectSession {
@@ -137,6 +139,7 @@ impl WebProjectSession {
         if name.is_empty() {
             return Err(WebProjectError::InvalidProjectName);
         }
+        let lease = WebProjectWriteLease::acquire(project).await?;
         let manifest = ProjectManifest::new(project, name);
         let storage = WebStorage::open(&project_database_name(project)).await?;
         let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
@@ -166,6 +169,7 @@ impl WebProjectSession {
             resource: RefCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
             generation,
+            _lease: Some(lease),
         })
     }
 
@@ -173,6 +177,10 @@ impl WebProjectSession {
         project: ProjectId,
         access_mode: ProjectAccessMode,
     ) -> Result<Self, WebProjectError> {
+        let lease = match access_mode {
+            ProjectAccessMode::ReadOnly => None,
+            ProjectAccessMode::Writable => Some(WebProjectWriteLease::acquire(project).await?),
+        };
         let storage = WebStorage::open(&project_database_name(project)).await?;
         let bytes = storage
             .read_async(&manifest_path()?, &OperationContext::default())
@@ -203,6 +211,7 @@ impl WebProjectSession {
             resource: RefCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
             generation,
+            _lease: lease,
         })
     }
 
@@ -444,6 +453,8 @@ pub enum WebProjectError {
     ResourceOperation(#[from] crate::ProjectResourceOperationError),
     #[error(transparent)]
     Permission(#[from] cell_permission::PermissionError),
+    #[error(transparent)]
+    Lease(#[from] crate::WebProjectLeaseError),
     #[error(transparent)]
     Command(#[from] crate::ProjectCommandError),
     #[error("browser project service failed: {0}")]

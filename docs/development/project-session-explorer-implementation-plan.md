@@ -300,7 +300,9 @@ project/src/lease.rs
 - close 正常释放；
 - crash 后由后续恢复里程碑处理完整接管。
 
-Web 第一版只允许单 Tab Writable；跨 Tab 租约可以先定义接口并用 generation stub，不能伪装完整。
+Web 第一版曾只允许单 Tab Writable；当前正式 Web Session 已使用浏览器 Web Locks API 获取
+`ProjectId` 级非抢占写租约，并继续以 generation channel 检测陈旧状态。Web Locks 不可用时显式
+拒绝可写打开，不把 generation 通知伪装成租约。
 
 ### M2.4 ExplorerSnapshot 投影
 

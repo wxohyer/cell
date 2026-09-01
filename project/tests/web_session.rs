@@ -1,8 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use cell_project::{
-    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef,
-    WebProjectSessionRegistry,
+    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, WebProjectError,
+    WebProjectLeaseError, WebProjectSessionRegistry,
 };
 use wasm_bindgen_test::*;
 
@@ -54,8 +54,17 @@ async fn web_project_create_checkpoint_and_reopen_use_one_indexeddb_session_cont
             .any(|record| { record.project_id == project && record.name == name })
     );
 
+    let competing_registry = WebProjectSessionRegistry::open().await.unwrap();
+    assert!(matches!(
+        competing_registry
+            .open_project(project, ProjectAccessMode::Writable)
+            .await,
+        Err(WebProjectError::Lease(WebProjectLeaseError::Busy(id))) if id == project
+    ));
+
     drop(session);
     drop(registry);
+    drop(competing_registry);
 
     let reopened_registry = WebProjectSessionRegistry::open().await.unwrap();
     let reopened = reopened_registry

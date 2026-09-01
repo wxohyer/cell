@@ -39,7 +39,8 @@ Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session �
 `ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与
 `project://.cell/catalog.json` 进入同一 M4B 计划；调用方可在同一计划追加 Content 写入或删除。
 发布中断后 `recover` 幂等完成 Applying/Reverting，stage 损坏则显式返回 RecoveryRequired。
-Web 当前已有 IndexedDB 原子批量发布，但跨 Tab 租约尚未实现。
+Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
+不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
 
 架构见[项目会话、单一 Explorer 与统一事务系统](../docs/architecture/project-session-explorer.md)，
 执行顺序见[实施计划](../docs/development/project-session-explorer-implementation-plan.md)。

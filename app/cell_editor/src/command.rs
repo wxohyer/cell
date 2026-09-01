@@ -110,6 +110,18 @@ pub struct CellEditorCommandContext {
     pub open_project_path: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectPathPurpose {
+    Create,
+    Open,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CellEditorCommandExecution {
+    Completed(ProjectControllerOutcome),
+    NeedsProjectPath(ProjectPathPurpose),
+}
+
 pub struct CellEditorCommandRegistry {
     commands: BTreeMap<&'static str, CellEditorCommand>,
 }
@@ -142,16 +154,22 @@ impl CellEditorCommandRegistry {
         command: CellEditorCommand,
         context: CellEditorCommandContext,
         project: &mut ProjectController,
-    ) -> ProjectControllerOutcome {
-        match command {
-            CellEditorCommand::NewProject => context.new_project_path.map_or_else(
-                || status("创建项目需要选择目标目录；项目路径选择器尚未接入"),
-                |path| project.create_project(&path),
-            ),
-            CellEditorCommand::OpenProject => context.open_project_path.map_or_else(
-                || status("打开项目需要选择 .cell 目录；项目路径选择器尚未接入"),
-                |path| project.open_project(&path),
-            ),
+    ) -> CellEditorCommandExecution {
+        let outcome = match command {
+            CellEditorCommand::NewProject => {
+                let Some(path) = context.new_project_path else {
+                    return CellEditorCommandExecution::NeedsProjectPath(
+                        ProjectPathPurpose::Create,
+                    );
+                };
+                project.create_project(&path)
+            }
+            CellEditorCommand::OpenProject => {
+                let Some(path) = context.open_project_path else {
+                    return CellEditorCommandExecution::NeedsProjectPath(ProjectPathPurpose::Open);
+                };
+                project.open_project(&path)
+            }
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::NewBlueprint => project.create_asset(
                 context.destination_key.as_deref(),
@@ -173,7 +191,8 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::About => {
                 status("Cell Editor · Blueprint / UI / Scene Unified Workbench")
             }
-        }
+        };
+        CellEditorCommandExecution::Completed(outcome)
     }
 }
 
@@ -222,14 +241,20 @@ mod tests {
             CellEditorCommandContext::default(),
             &mut project,
         );
-        assert_eq!(outcome.status, "Cell 文档：docs/README.md");
+        assert_eq!(
+            outcome,
+            CellEditorCommandExecution::Completed(status("Cell 文档：docs/README.md"))
+        );
 
         let outcome = registry.execute(
             CellEditorCommand::NewProject,
             CellEditorCommandContext::default(),
             &mut project,
         );
-        assert!(outcome.status.contains("路径选择器尚未接入"));
+        assert_eq!(
+            outcome,
+            CellEditorCommandExecution::NeedsProjectPath(ProjectPathPurpose::Create)
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -249,9 +274,25 @@ mod tests {
             },
             &mut project,
         );
+        let CellEditorCommandExecution::Completed(created) = created else {
+            panic!("create command should complete with a supplied path");
+        };
         assert!(created.model_changed, "{}", created.status);
         assert!(root.join("project.json").is_file());
         assert!(root.join(".cell/catalog.json").is_file());
+
+        let already_open = registry.execute(
+            CellEditorCommand::OpenProject,
+            CellEditorCommandContext {
+                open_project_path: Some(path.clone()),
+                ..CellEditorCommandContext::default()
+            },
+            &mut project,
+        );
+        let CellEditorCommandExecution::Completed(already_open) = already_open else {
+            panic!("open command should accept the current project path");
+        };
+        assert!(already_open.status.contains("已打开"));
 
         drop(project);
         let mut reopened = ProjectController::new();
@@ -263,6 +304,9 @@ mod tests {
             },
             &mut reopened,
         );
+        let CellEditorCommandExecution::Completed(opened) = opened else {
+            panic!("open command should complete with a supplied path");
+        };
         assert!(opened.model_changed, "{}", opened.status);
     }
 }

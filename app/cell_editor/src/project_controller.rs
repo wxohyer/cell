@@ -233,6 +233,17 @@ impl ProjectController {
         path: &std::path::Path,
         label: &str,
     ) -> ProjectControllerOutcome {
+        if let (Some(session), Ok(requested)) = (&self.session, path.canonicalize())
+            && session.root() == requested
+        {
+            let name = session.manifest().name.clone();
+            self.refresh();
+            return ProjectControllerOutcome {
+                status: format!("{label} · {name}（已打开）"),
+                model_changed: true,
+                ..ProjectControllerOutcome::default()
+            };
+        }
         let registry = DesktopProjectSessionRegistry::new();
         let session = match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
             Ok(session) => session,

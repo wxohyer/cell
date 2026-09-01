@@ -14,8 +14,12 @@ use eui_winit::{
 };
 use math::Vec2;
 
-use crate::command::{CellEditorCommandContext, CellEditorCommandRegistry};
+use crate::command::{
+    CellEditorCommandContext, CellEditorCommandExecution, CellEditorCommandRegistry,
+    ProjectPathPurpose,
+};
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
+use crate::project_picker::{PlatformProjectPathPicker, ProjectPathPicker, ProjectPathSelection};
 
 pub const APPLICATION_NAME: &str = "Cell Editor";
 const LAYOUT_XML: &str = include_str!("../ui/cell_editor.eui.xml");
@@ -39,6 +43,7 @@ pub struct CellEditor {
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     commands: CellEditorCommandRegistry,
+    project_picker: Box<dyn ProjectPathPicker>,
 }
 
 impl CellEditor {
@@ -47,6 +52,13 @@ impl CellEditor {
     }
 
     fn new_with_platform(platform: PlatformCapabilities) -> Self {
+        Self::new_with_platform_and_picker(platform, Box::new(PlatformProjectPathPicker))
+    }
+
+    fn new_with_platform_and_picker(
+        platform: PlatformCapabilities,
+        project_picker: Box<dyn ProjectPathPicker>,
+    ) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
             .expect("failed to register Cell Editor factories");
@@ -109,6 +121,7 @@ impl CellEditor {
             platform,
             project_controller,
             commands: CellEditorCommandRegistry::new(),
+            project_picker,
         };
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -234,10 +247,43 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
-        let context = self.command_context();
-        let outcome = self
-            .commands
-            .execute(command, context, &mut self.project_controller);
+        let mut context = self.command_context();
+        let mut execution =
+            self.commands
+                .execute(command, context.clone(), &mut self.project_controller);
+        if let CellEditorCommandExecution::NeedsProjectPath(purpose) = execution {
+            match self.project_picker.pick(purpose) {
+                ProjectPathSelection::Selected(path) => {
+                    context = self.command_context();
+                    match purpose {
+                        ProjectPathPurpose::Create => context.new_project_path = Some(path),
+                        ProjectPathPurpose::Open => context.open_project_path = Some(path),
+                    }
+                    execution =
+                        self.commands
+                            .execute(command, context, &mut self.project_controller);
+                }
+                ProjectPathSelection::Cancelled => {
+                    execution = CellEditorCommandExecution::Completed(ProjectControllerOutcome {
+                        status: match purpose {
+                            ProjectPathPurpose::Create => "已取消创建项目",
+                            ProjectPathPurpose::Open => "已取消打开项目",
+                        }
+                        .into(),
+                        ..ProjectControllerOutcome::default()
+                    });
+                }
+                ProjectPathSelection::Unsupported(message) => {
+                    execution = CellEditorCommandExecution::Completed(ProjectControllerOutcome {
+                        status: message,
+                        ..ProjectControllerOutcome::default()
+                    });
+                }
+            }
+        }
+        let CellEditorCommandExecution::Completed(outcome) = execution else {
+            unreachable!("project path picker must resolve or cancel the command")
+        };
         self.apply_project_outcome(outcome);
         true
     }
@@ -469,6 +515,7 @@ impl CellEditorIds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project_picker::{FixedProjectPathPicker, ProjectPathSelection};
     use eui::Menu;
     use eui_components::{ActivityGroup, SideBarHost};
     use eui_winit::PlatformKind;
@@ -666,5 +713,89 @@ mod tests {
         assert!(app.execute_command_id("file.save-project"));
         assert!(app.execute_command_id("edit.undo"));
         assert!(!app.execute_command_id("unknown.command"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Picked.cell");
+        let picker = FixedProjectPathPicker::new([ProjectPathSelection::Selected(
+            root.to_string_lossy().into_owned(),
+        )]);
+        let mut app = CellEditor::new_with_platform_and_picker(
+            PlatformCapabilities::for_platform(PlatformKind::Windows),
+            Box::new(picker),
+        );
+
+        assert!(app.execute_command_id("file.new-project"));
+        assert!(root.join("project.json").is_file());
+        assert!(root.join(".cell/catalog.json").is_file());
+        let explorer_count = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.project_explorer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectExplorer>()
+                    .unwrap()
+                    .visible_item_count()
+            })
+            .unwrap();
+        assert!(explorer_count >= 1);
+
+        assert!(app.execute_command_id("file.new-blueprint"));
+        assert!(app.execute_command_id("file.new-ui"));
+        assert!(app.execute_command_id("file.new-scene"));
+        assert!(app.execute_command_id("file.save-project"));
+        assert!(app.project_controller.model().can_undo);
+        assert!(
+            app.project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.kind == eui_components::ProjectExplorerItemKind::Blueprint)
+        );
+        assert!(
+            app.project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.kind == eui_components::ProjectExplorerItemKind::UiDocument)
+        );
+        assert!(
+            app.project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.kind == eui_components::ProjectExplorerItemKind::Scene)
+        );
+
+        drop(app);
+        let storage = cell_storage::DesktopFsStorage::builder()
+            .mount(cell_storage::StorageScheme::Project, root.join(".cell"))
+            .build()
+            .unwrap();
+        let repository =
+            pollster::block_on(db::ResourceRepository::open_with_system_ids(storage)).unwrap();
+        assert_eq!(repository.catalog().checkpoints.len(), 1);
+
+        let picker = FixedProjectPathPicker::new([ProjectPathSelection::Selected(
+            root.to_string_lossy().into_owned(),
+        )]);
+        let mut reopened = CellEditor::new_with_platform_and_picker(
+            PlatformCapabilities::for_platform(PlatformKind::Windows),
+            Box::new(picker),
+        );
+        assert!(reopened.execute_command_id("file.open-project"));
+        assert!(
+            reopened
+                .project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.kind == eui_components::ProjectExplorerItemKind::Blueprint)
+        );
     }
 }

@@ -13,17 +13,18 @@
 
 | 平台 | 命令入口 | 标题栏 | Floating Window |
 | --- | --- | --- | --- |
-| macOS | 原生全局菜单 + Quick Access | 原生控件上的 EUI Overlay | 原生辅助窗口 |
-| Web | Quick Access | 浏览器外壳 | 不可用，View 留在原 Group |
-| Windows | Quick Access | 系统标题栏 | 原生辅助窗口 |
+| macOS | 原生全局菜单 | 原生控件上的 EUI Overlay | 原生辅助窗口 |
+| Web | EUI Title Bar Menu | 浏览器外壳 | 不可用，View 留在原 Group |
+| Windows | EUI Title Bar Menu | 系统标题栏 | 原生辅助窗口 |
 
 ## 桌面端
 
 桌面应用使用 winit 事件循环和 wgpu surface。macOS 编辑器交互优先支持触控板双指
 平移和捏合缩放，同时保留鼠标回退操作。
 
-macOS 是首要本地交互基准。Windows 使用同一套 Widget、命令和多窗口协议，但当前保留系统
-标题栏，菜单命令通过 EUI Quick Access 呈现；不能把 macOS 全局菜单视为 Windows 已实现能力。
+macOS 是首要本地交互基准。Windows 使用同一套 Widget、命令和多窗口协议，但保留系统标题栏，
+应用菜单位于 EUI Workbench Title Bar；不能把 macOS 全局菜单视为 Windows 已实现能力。Desktop
+项目创建使用原生 Save Dialog 选择新的 `.cell` 路径，打开项目使用原生 Folder Dialog。
 
 ## Web 端
 
@@ -32,6 +33,8 @@ Web 应用通过 Trunk 或 wasm-bindgen 相关工具构建。不得在共享代�
 
 Web 使用单 Canvas。Floating 请求在应用层被拒绝，原 View 保留在 Group 中；不能先 detach
 再依赖窗口创建失败回滚。Web 构建不编译 Workbench 的原生 Floating 应用组合。
+浏览器没有可复用的本地目录路径语义；Web 项目应使用 IndexedDB 逻辑身份和独立会话适配器，
+不能把下载文件名当作 Desktop `ProjectWorkspace` 路径。
 
 ## 验证边界
 

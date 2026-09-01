@@ -3,6 +3,7 @@
 mod command;
 mod editor_registry;
 mod project_controller;
+mod project_picker;
 mod ui;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};

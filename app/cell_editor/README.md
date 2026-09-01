@@ -34,10 +34,11 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 
-“创建项目 / 打开项目”命令接受显式项目路径，Desktop 已能创建或打开真实 `.cell` 工作区；菜单在
-跨平台路径选择器接入前因缺少路径参数显示明确提示。“保存项目”创建持久 Checkpoint；“创建蓝图
-/ UI / 场景”在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴
-操作当前 Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
+“创建项目 / 打开项目”命令接受显式项目路径；Desktop 菜单通过原生 Save/Folder Dialog 补全路径，
+再创建或打开真实 `.cell` 工作区。Web 使用 IndexedDB 逻辑项目身份，不把浏览器下载路径伪装成本地
+目录；对应 Web 会话适配器仍需独立实现。“保存项目”创建持久 Checkpoint；“创建蓝图 / UI / 场景”
+在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前
+Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor

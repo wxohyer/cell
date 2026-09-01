@@ -61,5 +61,5 @@
       </SideBarPage>
     </SideBarHost>
   </SecondarySideBar>
-  <PanelRegion><VBox id="empty-panel" class="ce-empty-panel"/></PanelRegion>
+  <PanelRegion><SideBarHost id="panel-host" class="ce-empty-panel"/></PanelRegion>
 </Workbench>

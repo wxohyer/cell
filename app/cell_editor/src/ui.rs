@@ -592,7 +592,7 @@ impl CellEditorIds {
             activity_bar: id("activity-bar")?,
             primary_side_bar: id("primary-side-bar")?,
             secondary_side_bar: id("secondary-side-bar")?,
-            panel: id("empty-panel")?,
+            panel: id("panel-host")?,
             project_explorer: id("project-explorer")?,
             title_menu: id("title-menu")?,
         })
@@ -667,7 +667,10 @@ mod tests {
         assert!(
             scene
                 .with_widget(app.ids.panel, |widget| {
-                    widget.as_any().downcast_ref::<SideBarHost>().is_none()
+                    widget
+                        .as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .is_some_and(|host| host.pages().is_empty())
                 })
                 .unwrap()
         );

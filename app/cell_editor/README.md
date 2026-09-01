@@ -15,6 +15,10 @@ EditorRegistry 按 AssetKind 路由：
 `arena/cell_blueprint_workbench`、`arena/cell_ui_workbench` 和 `arena/cell_scene_workbench`，作为
 领域开发、视觉试炼和回归入口。
 
+Primary Side Bar、Secondary Side Bar 和 Bottom Panel 使用三个 `SideBarHost` 组成统一的 Tool
+View 拖放域，View 可以在三者之间双向移动；Bottom Panel 初始为空但仍保留落点。Editor Area 的
+文档/View Group 属于独立拖放域，不能移动到这三个 Tool View Host。
+
 ## Arena 能力提升规则
 
 - Arena 可以保留各自独立的 XML/CSS 和快速试错界面；

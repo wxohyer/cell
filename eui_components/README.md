@@ -103,6 +103,10 @@ Secondary 和 Panel 三个 Host 之间任意移动，自动切换 Activity 图�
 不复制或重建内容。Secondary/Panel Tab 越过 6 px 阈值后显示跟随指针的 View 图标/标题浮层，
 可投放区域使用 Accent 覆盖和边框反馈；Primary 页面则可直接拖动对应 Activity 图标到
 Secondary 或 Panel。
+这三个 `SideBarHost` 共同组成 Tool View 拖放域。Editor Area 的文档/View Group 属于独立的
+Editor View 拖放域，只能在 Editor Area 内重排、拆分或请求浮动窗口，不能落入 Primary、Secondary
+或 Panel。应用需要给三个 Tool View Slot 都提供 `SideBarHost`；空的 Bottom Panel 也必须保留空
+Host，不能用普通 `VBox` 代替，否则该区域没有可注册的 View 落点。
 落到 Activity Bar 或文字 Tab 左右半区时，页面作为独立 View Container 插入到准确顺序；落到
 当前页面内容的上半区或下半区时，页面内容会并入目标 Container，成为纵向排列的 View，并只
 保留目标 Container 对应的 Activity 图标。这两种落点共享同一套拖拽优先级与预览层。

@@ -11,7 +11,7 @@ ProjectSession 历史；完整节点画布和调试器仍未接入。
 - Activity Bar 底部固定“用户”和“设置”；
 - Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
 - Editor Area 提供 M5 领域事务验证工具栏和工作副本 Revision/节点/连线/保存状态；
-- Bottom Panel 可见但内容为空；
+- Bottom Panel 初始内容为空，但保留空 `SideBarHost`，可与 Primary/Secondary 双向接收 View；
 - Secondary Side Bar 只有属性页。
 
 布局由本应用独立维护：

@@ -151,14 +151,14 @@ impl CellUiWorkbench {
             .unwrap_or(false)
     }
 
-    fn explorer_actions(&self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
+    fn explorer_actions(&mut self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
         self.declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.project_explorer, |widget| {
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.project_explorer, |widget| {
                 widget
-                    .as_any()
-                    .downcast_ref::<ProjectExplorer>()
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
                     .expect("project-explorer id must reference ProjectExplorer")
                     .actions_from_ui(action)
             })
@@ -379,7 +379,7 @@ impl UiWorkbenchIds {
             activity_bar: id("activity-bar")?,
             primary_side_bar: id("primary-side-bar")?,
             secondary_side_bar: id("secondary-side-bar")?,
-            panel: id("empty-panel")?,
+            panel: id("panel-host")?,
             project_explorer: id("project-explorer")?,
         })
     }
@@ -450,7 +450,10 @@ mod tests {
         assert!(
             scene
                 .with_widget(app.ids.panel, |widget| {
-                    widget.as_any().downcast_ref::<SideBarHost>().is_none()
+                    widget
+                        .as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .is_some_and(|host| host.pages().is_empty())
                 })
                 .unwrap()
         );

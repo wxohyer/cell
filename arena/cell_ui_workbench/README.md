@@ -12,7 +12,7 @@ Inspector 组合仍在后续产品阶段完成。
 - Activity Bar 底部固定“用户”和“设置”；
 - Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
 - Editor Area 提供 M6U UI 文档事务工具栏以及 Revision/控件数/保存状态；
-- Bottom Panel 可见但内容为空；
+- Bottom Panel 初始内容为空，但保留空 `SideBarHost`，可与 Primary/Secondary 双向接收 View；
 - Secondary Side Bar 只有属性页。
 
 布局由本应用独立维护：

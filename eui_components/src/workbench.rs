@@ -3522,6 +3522,271 @@ mod tests {
     }
 
     #[test]
+    fn tool_view_hosts_accept_pointer_drag_in_all_six_directions() {
+        fn build(source: SideBarSlot, key: &str) -> Workbench {
+            let mut primary = SideBarHost::new();
+            let mut secondary = SideBarHost::new();
+            let mut panel = SideBarHost::new();
+            match source {
+                SideBarSlot::Primary => {
+                    primary.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+                }
+                SideBarSlot::Secondary => {
+                    secondary.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+                }
+                SideBarSlot::Panel => {
+                    panel.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+                }
+            }
+            let mut activity = ActivityBar::new();
+            if source == SideBarSlot::Primary {
+                activity.add_item(ActivityItem::new(
+                    key,
+                    key.to_uppercase(),
+                    ActivityIcon::glyph("P"),
+                ));
+            }
+            let mut workbench = Workbench::new(
+                Box::new(primary),
+                Box::new(Label::new("editor")),
+                Box::new(secondary),
+                Box::new(panel),
+            );
+            workbench.set_activity_bar(Some(Box::new(activity)));
+            workbench
+        }
+
+        fn drag_point(workbench: &Workbench, slot: SideBarSlot, key: &str) -> Vec2 {
+            let bounds = match slot {
+                SideBarSlot::Primary => workbench
+                    .activity_bar()
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<ActivityBar>()
+                    .unwrap()
+                    .item_bounds_for_key(key)
+                    .unwrap(),
+                SideBarSlot::Secondary | SideBarSlot::Panel => workbench
+                    .side_bar_host(slot)
+                    .unwrap()
+                    .page_tab_bounds(key)
+                    .unwrap(),
+            };
+            (bounds.min + bounds.max) * 0.5
+        }
+
+        fn drop_point(workbench: &Workbench, slot: SideBarSlot) -> Vec2 {
+            let bounds = match slot {
+                SideBarSlot::Primary => workbench.region_bounds(WorkbenchRegion::ActivityBar),
+                SideBarSlot::Secondary => {
+                    workbench.region_bounds(WorkbenchRegion::SecondarySideBar)
+                }
+                SideBarSlot::Panel => workbench.region_bounds(WorkbenchRegion::Panel),
+            };
+            (bounds.min + bounds.max) * 0.5
+        }
+
+        for (source, target, key) in [
+            (SideBarSlot::Primary, SideBarSlot::Secondary, "primary"),
+            (SideBarSlot::Primary, SideBarSlot::Panel, "primary"),
+            (SideBarSlot::Secondary, SideBarSlot::Primary, "secondary"),
+            (SideBarSlot::Secondary, SideBarSlot::Panel, "secondary"),
+            (SideBarSlot::Panel, SideBarSlot::Primary, "panel"),
+            (SideBarSlot::Panel, SideBarSlot::Secondary, "panel"),
+        ] {
+            let mut scene = UiScene::new(build(source, key));
+            let id = scene.root().id();
+            let size = Vec2::new(1200.0, 800.0);
+            scene.update(size, UiInput::default());
+            let (start, destination) = scene
+                .with_widget(id, |widget| {
+                    let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                    (
+                        drag_point(workbench, source, key),
+                        drop_point(workbench, target),
+                    )
+                })
+                .unwrap();
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: start,
+                        pressed: true,
+                        released: false,
+                    }),
+                    pointer_pressed: true,
+                    ..UiInput::default()
+                },
+            );
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: start + Vec2::new(8.0, 0.0),
+                        pressed: true,
+                        released: false,
+                    }),
+                    ..UiInput::default()
+                },
+            );
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: destination,
+                        pressed: true,
+                        released: false,
+                    }),
+                    ..UiInput::default()
+                },
+            );
+            let released = scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: destination,
+                        pressed: false,
+                        released: true,
+                    }),
+                    ..UiInput::default()
+                },
+            );
+
+            assert!(
+                released
+                    .actions
+                    .iter()
+                    .any(|action| action.source == id && action.kind == UiActionKind::Moved),
+                "{source:?} -> {target:?} should emit a Workbench move"
+            );
+            let (source_contains, target_contains) = scene
+                .with_widget(id, |widget| {
+                    let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                    (
+                        workbench
+                            .side_bar_host(source)
+                            .unwrap()
+                            .pages()
+                            .iter()
+                            .any(|page| page.key == key),
+                        workbench
+                            .side_bar_host(target)
+                            .unwrap()
+                            .pages()
+                            .iter()
+                            .any(|page| page.key == key),
+                    )
+                })
+                .unwrap();
+            assert!(!source_contains, "{source:?} should release {key}");
+            assert!(target_contains, "{target:?} should receive {key}");
+        }
+    }
+
+    #[test]
+    fn editor_tabs_do_not_join_the_tool_view_drag_domain() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+        let mut editor = SideBarHost::new();
+        editor.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+        editor.add_page("document", "DOCUMENT", Box::new(Label::new("document")));
+        let mut secondary = SideBarHost::new();
+        secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+        let mut panel = SideBarHost::new();
+        panel.add_page("panel", "PANEL", Box::new(Label::new("panel")));
+        let workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(editor),
+            Box::new(secondary),
+            Box::new(panel),
+        );
+        let id = workbench.id();
+        let mut scene = UiScene::new(workbench);
+        let size = Vec2::new(1200.0, 800.0);
+        scene.update(size, UiInput::default());
+        let (start, destination) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let editor = workbench
+                    .editor()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap();
+                let document = editor.page_tab_bounds("document").unwrap();
+                let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+                (
+                    (document.min + document.max) * 0.5,
+                    (panel.tab_bar_bounds().min + panel.tab_bar_bounds().max) * 0.5,
+                )
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: destination,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        let released = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: destination,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(
+            !released
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+        );
+        let (editor_contains, panel_keys) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let editor = workbench
+                    .editor()
+                    .as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .unwrap();
+                (
+                    editor.pages().iter().any(|page| page.key == "document"),
+                    workbench
+                        .side_bar_host(SideBarSlot::Panel)
+                        .unwrap()
+                        .pages()
+                        .iter()
+                        .map(|page| page.key.clone())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap();
+        assert!(editor_contains);
+        assert_eq!(panel_keys, vec!["panel"]);
+    }
+
+    #[test]
     fn a_page_can_merge_above_or_below_the_active_view_container() {
         let mut primary = SideBarHost::new();
         primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));

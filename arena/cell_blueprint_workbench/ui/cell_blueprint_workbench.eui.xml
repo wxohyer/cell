@@ -38,5 +38,5 @@
       </SideBarPage>
     </SideBarHost>
   </SecondarySideBar>
-  <PanelRegion><VBox id="empty-panel" class="bpw-empty-panel"/></PanelRegion>
+  <PanelRegion><SideBarHost id="panel-host" class="bpw-empty-panel"/></PanelRegion>
 </Workbench>

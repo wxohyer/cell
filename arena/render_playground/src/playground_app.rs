@@ -7,7 +7,7 @@ use animation::io::gltf::load_skins_from_file;
 use animation::skeletal::SkeletalAnimator;
 use eui::{
     Button, Label, Panel, SharedFontAtlas, SharedUiMesh, Slider, UiActionKind, UiActionValue,
-    UiFrame, UiRuntime, Widget, WidgetId,
+    UiFrame, UiRuntime, WidgetId,
 };
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
@@ -885,7 +885,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                 let ui_mesh = if ui_actions.needs_rerender() {
                     self.ui.render(screen)
                 } else {
-                    ui_frame.mesh
+                    ui_frame.mesh.clone()
                 };
                 self.apply_cursor_icon(cursor_icon);
 
@@ -924,7 +924,7 @@ impl<'a> ApplicationHandler for PlaygroundApp<'a> {
                             camera_position,
                         },
                     );
-                    renderer.update_ui(ctx.device(), ctx.queue(), &ui_mesh);
+                    renderer.update_ui(ctx.device(), ctx.queue(), ui_mesh.as_ref());
 
                     if let Some(surface) = ctx.surface() {
                         let device = ctx.device();
@@ -1151,30 +1151,25 @@ impl PlaygroundUi {
     }
 
     fn set_mode(&mut self, mode: ControllerMode) {
+        let status_label = self.status_label;
+        let controller_button = self.controller_button;
+        let (status_text, button_text) = match mode {
+            ControllerMode::Orbit => ("当前控制器：轨道相机", "切换到自由飞行模式"),
+            ControllerMode::FreeFly => ("当前控制器：自由飞行", "切换到轨道模式"),
+        };
         self.current_mode = mode;
 
-        {
-            let scene = self.runtime.scene_mut();
-            let panel = scene.root_mut();
-
-            if let Some(widget) = panel.child_mut(self.status_label)
+        if let Some(panel) = self.root_panel() {
+            if let Some(widget) = panel.child_mut(status_label)
                 && let Some(label) = widget.as_any_mut().downcast_mut::<Label>()
             {
-                let text = match self.current_mode {
-                    ControllerMode::Orbit => "当前控制器：轨道相机",
-                    ControllerMode::FreeFly => "当前控制器：自由飞行",
-                };
-                label.set_text(text);
+                label.set_text(status_text);
             }
 
-            if let Some(widget) = panel.child_mut(self.controller_button)
+            if let Some(widget) = panel.child_mut(controller_button)
                 && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
             {
-                let label = match self.current_mode {
-                    ControllerMode::Orbit => "切换到自由飞行模式",
-                    ControllerMode::FreeFly => "切换到轨道模式",
-                };
-                button.set_label(label);
+                button.set_label(button_text);
             }
         }
 
@@ -1206,42 +1201,48 @@ impl PlaygroundUi {
 
     fn refresh_projection_label(&mut self, axis: usize, _is_center: bool) {
         let value = self.current_center[axis];
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
-        Self::set_label_text(
-            panel,
-            self.center_labels[axis],
-            format!("中心 {}：{value:.2}", AXIS_LABELS[axis]),
-        );
+        let label_id = self.center_labels[axis];
+        if let Some(panel) = self.root_panel() {
+            Self::set_label_text(
+                panel,
+                label_id,
+                format!("中心 {}：{value:.2}", AXIS_LABELS[axis]),
+            );
+        }
     }
 
     fn refresh_dome_radius_label(&mut self) {
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
-        Self::set_label_text(
-            panel,
-            self.dome_radius_label,
-            format!("穹顶半径：{:.0}", self.current_dome_radius),
-        );
+        let dome_radius = self.current_dome_radius;
+        let dome_radius_label = self.dome_radius_label;
+        if let Some(panel) = self.root_panel() {
+            Self::set_label_text(panel, dome_radius_label, format!("穹顶半径：{dome_radius:.0}"));
+        }
     }
 
     fn refresh_all_projection_widgets(&mut self) {
-        let scene = self.runtime.scene_mut();
-        let panel = scene.root_mut();
-        for (axis, axis_label) in AXIS_LABELS.iter().enumerate() {
+        let centers = self.current_center;
+        let dome_radius = self.current_dome_radius;
+        let center_labels = self.center_labels;
+        let center_sliders = self.center_sliders;
+        let dome_radius_label = self.dome_radius_label;
+        let dome_radius_slider = self.dome_radius_slider;
+        if let Some(panel) = self.root_panel() {
+            for (axis, axis_label) in AXIS_LABELS.iter().enumerate() {
+                let value = centers[axis];
+                Self::set_label_text(
+                    panel,
+                    center_labels[axis],
+                    format!("中心 {}：{value:.2}", axis_label),
+                );
+                Self::set_slider_value(panel, center_sliders[axis], value);
+            }
             Self::set_label_text(
                 panel,
-                self.center_labels[axis],
-                format!("中心 {}：{:.2}", axis_label, self.current_center[axis]),
+                dome_radius_label,
+                format!("穹顶半径：{dome_radius:.0}"),
             );
-            Self::set_slider_value(panel, self.center_sliders[axis], self.current_center[axis]);
+            Self::set_slider_value(panel, dome_radius_slider, dome_radius);
         }
-        Self::set_label_text(
-            panel,
-            self.dome_radius_label,
-            format!("穹顶半径：{:.0}", self.current_dome_radius),
-        );
-        Self::set_slider_value(panel, self.dome_radius_slider, self.current_dome_radius);
     }
 
     fn set_label_text(panel: &mut Panel, id: WidgetId, text: String) {
@@ -1266,41 +1267,39 @@ impl PlaygroundUi {
             RenderMode::Wireframe => "渲染模式：线框",
             RenderMode::White => "渲染模式：白模",
         };
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.render_mode_button)
-            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-        {
-            button.set_label(text);
+        let button_id = self.render_mode_button;
+        if let Some(panel) = self.root_panel() {
+            if let Some(widget) = panel.child_mut(button_id)
+                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+            {
+                button.set_label(text);
+            }
         }
     }
 
     fn update_model_button(&mut self) {
         let text = format!("当前模型：{}", self.current_model.label());
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.model_button)
-            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-        {
-            button.set_label(&text);
+        let button_id = self.model_button;
+        if let Some(panel) = self.root_panel() {
+            if let Some(widget) = panel.child_mut(button_id)
+                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+            {
+                button.set_label(text);
+            }
         }
     }
 
     fn update_skybox_button(&mut self) {
-        let source = self.current_skybox_label.as_deref().unwrap_or("默认");
-        let text = format!("天空盒：{} ({})", self.current_skybox.label(), source);
-        if let Some(widget) = self
-            .runtime
-            .scene_mut()
-            .root_mut()
-            .child_mut(self.skybox_button)
-            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-        {
-            button.set_label(&text);
+        let source = self.current_skybox_label.clone().unwrap_or_else(|| "默认".to_string());
+        let skybox_label = self.current_skybox.label();
+        let text = format!("天空盒：{skybox_label} ({source})");
+        let button_id = self.skybox_button;
+        if let Some(panel) = self.root_panel() {
+            if let Some(widget) = panel.child_mut(button_id)
+                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+            {
+                button.set_label(text);
+            }
         }
     }
 }

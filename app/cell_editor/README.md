@@ -29,7 +29,8 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 ## 应用菜单
 
 - macOS 使用系统全局菜单栏；
-- Windows、Linux 和 Web 在 Workbench Title Bar 显示“文件 / 编辑 / 帮助”下拉菜单；
+- Windows、Linux 和 Web 在 Workbench Title Bar 左侧使用一个水平 `Menu`，其“文件 / 编辑 /
+  帮助”子菜单通过 EUI Popup Overlay 展开；
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 

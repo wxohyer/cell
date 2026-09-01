@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Workbench id="workbench" class="ce-shell" primary-side="left" panel-position="bottom"
            primary-size="260" secondary-size="300" panel-size="180">
-  <CommandCenter>
-    <HBox id="title-menu" class="ce-title-menu">
-      <Dropdown id="file-menu" class="ce-title-menu-dropdown" label="文件" trigger="click" placement="bottom-left">
+  <TitleBarMenu>
+    <Menu id="title-menu" class="ce-title-menu" mode="horizontal" selectable="false">
+      <SubMenu key="menu.file" label="文件">
         <MenuItem key="file.new-project" label="创建项目"/>
         <MenuItem key="file.open-project" label="打开项目"/>
         <MenuItem key="file.save-project" label="保存项目"/>
@@ -11,21 +11,21 @@
         <MenuItem key="file.new-blueprint" label="创建蓝图"/>
         <MenuItem key="file.new-ui" label="创建 UI"/>
         <MenuItem key="file.new-scene" label="创建场景"/>
-      </Dropdown>
-      <Dropdown id="edit-menu" class="ce-title-menu-dropdown" label="编辑" trigger="click" placement="bottom-left">
+      </SubMenu>
+      <SubMenu key="menu.edit" label="编辑">
         <MenuItem key="edit.undo" label="撤销"/>
         <MenuItem key="edit.redo" label="恢复"/>
         <MenuDivider/>
         <MenuItem key="edit.cut" label="剪切"/>
         <MenuItem key="edit.copy" label="复制"/>
         <MenuItem key="edit.paste" label="粘贴"/>
-      </Dropdown>
-      <Dropdown id="help-menu" class="ce-title-menu-dropdown" label="帮助" trigger="click" placement="bottom-left">
+      </SubMenu>
+      <SubMenu key="menu.help" label="帮助">
         <MenuItem key="help.documentation" label="Cell 文档"/>
         <MenuItem key="help.about" label="关于 Cell Editor"/>
-      </Dropdown>
-    </HBox>
-  </CommandCenter>
+      </SubMenu>
+    </Menu>
+  </TitleBarMenu>
   <ActivityBarSlot>
     <ActivityBar id="activity-bar" class="ce-activity" selected-key="project">
       <ActivityItem key="project" label="项目管理" icon-path="M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M3 16 H21 M6 13 L9 10 L12 13 L14 11 L18 16 M18 8 A1.5 1.5 0 1 0 15 8 A1.5 1.5 0 1 0 18 8 M6 18 H13" icon-stroke-width="1.75"/>

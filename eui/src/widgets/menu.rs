@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
+    overlay::{OverlayDescriptor, OverlayDismissReason, OverlayKind},
     widget::{
         EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
         estimate_text_size,
@@ -229,6 +230,9 @@ pub struct Menu {
     pressed_key: Option<String>,
     pointer_down: bool,
     selectable: bool,
+    horizontal_popup_owner: Option<String>,
+    horizontal_popup: Option<Box<Menu>>,
+    available_bounds: Rect,
     theme_managed: bool,
     dirty: bool,
 }
@@ -255,6 +259,12 @@ impl Menu {
             pressed_key: None,
             pointer_down: false,
             selectable: true,
+            horizontal_popup_owner: None,
+            horizontal_popup: None,
+            available_bounds: Rect::from_min_max(
+                Vec2::ZERO,
+                Vec2::new(f32::INFINITY, f32::INFINITY),
+            ),
             theme_managed,
             dirty: true,
         }
@@ -300,6 +310,7 @@ impl Menu {
     pub fn set_mode(&mut self, mode: MenuMode) {
         if self.mode != mode {
             self.mode = mode;
+            self.close_horizontal_popup();
             self.dirty = true;
         }
     }
@@ -337,8 +348,14 @@ impl Menu {
             return false;
         }
         submenu.open = open;
+        self.sync_horizontal_popup();
         self.dirty = true;
         true
+    }
+
+    /// Returns the detached popup bounds for an open horizontal submenu.
+    pub fn popup_bounds(&self) -> Option<Rect> {
+        self.horizontal_popup.as_ref().map(|popup| popup.bounds())
     }
 
     pub fn style(&self) -> &MenuStyle {
@@ -352,6 +369,29 @@ impl Menu {
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> MenuEvent {
+        if self.mode == MenuMode::Horizontal {
+            let pointer_in_popup = interaction
+                .pointer
+                .zip(self.horizontal_popup.as_ref())
+                .is_some_and(|(pointer, popup)| rect_contains(popup.bounds(), pointer.position));
+            if pointer_in_popup {
+                let mut event = self
+                    .horizontal_popup
+                    .as_mut()
+                    .map(|popup| popup.update_interaction(interaction))
+                    .unwrap_or_default();
+                if let Some(clicked) = event.clicked.clone() {
+                    if self.selectable && self.selected_key.as_deref() != Some(clicked.as_str()) {
+                        self.selected_key = Some(clicked.clone());
+                        event.selected = Some(clicked);
+                        event.selection_changed = true;
+                    }
+                    self.close_horizontal_popup();
+                }
+                self.dirty = true;
+                return event;
+            }
+        }
         let mut event = MenuEvent::default();
         let pointer_key = interaction.pointer.and_then(|pointer| {
             self.rows
@@ -399,6 +439,31 @@ impl Menu {
     }
 
     fn activate_key(&mut self, key: &str, event: &mut MenuEvent) {
+        if self.mode == MenuMode::Horizontal {
+            let mut next_open = None;
+            for entry in &self.entries {
+                if let MenuEntry::SubMenu(menu) = entry
+                    && menu.key == key
+                {
+                    if !menu.enabled {
+                        return;
+                    }
+                    next_open = Some(!menu.open);
+                    break;
+                }
+            }
+            if let Some(next_open) = next_open {
+                for entry in &mut self.entries {
+                    if let MenuEntry::SubMenu(menu) = entry {
+                        menu.open = menu.key == key && next_open;
+                    }
+                }
+                event.open_changed = Some((key.to_owned(), next_open));
+                self.rebuild_rows();
+                self.sync_horizontal_popup();
+                return;
+            }
+        }
         if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
             if !submenu.enabled {
                 return;
@@ -529,6 +594,77 @@ impl Menu {
         }
         self.dirty = true;
     }
+
+    fn close_horizontal_popup(&mut self) -> Option<String> {
+        let owner = self.horizontal_popup_owner.take();
+        self.horizontal_popup = None;
+        if let Some(owner) = &owner
+            && let Some(submenu) = find_submenu_mut(&mut self.entries, owner)
+        {
+            submenu.open = false;
+        }
+        if owner.is_some() {
+            self.rebuild_rows();
+            self.dirty = true;
+        }
+        owner
+    }
+
+    fn sync_horizontal_popup(&mut self) {
+        if self.mode != MenuMode::Horizontal {
+            self.horizontal_popup_owner = None;
+            self.horizontal_popup = None;
+            return;
+        }
+        let Some(submenu) = self.entries.iter().find_map(|entry| match entry {
+            MenuEntry::SubMenu(menu) if menu.open => Some(menu.clone()),
+            _ => None,
+        }) else {
+            self.horizontal_popup_owner = None;
+            self.horizontal_popup = None;
+            return;
+        };
+        let Some(trigger) = self
+            .rows
+            .iter()
+            .find(|row| row.key.as_deref() == Some(submenu.key.as_str()))
+            .map(|row| row.bounds)
+        else {
+            return;
+        };
+
+        let mut popup_style = self.style;
+        popup_style.padding = Vec2::splat(4.0);
+        popup_style.item_height = popup_style.item_height.max(28.0);
+        popup_style.item_padding = Vec2::new(popup_style.item_padding.x.max(12.0), 0.0);
+        popup_style.min_width = popup_style.min_width.max(160.0);
+        popup_style.corner_radii = CornerRadii::same(6.0);
+        let mut popup = Menu::with_style(popup_style);
+        popup.set_mode(MenuMode::Vertical);
+        popup.set_selectable(false);
+        for entry in submenu.children {
+            popup
+                .push(entry)
+                .expect("validated submenu entries remain unique in popup");
+        }
+        let size = popup.preferred_metrics();
+        let mut origin = Vec2::new(trigger.min.x, self.bounds.max.y + 2.0);
+        if self.available_bounds.max.x.is_finite() {
+            origin.x = origin.x.clamp(
+                self.available_bounds.min.x,
+                (self.available_bounds.max.x - size.x).max(self.available_bounds.min.x),
+            );
+        }
+        if self.available_bounds.max.y.is_finite() {
+            origin.y = origin.y.clamp(
+                self.available_bounds.min.y,
+                (self.available_bounds.max.y - size.y).max(self.available_bounds.min.y),
+            );
+        }
+        popup.layout(origin, size);
+        self.horizontal_popup_owner = Some(submenu.key);
+        self.horizontal_popup = Some(Box::new(popup));
+    }
 }
 
 impl Default for Menu {
@@ -601,7 +737,9 @@ impl Widget for Menu {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_metrics();
-        let width = if max_size.x.is_finite() {
+        let width = if self.mode == MenuMode::Horizontal && max_size.x.is_finite() {
+            preferred.x.min(max_size.x)
+        } else if max_size.x.is_finite() {
             max_size.x.max(self.style.min_width)
         } else {
             preferred.x
@@ -613,6 +751,7 @@ impl Widget for Menu {
             self.dirty = true;
         }
         self.rebuild_rows();
+        self.sync_horizontal_popup();
     }
 
     fn bounds(&self) -> Rect {
@@ -717,7 +856,7 @@ impl Widget for Menu {
                 );
             }
 
-            if row.kind == RowKind::SubMenu {
+            if row.kind == RowKind::SubMenu && self.mode != MenuMode::Horizontal {
                 draw_chevron(renderer, row.bounds, row.open, &self.style);
             }
             if selected {
@@ -726,17 +865,62 @@ impl Widget for Menu {
         }
     }
 
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let popup = self.horizontal_popup.as_ref()?;
+        Some(OverlayDescriptor::popup(
+            OverlayKind::CustomPopup,
+            Rect::from_min_max(
+                Vec2::new(
+                    self.bounds.min.x.min(popup.bounds().min.x),
+                    self.bounds.min.y.min(popup.bounds().min.y),
+                ),
+                Vec2::new(
+                    self.bounds.max.x.max(popup.bounds().max.x),
+                    self.bounds.max.y.max(popup.bounds().max.y),
+                ),
+            ),
+        ))
+    }
+
+    fn dismiss_overlay(&mut self, _reason: OverlayDismissReason) -> Option<WidgetUpdate> {
+        let owner = self.close_horizontal_popup()?;
+        Some(WidgetUpdate::default().with_action(
+            UiAction::new(self.id, UiActionKind::Collapsed).with_value(UiActionValue::Text(owner)),
+        ))
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.available_bounds != viewport {
+            self.available_bounds = viewport;
+            self.sync_horizontal_popup();
+        }
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if let Some(popup) = &self.horizontal_popup {
+            renderer.render_widget(popup.as_ref());
+        }
+    }
+
     fn is_dirty(&self) -> bool {
         self.dirty
+            || self
+                .horizontal_popup
+                .as_ref()
+                .is_some_and(|popup| popup.is_dirty())
     }
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        if let Some(popup) = &mut self.horizontal_popup {
+            popup.mark_clean();
+        }
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = MenuStyle::from_theme(theme);
+            self.sync_horizontal_popup();
             self.dirty = true;
         }
     }
@@ -1071,7 +1255,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::PointerState;
+    use crate::widgets::{PointerState, UiInput, UiScene};
 
     fn sample_menu() -> Menu {
         let mut menu = Menu::new();
@@ -1155,5 +1339,152 @@ mod tests {
             menu.style().selected_text_color,
             Theme::light().palette.accent
         );
+    }
+
+    #[test]
+    fn horizontal_submenu_uses_a_detached_popup_and_emits_leaf_command() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.set_selectable(false);
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("file", "文件").with_children([
+                MenuEntry::item("file.open", "打开"),
+                MenuEntry::item("file.save", "保存"),
+            ]),
+        ))
+        .unwrap();
+        menu.layout(Vec2::ZERO, Vec2::new(400.0, 28.0));
+        let trigger = menu.rows[0].bounds;
+        let trigger_point = (trigger.min + trigger.max) * 0.5;
+
+        menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: trigger_point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let opened = menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: trigger_point,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(opened.open_changed, Some(("file".into(), true)));
+        assert!(menu.overlay_descriptor().is_some());
+
+        let leaf = menu.horizontal_popup.as_ref().unwrap().rows[0].bounds;
+        let leaf_point = (leaf.min + leaf.max) * 0.5;
+        menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: leaf_point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        let activated = menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: leaf_point,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(activated.clicked.as_deref(), Some("file.open"));
+        assert!(menu.overlay_descriptor().is_none());
+    }
+
+    #[test]
+    fn horizontal_menu_uses_content_width_in_a_wider_title_bar_slot() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.push(MenuEntry::sub_menu("file", "文件")).unwrap();
+        menu.push(MenuEntry::sub_menu("edit", "编辑")).unwrap();
+        menu.layout(Vec2::ZERO, Vec2::new(500.0, 28.0));
+
+        assert!(menu.bounds().width() < 500.0);
+        assert_eq!(menu.bounds().width(), menu.preferred_size().x);
+    }
+
+    #[test]
+    fn scene_routes_horizontal_popup_leaf_back_to_the_menu_command_source() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.set_selectable(false);
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("file", "文件")
+                .with_children([MenuEntry::item("file.open", "打开")]),
+        ))
+        .unwrap();
+        let menu_id = menu.id();
+        let mut scene = UiScene::new(menu);
+        let size = Vec2::new(480.0, 240.0);
+        scene.update(size, UiInput::default());
+        let trigger = scene.widget(menu_id).unwrap().bounds();
+        let trigger_position = Vec2::new(trigger.min.x + 20.0, trigger.min.y + 14.0);
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: trigger_position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: trigger_position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        let popup = scene
+            .widget(menu_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Menu>())
+            .and_then(Menu::popup_bounds)
+            .expect("horizontal submenu should open as a scene overlay");
+        assert_eq!(scene.overlay_manager().entries().len(), 1);
+
+        let item_position = Vec2::new(popup.min.x + 18.0, popup.min.y + 18.0);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: item_position,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let selected = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: item_position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(selected.actions.iter().any(|action| {
+            action.source == menu_id
+                && action.kind == UiActionKind::Activated
+                && action.value == UiActionValue::Text("file.open".into())
+        }));
     }
 }

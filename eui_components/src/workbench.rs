@@ -468,6 +468,7 @@ pub struct Workbench {
     editor: WidgetRef,
     secondary_side_bar: WidgetRef,
     panel: WidgetRef,
+    title_bar_menu: Option<WidgetRef>,
     command_center: Option<WidgetRef>,
     title_action: Option<WidgetRef>,
     status_accessory: Option<WidgetRef>,
@@ -518,6 +519,7 @@ impl Workbench {
             editor,
             secondary_side_bar,
             panel,
+            title_bar_menu: None,
             command_center: None,
             title_action: None,
             status_accessory: None,
@@ -565,6 +567,15 @@ impl Workbench {
     pub fn set_command_center(&mut self, command_center: Option<WidgetRef>) {
         self.command_center = command_center;
         self.dirty = true;
+    }
+
+    pub fn set_title_bar_menu(&mut self, menu: Option<WidgetRef>) {
+        self.title_bar_menu = menu;
+        self.dirty = true;
+    }
+
+    pub fn title_bar_menu(&self) -> Option<&dyn Widget> {
+        self.title_bar_menu.as_deref()
     }
 
     pub fn set_status_accessory(&mut self, accessory: Option<WidgetRef>) {
@@ -793,6 +804,10 @@ impl Workbench {
             && position.x
                 >= self.geometry.title_bar.min.x + self.style.title_bar_leading_inset.max(0.0)
             && !rect_contains(self.title_command_bounds(), position)
+            && !self
+                .title_bar_menu
+                .as_ref()
+                .is_some_and(|menu| rect_contains(menu.bounds(), position))
             && !self
                 .layout_control_bounds
                 .iter()
@@ -2185,6 +2200,9 @@ impl Workbench {
         visitor(self.editor.as_ref());
         visitor(self.secondary_side_bar.as_ref());
         visitor(self.panel.as_ref());
+        if let Some(child) = &self.title_bar_menu {
+            visitor(child.as_ref());
+        }
         if let Some(child) = &self.command_center {
             visitor(child.as_ref());
         }
@@ -2210,6 +2228,9 @@ impl Workbench {
         visitor(self.editor.as_mut());
         visitor(self.secondary_side_bar.as_mut());
         visitor(self.panel.as_mut());
+        if let Some(child) = &mut self.title_bar_menu {
+            visitor(child.as_mut());
+        }
         if let Some(child) = &mut self.command_center {
             visitor(child.as_mut());
         }
@@ -2303,6 +2324,32 @@ impl Widget for Workbench {
         self.panel
             .layout(self.geometry.panel.min, self.geometry.panel.size());
         let command_center_bounds = self.title_command_bounds();
+        if let Some(title_menu) = &mut self.title_bar_menu {
+            let application_width = self.chrome.application_name.chars().count() as f32 * 6.5;
+            let left = self.geometry.title_bar.min.x
+                + self.style.title_bar_leading_inset.max(0.0)
+                + 22.0
+                + application_width;
+            let right = if self.command_center.is_some() {
+                command_center_bounds.min.x - 8.0
+            } else if self.layout_state.layout_controls_visible {
+                self.layout_control_bounds[0].min.x - 8.0
+            } else {
+                self.geometry.title_bar.max.x - 8.0
+            };
+            let preferred = title_menu.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min((right - left).max(0.0)),
+                preferred.y.min(title_height.max(0.0)),
+            );
+            title_menu.layout(
+                Vec2::new(
+                    left,
+                    self.geometry.title_bar.min.y + (title_height - size.y).max(0.0) * 0.5,
+                ),
+                size,
+            );
+        }
         if let Some(command_center) = &mut self.command_center {
             command_center.layout(command_center_bounds.min, command_center_bounds.size());
         }
@@ -2499,6 +2546,9 @@ impl Widget for Workbench {
         renderer.render_widget(self.editor.as_ref());
         renderer.render_widget(self.secondary_side_bar.as_ref());
         renderer.render_widget(self.panel.as_ref());
+        if let Some(child) = &self.title_bar_menu {
+            renderer.render_widget(child.as_ref());
+        }
         if let Some(child) = &self.command_center {
             renderer.render_widget(child.as_ref());
         }
@@ -2998,7 +3048,10 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use eui::{FontAtlas, Label, PointerState, UiInput, UiScene};
+    use eui::{
+        FontAtlas, Label, Menu, MenuEntry, MenuMode, NavigationSubMenu, PointerState, UiInput,
+        UiScene,
+    };
 
     use super::*;
     use crate::{ActivityIcon, ActivityItem};
@@ -4814,6 +4867,26 @@ mod tests {
         assert!(!workbench.is_title_bar_drag_region(
             (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max) * 0.5
         ));
+    }
+
+    #[test]
+    fn title_bar_menu_is_left_aligned_and_excluded_from_window_dragging() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.set_selectable(false);
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("file", "文件")
+                .with_children([MenuEntry::item("file.open", "打开")]),
+        ))
+        .unwrap();
+        let mut workbench = workbench();
+        workbench.set_title_bar_menu(Some(Box::new(menu)));
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+        let bounds = workbench.title_bar_menu().unwrap().bounds();
+        assert!(bounds.min.x < workbench.title_command_bounds().min.x);
+        assert!(bounds.max.x <= workbench.layout_control_bounds[0].min.x);
+        assert!(!workbench.is_title_bar_drag_region((bounds.min + bounds.max) * 0.5));
     }
 
     #[test]

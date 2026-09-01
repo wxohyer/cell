@@ -444,6 +444,7 @@ pub fn register_declarative_factories(
     workbench_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
     registry.register_composite_descriptor(workbench_descriptor, |context, element, style| {
         let mut activity = None;
+        let mut title_bar_menu = None;
         let mut command_center = None;
         let mut primary = None;
         let mut editor = None;
@@ -452,6 +453,7 @@ pub fn register_declarative_factories(
         for child in &element.children {
             let target = match child.tag.as_str() {
                 "ActivityBarSlot" => &mut activity,
+                "TitleBarMenu" => &mut title_bar_menu,
                 "CommandCenter" => &mut command_center,
                 "PrimarySideBar" => &mut primary,
                 "EditorArea" => &mut editor,
@@ -461,7 +463,7 @@ pub fn register_declarative_factories(
                     return Err(build_error(
                         child,
                         format!(
-                            "Workbench child must be ActivityBarSlot, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
+                            "Workbench child must be ActivityBarSlot, TitleBarMenu, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
                         ),
                     ));
                 }
@@ -489,6 +491,7 @@ pub fn register_declarative_factories(
             required_slot(secondary, "SecondarySideBar")?,
             required_slot(panel, "PanelRegion")?,
         );
+        workbench.set_title_bar_menu(title_bar_menu);
         workbench.set_command_center(command_center);
         let mut style_patch = WorkbenchStylePatch::default();
         macro_rules! style_number {
@@ -1068,6 +1071,11 @@ mod tests {
                   <ActivityItem key="explorer" label="Explorer" icon="E"/>
                 </ActivityBar>
               </ActivityBarSlot>
+              <TitleBarMenu>
+                <Menu id="title-menu" mode="horizontal" selectable="false">
+                  <SubMenu key="file" label="File"><MenuItem key="file.open" label="Open"/></SubMenu>
+                </Menu>
+              </TitleBarMenu>
               <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
               <EditorArea><Label text="Editor"/></EditorArea>
               <SecondarySideBar><Label text="Secondary"/></SecondarySideBar>
@@ -1088,6 +1096,8 @@ mod tests {
         assert!(!workbench.layout_state().secondary_side_bar_visible);
         assert_eq!(workbench.layout_state().panel_size, 240.0);
         assert!(workbench.activity_bar().is_some());
+        assert!(workbench.title_bar_menu().is_some());
+        assert!(output.id("title-menu").is_some());
     }
 
     #[test]

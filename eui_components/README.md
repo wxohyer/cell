@@ -153,6 +153,9 @@ workbench.restore(&saved);
 标题栏还支持可选 `CommandCenter` Slot。应用可放入 `AutoComplete`、`CommandInput` 或其它真实
 Widget；Workbench 只负责尺寸和位置，不再用手绘文字冒充可交互搜索框。
 
+`TitleBarMenu` Slot 与居中的 `CommandCenter` 相互独立：应用可把 EUI 水平 `Menu` 放在标题栏
+应用名称之后的左侧区域，Workbench 负责避让居中命令区、右侧布局按钮和窗口拖动命中。
+
 标题栏右侧的三个布局按钮依次控制 Primary Side Bar、Panel 和 Secondary Side Bar。图标采用
 Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线，折叠时改为对应边缘上的短实线
 标记；Panel 移到 Left/Right 后图标方向会随位置同步变化。

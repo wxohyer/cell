@@ -31,9 +31,6 @@ struct CellEditorIds {
     panel: WidgetId,
     project_explorer: WidgetId,
     title_menu: WidgetId,
-    file_menu: WidgetId,
-    edit_menu: WidgetId,
-    help_menu: WidgetId,
 }
 
 pub struct CellEditor {
@@ -119,6 +116,7 @@ impl CellEditor {
             chrome.status_left = "就绪".into();
             chrome.status_right = "Cell Editor".into();
             if platform.supports_native_menu() {
+                workbench.set_title_bar_menu(None);
                 workbench.set_command_center(Some(Box::new(Label::new(""))));
             }
             workbench.apply_style_patch(WorkbenchStylePatch {
@@ -385,8 +383,8 @@ impl EuiApplication for CellEditor {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
-            if action.kind == UiActionKind::SelectionChanged
-                && matches!(action.source, source if source == self.ids.file_menu || source == self.ids.edit_menu || source == self.ids.help_menu)
+            if action.source == self.ids.title_menu
+                && action.kind == UiActionKind::Activated
                 && let UiActionValue::Text(command) = &action.value
             {
                 changed |= self.execute_command_id(command);
@@ -464,9 +462,6 @@ impl CellEditorIds {
             panel: id("empty-panel")?,
             project_explorer: id("project-explorer")?,
             title_menu: id("title-menu")?,
-            file_menu: id("file-menu")?,
-            edit_menu: id("edit-menu")?,
-            help_menu: id("help-menu")?,
         })
     }
 }
@@ -474,7 +469,7 @@ impl CellEditorIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{Dropdown, HBox};
+    use eui::Menu;
     use eui_components::{ActivityGroup, SideBarHost};
     use eui_winit::PlatformKind;
 
@@ -603,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_and_web_use_title_bar_dropdown_menus() {
+    fn windows_and_web_use_left_aligned_title_bar_menu_widget() {
         for platform in [PlatformKind::Windows, PlatformKind::Web] {
             let mut app =
                 CellEditor::new_with_platform(PlatformCapabilities::for_platform(platform));
@@ -611,23 +606,25 @@ mod tests {
             let mesh = app.runtime_mut().render(Vec2::new(1440.0, 900.0));
             assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
             let scene = app.declarative.runtime().scene();
-            assert!(
-                scene
-                    .with_widget(app.ids.title_menu, |widget| {
-                        widget.as_any().downcast_ref::<HBox>().is_some()
-                    })
-                    .unwrap_or(false)
-            );
-            for id in [app.ids.file_menu, app.ids.edit_menu, app.ids.help_menu] {
-                assert!(
-                    scene
-                        .with_widget(id, |widget| {
-                            widget.as_any().downcast_ref::<Dropdown>().is_some()
-                        })
-                        .unwrap_or(false)
-                );
-            }
+            let menu_bounds = scene
+                .with_widget(app.ids.title_menu, |widget| {
+                    assert!(widget.as_any().downcast_ref::<Menu>().is_some());
+                    widget.bounds()
+                })
+                .unwrap();
+            let title_bounds = scene
+                .with_widget(app.ids.workbench, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Workbench>()
+                        .unwrap()
+                        .region_bounds(eui_components::WorkbenchRegion::TitleBar)
+                })
+                .unwrap();
+            assert!(menu_bounds.min.x < (title_bounds.min.x + title_bounds.max.x) * 0.5);
+            assert!(menu_bounds.width() < title_bounds.width() * 0.25);
         }
+        assert!(!LAYOUT_XML.contains("<Dropdown"));
     }
 
     #[test]

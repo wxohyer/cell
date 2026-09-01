@@ -21,15 +21,18 @@
     </ActivityBar>
   </ActivityBarSlot>
 
-  <CommandCenter>
-    <AutoComplete id="workspace-search" class="wb-command-center-input"
-                  placeholder="Search workspace" bind="workbench.search"
-                  select-on-enter="false">
-      <Option value="files" label="Go to File..." secondary="⌘P"/>
-      <Option value="commands" label="Show All Commands" secondary="⇧⌘P"/>
-      <Option value="views" label="Open View..." secondary="View"/>
-    </AutoComplete>
-  </CommandCenter>
+  <TitleBar>
+    <CenterSlot>
+      <AutoComplete id="workspace-search" class="wb-command-center-input"
+                    placeholder="Search workspace" bind="workbench.search"
+                    select-on-enter="false">
+        <Option value="files" label="Go to File..." secondary="⌘P"/>
+        <Option value="commands" label="Show All Commands" secondary="⇧⌘P"/>
+        <Option value="views" label="Open View..." secondary="View"/>
+      </AutoComplete>
+    </CenterSlot>
+  </TitleBar>
+  <BottomBar/>
 
   <PrimarySideBar>
     <SideBarHost selected-key="explorer">

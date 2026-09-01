@@ -10,8 +10,8 @@ use crate::{
     ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
     EditorWorkspaceShell, LogView, ProjectExplorer, ProjectExplorerModel, ProjectExplorerState,
     ProjectExplorerStylePatch, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection, Workbench,
-    WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide, WorkbenchStylePatch,
-    WorkbenchView, WorkbenchViewGrid, WorkspacePane,
+    WorkbenchBottomBar, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide,
+    WorkbenchStylePatch, WorkbenchTitleBar, WorkbenchView, WorkbenchViewGrid, WorkspacePane,
 };
 
 pub fn register_declarative_factories(
@@ -446,11 +446,97 @@ pub fn register_declarative_factories(
         let mut activity = None;
         let mut title_bar_menu = None;
         let mut command_center = None;
+        let mut title_bar = None;
+        let mut bottom_bar = None;
         let mut primary = None;
         let mut editor = None;
         let mut secondary = None;
         let mut panel = None;
         for child in &element.children {
+            if child.tag == "TitleBar" {
+                if title_bar.is_some() {
+                    return Err(build_error(child, "Workbench contains duplicate TitleBar"));
+                }
+                let mut bar = WorkbenchTitleBar::new();
+                let mut leading = None;
+                let mut center = None;
+                let mut trailing = None;
+                for slot in &child.children {
+                    let target = match slot.tag.as_str() {
+                        "LeadingSlot" => &mut leading,
+                        "CenterSlot" => &mut center,
+                        "TrailingSlot" => &mut trailing,
+                        other => {
+                            return Err(build_error(
+                                slot,
+                                format!(
+                                    "TitleBar child must be LeadingSlot, CenterSlot, or TrailingSlot; got '{other}'"
+                                ),
+                            ));
+                        }
+                    };
+                    if slot.children.len() != 1 {
+                        return Err(build_error(
+                            slot,
+                            format!("{} requires exactly one content child", slot.tag),
+                        ));
+                    }
+                    if target.is_some() {
+                        return Err(build_error(
+                            slot,
+                            format!("TitleBar contains duplicate {}", slot.tag),
+                        ));
+                    }
+                    *target = Some(context.build_widget(&slot.children[0])?);
+                }
+                bar.set_leading(leading);
+                bar.set_center(center);
+                bar.set_trailing(trailing);
+                title_bar = Some(bar);
+                continue;
+            }
+            if child.tag == "BottomBar" {
+                if bottom_bar.is_some() {
+                    return Err(build_error(child, "Workbench contains duplicate BottomBar"));
+                }
+                let mut bar = WorkbenchBottomBar::new();
+                let mut left = None;
+                let mut center = None;
+                let mut right = None;
+                for slot in &child.children {
+                    let target = match slot.tag.as_str() {
+                        "LeftSlot" => &mut left,
+                        "CenterSlot" => &mut center,
+                        "RightSlot" => &mut right,
+                        other => {
+                            return Err(build_error(
+                                slot,
+                                format!(
+                                    "BottomBar child must be LeftSlot, CenterSlot, or RightSlot; got '{other}'"
+                                ),
+                            ));
+                        }
+                    };
+                    if slot.children.len() != 1 {
+                        return Err(build_error(
+                            slot,
+                            format!("{} requires exactly one content child", slot.tag),
+                        ));
+                    }
+                    if target.is_some() {
+                        return Err(build_error(
+                            slot,
+                            format!("BottomBar contains duplicate {}", slot.tag),
+                        ));
+                    }
+                    *target = Some(context.build_widget(&slot.children[0])?);
+                }
+                bar.set_left(left);
+                bar.set_center(center);
+                bar.set_right(right);
+                bottom_bar = Some(bar);
+                continue;
+            }
             let target = match child.tag.as_str() {
                 "ActivityBarSlot" => &mut activity,
                 "TitleBarMenu" => &mut title_bar_menu,
@@ -463,7 +549,7 @@ pub fn register_declarative_factories(
                     return Err(build_error(
                         child,
                         format!(
-                            "Workbench child must be ActivityBarSlot, TitleBarMenu, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
+                            "Workbench child must be TitleBar, BottomBar, ActivityBarSlot, TitleBarMenu, CommandCenter, PrimarySideBar, EditorArea, SecondarySideBar, or PanelRegion; got '{other}'"
                         ),
                     ));
                 }
@@ -491,8 +577,18 @@ pub fn register_declarative_factories(
             required_slot(secondary, "SecondarySideBar")?,
             required_slot(panel, "PanelRegion")?,
         );
-        workbench.set_title_bar_menu(title_bar_menu);
-        workbench.set_command_center(command_center);
+        if let Some(title_bar) = title_bar {
+            workbench.set_title_bar(title_bar);
+        }
+        if let Some(bottom_bar) = bottom_bar {
+            workbench.set_bottom_bar(bottom_bar);
+        }
+        if title_bar_menu.is_some() {
+            workbench.set_title_bar_menu(title_bar_menu);
+        }
+        if command_center.is_some() {
+            workbench.set_command_center(command_center);
+        }
         let mut style_patch = WorkbenchStylePatch::default();
         macro_rules! style_number {
             ($field:ident, $name:literal) => {
@@ -1071,11 +1167,14 @@ mod tests {
                   <ActivityItem key="explorer" label="Explorer" icon="E"/>
                 </ActivityBar>
               </ActivityBarSlot>
-              <TitleBarMenu>
-                <Menu id="title-menu" mode="horizontal" selectable="false">
-                  <SubMenu key="file" label="File"><MenuItem key="file.open" label="Open"/></SubMenu>
-                </Menu>
-              </TitleBarMenu>
+              <TitleBar>
+                <LeadingSlot>
+                  <Menu id="title-menu" mode="horizontal" selectable="false">
+                    <SubMenu key="file" label="File"><MenuItem key="file.open" label="Open"/></SubMenu>
+                  </Menu>
+                </LeadingSlot>
+              </TitleBar>
+              <BottomBar><RightSlot><Label id="status-right" text="Ready"/></RightSlot></BottomBar>
               <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
               <EditorArea><Label text="Editor"/></EditorArea>
               <SecondarySideBar><Label text="Secondary"/></SecondarySideBar>
@@ -1097,7 +1196,9 @@ mod tests {
         assert_eq!(workbench.layout_state().panel_size, 240.0);
         assert!(workbench.activity_bar().is_some());
         assert!(workbench.title_bar_menu().is_some());
+        assert!(workbench.bottom_bar().right().is_some());
         assert!(output.id("title-menu").is_some());
+        assert!(output.id("status-right").is_some());
     }
 
     #[test]

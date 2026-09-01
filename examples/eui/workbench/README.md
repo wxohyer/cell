@@ -9,6 +9,9 @@ macOS 主窗口启用 `WindowSpec::with_title_bar_overlay()`：EUI Title Bar 直
 按钮覆盖。Workbench 将命令中心和布局按钮排除在原生 Drag Region 之外；双击其余标题栏空白
 区域会切换窗口最大化。
 
+示例使用声明式 `TitleBar/CenterSlot` 放置 Quick Access，并声明空 `BottomBar` 使用默认状态文本。
+应用可以在两个 Bar 的三段 Slot 中放置真实 Widget；右侧三个布局按钮由 TitleBar 内建。
+
 ## 运行
 
 ```bash

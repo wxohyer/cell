@@ -33,8 +33,10 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 ## 应用菜单
 
 - macOS 使用系统全局菜单栏；
-- Windows、Linux 和 Web 在 Workbench Title Bar 左侧使用一个水平 `Menu`，其“文件 / 编辑 /
+- Windows、Linux 和 Web 在 `TitleBar/LeadingSlot` 使用一个水平 `Menu`，其“文件 / 编辑 /
   帮助”子菜单通过 EUI Popup Overlay 展开；
+- macOS 只移除 Leading 菜单；TitleBar 的中央区域、Trailing Slot 和三个内建布局按钮保持一致；
+- `BottomBar` 提供 Left/Center/Right Slot，当前未覆盖的区域继续显示 Workbench 默认状态文本；
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 

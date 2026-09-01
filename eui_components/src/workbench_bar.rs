@@ -1,0 +1,895 @@
+use eui::{EventState, Renderer, StrokeStyle, Widget, WidgetId, WidgetInvalidation, WidgetRef};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WorkbenchBarEdge {
+    Left,
+    Right,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WorkbenchTitleBarControl {
+    pub edge: WorkbenchBarEdge,
+    pub visible: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkbenchTitleBarStyle {
+    pub background: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub border: Color32,
+    pub command_background: Color32,
+    pub control_hover_background: Color32,
+    pub control_icon: Color32,
+    pub leading_inset: f32,
+    pub control_width: f32,
+    pub control_gap: f32,
+    pub control_inset: f32,
+    pub control_corner_radius: f32,
+}
+
+impl WorkbenchTitleBarStyle {
+    pub fn from_theme(theme: &eui::Theme) -> Self {
+        Self {
+            background: theme.palette.surface,
+            text: theme.palette.text,
+            muted: theme.palette.muted,
+            border: theme.palette.border,
+            command_background: theme.palette.field,
+            control_hover_background: theme.palette.elevated,
+            control_icon: theme.palette.muted,
+            leading_inset: 0.0,
+            control_width: 26.0,
+            control_gap: 2.0,
+            control_inset: 6.0,
+            control_corner_radius: theme.metrics.corner_radius.min(4.0),
+        }
+    }
+}
+
+impl Default for WorkbenchTitleBarStyle {
+    fn default() -> Self {
+        Self::from_theme(&eui::Theme::default())
+    }
+}
+
+pub struct WorkbenchTitleBar {
+    id: WidgetId,
+    bounds: Rect,
+    leading: Option<WidgetRef>,
+    center: Option<WidgetRef>,
+    trailing: Option<WidgetRef>,
+    application_name: String,
+    command_text: String,
+    controls: [WorkbenchTitleBarControl; 3],
+    controls_visible: bool,
+    control_bounds: [Rect; 3],
+    hovered_control: Option<usize>,
+    pressed_control: Option<usize>,
+    style: WorkbenchTitleBarStyle,
+    theme_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for WorkbenchTitleBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WorkbenchTitleBar {
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: zero_rect(),
+            leading: None,
+            center: None,
+            trailing: None,
+            application_name: "Cell Workbench".into(),
+            command_text: "Search workspace and commands".into(),
+            controls: [
+                WorkbenchTitleBarControl {
+                    edge: WorkbenchBarEdge::Left,
+                    visible: true,
+                },
+                WorkbenchTitleBarControl {
+                    edge: WorkbenchBarEdge::Bottom,
+                    visible: true,
+                },
+                WorkbenchTitleBarControl {
+                    edge: WorkbenchBarEdge::Right,
+                    visible: true,
+                },
+            ],
+            controls_visible: true,
+            control_bounds: [zero_rect(); 3],
+            hovered_control: None,
+            pressed_control: None,
+            style: WorkbenchTitleBarStyle::default(),
+            theme_managed: true,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn set_leading(&mut self, leading: Option<WidgetRef>) {
+        self.leading = leading;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_center(&mut self, center: Option<WidgetRef>) {
+        self.center = center;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_trailing(&mut self, trailing: Option<WidgetRef>) {
+        self.trailing = trailing;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn leading(&self) -> Option<&dyn Widget> {
+        self.leading.as_deref()
+    }
+
+    pub fn center(&self) -> Option<&dyn Widget> {
+        self.center.as_deref()
+    }
+
+    pub fn trailing(&self) -> Option<&dyn Widget> {
+        self.trailing.as_deref()
+    }
+
+    pub fn style(&self) -> &WorkbenchTitleBarStyle {
+        &self.style
+    }
+
+    pub fn set_style(&mut self, style: WorkbenchTitleBarStyle) {
+        self.style = style;
+        self.theme_managed = false;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub(crate) fn set_presentation(
+        &mut self,
+        application_name: &str,
+        command_text: &str,
+        controls: [WorkbenchTitleBarControl; 3],
+        controls_visible: bool,
+        style: WorkbenchTitleBarStyle,
+    ) {
+        let changed = self.application_name != application_name
+            || self.command_text != command_text
+            || self.controls != controls
+            || self.controls_visible != controls_visible;
+        self.application_name.clear();
+        self.application_name.push_str(application_name);
+        self.command_text.clear();
+        self.command_text.push_str(command_text);
+        self.controls = controls;
+        self.controls_visible = controls_visible;
+        self.style = style;
+        if changed {
+            self.layout_dirty = true;
+        }
+        self.dirty = true;
+    }
+
+    pub(crate) fn command_bounds(&self) -> Rect {
+        if self.bounds.height() <= 0.0 {
+            return zero_rect();
+        }
+        let width = (self.bounds.width() * 0.34).clamp(220.0, 480.0);
+        rect_xywh(
+            self.bounds.min.x + (self.bounds.width() - width) * 0.5,
+            self.bounds.min.y + 6.0,
+            width,
+            (self.bounds.height() - 12.0).max(0.0),
+        )
+    }
+
+    pub(crate) fn control_bounds(&self) -> &[Rect; 3] {
+        &self.control_bounds
+    }
+
+    pub(crate) fn has_pressed_control(&self) -> bool {
+        self.pressed_control.is_some()
+    }
+
+    pub(crate) fn update_controls(&mut self, interaction: &EventState) -> Option<usize> {
+        if !self.controls_visible {
+            self.hovered_control = None;
+            self.pressed_control = None;
+            return None;
+        }
+        let pointer = interaction.pointer.as_ref()?;
+        let hovered = self
+            .control_bounds
+            .iter()
+            .position(|bounds| rect_contains(*bounds, pointer.position));
+        if self.hovered_control != hovered {
+            self.hovered_control = hovered;
+            self.dirty = true;
+        }
+        if pointer.pressed && self.pressed_control.is_none() {
+            self.pressed_control = hovered;
+            self.dirty = true;
+        }
+        if pointer.released {
+            let pressed = self.pressed_control.take();
+            self.dirty = true;
+            if pressed == hovered {
+                return pressed;
+            }
+        }
+        None
+    }
+
+    pub fn is_drag_region(&self, position: Vec2) -> bool {
+        rect_contains(self.bounds, position)
+            && position.x >= self.bounds.min.x + self.style.leading_inset.max(0.0)
+            && !rect_contains(self.command_bounds(), position)
+            && !self
+                .leading
+                .as_ref()
+                .is_some_and(|slot| rect_contains(slot.bounds(), position))
+            && !self
+                .center
+                .as_ref()
+                .is_some_and(|slot| rect_contains(slot.bounds(), position))
+            && !self
+                .trailing
+                .as_ref()
+                .is_some_and(|slot| rect_contains(slot.bounds(), position))
+            && !self
+                .control_bounds
+                .iter()
+                .any(|bounds| rect_contains(*bounds, position))
+    }
+
+    fn layout_slots(&mut self) {
+        let height = self.bounds.height();
+        self.control_bounds = if self.controls_visible && height > 0.0 {
+            let width = self.style.control_width.max(1.0);
+            let gap = self.style.control_gap.max(0.0);
+            let y = self.bounds.min.y + 5.0;
+            let control_height = (height - 10.0).max(0.0);
+            let right = self.bounds.max.x - 8.0;
+            [
+                rect_xywh(right - width * 3.0 - gap * 2.0, y, width, control_height),
+                rect_xywh(right - width * 2.0 - gap, y, width, control_height),
+                rect_xywh(right - width, y, width, control_height),
+            ]
+        } else {
+            [zero_rect(); 3]
+        };
+        let command = self.command_bounds();
+        let controls_left = if self.controls_visible {
+            self.control_bounds[0].min.x - 8.0
+        } else {
+            self.bounds.max.x - 8.0
+        };
+        if let Some(center) = &mut self.center {
+            center.layout(command.min, command.size());
+        }
+        if let Some(trailing) = &mut self.trailing {
+            let preferred = trailing.preferred_size();
+            let size = Vec2::new(
+                preferred
+                    .x
+                    .min((controls_left - self.bounds.min.x).max(0.0) * 0.4),
+                preferred.y.min(height.max(0.0)),
+            );
+            trailing.layout(
+                Vec2::new(
+                    controls_left - size.x,
+                    self.bounds.min.y + (height - size.y).max(0.0) * 0.5,
+                ),
+                size,
+            );
+        }
+        if let Some(leading) = &mut self.leading {
+            let application_width = self.application_name.chars().count() as f32 * 6.5;
+            let left =
+                self.bounds.min.x + self.style.leading_inset.max(0.0) + 22.0 + application_width;
+            let right = if self.center.is_some() {
+                command.min.x - 8.0
+            } else if let Some(trailing) = &self.trailing {
+                trailing.bounds().min.x - 8.0
+            } else {
+                controls_left
+            };
+            let preferred = leading.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min((right - left).max(0.0)),
+                preferred.y.min(height.max(0.0)),
+            );
+            leading.layout(
+                Vec2::new(left, self.bounds.min.y + (height - size.y).max(0.0) * 0.5),
+                size,
+            );
+        }
+    }
+}
+
+impl Widget for WorkbenchTitleBar {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(720.0, 35.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let next = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != next {
+            self.bounds = next;
+            self.dirty = true;
+        }
+        self.layout_slots();
+        self.layout_dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        if self.bounds.height() <= 0.0 {
+            return;
+        }
+        renderer.draw_text(
+            self.bounds.min + Vec2::new(12.0 + self.style.leading_inset.max(0.0), 11.0),
+            &self.application_name,
+            self.style.muted,
+            10.5,
+            None,
+        );
+        if self.center.is_none() {
+            let command = self.command_bounds();
+            renderer.draw_rounded_rect(
+                command,
+                CornerRadii::same(5.0),
+                Some(self.style.command_background),
+                Some(StrokeStyle::new(self.style.border, 1.0)),
+            );
+            renderer.draw_text(
+                command.min + Vec2::new(22.0, 7.0),
+                &self.command_text,
+                self.style.muted,
+                10.5,
+                None,
+            );
+        }
+        if let Some(slot) = &self.leading {
+            renderer.render_widget(slot.as_ref());
+        }
+        if let Some(slot) = &self.center {
+            renderer.render_widget(slot.as_ref());
+        }
+        if let Some(slot) = &self.trailing {
+            renderer.render_widget(slot.as_ref());
+        }
+        if self.controls_visible {
+            for (index, bounds) in self.control_bounds.iter().enumerate() {
+                if self.hovered_control == Some(index) || self.pressed_control == Some(index) {
+                    renderer.draw_rounded_rect(
+                        *bounds,
+                        CornerRadii::same(self.style.control_corner_radius.max(0.0)),
+                        Some(self.style.control_hover_background),
+                        None,
+                    );
+                }
+                let inset = self.style.control_inset.max(0.0);
+                let icon = Rect::from_min_max(
+                    bounds.min + Vec2::splat(inset),
+                    bounds.max - Vec2::splat(inset),
+                );
+                render_layout_control_icon(
+                    renderer,
+                    layout_control_icon_geometry(
+                        icon,
+                        self.controls[index].edge,
+                        self.controls[index].visible,
+                    ),
+                    self.style.control_icon,
+                );
+            }
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+            || self.leading.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.trailing.as_ref().is_some_and(|slot| slot.is_dirty())
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.is_dirty() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for slot in [&mut self.leading, &mut self.center, &mut self.trailing]
+            .into_iter()
+            .flatten()
+        {
+            slot.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for slot in [&self.leading, &self.center, &self.trailing]
+            .into_iter()
+            .flatten()
+        {
+            visitor(slot.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for slot in [&mut self.leading, &mut self.center, &mut self.trailing]
+            .into_iter()
+            .flatten()
+        {
+            visitor(slot.as_mut());
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.theme_managed {
+            self.style = WorkbenchTitleBarStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorkbenchBottomBarStyle {
+    pub background: Color32,
+    pub text: Color32,
+}
+
+impl WorkbenchBottomBarStyle {
+    pub fn from_theme(theme: &eui::Theme) -> Self {
+        Self {
+            background: theme.palette.surface,
+            text: theme.palette.muted,
+        }
+    }
+}
+
+impl Default for WorkbenchBottomBarStyle {
+    fn default() -> Self {
+        Self::from_theme(&eui::Theme::default())
+    }
+}
+
+pub struct WorkbenchBottomBar {
+    id: WidgetId,
+    bounds: Rect,
+    left: Option<WidgetRef>,
+    center: Option<WidgetRef>,
+    right: Option<WidgetRef>,
+    fallback_left: String,
+    fallback_right: String,
+    style: WorkbenchBottomBarStyle,
+    theme_managed: bool,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl Default for WorkbenchBottomBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WorkbenchBottomBar {
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: zero_rect(),
+            left: None,
+            center: None,
+            right: None,
+            fallback_left: "main".into(),
+            fallback_right: "Ln 1, Col 1   UTF-8".into(),
+            style: WorkbenchBottomBarStyle::default(),
+            theme_managed: true,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn set_left(&mut self, slot: Option<WidgetRef>) {
+        self.left = slot;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_center(&mut self, slot: Option<WidgetRef>) {
+        self.center = slot;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn set_right(&mut self, slot: Option<WidgetRef>) {
+        self.right = slot;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn left(&self) -> Option<&dyn Widget> {
+        self.left.as_deref()
+    }
+
+    pub fn center(&self) -> Option<&dyn Widget> {
+        self.center.as_deref()
+    }
+
+    pub fn right(&self) -> Option<&dyn Widget> {
+        self.right.as_deref()
+    }
+
+    pub fn style(&self) -> &WorkbenchBottomBarStyle {
+        &self.style
+    }
+
+    pub fn set_style(&mut self, style: WorkbenchBottomBarStyle) {
+        self.style = style;
+        self.theme_managed = false;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub(crate) fn set_presentation(
+        &mut self,
+        left: &str,
+        right: &str,
+        style: WorkbenchBottomBarStyle,
+    ) {
+        self.fallback_left.clear();
+        self.fallback_left.push_str(left);
+        self.fallback_right.clear();
+        self.fallback_right.push_str(right);
+        self.style = style;
+        self.dirty = true;
+    }
+
+    fn layout_slot(slot: &mut Option<WidgetRef>, bounds: Rect, max_width: f32) {
+        let Some(slot) = slot else {
+            return;
+        };
+        let preferred = slot.preferred_size();
+        let size = Vec2::new(
+            preferred.x.min(max_width.max(0.0)),
+            preferred.y.min(bounds.height()),
+        );
+        slot.layout(
+            Vec2::new(
+                bounds.min.x,
+                bounds.min.y + (bounds.height() - size.y).max(0.0) * 0.5,
+            ),
+            size,
+        );
+    }
+}
+
+impl Widget for WorkbenchBottomBar {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(720.0, 22.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        let third = self.bounds.width() / 3.0;
+        let left_bounds = rect_xywh(
+            self.bounds.min.x + 8.0,
+            self.bounds.min.y,
+            third,
+            max_size.y,
+        );
+        let center_bounds = rect_xywh(
+            self.bounds.min.x + third,
+            self.bounds.min.y,
+            third,
+            max_size.y,
+        );
+        let right_bounds = rect_xywh(
+            self.bounds.max.x - third - 8.0,
+            self.bounds.min.y,
+            third,
+            max_size.y,
+        );
+        Self::layout_slot(&mut self.left, left_bounds, third);
+        if let Some(center) = &mut self.center {
+            let preferred = center.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min(third),
+                preferred.y.min(center_bounds.height()),
+            );
+            center.layout(
+                Vec2::new(
+                    center_bounds.min.x + (center_bounds.width() - size.x) * 0.5,
+                    center_bounds.min.y + (center_bounds.height() - size.y) * 0.5,
+                ),
+                size,
+            );
+        }
+        if let Some(right) = &mut self.right {
+            let preferred = right.preferred_size();
+            let size = Vec2::new(
+                preferred.x.min(third),
+                preferred.y.min(right_bounds.height()),
+            );
+            right.layout(
+                Vec2::new(
+                    right_bounds.max.x - size.x,
+                    right_bounds.min.y + (right_bounds.height() - size.y) * 0.5,
+                ),
+                size,
+            );
+        }
+        self.layout_dirty = false;
+        self.dirty = true;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        if self.left.is_none() {
+            renderer.draw_text(
+                self.bounds.min + Vec2::new(10.0, 6.0),
+                &self.fallback_left,
+                self.style.text,
+                9.5,
+                None,
+            );
+        }
+        if self.right.is_none() {
+            renderer.draw_text(
+                Vec2::new(self.bounds.max.x - 178.0, self.bounds.min.y + 6.0),
+                &self.fallback_right,
+                self.style.text,
+                9.5,
+                None,
+            );
+        }
+        for slot in [&self.left, &self.center, &self.right]
+            .into_iter()
+            .flatten()
+        {
+            renderer.render_widget(slot.as_ref());
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty
+            || self.left.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.center.as_ref().is_some_and(|slot| slot.is_dirty())
+            || self.right.as_ref().is_some_and(|slot| slot.is_dirty())
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.is_dirty() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for slot in [&mut self.left, &mut self.center, &mut self.right]
+            .into_iter()
+            .flatten()
+        {
+            slot.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for slot in [&self.left, &self.center, &self.right]
+            .into_iter()
+            .flatten()
+        {
+            visitor(slot.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for slot in [&mut self.left, &mut self.center, &mut self.right]
+            .into_iter()
+            .flatten()
+        {
+            visitor(slot.as_mut());
+        }
+    }
+
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.theme_managed {
+            self.style = WorkbenchBottomBarStyle::from_theme(theme);
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LayoutControlIconGeometry {
+    pub outline: Rect,
+    pub divider: [Vec2; 2],
+    pub collapsed_indicator: Option<Rect>,
+}
+
+pub(crate) fn layout_control_icon_geometry(
+    bounds: Rect,
+    edge: WorkbenchBarEdge,
+    expanded: bool,
+) -> LayoutControlIconGeometry {
+    let divider = match edge {
+        WorkbenchBarEdge::Left => bounds.min.x + bounds.width() / 3.0,
+        WorkbenchBarEdge::Right => bounds.min.x + bounds.width() * 2.0 / 3.0,
+        WorkbenchBarEdge::Bottom => bounds.min.y + bounds.height() * 2.0 / 3.0,
+    };
+    let divider_segment = match edge {
+        WorkbenchBarEdge::Left | WorkbenchBarEdge::Right => [
+            Vec2::new(divider, bounds.min.y),
+            Vec2::new(divider, bounds.max.y),
+        ],
+        WorkbenchBarEdge::Bottom => [
+            Vec2::new(bounds.min.x, divider),
+            Vec2::new(bounds.max.x, divider),
+        ],
+    };
+    let collapsed_indicator = if expanded {
+        None
+    } else {
+        let thickness = bounds.width().min(bounds.height()) / 9.0;
+        let length = bounds.width().min(bounds.height()) / 2.0;
+        let center = match edge {
+            WorkbenchBarEdge::Left | WorkbenchBarEdge::Right => {
+                Vec2::new(divider, (bounds.min.y + bounds.max.y) * 0.5)
+            }
+            WorkbenchBarEdge::Bottom => Vec2::new((bounds.min.x + bounds.max.x) * 0.5, divider),
+        };
+        Some(match edge {
+            WorkbenchBarEdge::Left | WorkbenchBarEdge::Right => {
+                Rect::from_center_size(center, Vec2::new(thickness, length))
+            }
+            WorkbenchBarEdge::Bottom => {
+                Rect::from_center_size(center, Vec2::new(length, thickness))
+            }
+        })
+    };
+    LayoutControlIconGeometry {
+        outline: bounds,
+        divider: divider_segment,
+        collapsed_indicator,
+    }
+}
+
+pub(crate) fn render_layout_control_icon(
+    renderer: &mut Renderer,
+    geometry: LayoutControlIconGeometry,
+    color: Color32,
+) {
+    let stroke = StrokeStyle::new(color, 1.0);
+    let radius = (geometry.outline.width().min(geometry.outline.height()) * 2.0 / 18.0).max(1.0);
+    renderer.draw_rounded_rect(
+        geometry.outline,
+        CornerRadii::same(radius),
+        None,
+        Some(stroke),
+    );
+    if let Some(indicator) = geometry.collapsed_indicator {
+        renderer.draw_rounded_rect(
+            indicator,
+            CornerRadii::same(indicator.width().min(indicator.height()) * 0.5),
+            Some(color),
+            None,
+        );
+    } else {
+        renderer.draw_polyline(&geometry.divider, stroke, false);
+    }
+}
+
+fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width, y + height))
+}
+
+fn zero_rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+#[cfg(test)]
+mod tests {
+    use eui::Label;
+
+    use super::*;
+
+    #[test]
+    fn title_bar_slots_avoid_center_and_system_layout_controls() {
+        let mut bar = WorkbenchTitleBar::new();
+        bar.set_leading(Some(Box::new(Label::new("menu"))));
+        bar.set_center(Some(Box::new(Label::new("command"))));
+        bar.set_trailing(Some(Box::new(Label::new("actions"))));
+        bar.layout(Vec2::ZERO, Vec2::new(1200.0, 35.0));
+
+        let leading = bar.leading().unwrap().bounds();
+        let center = bar.center().unwrap().bounds();
+        let trailing = bar.trailing().unwrap().bounds();
+        assert!(leading.max.x <= center.min.x);
+        assert!(center.max.x <= trailing.min.x);
+        assert!(trailing.max.x <= bar.control_bounds()[0].min.x);
+        assert!(!bar.is_drag_region((leading.min + leading.max) * 0.5));
+        assert!(!bar.is_drag_region((center.min + center.max) * 0.5));
+        assert!(
+            !bar.is_drag_region((bar.control_bounds()[0].min + bar.control_bounds()[0].max) * 0.5)
+        );
+    }
+
+    #[test]
+    fn bottom_bar_slots_keep_left_center_and_right_alignment() {
+        let mut bar = WorkbenchBottomBar::new();
+        bar.set_left(Some(Box::new(Label::new("left"))));
+        bar.set_center(Some(Box::new(Label::new("center"))));
+        bar.set_right(Some(Box::new(Label::new("right"))));
+        bar.layout(Vec2::ZERO, Vec2::new(900.0, 22.0));
+
+        let left = bar.left().unwrap().bounds();
+        let center = bar.center().unwrap().bounds();
+        let right = bar.right().unwrap().bounds();
+        assert!(left.min.x < center.min.x);
+        assert!(center.max.x < right.max.x);
+        assert!(((center.min.x + center.max.x) * 0.5 - 450.0).abs() < 0.01);
+        assert!(right.max.x <= 892.0);
+    }
+}

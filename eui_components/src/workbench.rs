@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::SideBarPage;
+use crate::workbench_bar::{
+    WorkbenchBarEdge, WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar,
+    WorkbenchTitleBarControl, WorkbenchTitleBarStyle,
+};
 use crate::{
     ActivityBar, ActivityIcon, ActivityItem, SideBarHost, SideBarViewAxis, SideBarViewPlacement,
 };
@@ -370,20 +374,6 @@ enum SplitterKind {
     Panel,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LayoutControlEdge {
-    Left,
-    Right,
-    Bottom,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct LayoutControlIconGeometry {
-    outline: Rect,
-    divider: [Vec2; 2],
-    collapsed_indicator: Option<Rect>,
-}
-
 #[derive(Clone, Copy, Debug)]
 struct WorkbenchSplitter {
     kind: SplitterKind,
@@ -470,16 +460,11 @@ pub struct Workbench {
     editor: WidgetRef,
     secondary_side_bar: WidgetRef,
     panel: WidgetRef,
-    title_bar_menu: Option<WidgetRef>,
-    command_center: Option<WidgetRef>,
-    title_action: Option<WidgetRef>,
-    status_accessory: Option<WidgetRef>,
+    title_bar: WorkbenchTitleBar,
+    bottom_bar: WorkbenchBottomBar,
     overlay: Option<WidgetRef>,
     modal: Option<WidgetRef>,
     geometry: WorkbenchGeometry,
-    layout_control_bounds: [Rect; 3],
-    hovered_layout_control: Option<usize>,
-    pressed_layout_control: Option<usize>,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
     dragging_splitter: Option<SplitterDrag>,
@@ -524,16 +509,11 @@ impl Workbench {
             editor,
             secondary_side_bar,
             panel,
-            title_bar_menu: None,
-            command_center: None,
-            title_action: None,
-            status_accessory: None,
+            title_bar: WorkbenchTitleBar::new(),
+            bottom_bar: WorkbenchBottomBar::new(),
             overlay: None,
             modal: None,
             geometry: WorkbenchGeometry::default(),
-            layout_control_bounds: [zero_rect(); 3],
-            hovered_layout_control: None,
-            pressed_layout_control: None,
             splitters: Vec::new(),
             hovered_splitter: None,
             dragging_splitter: None,
@@ -565,27 +545,55 @@ impl Workbench {
     }
 
     pub fn set_title_action(&mut self, action: Option<WidgetRef>) {
-        self.title_action = action;
+        self.title_bar.set_trailing(action);
         self.dirty = true;
     }
 
     pub fn set_command_center(&mut self, command_center: Option<WidgetRef>) {
-        self.command_center = command_center;
+        self.title_bar.set_center(command_center);
         self.dirty = true;
     }
 
     pub fn set_title_bar_menu(&mut self, menu: Option<WidgetRef>) {
-        self.title_bar_menu = menu;
+        self.title_bar.set_leading(menu);
         self.dirty = true;
     }
 
     pub fn title_bar_menu(&self) -> Option<&dyn Widget> {
-        self.title_bar_menu.as_deref()
+        self.title_bar.leading()
     }
 
     pub fn set_status_accessory(&mut self, accessory: Option<WidgetRef>) {
-        self.status_accessory = accessory;
+        self.bottom_bar.set_right(accessory);
         self.dirty = true;
+    }
+
+    pub fn title_bar(&self) -> &WorkbenchTitleBar {
+        &self.title_bar
+    }
+
+    pub fn set_title_bar(&mut self, title_bar: WorkbenchTitleBar) {
+        self.title_bar = title_bar;
+        self.dirty = true;
+    }
+
+    pub fn title_bar_mut(&mut self) -> &mut WorkbenchTitleBar {
+        self.dirty = true;
+        &mut self.title_bar
+    }
+
+    pub fn bottom_bar(&self) -> &WorkbenchBottomBar {
+        &self.bottom_bar
+    }
+
+    pub fn set_bottom_bar(&mut self, bottom_bar: WorkbenchBottomBar) {
+        self.bottom_bar = bottom_bar;
+        self.dirty = true;
+    }
+
+    pub fn bottom_bar_mut(&mut self) -> &mut WorkbenchBottomBar {
+        self.dirty = true;
+        &mut self.bottom_bar
     }
 
     pub fn set_overlay(&mut self, overlay: Option<WidgetRef>) {
@@ -806,22 +814,7 @@ impl Workbench {
     /// Returns whether a point belongs to non-interactive Workbench title-bar
     /// chrome that the platform host may use for native window dragging.
     pub fn is_title_bar_drag_region(&self, position: Vec2) -> bool {
-        rect_contains(self.geometry.title_bar, position)
-            && position.x
-                >= self.geometry.title_bar.min.x + self.style.title_bar_leading_inset.max(0.0)
-            && !rect_contains(self.title_command_bounds(), position)
-            && !self
-                .title_bar_menu
-                .as_ref()
-                .is_some_and(|menu| rect_contains(menu.bounds(), position))
-            && !self
-                .layout_control_bounds
-                .iter()
-                .any(|bounds| rect_contains(*bounds, position))
-            && !self
-                .title_action
-                .as_ref()
-                .is_some_and(|action| rect_contains(action.bounds(), position))
+        self.title_bar.is_drag_region(position)
     }
 
     fn normalize_layout_state(&mut self) {
@@ -851,6 +844,63 @@ impl Workbench {
         {
             activity.set_sidebar_visible(self.layout_state.primary_side_bar_visible);
         }
+    }
+
+    fn sync_bars_from_layout(&mut self) {
+        let primary_edge = match self.layout_state.primary_side {
+            WorkbenchSide::Left => WorkbenchBarEdge::Left,
+            WorkbenchSide::Right => WorkbenchBarEdge::Right,
+        };
+        let secondary_edge = match self.layout_state.primary_side.opposite() {
+            WorkbenchSide::Left => WorkbenchBarEdge::Left,
+            WorkbenchSide::Right => WorkbenchBarEdge::Right,
+        };
+        let panel_edge = match self.layout_state.panel_position {
+            WorkbenchPanelPosition::Bottom => WorkbenchBarEdge::Bottom,
+            WorkbenchPanelPosition::Left => WorkbenchBarEdge::Left,
+            WorkbenchPanelPosition::Right => WorkbenchBarEdge::Right,
+        };
+        self.title_bar.set_presentation(
+            &self.chrome.application_name,
+            &self.chrome.command_center_text,
+            [
+                WorkbenchTitleBarControl {
+                    edge: primary_edge,
+                    visible: self.layout_state.primary_side_bar_visible,
+                },
+                WorkbenchTitleBarControl {
+                    edge: panel_edge,
+                    visible: self.layout_state.panel_visible,
+                },
+                WorkbenchTitleBarControl {
+                    edge: secondary_edge,
+                    visible: self.layout_state.secondary_side_bar_visible,
+                },
+            ],
+            self.layout_state.layout_controls_visible,
+            WorkbenchTitleBarStyle {
+                background: self.style.title_background,
+                text: self.style.text,
+                muted: self.style.muted_text,
+                border: self.style.border,
+                command_background: self.style.command_center_background,
+                control_hover_background: self.style.layout_control_hover_background,
+                control_icon: self.style.layout_control_icon,
+                leading_inset: self.style.title_bar_leading_inset,
+                control_width: self.style.layout_control_width,
+                control_gap: self.style.layout_control_gap,
+                control_inset: self.style.layout_control_inset,
+                control_corner_radius: self.style.layout_control_corner_radius,
+            },
+        );
+        self.bottom_bar.set_presentation(
+            &self.chrome.status_left,
+            &self.chrome.status_right,
+            WorkbenchBottomBarStyle {
+                background: self.style.status_background,
+                text: self.style.muted_text,
+            },
+        );
     }
 
     fn sync_hosts_from_layout(&mut self) {
@@ -918,8 +968,7 @@ impl Workbench {
     fn clear_competing_drag_interactions(&mut self) {
         self.hovered_splitter = None;
         self.dragging_splitter = None;
-        self.hovered_layout_control = None;
-        self.pressed_layout_control = None;
+        self.title_bar.update_controls(&EventState::default());
         self.dirty = true;
     }
 
@@ -1849,19 +1898,6 @@ impl Workbench {
         rect_xywh(left, editor.min.y, width, editor.height())
     }
 
-    fn title_command_bounds(&self) -> Rect {
-        if self.geometry.title_bar.height() <= 0.0 {
-            return zero_rect();
-        }
-        let command_width = (self.geometry.title_bar.width() * 0.34).clamp(220.0, 480.0);
-        rect_xywh(
-            self.geometry.title_bar.min.x + (self.geometry.title_bar.width() - command_width) * 0.5,
-            self.geometry.title_bar.min.y + 6.0,
-            command_width,
-            (self.geometry.title_bar.height() - 12.0).max(0.0),
-        )
-    }
-
     fn push_splitter(
         &mut self,
         kind: SplitterKind,
@@ -2025,61 +2061,34 @@ impl Workbench {
     }
 
     fn update_layout_controls(&mut self, interaction: EventState) -> WidgetUpdate {
-        let Some(pointer) = interaction.pointer else {
-            if self.hovered_layout_control.take().is_some()
-                || self.pressed_layout_control.take().is_some()
-            {
-                self.dirty = true;
-            }
-            return WidgetUpdate::default();
-        };
-        let hovered = self
-            .layout_control_bounds
-            .iter()
-            .position(|bounds| rect_contains(*bounds, pointer.position));
-        if self.hovered_layout_control != hovered {
-            self.hovered_layout_control = hovered;
-            self.dirty = true;
-        }
-        if pointer.pressed && self.pressed_layout_control.is_none() {
-            self.pressed_layout_control = hovered;
-            if hovered.is_some() {
-                self.dirty = true;
-            }
-        }
         let mut output = WidgetUpdate::default();
-        if pointer.released {
-            let pressed = self.pressed_layout_control.take();
-            if let Some(index) = pressed
-                && Some(index) == hovered
-            {
-                let (key, visible) = match index {
-                    0 => {
-                        self.toggle_primary_side_bar();
-                        (
-                            "primary-side-bar",
-                            self.layout_state.primary_side_bar_visible,
-                        )
-                    }
-                    1 => {
-                        self.toggle_panel();
-                        ("panel", self.layout_state.panel_visible)
-                    }
-                    2 => {
-                        self.toggle_secondary_side_bar();
-                        (
-                            "secondary-side-bar",
-                            self.layout_state.secondary_side_bar_visible,
-                        )
-                    }
-                    _ => unreachable!("layout control index"),
-                };
-                output.layout_requested = true;
-                output.actions.push(
-                    UiAction::new(self.id, UiActionKind::ViewChanged)
-                        .with_value(UiActionValue::Text(format!("{key}:{visible}"))),
-                );
-            }
+        if let Some(index) = self.title_bar.update_controls(&interaction) {
+            let (key, visible) = match index {
+                0 => {
+                    self.toggle_primary_side_bar();
+                    (
+                        "primary-side-bar",
+                        self.layout_state.primary_side_bar_visible,
+                    )
+                }
+                1 => {
+                    self.toggle_panel();
+                    ("panel", self.layout_state.panel_visible)
+                }
+                2 => {
+                    self.toggle_secondary_side_bar();
+                    (
+                        "secondary-side-bar",
+                        self.layout_state.secondary_side_bar_visible,
+                    )
+                }
+                _ => unreachable!("layout control index"),
+            };
+            output.layout_requested = true;
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::ViewChanged)
+                    .with_value(UiActionValue::Text(format!("{key}:{visible}"))),
+            );
             self.dirty = true;
         }
         output
@@ -2232,18 +2241,8 @@ impl Workbench {
         visitor(self.editor.as_ref());
         visitor(self.secondary_side_bar.as_ref());
         visitor(self.panel.as_ref());
-        if let Some(child) = &self.title_bar_menu {
-            visitor(child.as_ref());
-        }
-        if let Some(child) = &self.command_center {
-            visitor(child.as_ref());
-        }
-        if let Some(child) = &self.title_action {
-            visitor(child.as_ref());
-        }
-        if let Some(child) = &self.status_accessory {
-            visitor(child.as_ref());
-        }
+        visitor(&self.title_bar);
+        visitor(&self.bottom_bar);
         if let Some(child) = &self.overlay {
             visitor(child.as_ref());
         }
@@ -2260,18 +2259,8 @@ impl Workbench {
         visitor(self.editor.as_mut());
         visitor(self.secondary_side_bar.as_mut());
         visitor(self.panel.as_mut());
-        if let Some(child) = &mut self.title_bar_menu {
-            visitor(child.as_mut());
-        }
-        if let Some(child) = &mut self.command_center {
-            visitor(child.as_mut());
-        }
-        if let Some(child) = &mut self.title_action {
-            visitor(child.as_mut());
-        }
-        if let Some(child) = &mut self.status_accessory {
-            visitor(child.as_mut());
-        }
+        visitor(&mut self.title_bar);
+        visitor(&mut self.bottom_bar);
         if let Some(child) = &mut self.overlay {
             visitor(child.as_mut());
         }
@@ -2316,21 +2305,7 @@ impl Widget for Workbench {
             max_size.x,
             status_height,
         );
-        self.layout_control_bounds =
-            if self.layout_state.layout_controls_visible && title_height > 0.0 {
-                let width = self.style.layout_control_width.max(1.0);
-                let gap = self.style.layout_control_gap.max(0.0);
-                let y = self.geometry.title_bar.min.y + 5.0;
-                let height = (title_height - 10.0).max(0.0);
-                let right = self.geometry.title_bar.max.x - 8.0;
-                [
-                    rect_xywh(right - width * 3.0 - gap * 2.0, y, width, height),
-                    rect_xywh(right - width * 2.0 - gap, y, width, height),
-                    rect_xywh(right - width, y, width, height),
-                ]
-            } else {
-                [zero_rect(); 3]
-            };
+        self.sync_bars_from_layout();
         let content = Rect::from_min_max(
             Vec2::new(origin.x, origin.y + title_height),
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y - status_height),
@@ -2355,72 +2330,12 @@ impl Widget for Workbench {
         );
         self.panel
             .layout(self.geometry.panel.min, self.geometry.panel.size());
-        let command_center_bounds = self.title_command_bounds();
-        if let Some(title_menu) = &mut self.title_bar_menu {
-            let application_width = self.chrome.application_name.chars().count() as f32 * 6.5;
-            let left = self.geometry.title_bar.min.x
-                + self.style.title_bar_leading_inset.max(0.0)
-                + 22.0
-                + application_width;
-            let right = if self.command_center.is_some() {
-                command_center_bounds.min.x - 8.0
-            } else if self.layout_state.layout_controls_visible {
-                self.layout_control_bounds[0].min.x - 8.0
-            } else {
-                self.geometry.title_bar.max.x - 8.0
-            };
-            let preferred = title_menu.preferred_size();
-            let size = Vec2::new(
-                preferred.x.min((right - left).max(0.0)),
-                preferred.y.min(title_height.max(0.0)),
-            );
-            title_menu.layout(
-                Vec2::new(
-                    left,
-                    self.geometry.title_bar.min.y + (title_height - size.y).max(0.0) * 0.5,
-                ),
-                size,
-            );
-        }
-        if let Some(command_center) = &mut self.command_center {
-            command_center.layout(command_center_bounds.min, command_center_bounds.size());
-        }
-        if let Some(action) = &mut self.title_action {
-            let preferred = action.preferred_size();
-            let size = Vec2::new(
-                preferred.x.min(132.0),
-                preferred.y.min(title_height.max(0.0)),
-            );
-            action.layout(
-                Vec2::new(
-                    self.geometry.title_bar.max.x
-                        - size.x
-                        - if self.layout_state.layout_controls_visible {
-                            self.style.layout_control_width.max(1.0) * 3.0
-                                + self.style.layout_control_gap.max(0.0) * 2.0
-                                + 18.0
-                        } else {
-                            10.0
-                        },
-                    self.geometry.title_bar.min.y + (title_height - size.y).max(0.0) * 0.5,
-                ),
-                size,
-            );
-        }
-        if let Some(accessory) = &mut self.status_accessory {
-            let preferred = accessory.preferred_size();
-            let size = Vec2::new(
-                preferred.x.min(max_size.x * 0.5),
-                preferred.y.min(status_height),
-            );
-            accessory.layout(
-                Vec2::new(
-                    self.geometry.status_bar.max.x - size.x - 8.0,
-                    self.geometry.status_bar.min.y,
-                ),
-                size,
-            );
-        }
+        self.title_bar
+            .layout(self.geometry.title_bar.min, self.geometry.title_bar.size());
+        self.bottom_bar.layout(
+            self.geometry.status_bar.min,
+            self.geometry.status_bar.size(),
+        );
         if let Some(overlay) = &mut self.overlay {
             let preferred = overlay.preferred_size();
             let size = Vec2::new(
@@ -2446,11 +2361,7 @@ impl Widget for Workbench {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        for (rect, color) in [
-            (self.geometry.title_bar, self.style.title_background),
-            (self.geometry.activity_bar, self.style.activity_background),
-            (self.geometry.status_bar, self.style.status_background),
-        ] {
+        for (rect, color) in [(self.geometry.activity_bar, self.style.activity_background)] {
             if rect.width() > 0.0 && rect.height() > 0.0 {
                 renderer.draw_rect(rect, Some(color), None);
             }
@@ -2476,101 +2387,8 @@ impl Widget for Workbench {
                 );
             }
         }
-        if self.geometry.title_bar.height() > 0.0 {
-            renderer.draw_text(
-                self.geometry.title_bar.min
-                    + Vec2::new(12.0 + self.style.title_bar_leading_inset.max(0.0), 11.0),
-                &self.chrome.application_name,
-                self.style.muted_text,
-                10.5,
-                None,
-            );
-            if self.command_center.is_none() {
-                let command = self.title_command_bounds();
-                renderer.draw_rounded_rect(
-                    command,
-                    CornerRadii::same(5.0),
-                    Some(self.style.command_center_background),
-                    Some(StrokeStyle::new(self.style.border, 1.0)),
-                );
-                renderer.draw_text(
-                    command.min + Vec2::new(22.0, 7.0),
-                    &self.chrome.command_center_text,
-                    self.style.muted_text,
-                    10.5,
-                    None,
-                );
-            }
-            for (index, bounds) in self.layout_control_bounds.iter().enumerate() {
-                if bounds.width() <= 0.0 {
-                    continue;
-                }
-                if self.hovered_layout_control == Some(index)
-                    || self.pressed_layout_control == Some(index)
-                {
-                    renderer.draw_rounded_rect(
-                        *bounds,
-                        CornerRadii::same(self.style.layout_control_corner_radius.max(0.0)),
-                        Some(self.style.layout_control_hover_background),
-                        None,
-                    );
-                }
-                let inset = self.style.layout_control_inset.max(0.0);
-                let icon = Rect::from_min_max(
-                    bounds.min + Vec2::splat(inset),
-                    bounds.max - Vec2::splat(inset),
-                );
-                let (edge, visible) = match index {
-                    0 => (
-                        match self.layout_state.primary_side {
-                            WorkbenchSide::Left => LayoutControlEdge::Left,
-                            WorkbenchSide::Right => LayoutControlEdge::Right,
-                        },
-                        self.layout_state.primary_side_bar_visible,
-                    ),
-                    1 => (
-                        match self.layout_state.panel_position {
-                            WorkbenchPanelPosition::Bottom => LayoutControlEdge::Bottom,
-                            WorkbenchPanelPosition::Left => LayoutControlEdge::Left,
-                            WorkbenchPanelPosition::Right => LayoutControlEdge::Right,
-                        },
-                        self.layout_state.panel_visible,
-                    ),
-                    2 => (
-                        match self.layout_state.primary_side.opposite() {
-                            WorkbenchSide::Left => LayoutControlEdge::Left,
-                            WorkbenchSide::Right => LayoutControlEdge::Right,
-                        },
-                        self.layout_state.secondary_side_bar_visible,
-                    ),
-                    _ => unreachable!("layout control index"),
-                };
-                render_layout_control_icon(
-                    renderer,
-                    layout_control_icon_geometry(icon, edge, visible),
-                    self.style.layout_control_icon,
-                );
-            }
-        }
-        if self.geometry.status_bar.height() > 0.0 {
-            renderer.draw_text(
-                self.geometry.status_bar.min + Vec2::new(10.0, 6.0),
-                &self.chrome.status_left,
-                self.style.muted_text,
-                9.5,
-                None,
-            );
-            renderer.draw_text(
-                Vec2::new(
-                    self.geometry.status_bar.max.x - 178.0,
-                    self.geometry.status_bar.min.y + 6.0,
-                ),
-                &self.chrome.status_right,
-                self.style.muted_text,
-                9.5,
-                None,
-            );
-        }
+        renderer.render_widget(&self.title_bar);
+        renderer.render_widget(&self.bottom_bar);
         if let Some(child) = &self.activity_bar {
             renderer.render_widget(child.as_ref());
         }
@@ -2578,12 +2396,6 @@ impl Widget for Workbench {
         renderer.render_widget(self.editor.as_ref());
         renderer.render_widget(self.secondary_side_bar.as_ref());
         renderer.render_widget(self.panel.as_ref());
-        if let Some(child) = &self.title_bar_menu {
-            renderer.render_widget(child.as_ref());
-        }
-        if let Some(child) = &self.command_center {
-            renderer.render_widget(child.as_ref());
-        }
         // Activity Bar and Status Bar deliberately remain frameless. The four
         // content surfaces use the compact rounded outline seen in VS Code.
         for rect in [
@@ -2635,12 +2447,6 @@ impl Widget for Workbench {
             if !splitter.collapsed {
                 self.render_splitter_handle(renderer, splitter, self.style.text);
             }
-        }
-        if let Some(child) = &self.title_action {
-            renderer.render_widget(child.as_ref());
-        }
-        if let Some(child) = &self.status_accessory {
-            renderer.render_widget(child.as_ref());
         }
         if let Some(child) = &self.overlay {
             renderer.render_widget(child.as_ref());
@@ -2828,11 +2634,12 @@ impl Widget for Workbench {
                     EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
                 {
                     let over_layout_control = self
-                        .layout_control_bounds
+                        .title_bar
+                        .control_bounds()
                         .iter()
                         .any(|bounds| rect_contains(*bounds, pointer.position));
                     let update = if self.dragging_splitter.is_none()
-                        && (over_layout_control || self.pressed_layout_control.is_some())
+                        && (over_layout_control || self.title_bar.has_pressed_control())
                     {
                         ctx.apply_widget_update(self.update_splitters(interaction.clone()));
                         self.update_layout_controls(interaction)
@@ -2892,7 +2699,8 @@ impl Widget for Workbench {
             .iter()
             .any(|splitter| rect_contains(splitter.hit, position))
             || self
-                .layout_control_bounds
+                .title_bar
+                .control_bounds()
                 .iter()
                 .any(|bounds| rect_contains(*bounds, position))
     }
@@ -2969,78 +2777,6 @@ fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
     )
 }
 
-fn layout_control_icon_geometry(
-    bounds: Rect,
-    edge: LayoutControlEdge,
-    expanded: bool,
-) -> LayoutControlIconGeometry {
-    let divider = match edge {
-        LayoutControlEdge::Left => bounds.min.x + bounds.width() / 3.0,
-        LayoutControlEdge::Right => bounds.min.x + bounds.width() * 2.0 / 3.0,
-        LayoutControlEdge::Bottom => bounds.min.y + bounds.height() * 2.0 / 3.0,
-    };
-    let divider_segment = match edge {
-        LayoutControlEdge::Left | LayoutControlEdge::Right => [
-            Vec2::new(divider, bounds.min.y),
-            Vec2::new(divider, bounds.max.y),
-        ],
-        LayoutControlEdge::Bottom => [
-            Vec2::new(bounds.min.x, divider),
-            Vec2::new(bounds.max.x, divider),
-        ],
-    };
-    let collapsed_indicator = if expanded {
-        None
-    } else {
-        let thickness = bounds.width().min(bounds.height()) / 9.0;
-        let length = bounds.width().min(bounds.height()) / 2.0;
-        let center = match edge {
-            LayoutControlEdge::Left | LayoutControlEdge::Right => {
-                Vec2::new(divider, (bounds.min.y + bounds.max.y) * 0.5)
-            }
-            LayoutControlEdge::Bottom => Vec2::new((bounds.min.x + bounds.max.x) * 0.5, divider),
-        };
-        Some(match edge {
-            LayoutControlEdge::Left | LayoutControlEdge::Right => {
-                Rect::from_center_size(center, Vec2::new(thickness, length))
-            }
-            LayoutControlEdge::Bottom => {
-                Rect::from_center_size(center, Vec2::new(length, thickness))
-            }
-        })
-    };
-    LayoutControlIconGeometry {
-        outline: bounds,
-        divider: divider_segment,
-        collapsed_indicator,
-    }
-}
-
-fn render_layout_control_icon(
-    renderer: &mut Renderer,
-    geometry: LayoutControlIconGeometry,
-    color: Color32,
-) {
-    let stroke = StrokeStyle::new(color, 1.0);
-    let radius = (geometry.outline.width().min(geometry.outline.height()) * 2.0 / 18.0).max(1.0);
-    renderer.draw_rounded_rect(
-        geometry.outline,
-        CornerRadii::same(radius),
-        None,
-        Some(stroke),
-    );
-    if let Some(indicator) = geometry.collapsed_indicator {
-        renderer.draw_rounded_rect(
-            indicator,
-            CornerRadii::same(indicator.width().min(indicator.height()) * 0.5),
-            Some(color),
-            None,
-        );
-    } else {
-        renderer.draw_polyline(&geometry.divider, stroke, false);
-    }
-}
-
 fn vertical_splitter(x: f32, bounds: Rect, width: f32) -> Rect {
     rect_xywh(x, bounds.min.y, width, bounds.height())
 }
@@ -3086,6 +2822,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::workbench_bar::{WorkbenchBarEdge, layout_control_icon_geometry};
     use crate::{ActivityIcon, ActivityItem};
 
     fn workbench() -> Workbench {
@@ -5194,8 +4931,9 @@ mod tests {
     fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
         let mut workbench = workbench();
         workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        let center =
-            (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max) * 0.5;
+        let center = (workbench.title_bar.control_bounds()[0].min
+            + workbench.title_bar.control_bounds()[0].max)
+            * 0.5;
         workbench.update_layout_controls(EventState {
             pointer: Some(PointerState {
                 position: center,
@@ -5223,21 +4961,21 @@ mod tests {
         let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
 
         for edge in [
-            LayoutControlEdge::Left,
-            LayoutControlEdge::Bottom,
-            LayoutControlEdge::Right,
+            WorkbenchBarEdge::Left,
+            WorkbenchBarEdge::Bottom,
+            WorkbenchBarEdge::Right,
         ] {
             let geometry = layout_control_icon_geometry(bounds, edge, true);
             assert!(geometry.collapsed_indicator.is_none());
             let segment = geometry.divider;
             match edge {
-                LayoutControlEdge::Left => {
+                WorkbenchBarEdge::Left => {
                     assert_eq!(segment, [Vec2::new(6.0, 0.0), Vec2::new(6.0, 18.0)]);
                 }
-                LayoutControlEdge::Bottom => {
+                WorkbenchBarEdge::Bottom => {
                     assert_eq!(segment, [Vec2::new(0.0, 12.0), Vec2::new(18.0, 12.0)]);
                 }
-                LayoutControlEdge::Right => {
+                WorkbenchBarEdge::Right => {
                     assert_eq!(segment, [Vec2::new(12.0, 0.0), Vec2::new(12.0, 18.0)]);
                 }
             }
@@ -5248,14 +4986,14 @@ mod tests {
     fn collapsed_layout_control_uses_a_short_solid_edge_indicator() {
         let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
 
-        let bottom = layout_control_icon_geometry(bounds, LayoutControlEdge::Bottom, false)
+        let bottom = layout_control_icon_geometry(bounds, WorkbenchBarEdge::Bottom, false)
             .collapsed_indicator
             .expect("collapsed bottom panel should have an indicator");
         assert_eq!((bottom.min + bottom.max) * 0.5, Vec2::new(9.0, 12.0));
         assert_eq!(bottom.width(), 9.0);
         assert_eq!(bottom.height(), 2.0);
 
-        let right = layout_control_icon_geometry(bounds, LayoutControlEdge::Right, false)
+        let right = layout_control_icon_geometry(bounds, WorkbenchBarEdge::Right, false)
             .collapsed_indicator
             .expect("collapsed right side bar should have an indicator");
         assert_eq!((right.min + right.max) * 0.5, Vec2::new(12.0, 9.0));
@@ -5270,10 +5008,13 @@ mod tests {
 
         assert!(workbench.is_title_bar_drag_region(Vec2::new(120.0, 17.0)));
         assert!(!workbench.is_title_bar_drag_region(
-            (workbench.title_command_bounds().min + workbench.title_command_bounds().max) * 0.5
+            (workbench.title_bar.command_bounds().min + workbench.title_bar.command_bounds().max)
+                * 0.5
         ));
         assert!(!workbench.is_title_bar_drag_region(
-            (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max) * 0.5
+            (workbench.title_bar.control_bounds()[0].min
+                + workbench.title_bar.control_bounds()[0].max)
+                * 0.5
         ));
     }
 
@@ -5292,8 +5033,8 @@ mod tests {
         workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
 
         let bounds = workbench.title_bar_menu().unwrap().bounds();
-        assert!(bounds.min.x < workbench.title_command_bounds().min.x);
-        assert!(bounds.max.x <= workbench.layout_control_bounds[0].min.x);
+        assert!(bounds.min.x < workbench.title_bar.command_bounds().min.x);
+        assert!(bounds.max.x <= workbench.title_bar.control_bounds()[0].min.x);
         assert!(!workbench.is_title_bar_drag_region((bounds.min + bounds.max) * 0.5));
     }
 
@@ -5307,7 +5048,8 @@ mod tests {
         let position = scene
             .with_widget(id, |widget| {
                 let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
-                (workbench.layout_control_bounds[0].min + workbench.layout_control_bounds[0].max)
+                (workbench.title_bar.control_bounds()[0].min
+                    + workbench.title_bar.control_bounds()[0].max)
                     * 0.5
             })
             .unwrap();

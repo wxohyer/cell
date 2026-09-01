@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, Label, ThemeDefinition, UiActionKind,
+    BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
     UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
 };
 use eui_components::{
@@ -131,7 +131,6 @@ impl CellEditor {
             chrome.status_right = "Cell Editor".into();
             if platform.supports_native_menu() {
                 workbench.set_title_bar_menu(None);
-                workbench.set_command_center(Some(Box::new(Label::new(""))));
             }
             workbench.apply_style_patch(WorkbenchStylePatch {
                 title_bar_leading_inset: Some(platform.title_bar_leading_inset()),
@@ -710,8 +709,9 @@ mod tests {
 
     #[test]
     fn macos_uses_native_file_edit_and_help_menus() {
-        let app =
+        let mut app =
             CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::MacOs));
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
         let groups = app.native_menu_groups();
 
         assert_eq!(
@@ -745,6 +745,20 @@ mod tests {
                 .is_none(),
             "native macOS menus should replace the in-window title menu"
         );
+        let title_slots = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    workbench.title_bar().leading().is_some(),
+                    workbench.title_bar().center().is_some(),
+                    workbench.title_bar().trailing().is_some(),
+                )
+            })
+            .unwrap();
+        assert_eq!(title_slots, (false, false, false));
     }
 
     #[test]

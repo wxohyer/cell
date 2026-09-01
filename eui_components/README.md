@@ -160,18 +160,34 @@ workbench.restore(&saved);
 ```
 
 声明式根节点使用 `<Workbench>`，四个必需 Slot 为 `PrimarySideBar`、`EditorArea`、
-`SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot` 与 `CommandCenter`。完整可运行组合见
+`SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot`、`TitleBar` 与 `BottomBar`。完整可运行组合见
 [`examples/eui/workbench`](../examples/eui/workbench/README.md)。
 
-标题栏还支持可选 `CommandCenter` Slot。应用可放入 `AutoComplete`、`CommandInput` 或其它真实
-Widget；Workbench 只负责尺寸和位置，不再用手绘文字冒充可交互搜索框。
+`TitleBar` 是独立 Widget，提供 `LeadingSlot`、`CenterSlot` 和 `TrailingSlot`。应用可分别放置水平
+`Menu`、`AutoComplete`/`CommandInput` 和页面级动作；TitleBar 负责应用标题、Slot 对齐、原生窗口
+拖动避让，以及最右侧内建布局控制。`BottomBar` 同样是独立 Widget，提供 `LeftSlot`、
+`CenterSlot` 和 `RightSlot`。未提供 Slot 时继续显示 `WorkbenchChrome` 的默认标题、命令提示和状态。
 
-`TitleBarMenu` Slot 与居中的 `CommandCenter` 相互独立：应用可把 EUI 水平 `Menu` 放在标题栏
-应用名称之后的左侧区域，Workbench 负责避让居中命令区、右侧布局按钮和窗口拖动命中。
+macOS 菜单使用系统全局菜单栏，应用只移除 TitleBar `LeadingSlot` 中的菜单；Center、Trailing 和
+三个系统布局按钮保持与其它平台一致。Windows、Linux 和 Web 将同一命令菜单放进 Leading Slot。
+旧 `TitleBarMenu`、`CommandCenter` 和 `set_status_accessory` API 作为兼容适配层保留。
 
 标题栏右侧的三个布局按钮依次控制 Primary Side Bar、Panel 和 Secondary Side Bar。图标采用
 Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线，折叠时改为对应边缘上的短实线
 标记；Panel 移到 Left/Right 后图标方向会随位置同步变化。
+
+```xml
+<TitleBar>
+  <LeadingSlot><Menu mode="horizontal"/></LeadingSlot>
+  <CenterSlot><AutoComplete placeholder="Search workspace"/></CenterSlot>
+  <TrailingSlot><HBox/></TrailingSlot>
+</TitleBar>
+<BottomBar>
+  <LeftSlot><HBox/></LeftSlot>
+  <CenterSlot><Label text="Ready"/></CenterSlot>
+  <RightSlot><HBox/></RightSlot>
+</BottomBar>
+```
 
 声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前

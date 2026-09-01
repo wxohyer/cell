@@ -16,6 +16,7 @@ mod stat_overlay;
 mod theme;
 mod view_grid;
 mod workbench;
+mod workbench_bar;
 
 pub use activity_bar::{
     ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityBarStylePatch,
@@ -47,4 +48,7 @@ pub use view_grid::{
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,
     WorkbenchSide, WorkbenchStyle, WorkbenchStylePatch,
+};
+pub use workbench_bar::{
+    WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar, WorkbenchTitleBarStyle,
 };

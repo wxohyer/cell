@@ -21,19 +21,23 @@
 
 | 区域 | 默认尺寸 | 规则 |
 | --- | ---: | --- |
-| Title Bar | 35 px | 标题、命令中心和布局控制；不拥有窗口系统按钮 |
+| Title Bar | 35 px | Leading/Center/Trailing Slot、标题和内建布局控制；不拥有窗口系统按钮 |
 | Activity Bar | 48 px | 跟随 Primary Side Bar，始终位于工作台外缘 |
 | Primary Side Bar | 260 px | 可移到左/右、折叠、拖动调整宽度 |
 | Editor Area | 弹性 | 始终吸收窗口尺寸变化，最小宽度 320 px |
 | Secondary Side Bar | 300 px | 永远位于 Primary Side Bar 对侧 |
 | Panel | 220 px | 支持 Bottom / Left / Right、折叠和最大化 |
-| Status Bar | 22 px | 状态展示插槽，不直接读取应用状态 |
+| Bottom Bar | 22 px | Left/Center/Right Slot；不直接读取应用状态 |
 
 静止 splitter 的视觉宽度为 1 px，命中热区向两侧各扩展 4 px；Hover 和 Drag 使用主题
 Accent，不能通过加粗整个面板边框模拟命中状态。外层 Workbench 与嵌套 DockPanel 使用
 同一套 `1 + 4` sash 契约。
 
 ## 主题与样式
+
+- `WorkbenchTitleBar` 和 `WorkbenchBottomBar` 是正式 Widget，不再由 Workbench 分散手写子内容几何；
+- Title Bar 内建 Primary、Panel、Secondary 三个系统布局按钮，应用只能在三个业务 Slot 中布局内容；
+- macOS 菜单走系统菜单栏，只省略 Title Bar Leading 菜单，其他 Slot 与系统按钮保持跨平台一致；
 
 - Workbench 的 Canvas、Surface、Field、Border、Text、Muted 和 Accent 全部读取 EUI
   Theme 语义角色，不保存独立的固定深色副本。

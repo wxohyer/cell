@@ -368,6 +368,20 @@ enum SplitterKind {
     Panel,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LayoutControlEdge {
+    Left,
+    Right,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LayoutControlIconGeometry {
+    outline: Rect,
+    divider_segments: [[Vec2; 2]; 4],
+    divider_segment_count: usize,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct WorkbenchSplitter {
     kind: SplitterKind,
@@ -2427,29 +2441,36 @@ impl Widget for Workbench {
                     bounds.min + Vec2::splat(inset),
                     bounds.max - Vec2::splat(inset),
                 );
-                renderer.draw_rect(
-                    icon,
-                    None,
-                    Some(StrokeStyle::new(self.style.layout_control_icon, 1.0)),
-                );
-                match index {
-                    0 => renderer.draw_rect(
-                        rect_xywh(icon.min.x, icon.min.y, 3.0, icon.height()),
-                        Some(self.style.layout_control_icon),
-                        None,
+                let (edge, visible) = match index {
+                    0 => (
+                        match self.layout_state.primary_side {
+                            WorkbenchSide::Left => LayoutControlEdge::Left,
+                            WorkbenchSide::Right => LayoutControlEdge::Right,
+                        },
+                        self.layout_state.primary_side_bar_visible,
                     ),
-                    1 => renderer.draw_rect(
-                        rect_xywh(icon.min.x, icon.max.y - 3.0, icon.width(), 3.0),
-                        Some(self.style.layout_control_icon),
-                        None,
+                    1 => (
+                        match self.layout_state.panel_position {
+                            WorkbenchPanelPosition::Bottom => LayoutControlEdge::Bottom,
+                            WorkbenchPanelPosition::Left => LayoutControlEdge::Left,
+                            WorkbenchPanelPosition::Right => LayoutControlEdge::Right,
+                        },
+                        self.layout_state.panel_visible,
                     ),
-                    2 => renderer.draw_rect(
-                        rect_xywh(icon.max.x - 3.0, icon.min.y, 3.0, icon.height()),
-                        Some(self.style.layout_control_icon),
-                        None,
+                    2 => (
+                        match self.layout_state.primary_side.opposite() {
+                            WorkbenchSide::Left => LayoutControlEdge::Left,
+                            WorkbenchSide::Right => LayoutControlEdge::Right,
+                        },
+                        self.layout_state.secondary_side_bar_visible,
                     ),
                     _ => unreachable!("layout control index"),
-                }
+                };
+                render_layout_control_icon(
+                    renderer,
+                    layout_control_icon_geometry(icon, edge, visible),
+                    self.style.layout_control_icon,
+                );
             }
         }
         if self.geometry.status_bar.height() > 0.0 {
@@ -2864,6 +2885,73 @@ fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Vec2::new(x, y),
         Vec2::new(x + width.max(0.0), y + height.max(0.0)),
     )
+}
+
+fn layout_control_icon_geometry(
+    bounds: Rect,
+    edge: LayoutControlEdge,
+    expanded: bool,
+) -> LayoutControlIconGeometry {
+    let divider = match edge {
+        LayoutControlEdge::Left => bounds.min.x + bounds.width() / 3.0,
+        LayoutControlEdge::Right => bounds.min.x + bounds.width() * 2.0 / 3.0,
+        LayoutControlEdge::Bottom => bounds.min.y + bounds.height() * 2.0 / 3.0,
+    };
+    let point = |position: f32| position.clamp(0.0, 1.0);
+    let segment = |start: f32, end: f32| match edge {
+        LayoutControlEdge::Left | LayoutControlEdge::Right => [
+            Vec2::new(divider, bounds.min.y + bounds.height() * point(start)),
+            Vec2::new(divider, bounds.min.y + bounds.height() * point(end)),
+        ],
+        LayoutControlEdge::Bottom => [
+            Vec2::new(bounds.min.x + bounds.width() * point(start), divider),
+            Vec2::new(bounds.min.x + bounds.width() * point(end), divider),
+        ],
+    };
+    let divider_segments = if expanded {
+        [
+            segment(0.0, 1.0),
+            [Vec2::ZERO; 2],
+            [Vec2::ZERO; 2],
+            [Vec2::ZERO; 2],
+        ]
+    } else {
+        // Matches the Lucide Panel*Dashed proportions used by Codex for a
+        // collapsed region: 3..5, 9..10, 14..15 and 19..21 in a 24 px icon.
+        [
+            segment(0.0, 2.0 / 18.0),
+            segment(6.0 / 18.0, 7.0 / 18.0),
+            segment(11.0 / 18.0, 12.0 / 18.0),
+            segment(16.0 / 18.0, 1.0),
+        ]
+    };
+    LayoutControlIconGeometry {
+        outline: bounds,
+        divider_segments,
+        divider_segment_count: if expanded { 1 } else { 4 },
+    }
+}
+
+fn render_layout_control_icon(
+    renderer: &mut Renderer,
+    geometry: LayoutControlIconGeometry,
+    color: Color32,
+) {
+    let stroke = StrokeStyle::new(color, 1.0);
+    let radius = (geometry.outline.width().min(geometry.outline.height()) * 2.0 / 18.0).max(1.0);
+    renderer.draw_rounded_rect(
+        geometry.outline,
+        CornerRadii::same(radius),
+        None,
+        Some(stroke),
+    );
+    for segment in geometry
+        .divider_segments
+        .iter()
+        .take(geometry.divider_segment_count)
+    {
+        renderer.draw_polyline(segment, stroke, false);
+    }
 }
 
 fn vertical_splitter(x: f32, bounds: Rect, width: f32) -> Rect {
@@ -4662,6 +4750,49 @@ mod tests {
         assert!(!workbench.layout_state.primary_side_bar_visible);
         assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
         assert!(output.layout_requested);
+    }
+
+    #[test]
+    fn expanded_layout_control_uses_a_solid_codex_style_divider() {
+        let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
+
+        for edge in [
+            LayoutControlEdge::Left,
+            LayoutControlEdge::Bottom,
+            LayoutControlEdge::Right,
+        ] {
+            let geometry = layout_control_icon_geometry(bounds, edge, true);
+            assert_eq!(geometry.divider_segment_count, 1);
+            let segment = geometry.divider_segments[0];
+            match edge {
+                LayoutControlEdge::Left => {
+                    assert_eq!(segment, [Vec2::new(6.0, 0.0), Vec2::new(6.0, 18.0)]);
+                }
+                LayoutControlEdge::Bottom => {
+                    assert_eq!(segment, [Vec2::new(0.0, 12.0), Vec2::new(18.0, 12.0)]);
+                }
+                LayoutControlEdge::Right => {
+                    assert_eq!(segment, [Vec2::new(12.0, 0.0), Vec2::new(12.0, 18.0)]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collapsed_layout_control_uses_a_dashed_codex_style_divider() {
+        let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
+        let geometry = layout_control_icon_geometry(bounds, LayoutControlEdge::Bottom, false);
+
+        assert_eq!(geometry.divider_segment_count, 4);
+        assert_eq!(
+            geometry.divider_segments,
+            [
+                [Vec2::new(0.0, 12.0), Vec2::new(2.0, 12.0)],
+                [Vec2::new(6.0, 12.0), Vec2::new(7.0, 12.0)],
+                [Vec2::new(11.0, 12.0), Vec2::new(12.0, 12.0)],
+                [Vec2::new(16.0, 12.0), Vec2::new(18.0, 12.0)],
+            ]
+        );
     }
 
     #[test]

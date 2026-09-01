@@ -378,8 +378,8 @@ enum LayoutControlEdge {
 #[derive(Clone, Copy, Debug)]
 struct LayoutControlIconGeometry {
     outline: Rect,
-    divider_segments: [[Vec2; 2]; 4],
-    divider_segment_count: usize,
+    divider: [Vec2; 2],
+    collapsed_indicator: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2897,38 +2897,40 @@ fn layout_control_icon_geometry(
         LayoutControlEdge::Right => bounds.min.x + bounds.width() * 2.0 / 3.0,
         LayoutControlEdge::Bottom => bounds.min.y + bounds.height() * 2.0 / 3.0,
     };
-    let point = |position: f32| position.clamp(0.0, 1.0);
-    let segment = |start: f32, end: f32| match edge {
+    let divider_segment = match edge {
         LayoutControlEdge::Left | LayoutControlEdge::Right => [
-            Vec2::new(divider, bounds.min.y + bounds.height() * point(start)),
-            Vec2::new(divider, bounds.min.y + bounds.height() * point(end)),
+            Vec2::new(divider, bounds.min.y),
+            Vec2::new(divider, bounds.max.y),
         ],
         LayoutControlEdge::Bottom => [
-            Vec2::new(bounds.min.x + bounds.width() * point(start), divider),
-            Vec2::new(bounds.min.x + bounds.width() * point(end), divider),
+            Vec2::new(bounds.min.x, divider),
+            Vec2::new(bounds.max.x, divider),
         ],
     };
-    let divider_segments = if expanded {
-        [
-            segment(0.0, 1.0),
-            [Vec2::ZERO; 2],
-            [Vec2::ZERO; 2],
-            [Vec2::ZERO; 2],
-        ]
+    let collapsed_indicator = if expanded {
+        None
     } else {
-        // Matches the Lucide Panel*Dashed proportions used by Codex for a
-        // collapsed region: 3..5, 9..10, 14..15 and 19..21 in a 24 px icon.
-        [
-            segment(0.0, 2.0 / 18.0),
-            segment(6.0 / 18.0, 7.0 / 18.0),
-            segment(11.0 / 18.0, 12.0 / 18.0),
-            segment(16.0 / 18.0, 1.0),
-        ]
+        let thickness = bounds.width().min(bounds.height()) / 9.0;
+        let length = bounds.width().min(bounds.height()) / 2.0;
+        let center = match edge {
+            LayoutControlEdge::Left | LayoutControlEdge::Right => {
+                Vec2::new(divider, (bounds.min.y + bounds.max.y) * 0.5)
+            }
+            LayoutControlEdge::Bottom => Vec2::new((bounds.min.x + bounds.max.x) * 0.5, divider),
+        };
+        Some(match edge {
+            LayoutControlEdge::Left | LayoutControlEdge::Right => {
+                Rect::from_center_size(center, Vec2::new(thickness, length))
+            }
+            LayoutControlEdge::Bottom => {
+                Rect::from_center_size(center, Vec2::new(length, thickness))
+            }
+        })
     };
     LayoutControlIconGeometry {
         outline: bounds,
-        divider_segments,
-        divider_segment_count: if expanded { 1 } else { 4 },
+        divider: divider_segment,
+        collapsed_indicator,
     }
 }
 
@@ -2945,12 +2947,15 @@ fn render_layout_control_icon(
         None,
         Some(stroke),
     );
-    for segment in geometry
-        .divider_segments
-        .iter()
-        .take(geometry.divider_segment_count)
-    {
-        renderer.draw_polyline(segment, stroke, false);
+    if let Some(indicator) = geometry.collapsed_indicator {
+        renderer.draw_rounded_rect(
+            indicator,
+            CornerRadii::same(indicator.width().min(indicator.height()) * 0.5),
+            Some(color),
+            None,
+        );
+    } else {
+        renderer.draw_polyline(&geometry.divider, stroke, false);
     }
 }
 
@@ -4762,8 +4767,8 @@ mod tests {
             LayoutControlEdge::Right,
         ] {
             let geometry = layout_control_icon_geometry(bounds, edge, true);
-            assert_eq!(geometry.divider_segment_count, 1);
-            let segment = geometry.divider_segments[0];
+            assert!(geometry.collapsed_indicator.is_none());
+            let segment = geometry.divider;
             match edge {
                 LayoutControlEdge::Left => {
                     assert_eq!(segment, [Vec2::new(6.0, 0.0), Vec2::new(6.0, 18.0)]);
@@ -4779,20 +4784,22 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_layout_control_uses_a_dashed_codex_style_divider() {
+    fn collapsed_layout_control_uses_a_short_solid_edge_indicator() {
         let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
-        let geometry = layout_control_icon_geometry(bounds, LayoutControlEdge::Bottom, false);
 
-        assert_eq!(geometry.divider_segment_count, 4);
-        assert_eq!(
-            geometry.divider_segments,
-            [
-                [Vec2::new(0.0, 12.0), Vec2::new(2.0, 12.0)],
-                [Vec2::new(6.0, 12.0), Vec2::new(7.0, 12.0)],
-                [Vec2::new(11.0, 12.0), Vec2::new(12.0, 12.0)],
-                [Vec2::new(16.0, 12.0), Vec2::new(18.0, 12.0)],
-            ]
-        );
+        let bottom = layout_control_icon_geometry(bounds, LayoutControlEdge::Bottom, false)
+            .collapsed_indicator
+            .expect("collapsed bottom panel should have an indicator");
+        assert_eq!((bottom.min + bottom.max) * 0.5, Vec2::new(9.0, 12.0));
+        assert_eq!(bottom.width(), 9.0);
+        assert_eq!(bottom.height(), 2.0);
+
+        let right = layout_control_icon_geometry(bounds, LayoutControlEdge::Right, false)
+            .collapsed_indicator
+            .expect("collapsed right side bar should have an indicator");
+        assert_eq!((right.min + right.max) * 0.5, Vec2::new(12.0, 9.0));
+        assert_eq!(right.width(), 2.0);
+        assert_eq!(right.height(), 9.0);
     }
 
     #[test]

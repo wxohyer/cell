@@ -154,8 +154,8 @@ workbench.restore(&saved);
 Widget；Workbench 只负责尺寸和位置，不再用手绘文字冒充可交互搜索框。
 
 标题栏右侧的三个布局按钮依次控制 Primary Side Bar、Panel 和 Secondary Side Bar。图标采用
-Codex/Lucide 风格的圆角窗口轮廓：区域展开时对应分隔线为实线，折叠时变为虚线；Panel 移到
-Left/Right 后图标方向会随位置同步变化。
+Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线，折叠时改为对应边缘上的短实线
+标记；Panel 移到 Left/Right 后图标方向会随位置同步变化。
 
 声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前

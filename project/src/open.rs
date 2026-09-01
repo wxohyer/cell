@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
-use cell_permission::{
-    Effect, PolicyId, PolicyRule, PrincipalContext, PrincipalId, ScopePath, SubjectSelector,
-};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_permission::PrincipalContext;
 use cell_storage::{DesktopFsStorage, StorageError, StorageScheme};
 use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
 
+use crate::host::{bootstrap_local_permissions, local_principal};
 use crate::{
     DesktopProjectWatcher, ProjectAccessMode, ProjectCommand, ProjectCommandId,
     ProjectCommandRequest, ProjectCommandResult, ProjectExplorerSnapshot,
@@ -16,20 +15,6 @@ use crate::{
     ProjectSessionCore, ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
     project_explorer_snapshot_from_resource_state,
 };
-
-const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
-    "project.resource.create",
-    "project.resource.rename",
-    "project.resource.move",
-    "project.resource.duplicate",
-    "project.resource.delete",
-    "project.resource.restore",
-    "project.resource.set_entrypoint",
-    "project.resource.import",
-    "project.domain.edit",
-    "project.domain.commit",
-    "project.checkpoint",
-];
 
 pub struct DesktopProjectSession {
     root: PathBuf,
@@ -72,7 +57,7 @@ impl DesktopProjectSession {
                 workspace.manifest().project_id,
             )?),
         };
-        let principal = local_principal(workspace.manifest().project_id);
+        let principal = local_principal(workspace.manifest().project_id, "desktop");
         let resource = if access_mode == ProjectAccessMode::Writable {
             let root_storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, workspace.layout().root())
@@ -89,7 +74,7 @@ impl DesktopProjectSession {
                         .mount(StorageScheme::Project, workspace.layout().root())
                         .build()?;
                     let mut writable_catalog = catalog.clone();
-                    bootstrap_local_permissions(&mut writable_catalog, &principal)?;
+                    bootstrap_local_permissions(&mut writable_catalog, &principal, "desktop")?;
                     let state = ProjectResourceState::new(
                         writable_catalog,
                         workspace.manifest().entrypoints.clone(),
@@ -104,7 +89,7 @@ impl DesktopProjectSession {
                 Err(error) => return Err(error.into()),
             };
             let mut authorized_catalog = session.state().catalog.clone();
-            bootstrap_local_permissions(&mut authorized_catalog, &principal)?;
+            bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
             session
                 .replace_policies_from_trusted_host(authorized_catalog.policies)
                 .await?;
@@ -353,40 +338,6 @@ impl DesktopProjectSession {
             .refresh()?;
         Ok(())
     }
-}
-
-fn local_principal(project: db::ProjectId) -> PrincipalContext {
-    let generator = NamespacedIdGenerator::new(project.into_raw());
-    PrincipalContext::new(generator.derive::<PrincipalId>("desktop-local-owner"))
-}
-
-fn bootstrap_local_permissions(
-    catalog: &mut ResourceCatalog,
-    principal: &PrincipalContext,
-) -> Result<(), DesktopProjectOpenError> {
-    let generator = NamespacedIdGenerator::new(catalog.project_id.into_raw());
-    let scope = "project"
-        .parse::<ScopePath>()?
-        .child(catalog.project_id.to_string())?;
-    for capability in LOCAL_RESOURCE_CAPABILITIES {
-        let capability_id = capability.parse()?;
-        if catalog.policies.rules().any(|rule| {
-            rule.subject == SubjectSelector::Principal(principal.principal())
-                && rule.capability == capability_id
-                && rule.scope == scope
-                && rule.effect == Effect::Allow
-        }) {
-            continue;
-        }
-        catalog.policies.insert(PolicyRule::new(
-            generator.derive::<PolicyId>(format!("desktop-local-owner:{capability}")),
-            SubjectSelector::Principal(principal.principal()),
-            capability_id,
-            scope.clone(),
-            Effect::Allow,
-        ))?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]

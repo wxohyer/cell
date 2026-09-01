@@ -12,6 +12,7 @@ mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod external;
 mod history;
+mod host;
 mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
@@ -27,6 +28,8 @@ mod staging;
 mod transaction;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
+#[cfg(target_arch = "wasm32")]
+mod web_session;
 
 pub use adapter::{
     ProjectOperation, ProjectPrepareContext, ProjectResourceAdapter, ProjectTransactionContext,
@@ -75,6 +78,11 @@ pub(crate) use transaction::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use web_external::WebProjectGenerationChannel;
+#[cfg(target_arch = "wasm32")]
+pub use web_session::{
+    WebProjectError, WebProjectIndex, WebProjectRecord, WebProjectSession,
+    WebProjectSessionRegistry,
+};
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;

@@ -17,6 +17,8 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 
 - `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
+- `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
+  创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；
 - `ProjectWriteLease`：Desktop 可写工程的非抢占式单写者锁；
 - `project_explorer_snapshot`：从 Manifest/Catalog 生成确定性、Content 扁平的只读投影。
 - `ProjectResourceSession`：执行 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint，
@@ -29,7 +31,8 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
-  reload 与 dirty conflict；Web 使用 BroadcastChannel 传播最新 ProjectRevision。
+  reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
+  已观察到新 generation 的陈旧写入。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
@@ -46,6 +49,8 @@ Web 当前已有 IndexedDB 原子批量发布，但跨 Tab 租约尚未实现。
 ```bash
 cargo test -p cell_project
 cargo check -p cell_project --target wasm32-unknown-unknown
+# 需要与本机 Chrome 主版本匹配的 CHROMEDRIVER
+cargo test -p cell_project --target wasm32-unknown-unknown --test web_session
 ```
 
 创建用于三个 Workbench 只读运行检查的临时工程：

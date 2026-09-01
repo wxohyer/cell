@@ -1,0 +1,474 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::{Rc, Weak};
+
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_permission::PrincipalContext;
+use cell_storage::{
+    AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath, WebStorage,
+};
+use chrono::{DateTime, Utc};
+use db::{ProjectId, ProjectManifest, ResourceCatalog};
+use serde::{Deserialize, Serialize};
+
+use crate::host::{bootstrap_local_permissions, local_principal};
+use crate::{
+    ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
+    ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef,
+    ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
+    ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
+    WebProjectGenerationChannel, project_explorer_snapshot_from_resource_state,
+};
+
+const INDEX_DATABASE: &str = "cell-editor-project-index-v1";
+const INDEX_PATH: &str = "projects/index.json";
+const INDEX_SCHEMA_VERSION: u32 = 1;
+const MANIFEST_PATH: &str = "project.json";
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WebProjectRecord {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub last_opened_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+struct StoredWebProjectIndex {
+    schema_version: u32,
+    projects: BTreeMap<ProjectId, WebProjectRecord>,
+}
+
+pub struct WebProjectIndex {
+    storage: WebStorage,
+}
+
+impl WebProjectIndex {
+    pub async fn open() -> Result<Self, WebProjectError> {
+        Ok(Self {
+            storage: WebStorage::open(INDEX_DATABASE).await?,
+        })
+    }
+
+    pub async fn projects(&self) -> Result<Vec<WebProjectRecord>, WebProjectError> {
+        let mut projects = self
+            .read()
+            .await?
+            .projects
+            .into_values()
+            .collect::<Vec<_>>();
+        projects.sort_by(|left, right| {
+            right
+                .last_opened_at
+                .cmp(&left.last_opened_at)
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        Ok(projects)
+    }
+
+    async fn contains(&self, project: ProjectId) -> Result<bool, WebProjectError> {
+        Ok(self.read().await?.projects.contains_key(&project))
+    }
+
+    async fn upsert(&self, manifest: &ProjectManifest) -> Result<(), WebProjectError> {
+        let mut index = self.read().await?;
+        let now = Utc::now();
+        index
+            .projects
+            .entry(manifest.project_id)
+            .and_modify(|record| {
+                record.name.clone_from(&manifest.name);
+                record.last_opened_at = now;
+            })
+            .or_insert_with(|| WebProjectRecord {
+                project_id: manifest.project_id,
+                name: manifest.name.clone(),
+                created_at: manifest.created_at,
+                last_opened_at: now,
+            });
+        self.write(&index).await
+    }
+
+    async fn read(&self) -> Result<StoredWebProjectIndex, WebProjectError> {
+        let path = index_path()?;
+        match self
+            .storage
+            .read_async(&path, &OperationContext::default())
+            .await
+        {
+            Ok(bytes) => {
+                let index: StoredWebProjectIndex = serde_json::from_slice(&bytes)?;
+                if index.schema_version != INDEX_SCHEMA_VERSION {
+                    return Err(WebProjectError::UnsupportedIndexSchema {
+                        expected: INDEX_SCHEMA_VERSION,
+                        actual: index.schema_version,
+                    });
+                }
+                Ok(index)
+            }
+            Err(StorageError::NotFound(_)) => Ok(StoredWebProjectIndex {
+                schema_version: INDEX_SCHEMA_VERSION,
+                projects: BTreeMap::new(),
+            }),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn write(&self, index: &StoredWebProjectIndex) -> Result<(), WebProjectError> {
+        let bytes = serde_json::to_vec_pretty(index)?;
+        self.storage
+            .write_atomic_async(&index_path()?, &bytes, &OperationContext::default())
+            .await?;
+        Ok(())
+    }
+}
+
+pub struct WebProjectSession {
+    manifest: ProjectManifest,
+    principal: PrincipalContext,
+    resource: RefCell<ProjectResourceSession<WebStorage>>,
+    command_ids: RefCell<SystemIdGenerator>,
+    generation: WebProjectGenerationChannel,
+}
+
+impl WebProjectSession {
+    async fn create(project: ProjectId, name: &str) -> Result<Self, WebProjectError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(WebProjectError::InvalidProjectName);
+        }
+        let manifest = ProjectManifest::new(project, name);
+        let storage = WebStorage::open(&project_database_name(project)).await?;
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+        storage
+            .write_atomic_async(
+                &manifest_path()?,
+                &manifest_bytes,
+                &OperationContext::default(),
+            )
+            .await?;
+
+        let principal = local_principal(project, "web");
+        let mut catalog = ResourceCatalog::new(project, name);
+        bootstrap_local_permissions(&mut catalog, &principal, "web")?;
+        let state = ProjectResourceState::new(catalog, manifest.entrypoints.clone())?;
+        let resource = ProjectResourceSession::create_with_system_ids(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+        )
+        .await?;
+        let generation = WebProjectGenerationChannel::open(project)
+            .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+        Ok(Self {
+            manifest,
+            principal,
+            resource: RefCell::new(resource),
+            command_ids: RefCell::new(SystemIdGenerator),
+            generation,
+        })
+    }
+
+    async fn open(
+        project: ProjectId,
+        access_mode: ProjectAccessMode,
+    ) -> Result<Self, WebProjectError> {
+        let storage = WebStorage::open(&project_database_name(project)).await?;
+        let bytes = storage
+            .read_async(&manifest_path()?, &OperationContext::default())
+            .await?;
+        let manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
+        manifest.validate()?;
+        if manifest.project_id != project {
+            return Err(WebProjectError::ProjectIdentityMismatch {
+                requested: project,
+                stored: manifest.project_id,
+            });
+        }
+        let principal = local_principal(project, "web");
+        let mut resource =
+            ProjectResourceSession::open_with_system_ids(storage, access_mode).await?;
+        if access_mode == ProjectAccessMode::Writable {
+            let mut catalog = resource.state().catalog.clone();
+            bootstrap_local_permissions(&mut catalog, &principal, "web")?;
+            resource
+                .replace_policies_from_trusted_host(catalog.policies)
+                .await?;
+        }
+        let generation = WebProjectGenerationChannel::open(project)
+            .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+        Ok(Self {
+            manifest,
+            principal,
+            resource: RefCell::new(resource),
+            command_ids: RefCell::new(SystemIdGenerator),
+            generation,
+        })
+    }
+
+    pub fn manifest(&self) -> &ProjectManifest {
+        &self.manifest
+    }
+
+    pub fn access_mode(&self) -> Result<ProjectAccessMode, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .access_mode())
+    }
+
+    pub fn revision(&self) -> Result<ProjectRevision, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .revision())
+    }
+
+    pub fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, WebProjectError> {
+        let resource = self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?;
+        Ok(project_explorer_snapshot_from_resource_state(
+            &self.manifest,
+            resource.state(),
+            resource.revision(),
+            resource.access_mode() == ProjectAccessMode::ReadOnly,
+        ))
+    }
+
+    pub fn history_state(&self) -> Result<ProjectHistoryState, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .history_state())
+    }
+
+    pub fn current_catalog(&self) -> Result<ResourceCatalog, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .state()
+            .catalog
+            .clone())
+    }
+
+    pub fn entry(&self, key: &str) -> Result<Option<ProjectEntryRef>, WebProjectError> {
+        Ok(self
+            .current_explorer_snapshot()?
+            .entries
+            .into_iter()
+            .find(|entry| web_entry_key(&entry.key) == key)
+            .map(|entry| entry.key))
+    }
+
+    pub fn register_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), WebProjectError> {
+        self.resource
+            .try_borrow_mut()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .register_domain_adapter(adapter)?;
+        Ok(())
+    }
+
+    pub fn registered_domain_adapter_count(&self) -> Result<usize, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .domain_adapter_count())
+    }
+
+    pub async fn execute_command(
+        &self,
+        command: ProjectCommand,
+        label: impl Into<String>,
+    ) -> Result<ProjectCommandResult, WebProjectError> {
+        let mut resource = self
+            .resource
+            .try_borrow_mut()
+            .map_err(|_| WebProjectError::SessionBusy)?;
+        let current = resource.revision();
+        if self.generation.has_external_generation(current) {
+            return Err(WebProjectError::ExternalGeneration {
+                current,
+                observed: self.generation.observed_revision(),
+                dirty: resource.has_uncommitted_changes(),
+            });
+        }
+        let command_id = self
+            .command_ids
+            .try_borrow_mut()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .generate::<ProjectCommandId>();
+        let request = ProjectCommandRequest {
+            command_id,
+            expected_revision: current,
+            principal: self.principal.clone(),
+            label: label.into(),
+            merge_key: None,
+            dry_run: false,
+            command,
+        };
+        let result = resource.execute(&request).await;
+        if result.status == ProjectCommandStatus::Applied {
+            self.generation
+                .publish(result.revision)
+                .map_err(|error| WebProjectError::Browser(js_message(error)))?;
+        }
+        Ok(result)
+    }
+
+    pub async fn reload_external_changes(&self) -> Result<(), WebProjectError> {
+        self.resource
+            .try_borrow_mut()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .reload_from_storage()
+            .await?;
+        Ok(())
+    }
+}
+
+pub struct WebProjectSessionRegistry {
+    index: WebProjectIndex,
+    sessions: RefCell<BTreeMap<ProjectId, Weak<WebProjectSession>>>,
+}
+
+impl WebProjectSessionRegistry {
+    pub async fn open() -> Result<Self, WebProjectError> {
+        Ok(Self {
+            index: WebProjectIndex::open().await?,
+            sessions: RefCell::new(BTreeMap::new()),
+        })
+    }
+
+    pub async fn projects(&self) -> Result<Vec<WebProjectRecord>, WebProjectError> {
+        self.index.projects().await
+    }
+
+    pub async fn create_project(
+        &self,
+        name: &str,
+    ) -> Result<Rc<WebProjectSession>, WebProjectError> {
+        let mut ids = SystemIdGenerator;
+        let project = ids.generate::<ProjectId>();
+        let session = Rc::new(WebProjectSession::create(project, name).await?);
+        self.index.upsert(session.manifest()).await?;
+        self.sessions
+            .borrow_mut()
+            .insert(project, Rc::downgrade(&session));
+        Ok(session)
+    }
+
+    pub async fn open_project(
+        &self,
+        project: ProjectId,
+        access_mode: ProjectAccessMode,
+    ) -> Result<Rc<WebProjectSession>, WebProjectError> {
+        if let Some(session) = self.current(project) {
+            if access_mode == ProjectAccessMode::Writable
+                && session.access_mode()? == ProjectAccessMode::ReadOnly
+            {
+                return Err(WebProjectError::ExistingSessionReadOnly);
+            }
+            return Ok(session);
+        }
+        if !self.index.contains(project).await? {
+            return Err(WebProjectError::ProjectNotIndexed(project));
+        }
+        let session = Rc::new(WebProjectSession::open(project, access_mode).await?);
+        self.index.upsert(session.manifest()).await?;
+        let mut sessions = self.sessions.borrow_mut();
+        if let Some(existing) = sessions.get(&project).and_then(Weak::upgrade) {
+            return Ok(existing);
+        }
+        sessions.insert(project, Rc::downgrade(&session));
+        sessions.retain(|_, session| session.strong_count() > 0);
+        Ok(session)
+    }
+
+    pub fn current(&self, project: ProjectId) -> Option<Rc<WebProjectSession>> {
+        self.sessions.borrow().get(&project).and_then(Weak::upgrade)
+    }
+
+    pub fn live_session_count(&self) -> usize {
+        self.sessions
+            .borrow()
+            .values()
+            .filter(|session| session.strong_count() > 0)
+            .count()
+    }
+}
+
+fn project_database_name(project: ProjectId) -> String {
+    format!("cell-project-{project}")
+}
+
+fn manifest_path() -> Result<VirtualPath, StorageError> {
+    VirtualPath::new(StorageScheme::Project, MANIFEST_PATH)
+}
+
+fn index_path() -> Result<VirtualPath, StorageError> {
+    VirtualPath::new(StorageScheme::User, INDEX_PATH)
+}
+
+fn js_message(value: wasm_bindgen::JsValue) -> String {
+    value.as_string().unwrap_or_else(|| format!("{value:?}"))
+}
+
+fn web_entry_key(entry: &ProjectEntryRef) -> String {
+    match entry {
+        ProjectEntryRef::Project { id } => id.to_string(),
+        ProjectEntryRef::Folder { path } => format!("folder:{}", path.as_str()),
+        ProjectEntryRef::Asset { id } => id.to_string(),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WebProjectError {
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Manifest(#[from] db::ProjectLayoutError),
+    #[error(transparent)]
+    ResourceSession(#[from] ProjectResourceSessionError),
+    #[error(transparent)]
+    ResourceOperation(#[from] crate::ProjectResourceOperationError),
+    #[error(transparent)]
+    Permission(#[from] cell_permission::PermissionError),
+    #[error(transparent)]
+    Command(#[from] crate::ProjectCommandError),
+    #[error("browser project service failed: {0}")]
+    Browser(String),
+    #[error("project name cannot be empty")]
+    InvalidProjectName,
+    #[error("web project index schema {actual} is unsupported; expected {expected}")]
+    UnsupportedIndexSchema { expected: u32, actual: u32 },
+    #[error("project {0} is not present in the browser project index")]
+    ProjectNotIndexed(ProjectId),
+    #[error("requested project {requested} differs from stored project {stored}")]
+    ProjectIdentityMismatch {
+        requested: ProjectId,
+        stored: ProjectId,
+    },
+    #[error("project already has a read-only session and cannot be silently upgraded")]
+    ExistingSessionReadOnly,
+    #[error("web project session is already executing another operation")]
+    SessionBusy,
+    #[error(
+        "another browser tab published project revision {observed:?}; current revision is {current:?}, dirty={dirty}"
+    )]
+    ExternalGeneration {
+        current: ProjectRevision,
+        observed: ProjectRevision,
+        dirty: bool,
+    },
+}

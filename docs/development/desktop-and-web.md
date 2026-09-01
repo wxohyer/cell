@@ -18,6 +18,24 @@ trunk serve
 
 详细说明见 [`app/cell_blueprint/README.md`](../../app/cell_blueprint/README.md)。
 
+## 统一 Cell Editor
+
+桌面端：
+
+```bash
+cargo run -p cell_editor
+```
+
+Web 端：
+
+```bash
+cd app/cell_editor
+trunk serve
+```
+
+Web 项目使用 IndexedDB 逻辑 `ProjectId`、Web Locks 单写者租约和 BroadcastChannel generation；
+浏览器下载文件不等同于“保存项目”。
+
 ## EUI 验证程序
 
 桌面端：

@@ -316,7 +316,7 @@ impl ProjectController {
             )) {
                 return outcome(format!("创建项目资源目录失败：{error}"));
             }
-            return self.open_project_path(&root, "创建项目");
+            self.open_project_path(&root, "创建项目")
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -333,7 +333,7 @@ impl ProjectController {
             let ProjectSelection::NativePath(path) = selection else {
                 return outcome("Desktop 项目打开需要原生 .cell 路径");
             };
-            return self.open_project_path(std::path::Path::new(&path), "打开项目");
+            self.open_project_path(std::path::Path::new(&path), "打开项目")
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -431,11 +431,11 @@ impl ProjectController {
                 }
             };
             let name = self.unique_child_name(&parent_key, stem, extension);
-            return self.execute(
+            self.execute(
                 ProjectCommand::CreateAsset { parent, name, kind },
                 label,
                 false,
-            );
+            )
         }
     }
 
@@ -532,7 +532,7 @@ impl ProjectController {
             if clipboard.cut && result.model_changed {
                 self.clipboard = None;
             }
-            return result;
+            result
         }
     }
 

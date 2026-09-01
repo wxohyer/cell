@@ -65,4 +65,5 @@ Copy。拖动资源时，全局浮层会让资源图标与名称跟随指针，�
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
 cargo test -p cell_editor
 cargo check -p cell_editor --target wasm32-unknown-unknown
+cd app/cell_editor && trunk serve
 ```

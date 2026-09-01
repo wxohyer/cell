@@ -69,13 +69,19 @@
 </Workbench>
 <Modal id="project-modal" class="ce-project-modal" open="false"
        dismiss-on-background="true" dismiss-on-escape="true">
+  <SizeBox width="560" height="500" padding="0">
   <Frame class="ce-project-dialog">
     <VBox class="ce-project-dialog-content">
       <Label class="ce-project-dialog-title" bind="project.dialog-title"/>
       <Label class="ce-project-dialog-message" bind="project.dialog-message"/>
-      <TextInput id="project-name-input" class="ce-project-name-input"
-                 placeholder="项目名称"/>
-      <ListView id="project-list" class="ce-project-list"/>
+      <SizeBox width="500" height="36" padding="0">
+        <TextInput id="project-name-input" class="ce-project-name-input"
+                   placeholder="项目名称"/>
+      </SizeBox>
+      <Label class="ce-project-list-caption" text="此浏览器中的项目"/>
+      <SizeBox width="500" height="210" padding="0">
+        <ListView id="project-list" class="ce-project-list"/>
+      </SizeBox>
       <HBox class="ce-project-dialog-actions">
         <Button id="project-dialog-cancel" class="ce-project-dialog-button"
                 text="取消" on-click="project-dialog-cancel"/>
@@ -84,5 +90,6 @@
       </HBox>
     </VBox>
   </Frame>
+  </SizeBox>
 </Modal>
 </VBox>

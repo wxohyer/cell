@@ -868,7 +868,7 @@ mod tests {
     use super::*;
     use crate::command::ProjectSelection;
     use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
-    use eui::Menu;
+    use eui::{ListView, Menu, Modal, TextInput};
     use eui_components::{ActivityGroup, SideBarHost};
     use eui_winit::PlatformKind;
 
@@ -936,6 +936,37 @@ mod tests {
                         .as_any()
                         .downcast_ref::<SideBarHost>()
                         .is_some_and(|host| host.pages().is_empty())
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn web_project_dialog_is_a_local_eui_overlay_with_name_and_project_list() {
+        let app = CellEditor::new();
+        let scene = app.declarative.runtime().scene();
+        assert!(
+            scene
+                .with_widget(app.ids.project_modal, |widget| {
+                    !widget
+                        .as_any()
+                        .downcast_ref::<Modal>()
+                        .expect("project-modal must reference Modal")
+                        .is_visible()
+                })
+                .unwrap()
+        );
+        assert!(
+            scene
+                .with_widget(app.ids.project_name_input, |widget| {
+                    widget.as_any().downcast_ref::<TextInput>().is_some()
+                })
+                .unwrap()
+        );
+        assert!(
+            scene
+                .with_widget(app.ids.project_list, |widget| {
+                    widget.as_any().downcast_ref::<ListView>().is_some()
                 })
                 .unwrap()
         );

@@ -44,13 +44,14 @@ Label { font-family: system-ui, sans-serif; }
 .ce-empty-panel { background: token(color.surface); border-color: none; }
 .ce-project-modal { padding: 28; mask-color: #000000a8; }
 .ce-project-dialog {
-  preferred-width: 520; preferred-height: 430; padding: 22 24;
+  padding: 22 24;
   background: token(color.surface); border-color: token(color.border); border-width: 1;
   corner-radius: 8;
 }
 .ce-project-dialog-content { spacing: 12; }
 .ce-project-dialog-title { color: token(color.text); font-size: 18; font-weight: 600; }
 .ce-project-dialog-message { color: token(color.muted); font-size: 12; }
+.ce-project-list-caption { color: token(color.muted); font-size: 11; }
 .ce-project-name-input {
   preferred-width: 470; min-height: 34; padding: 7 10;
   background: token(color.field); border-color: token(color.border);

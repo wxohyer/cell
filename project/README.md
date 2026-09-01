@@ -51,8 +51,12 @@ Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另
 cargo test -p cell_project
 cargo check -p cell_project --target wasm32-unknown-unknown
 # 需要与本机 Chrome 主版本匹配的 CHROMEDRIVER
-cargo test -p cell_project --target wasm32-unknown-unknown --test web_session
+CHROMEDRIVER=/path/to/chromedriver \
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test -p cell_project --target wasm32-unknown-unknown --test web_session
 ```
+
+`wasm-bindgen-test-runner` 的版本必须与当前锁定的 `wasm-bindgen` schema 完全一致。
 
 创建用于三个 Workbench 只读运行检查的临时工程：
 

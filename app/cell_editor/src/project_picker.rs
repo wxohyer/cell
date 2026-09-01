@@ -30,11 +30,11 @@ impl ProjectPicker for PlatformProjectPicker {
                     .set_title("打开 Cell 项目目录")
                     .pick_folder(),
             };
-            return selected.map_or(ProjectSelectionResult::Cancelled, |path| {
+            selected.map_or(ProjectSelectionResult::Cancelled, |path| {
                 ProjectSelectionResult::Selected(ProjectSelection::NativePath(
                     path.to_string_lossy().into_owned(),
                 ))
-            });
+            })
         }
         #[cfg(target_arch = "wasm32")]
         {

@@ -743,10 +743,11 @@ fn row_indent_guides(row: &RowInfo, style: &TreeViewStyle) -> Vec<[Vec2; 2]> {
         return Vec::new();
     }
     let root_content_x = row.content_x - row.depth as f32 * style.indent;
+    let indicator_center = style.toggle_size.max(style.icon_size) * 0.5;
     let gap_extension = style.row_spacing.max(0.0) * 0.5;
     (2..=row.depth)
         .map(|level| {
-            let x = root_content_x + level as f32 * style.indent - style.indent * 0.5;
+            let x = root_content_x + (level - 1) as f32 * style.indent + indicator_center;
             [
                 Vec2::new(x, row.bounds.min.y - gap_extension),
                 Vec2::new(x, row.bounds.max.y + gap_extension),
@@ -1135,9 +1136,9 @@ impl TreeViewStyle {
             font_size: 13.0,
             secondary_font_size: 11.0,
             text_padding: Vec2::new(6.0, 0.0),
-            indent: 16.0,
+            indent: 8.0,
             icon_size: 16.0,
-            icon_gap: 5.0,
+            icon_gap: 3.0,
             trailing_gap: 6.0,
             text_color: palette.text,
             secondary_text_color: palette.muted,
@@ -1324,9 +1325,9 @@ mod tests {
         tree.add_root(root);
         tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
 
-        assert_eq!(tree.style().indent, 16.0);
+        assert_eq!(tree.style().indent, 8.0);
         assert_eq!(tree.rows[0].bounds.min.x, tree.rows[1].bounds.min.x);
-        assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 16.0);
+        assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 8.0);
         assert_eq!(tree.rows[1].depth, 1);
     }
 
@@ -1380,6 +1381,7 @@ mod tests {
         let folder = &tree.rows[1];
         let nested = &tree.rows[2];
         let file = &tree.rows[3];
+        let root = &tree.rows[0];
         assert!(folder.toggle.is_some());
         assert!(folder.icon.is_none());
         assert!(file.toggle.is_none());
@@ -1389,8 +1391,11 @@ mod tests {
         ));
         let toggle = folder.toggle.unwrap();
         let toggle_center = (toggle.min + toggle.max) * 0.5;
+        let root_toggle = root.toggle.unwrap();
+        let root_toggle_center = (root_toggle.min + root_toggle.max) * 0.5;
         let icon = row_icon_bounds(file, tree.style());
         let icon_center = (icon.min + icon.max) * 0.5;
+        assert_eq!(folder.content_x, root_toggle_center.x);
         assert_eq!(toggle_center.x, icon_center.x);
         assert_eq!(folder.text_origin.x, file.text_origin.x);
         let nested_guide = row_indent_guides(nested, tree.style())[0];
@@ -1400,6 +1405,7 @@ mod tests {
             tree.style().indent
         );
         assert_eq!(tree.style().row_corner_radius, 4.0);
+        assert_eq!(tree.style().icon_gap, 3.0);
     }
 
     #[test]

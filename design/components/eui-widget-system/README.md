@@ -80,7 +80,7 @@
 | `Dropdown` | 触发器保持自身样式；浮层用 10 px 圆角和明确锚点 | closed、open-click、open-hover、manual、disabled |
 | `TabView` | 标签栏与内容面分层；选中标签使用 Accent 下划线 | default、hover、active、focus、disabled |
 | `ListView` | 32 px 行；选中面为 Accent 12% 透明度；支持辅助文字 | default、hover、selected、focus、disabled |
-| `TreeView` | VS Code 式 16 px 层级缩进；首级无竖线、后续同级竖线连续；Chevron/叶子图标共槽对齐；整行反馈使用 4 px 小圆角 | collapsed、expanded、hover、selected、focus |
+| `TreeView` | VS Code 式 8 px 层级缩进和 16 px 指示槽；首级无竖线、后续同级竖线连续；Chevron/叶子图标共槽对齐；整行反馈使用 4 px 小圆角 | collapsed、expanded、hover、selected、focus |
 | `Inspector` / `DetailsPanel` | 分类头、属性名列和编辑值列；稳定 40/60 比例 | collapsed、expanded、edited、error、readonly |
 | `ScrollView` | 6 px 轨道、4 px 静止滑块；悬停扩展至 8 px | rest、hover、drag、edge、disabled-axis |
 

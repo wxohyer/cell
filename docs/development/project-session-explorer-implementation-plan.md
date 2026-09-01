@@ -23,7 +23,7 @@
 
 - 每个任务完成后依次：格式检查、自动化测试、跨平台检查、实际运行、视觉/交互检查、提交；
 - 一次提交只改变一个可解释边界；
-- 当前三个应用继续独立布局，不引入共享 Scaffold；
+- 三个 Arena Workbench 继续独立布局，不引入共享 Scaffold；
 - 新旧写路径不能同时成为权威；双轨期只允许测试比较；
 - 失败、权限拒绝、dry-run 和 Revision 冲突必须零副作用；
 - 没有完成当前 Stop Gate 不进入下一任务；
@@ -422,9 +422,9 @@ Stop Gate：`cargo tree -p eui_components` 不出现 `db`、`cell_project` 或�
 修改：
 
 ```text
-app/cell_blueprint_workbench/{Cargo.toml,src/project_controller.rs,src/ui.rs,ui/*.xml,ui/*.css}
-app/cell_ui_workbench/{...}
-app/cell_scene_workbench/{...}
+arena/cell_blueprint_workbench/{Cargo.toml,src/project_controller.rs,src/ui.rs,ui/*.xml,ui/*.css}
+arena/cell_ui_workbench/{...}
+arena/cell_scene_workbench/{...}
 ```
 
 步骤：
@@ -666,7 +666,7 @@ Fixture 已通过。Scene Workbench 的工作区与属性摘要都投影同一 W
 2. 不复制 app 私有业务，必要时先提升为正式领域/组件 crate；
 3. 用同一 Fixture 做三编辑器交叉操作；
 4. 达到功能与视觉验收后运行一个完整里程碑；
-5. 将三个独立 app 移入 `arena/` 作为诊断入口；
+5. 将三个独立 app 移入 `arena/` 作为诊断入口（已完成）；
 6. 是否最终删除另行评审。
 
 Stop Gate：统一应用中只有一个 Explorer、一个 ProjectSession 和一个 HistoryState；项目格式未因 UI
@@ -682,7 +682,8 @@ refactor(app): move standalone editor workbenches to arena
 实现说明：采用批准建议名 `app/cell_editor`。统一 app 拥有独立 `ce-*` XML/CSS，不复用三个过渡
 app 的页面布局；只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个 History 和一个
 EditorRegistry。Blueprint/UI/Scene 三个 Adapter 注册到同一 Session，AssetKind 路由不会重开项目
-或重建 Undo。三个独立 app 暂时保留为领域开发和回归入口，移动/删除另行评审。
+或重建 Undo。三个独立 Workbench 已移入 `arena/`，保留为领域开发、视觉试炼和回归入口；成熟
+能力提升到正式 crate 后再由 `cell_editor` 集成，是否删除这些 Arena 应用另行评审。
 
 ## M8：恢复、外部变化、拖放与导入（已完成）
 

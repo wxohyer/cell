@@ -10,8 +10,8 @@
 
 ## 目标
 
-Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，后续将它们合并到一个
-项目级工作台。目标系统必须满足：
+Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workbench，并由
+`app/cell_editor` 提供统一项目级工作台。目标系统必须满足：
 
 - 一个打开的项目只有一个权威 `ProjectSession`；
 - 一个项目工作台只有一个 Explorer；
@@ -19,7 +19,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 - Explorer、Blueprint、UI、Scene 和后续编辑器的所有数据修改都经过同一事务入口；
 - 撤销/重做属于项目，而不是属于某个 View、Panel 或编辑器实例；
 - 重命名、移动和撤销不改变持久资源的 `AssetId`；
-- 三个应用在过渡期保留独立 XML/CSS，不共享页面布局；
+- 三个 Arena 应用保留独立 XML/CSS，不共享页面布局；
 - 统一应用只组合已验证的系统和编辑器，不通过复制状态完成合并。
 
 对应 Explorer 视觉稿见
@@ -33,7 +33,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 
 1. 新增正式 `cell_project` crate，负责项目会话编排，不把 `ProjectSession` 放入 `db` 或应用；
 2. 一个 `ProjectId` 在一个宿主进程中最多对应一个可写 `ProjectSession`；
-3. 当前三个独立应用使用同一会话契约，最终统一组合根只创建一个会话与一个 Explorer；
+3. 三个独立 Arena 应用使用同一会话契约，统一组合根只创建一个会话与一个 Explorer；
 4. 项目级写操作统一提交 `ProjectChangeSet`，并进入一个 `OperationHistory`；
 5. 领域编辑使用 `cell_semantics` 的类型化 Action，但由 `ProjectSession` 提供权限、Revision、
    事务和历史边界；
@@ -55,7 +55,7 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 | 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider；Blueprint、UI 与全新 Scene ProjectAdapter 已接入 | 最终统一 Editor Registry 尚未组合 |
 | TreeView | M3A 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer 组合 TextInput | 拖放和延迟子树协议由 M8/性能阶段实现 |
 | ProjectExplorer | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 多选、拖放、类型创建菜单和外部导入尚未实现 |
-| 应用 | 三个领域 Workbench 保留独立布局；M7 `cell_editor` 已组合一个 Session、Explorer、History 和 AssetKind EditorRegistry | M8 恢复/外部变化/DnD 后再进入发布验收 |
+| 应用 | 三个领域 Workbench 已迁入 `arena/` 并保留独立布局；`cell_editor` 组合一个 Session、Explorer、History 和 AssetKind EditorRegistry | Arena 成熟能力按提升门槛进入正式 crate，再由 `cell_editor` 集成 |
 | 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict 和 Web generation channel | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
 
 实现时必须先复现和核对这张表，不得把目标类型写成已存在 API。
@@ -84,8 +84,8 @@ Cell 当前分别开发 Blueprint、UI 与 3D Scene 三个 Workbench 应用，�
 
 ```mermaid
 flowchart TD
-    UnifiedApp["未来统一编辑器组合根"]
-    TransitionalApps["当前三个独立 Workbench 应用"]
+    UnifiedApp["app/cell_editor 统一编辑器组合根"]
+    TransitionalApps["Arena 三个独立 Workbench 试炼应用"]
     Explorer["eui_components::ProjectExplorer<br/>展示模型 + ExplorerAction"]
     Editors["Blueprint / UI / Scene Editors"]
     Project["cell_project::ProjectSession"]
@@ -180,13 +180,14 @@ AssetKind + SemanticName
 它不依赖 `cell_project`、`db` 或 `cell_storage`。应用把项目快照转换成 ViewModel，并把 Action
 交回 `ProjectSession`。
 
-### 三个独立应用与未来统一应用
+### 三个 Arena 试炼应用与统一应用
 
-- 当前三个应用保留独立 XML/CSS 和编辑器布局；
+- 三个 Arena 应用保留独立 XML/CSS 和编辑器布局；
 - 三者复用 `ProjectExplorer` 组件与 `ProjectSession` 系统契约；
-- 过渡期每个进程独立创建一个会话，但同一工程只允许一个可写会话；
-- 最终统一应用只创建一个 `ProjectSession` 和一个 Explorer；
+- 每个试炼进程独立创建一个会话，但同一工程只允许一个可写会话；
+- `cell_editor` 只创建一个 `ProjectSession` 和一个 Explorer；
 - 编辑器由 `EditorRegistry` 根据 `AssetKind` 选择，不通过复制 Explorer 或会话完成切换。
+- 成熟能力先提升到正式领域/系统/UI crate；`cell_editor` 不直接依赖 `arena/*`。
 
 ## ProjectSession
 
@@ -482,14 +483,14 @@ AssetKind -> EditorDescriptor {
 }
 ```
 
-当前三个应用：
+三个 Arena 试炼应用：
 
 - 共享 ProjectSession 与 ProjectExplorer 契约；
 - 各自只注册自身成熟的 EditorDescriptor；
 - 打开不支持的资源时产生明确 `OpenInEditor` 请求或只读通用预览；
 - 不复制项目数据、Explorer Model 或 History。
 
-最终统一应用：
+统一 `cell_editor`：
 
 - 一个 Workbench；
 - 一个 ProjectSession；
@@ -502,7 +503,7 @@ AssetKind -> EditorDescriptor {
 
 ## 单写者、外部变化与冲突
 
-### 过渡期三个进程
+### 三个 Arena 试炼进程
 
 第一阶段采用单写者租约：
 
@@ -512,7 +513,7 @@ AssetKind -> EditorDescriptor {
 - 异常退出后的租约回收必须结合 journal、宿主身份和超时；
 - 强制接管前先检查恢复状态并明确提示风险。
 
-### 最终统一进程
+### 统一 `cell_editor` 进程
 
 同一进程内通过 `ProjectId -> ProjectSessionHandle` 注册表保证唯一会话。打开同一项目只返回
 现有 Handle，不创建第二份 Catalog 或 History。
@@ -621,13 +622,13 @@ eui_components/src/
 ├── project_explorer.rs
 └── declarative.rs             # 注册 ProjectExplorer factory
 
-app/cell_*_workbench/src/
-├── project_controller.rs      # 过渡期 app 适配
+arena/cell_*_workbench/src/
+├── project_controller.rs      # Arena 试炼应用适配
 ├── editor_registry.rs
 └── ui.rs
 ```
 
-最终统一应用目录和名称在合并里程碑前单独评审，不在本文预先固定。
+统一组合根位于 `app/cell_editor`。
 
 ## 实施规划
 
@@ -726,7 +727,7 @@ Undo 后新操作清 Redo。运行并手工检查新建/重命名/删除/撤销�
 - 一个 ProjectSession、一个 Explorer、一个 EditorRegistry；
 - Blueprint/UI/Scene 作为不同 Editor View；
 - 统一打开、切换、保存、Undo/Redo 和关闭流程；
-- 保留三个独立应用作为有期限的诊断入口，或经评审后移入 `arena/`。
+- 三个独立应用移入 `arena/`，作为有期限的试炼与诊断入口。
 
 测试：跨三类资源打开、编辑、Undo/Redo、关闭重开、布局恢复、Desktop/Web 和真实视觉交互。
 
@@ -791,7 +792,7 @@ Undo 后新操作清 Redo。运行并手工检查新建/重命名/删除/撤销�
 | 第二进程 | 默认只读打开并说明当前写入者；不静默抢占租约 |
 | 删除保留 | 至少保留到 Undo 历史淘汰、Checkpoint/Revision 不可达且恢复窗口允许 GC；第一阶段不设置武断固定天数 |
 | 打开行为 | 单击 Preview，双击或 Enter 固定 Tab |
-| 三个独立应用 | 统一应用完成并通过一个完整里程碑后迁入 `arena/` 作为诊断入口；后续是否删除单独评审 |
+| 三个独立应用 | 已迁入 `arena/` 作为试炼和诊断入口；成熟能力提升到正式 crate 后由 `cell_editor` 集成，后续是否删除单独评审 |
 | M4 事务范围 | 先完成同一存储后端内的资源事务，再扩展到 Content 源文件与跨后端 staging |
 | 统一应用命名 | 延迟到 M7 开始前确认，避免提前固定组合根名称 |
 | ADR 与 UI 规范 | 使用 ADR-0017，并将已确认 Explorer 行为提升到 `docs/product/ui/project-explorer.md` |

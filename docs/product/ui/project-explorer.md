@@ -13,12 +13,12 @@
 - 参考：VS Code Explorer 的空间组织和文件操作逻辑
 
 本文是已批准的 UI 行为规范。M3/M4 已实现 `ProjectExplorer`、TreeView 扩展、资源事务和三个
-独立应用接入；领域编辑器与最终统一应用仍以 crate README、Cargo 和实际源码为准。
+Arena 独立应用接入；领域编辑器与统一应用仍以 crate README、Cargo 和实际源码为准。
 
 ## 目标
 
 - 一个项目工作台只显示一个 Explorer；
-- 在 Blueprint、UI、Scene 和最终统一应用中提供一致的项目资源浏览和操作；
+- 在 Blueprint、UI、Scene Arena 试炼应用和统一 `cell_editor` 中提供一致的项目资源浏览和操作；
 - 使用项目快照与稳定资源 ID，不把 Widget Tree 当作权威数据；
 - 所有修改输出语义 Action，并由项目事务系统执行；
 - 保留 VS Code Explorer 的熟悉性，同时表达 Cell 的类型化资源；
@@ -341,8 +341,8 @@ MVP 保留 Refresh 和 Collapse All，不立即加入完整搜索框。第二阶
 - Panel 宽度；
 - 是否显示系统文件。
 
-状态按 `ProjectId + app/view key` 保存到 `user://`。最终统一应用可以统一 key；过渡期三个应用
-可以保留不同视图状态，但共享权威项目数据和事务历史。
+状态按 `ProjectId + app/view key` 保存到 `user://`。统一 `cell_editor` 使用统一 key；三个 Arena
+应用可以保留不同视图状态，但共享权威项目数据和事务历史。
 
 ## 无障碍与语义
 
@@ -410,7 +410,7 @@ XML/CSS 仍属于各应用；ProjectExplorer 的内部交互和 ViewModel 契约
 5. 单文件删除默认确认，未来可以增加用户设置，但文件夹和多选始终确认；
 6. Open Editors 不进入 MVP，后续如有明确需求再单独评审；
 7. “显示系统文件”不进入 MVP，后续作为高级只读能力；
-8. 过渡期三个应用分别保存 Explorer 视图状态，最终统一应用使用统一 key；
+8. 三个 Arena 应用分别保存 Explorer 视图状态，`cell_editor` 使用统一 key；
 9. ProjectExplorer 开发前单独完成资源类型图标设计评审；
 10. 多选、树内拖放和外部导入进入 M8，不进入基础只读组件或 M4 基础事务。
 
@@ -426,4 +426,4 @@ XML/CSS 仍属于各应用；ProjectExplorer 的内部交互和 ViewModel 契约
 - [x] 1k/10k 节点性能 Fixture 已建立；
 - [ ] Desktop/Web 构建通过；
 - [ ] 三个独立应用完成视觉检查；
-- [ ] 最终统一应用验证只有一个 Explorer。
+- [ ] 统一 `cell_editor` 验证只有一个 Explorer。

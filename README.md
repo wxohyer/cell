@@ -11,7 +11,7 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 cargo run -p cell_blueprint
 ```
 
-运行三个 Workbench 编辑器壳层：
+运行三个 Arena Workbench 试炼应用：
 
 ```bash
 cargo run -p cell_blueprint_workbench
@@ -58,6 +58,7 @@ cargo test --workspace --all-targets
 | `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
 | `scene_editor/` | 轻量 Scene/Prefab 文档、稳定 Entity/Component ID 与项目适配 |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
+| `arena/cell_*_workbench/` | 三个领域编辑器的独立试炼与回归入口；成熟能力提升后由 `cell_editor` 集成 |
 | `animation/` | 动画曲线、序列和运行时调度 |
 | `perf/` | 与应用无关的性能样本、统计和报告格式 |
 | `app/` | 可执行应用与组合根 |

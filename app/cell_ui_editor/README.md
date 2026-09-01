@@ -44,8 +44,9 @@ The repository also includes `macos/Info.plist` so the binary can be wrapped
 as a standard macOS application for visual QA or distribution.
 
 The authoritative author document now lives in [`ui_editor`](../../ui_editor/README.md). This legacy
-app no longer owns Undo/Redo or a direct save path; project writes go through `cell_ui_workbench`
-and `ProjectSession`.
+app no longer owns Undo/Redo or a direct save path; project writes go through `ProjectSession`.
+Independent UI editor experiments run in `arena/cell_ui_workbench`, while mature capabilities are
+composed by [`cell_editor`](../cell_editor/README.md).
 
 All future editor layout changes should be made in the `.eui.xml` and
 `.eui.css` files; Rust remains responsible for document state, commands, and

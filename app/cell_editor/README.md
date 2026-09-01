@@ -1,6 +1,6 @@
 # Cell Editor
 
-`cell_editor` 是 Blueprint、UI、Scene 的统一组合根。它拥有独立 XML/CSS，不复用三个过渡应用的
+`cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS，不复用三个 Arena 试炼应用的
 页面布局；系统层只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个全局 History 和
 一个 EditorRegistry。
 
@@ -11,8 +11,17 @@ EditorRegistry 按 AssetKind 路由：
 - Scene / Prefab → `SceneProjectAdapter`；
 - 其它资源 → 通用 Asset Inspector。
 
-切换编辑器不会重新打开项目、复制 Explorer 树或重建 Undo 历史。三个独立 Workbench 仍保留为
-领域开发/回归应用。
+切换编辑器不会重新打开项目、复制 Explorer 树或重建 Undo 历史。三个独立 Workbench 位于
+`arena/cell_blueprint_workbench`、`arena/cell_ui_workbench` 和 `arena/cell_scene_workbench`，作为
+领域开发、视觉试炼和回归入口。
+
+## Arena 能力提升规则
+
+- Arena 可以保留各自独立的 XML/CSS 和快速试错界面；
+- 可复用领域能力先进入 `editor`、`ui_editor`、`scene_editor` 或 `cell_project`；
+- 可复用 UI 能力先进入 `eui_components`，但不提升编辑器专属页面布局；
+- `cell_editor` 只组合正式 crate，不依赖 `arena/*`；
+- 能力至少通过领域事务/Undo 回归、Desktop 实际交互和 wasm32 编译后，才进入统一编辑器。
 
 M8 增加 stale lease 恢复、checkpoint、Desktop 外部变化检测、Web generation channel，以及
 Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化时进入 Conflict，不静默覆盖。

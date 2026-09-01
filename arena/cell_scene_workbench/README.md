@@ -1,6 +1,6 @@
 # Cell Scene Workbench
 
-`cell_scene_workbench` 是 3D Scene 编辑器的新应用组合根。当前已接入共享的可写
+`cell_scene_workbench` 是 3D Scene 编辑器的 Arena 试炼与回归应用。当前已接入共享的可写
 `ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6S 已接入全新
 `scene_editor` 文档和 `SceneProjectAdapter`；它不迁移旧 `render::Scene` 或 ECS。实体、Transform、
 组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
@@ -25,7 +25,11 @@
 Blueprint、UI 编辑器共享页面结构。未来跨编辑器复用应位于文档存储、事务、撤销/重做和资源
 组织等系统层，而不是布局层。
 
-单一 ProjectSession、共享 Explorer、项目级事务历史和最终统一应用的已批准架构见
+验证成熟的 Scene/Prefab 领域能力应先提升到 `scene_editor`、`cell_project` 或
+`eui_components`，再由 [`app/cell_editor`](../../app/cell_editor/README.md) 组合；正式应用不依赖
+本 Arena crate。
+
+单一 ProjectSession、共享 Explorer、项目级事务历史和统一 `cell_editor` 的已批准架构见
 [`项目会话、单一 Explorer 与统一事务系统`](../../docs/architecture/project-session-explorer.md)。
 
 ## 运行

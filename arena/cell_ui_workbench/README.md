@@ -1,6 +1,7 @@
 # Cell UI Workbench
 
-`cell_ui_workbench` 是 UI 编辑器的新应用组合根。当前已接入共享的可写 `ProjectExplorer`、
+`cell_ui_workbench` 是 UI 编辑器的 Arena 试炼与回归应用。当前已接入共享的可写
+`ProjectExplorer`、
 `cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6U 已接入正式 `ui_editor` 文档与
 `UiProjectAdapter`：层级、属性、绑定、重组、删除和保存与 Explorer 共用同一历史；完整画布与
 Inspector 组合仍在后续产品阶段完成。
@@ -24,7 +25,10 @@ Inspector 组合仍在后续产品阶段完成。
 Blueprint、Scene 编辑器共享页面结构。未来跨编辑器复用应位于文档存储、事务、撤销/重做和
 资源组织等系统层，而不是布局层。
 
-单一 ProjectSession、共享 Explorer、项目级事务历史和最终统一应用的已批准架构见
+验证成熟的 UI 领域能力应先提升到 `ui_editor`、`cell_project` 或 `eui_components`，再由
+[`app/cell_editor`](../../app/cell_editor/README.md) 组合；正式应用不依赖本 Arena crate。
+
+单一 ProjectSession、共享 Explorer、项目级事务历史和统一 `cell_editor` 的已批准架构见
 [`项目会话、单一 Explorer 与统一事务系统`](../../docs/architecture/project-session-explorer.md)。
 
 ## 运行

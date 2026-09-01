@@ -160,6 +160,25 @@ impl ProjectController {
         &self.model
     }
 
+    pub fn has_open_project(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.session.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.model.can_undo
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.model.can_redo
+    }
+
+    pub fn can_paste(&self) -> bool {
+        self.clipboard.is_some()
+    }
+
     pub fn active_editor_status(&self) -> String {
         let descriptor = self.editor_registry.descriptor(self.active_editor);
         format!("{} · {}", descriptor.title, descriptor.summary)

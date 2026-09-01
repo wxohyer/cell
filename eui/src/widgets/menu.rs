@@ -280,6 +280,40 @@ impl Menu {
         find_item(&self.entries, key).map(|item| item.label.as_str())
     }
 
+    pub fn item_enabled(&self, key: &str) -> Option<bool> {
+        find_item(&self.entries, key).map(|item| item.enabled)
+    }
+
+    pub fn item_extra(&self, key: &str) -> Option<&str> {
+        find_item(&self.entries, key).and_then(|item| item.extra.as_deref())
+    }
+
+    pub fn set_item_enabled(&mut self, key: &str, enabled: bool) -> bool {
+        let Some(item) = find_item_mut(&mut self.entries, key) else {
+            return false;
+        };
+        if item.enabled == enabled {
+            return false;
+        }
+        item.enabled = enabled;
+        self.rebuild_rows();
+        self.sync_horizontal_popup();
+        true
+    }
+
+    pub fn set_item_extra(&mut self, key: &str, extra: Option<String>) -> bool {
+        let Some(item) = find_item_mut(&mut self.entries, key) else {
+            return false;
+        };
+        if item.extra == extra {
+            return false;
+        }
+        item.extra = extra;
+        self.rebuild_rows();
+        self.sync_horizontal_popup();
+        true
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.rows.clear();
@@ -1173,6 +1207,29 @@ fn find_item<'a>(entries: &'a [MenuEntry], key: &str) -> Option<&'a NavigationMe
             }
             MenuEntry::Group(group) => {
                 if let Some(item) = find_item(&group.children, key) {
+                    return Some(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_item_mut<'a>(
+    entries: &'a mut [MenuEntry],
+    key: &str,
+) -> Option<&'a mut NavigationMenuItem> {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) if item.key == key => return Some(item),
+            MenuEntry::SubMenu(menu) => {
+                if let Some(item) = find_item_mut(&mut menu.children, key) {
+                    return Some(item);
+                }
+            }
+            MenuEntry::Group(group) => {
+                if let Some(item) = find_item_mut(&mut group.children, key) {
                     return Some(item);
                 }
             }

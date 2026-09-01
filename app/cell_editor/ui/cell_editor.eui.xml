@@ -4,21 +4,21 @@
   <TitleBarMenu>
     <Menu id="title-menu" class="ce-title-menu" mode="horizontal" selectable="false">
       <SubMenu key="menu.file" label="文件">
-        <MenuItem key="file.new-project" label="创建项目"/>
-        <MenuItem key="file.open-project" label="打开项目"/>
-        <MenuItem key="file.save-project" label="保存项目"/>
+        <MenuItem key="file.new-project" label="创建项目" extra="Ctrl+Shift+N"/>
+        <MenuItem key="file.open-project" label="打开项目" extra="Ctrl+O"/>
+        <MenuItem key="file.save-project" label="保存项目" extra="Ctrl+S"/>
         <MenuDivider/>
-        <MenuItem key="file.new-blueprint" label="创建蓝图"/>
-        <MenuItem key="file.new-ui" label="创建 UI"/>
-        <MenuItem key="file.new-scene" label="创建场景"/>
+        <MenuItem key="file.new-blueprint" label="创建蓝图" extra="Ctrl+Alt+B"/>
+        <MenuItem key="file.new-ui" label="创建 UI" extra="Ctrl+Alt+U"/>
+        <MenuItem key="file.new-scene" label="创建场景" extra="Ctrl+Alt+S"/>
       </SubMenu>
       <SubMenu key="menu.edit" label="编辑">
-        <MenuItem key="edit.undo" label="撤销"/>
-        <MenuItem key="edit.redo" label="恢复"/>
+        <MenuItem key="edit.undo" label="撤销" extra="Ctrl+Z"/>
+        <MenuItem key="edit.redo" label="恢复" extra="Ctrl+Y"/>
         <MenuDivider/>
-        <MenuItem key="edit.cut" label="剪切"/>
-        <MenuItem key="edit.copy" label="复制"/>
-        <MenuItem key="edit.paste" label="粘贴"/>
+        <MenuItem key="edit.cut" label="剪切" extra="Ctrl+X"/>
+        <MenuItem key="edit.copy" label="复制" extra="Ctrl+C"/>
+        <MenuItem key="edit.paste" label="粘贴" extra="Ctrl+V"/>
       </SubMenu>
       <SubMenu key="menu.help" label="帮助">
         <MenuItem key="help.documentation" label="Cell 文档"/>

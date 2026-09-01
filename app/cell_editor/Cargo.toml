@@ -18,6 +18,7 @@ eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 editor = { path = "../../editor" }
+input = { path = "../../input" }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -34,3 +35,4 @@ wasm-bindgen = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+winit = { workspace = true }

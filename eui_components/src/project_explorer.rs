@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
-    EventState, SemanticsRole, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
-    UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
-    WidgetSemantics, WidgetUpdate,
+    ContextMenu, EventContext, EventState, MenuItem as ContextMenuItem, MenuItemId, PointerButton,
+    PointerEventKind, SemanticsRole, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
+    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
 use serde::{Deserialize, Serialize};
@@ -252,7 +254,7 @@ pub struct ProjectExplorer {
     id: WidgetId,
     model: ProjectExplorerModel,
     items: BTreeMap<String, ProjectExplorerItem>,
-    tree: TreeView,
+    tree_scroll: ScrollView,
     style: ProjectExplorerStyle,
     style_patch: ProjectExplorerStylePatch,
     bounds: Rect,
@@ -265,9 +267,23 @@ pub struct ProjectExplorer {
     pending_delete: Option<String>,
     multi_selected_keys: BTreeSet<String>,
     drag_keys: Vec<String>,
+    drag_candidate: Option<ProjectExplorerDragCandidate>,
+    drag_target: Option<String>,
+    pending_drop: Option<ProjectExplorerAction>,
+    context_menu: ContextMenu,
+    context_rename: MenuItemId,
+    context_delete: MenuItemId,
+    context_target: Option<String>,
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ProjectExplorerDragCandidate {
+    key: String,
+    origin: Vec2,
+    active: bool,
 }
 
 impl Default for ProjectExplorer {
@@ -278,11 +294,19 @@ impl Default for ProjectExplorer {
 
 impl ProjectExplorer {
     pub fn new() -> Self {
+        let theme = eui::Theme::default();
+        let mut tree = TreeView::new();
+        configure_tree_style(&mut tree, &theme);
+        let mut tree_scroll = ScrollView::with_content(Box::new(tree));
+        configure_scroll_style(&mut tree_scroll, &theme);
+        let mut context_menu = ContextMenu::themed();
+        let context_rename = context_menu.add_item(ContextMenuItem::new("重命名"));
+        let context_delete = context_menu.add_item(ContextMenuItem::new("删除"));
         Self {
             id: Uuid::new_v4(),
             model: ProjectExplorerModel::default(),
             items: BTreeMap::new(),
-            tree: TreeView::new(),
+            tree_scroll,
             style: ProjectExplorerStyle::default(),
             style_patch: ProjectExplorerStylePatch::default(),
             bounds: zero_rect(),
@@ -295,10 +319,31 @@ impl ProjectExplorer {
             pending_delete: None,
             multi_selected_keys: BTreeSet::new(),
             drag_keys: Vec::new(),
+            drag_candidate: None,
+            drag_target: None,
+            pending_drop: None,
+            context_menu,
+            context_rename,
+            context_delete,
+            context_target: None,
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    fn tree(&self) -> &TreeView {
+        self.tree_scroll
+            .content()
+            .and_then(|content| content.as_any().downcast_ref::<TreeView>())
+            .expect("ProjectExplorer ScrollView content must remain a TreeView")
+    }
+
+    fn tree_mut(&mut self) -> &mut TreeView {
+        self.tree_scroll
+            .content_mut()
+            .and_then(|content| content.as_any_mut().downcast_mut::<TreeView>())
+            .expect("ProjectExplorer ScrollView content must remain a TreeView")
     }
 
     pub fn model(&self) -> &ProjectExplorerModel {
@@ -306,15 +351,15 @@ impl ProjectExplorer {
     }
 
     pub fn tree_id(&self) -> WidgetId {
-        self.tree.id()
+        self.tree().id()
     }
 
     pub fn tree_state(&self) -> TreeViewState {
-        self.tree.state()
+        self.tree().state()
     }
 
     pub fn restore_tree_state(&mut self, state: &TreeViewState) {
-        self.tree.restore_state(state);
+        self.tree_mut().restore_state(state);
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -323,7 +368,7 @@ impl ProjectExplorer {
         &mut self,
         model: ProjectExplorerModel,
     ) -> Result<(), ProjectExplorerModelError> {
-        let previous_state = self.tree.state();
+        let previous_state = self.tree().state();
         let preserve_state = !self.items.is_empty();
         let mut items = BTreeMap::new();
         for item in &model.items {
@@ -342,9 +387,9 @@ impl ProjectExplorer {
             }
         }
         let roots = build_roots(&items)?;
-        self.tree.set_roots(roots);
+        self.tree_mut().set_roots(roots);
         if preserve_state {
-            self.tree.restore_state(&previous_state);
+            self.tree_mut().restore_state(&previous_state);
         }
         self.items = items;
         self.model = model;
@@ -383,7 +428,13 @@ impl ProjectExplorer {
         self.dirty = true;
     }
 
-    pub fn actions_from_ui(&self, action: &UiAction) -> Vec<ProjectExplorerAction> {
+    pub fn actions_from_ui(&mut self, action: &UiAction) -> Vec<ProjectExplorerAction> {
+        if action.source == self.id
+            && action.kind == UiActionKind::Moved
+            && matches!(&action.value, UiActionValue::Text(value) if value == "tree_drop")
+        {
+            return self.pending_drop.take().into_iter().collect();
+        }
         if action.source == self.rename_input.id() && action.kind == UiActionKind::Submitted {
             let Some(key) = self.rename_target.clone() else {
                 return Vec::new();
@@ -398,6 +449,32 @@ impl ProjectExplorer {
                 key,
                 name: name.clone(),
             }];
+        }
+        if action.source == self.context_menu.id() && action.kind == UiActionKind::SelectionChanged
+        {
+            let Some(target) = self.context_target.clone() else {
+                return Vec::new();
+            };
+            let selected = match &action.value {
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::StableId(id)),
+                    ..
+                } => Some(*id),
+                _ => None,
+            };
+            self.context_menu.set_visible(false);
+            self.context_target = None;
+            if selected == Some(self.context_rename) {
+                return self
+                    .begin_rename(target.clone())
+                    .then_some(ProjectExplorerAction::BeginRename { key: target })
+                    .into_iter()
+                    .collect();
+            }
+            if selected == Some(self.context_delete) {
+                return self.request_selected_delete_action().into_iter().collect();
+            }
+            return Vec::new();
         }
         if action.source == self.id && action.kind == UiActionKind::Activated {
             return match &action.value {
@@ -448,7 +525,7 @@ impl ProjectExplorer {
                 _ => Vec::new(),
             };
         }
-        if action.source != self.tree.id() {
+        if action.source != self.tree().id() {
             return Vec::new();
         }
         let Some(key) = selection_key(&action.value) else {
@@ -512,6 +589,10 @@ impl ProjectExplorer {
 
     pub fn rename_target(&self) -> Option<&str> {
         self.rename_target.as_deref()
+    }
+
+    pub fn rename_input_id(&self) -> WidgetId {
+        self.rename_input.id()
     }
 
     pub fn begin_selected_rename_action(&mut self) -> Option<ProjectExplorerAction> {
@@ -626,7 +707,7 @@ impl ProjectExplorer {
     }
 
     fn selected_key(&self) -> Option<String> {
-        self.tree.state().selected_key
+        self.tree().state().selected_key
     }
 
     fn selected_item(&self) -> Option<&ProjectExplorerItem> {
@@ -712,9 +793,71 @@ impl ProjectExplorer {
                 collapse(&mut node.children);
             }
         }
-        collapse(self.tree.roots_mut());
+        collapse(self.tree_mut().roots_mut());
         self.layout_dirty = true;
         self.dirty = true;
+    }
+
+    fn tree_key_at_pointer(&self, position: Vec2) -> Option<String> {
+        if !rect_contains(self.tree_scroll.viewport_rect(), position) {
+            return None;
+        }
+        self.tree()
+            .key_at(position + self.tree_scroll.scroll_offset())
+            .map(str::to_owned)
+    }
+
+    fn select_tree_key(&mut self, key: &str) {
+        let mut state = self.tree_state();
+        state.selected_key = Some(key.to_owned());
+        self.tree_mut().restore_state(&state);
+        self.multi_selected_keys.clear();
+    }
+
+    fn open_context_menu(&mut self, key: String, position: Vec2) {
+        self.select_tree_key(&key);
+        let item = self.items.get(&key);
+        let rename_enabled = item.is_some_and(|item| item.capabilities.rename);
+        let delete_enabled = item.is_some_and(|item| item.capabilities.delete);
+        for menu_item in self.context_menu.items_mut() {
+            if menu_item.id == self.context_rename {
+                menu_item.enabled = rename_enabled;
+                menu_item.label = "重命名".into();
+            } else if menu_item.id == self.context_delete {
+                menu_item.enabled = delete_enabled;
+                menu_item.label = if self.pending_delete.as_deref() == Some(key.as_str()) {
+                    "确认删除"
+                } else {
+                    "删除"
+                }
+                .into();
+            }
+        }
+        self.context_target = Some(key);
+        let preferred = self.context_menu.preferred_size();
+        let origin = Vec2::new(
+            position.x.clamp(
+                self.bounds.min.x,
+                (self.bounds.max.x - preferred.x).max(self.bounds.min.x),
+            ),
+            position.y.clamp(
+                self.bounds.min.y,
+                (self.bounds.max.y - preferred.y).max(self.bounds.min.y),
+            ),
+        );
+        self.context_menu.layout(origin, preferred);
+        self.context_menu.set_visible(true);
+        self.dirty = true;
+    }
+
+    fn valid_drop_target(&self, key: &str) -> bool {
+        !self.drag_keys.iter().any(|dragged| dragged == key)
+            && self.items.get(key).is_some_and(|item| {
+                matches!(
+                    item.kind,
+                    ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+                )
+            })
     }
 
     fn body_message(&self) -> Option<&str> {
@@ -746,7 +889,7 @@ impl Widget for ProjectExplorer {
         };
         Vec2::new(
             self.style.preferred_width,
-            self.style.header_height + rename_height + self.tree.preferred_size().y,
+            self.style.header_height + rename_height + self.tree().preferred_size().y,
         )
     }
 
@@ -769,7 +912,7 @@ impl Widget for ProjectExplorer {
             content_y += 30.0;
         }
         let tree_origin = Vec2::new(origin.x, content_y);
-        self.tree.layout(
+        self.tree_scroll.layout(
             tree_origin,
             Vec2::new(max_size.x, (self.bounds.max.y - content_y).max(0.0)),
         );
@@ -875,7 +1018,21 @@ impl Widget for ProjectExplorer {
                 Some((self.bounds.width() - 28.0).max(0.0)),
             );
         } else {
-            renderer.render_widget(&self.tree);
+            renderer.render_widget(&self.tree_scroll);
+            if let Some(target) = self.drag_target.as_deref()
+                && let Some(row) = self.tree().row_bounds_for_key(target)
+            {
+                let offset = self.tree_scroll.scroll_offset();
+                let translated = Rect::from_min_max(row.min - offset, row.max - offset);
+                if rect_intersects(translated, self.tree_scroll.viewport_rect()) {
+                    renderer.draw_rounded_rect(
+                        translated,
+                        CornerRadii::same(self.style.corner_radius),
+                        None,
+                        Some(eui::StrokeStyle::new(self.style.accent, 1.5)),
+                    );
+                }
+            }
         }
     }
 
@@ -919,6 +1076,103 @@ impl Widget for ProjectExplorer {
         update
     }
 
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Capture
+            && !(ctx.phase() == UiEventPhase::Target && ctx.target() == self.id)
+        {
+            return;
+        }
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        if pointer.button == PointerButton::Secondary
+            && pointer.kind == PointerEventKind::Down
+            && let Some(key) = self.tree_key_at_pointer(pointer.position)
+        {
+            self.open_context_menu(key, pointer.position);
+            ctx.request_paint();
+            return;
+        }
+        if pointer.button != PointerButton::Primary {
+            return;
+        }
+        match pointer.kind {
+            PointerEventKind::Down => {
+                if let Some(key) = self.tree_key_at_pointer(pointer.position) {
+                    self.drag_candidate = Some(ProjectExplorerDragCandidate {
+                        key,
+                        origin: pointer.position,
+                        active: false,
+                    });
+                }
+            }
+            PointerEventKind::Move => {
+                let should_start = self.drag_candidate.as_ref().is_some_and(|candidate| {
+                    !candidate.active
+                        && pointer.pressed
+                        && (pointer.position - candidate.origin).length_squared() >= 36.0
+                });
+                if should_start {
+                    let candidate_key = self.drag_candidate.as_ref().unwrap().key.clone();
+                    if !self.selected_keys().iter().any(|key| key == &candidate_key) {
+                        self.select_tree_key(&candidate_key);
+                    }
+                    self.drag_keys = self.selected_keys();
+                    if let Some(candidate) = &mut self.drag_candidate {
+                        candidate.active = true;
+                    }
+                    ctx.capture_pointer();
+                }
+                if self
+                    .drag_candidate
+                    .as_ref()
+                    .is_some_and(|candidate| candidate.active)
+                {
+                    self.drag_target = self
+                        .tree_key_at_pointer(pointer.position)
+                        .filter(|key| self.valid_drop_target(key));
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            PointerEventKind::Up => {
+                let candidate = self.drag_candidate.take();
+                if candidate.is_some_and(|candidate| candidate.active) {
+                    if let Some(destination_key) = self.drag_target.take() {
+                        let keys = std::mem::take(&mut self.drag_keys);
+                        self.pending_drop = Some(ProjectExplorerAction::DropEntries {
+                            keys,
+                            destination_key,
+                            copy: pointer.modifiers.alt || pointer.modifiers.control,
+                        });
+                        ctx.emit_action_value(
+                            UiActionKind::Moved,
+                            UiActionValue::Text("tree_drop".into()),
+                        );
+                    } else {
+                        self.drag_keys.clear();
+                    }
+                    self.dirty = true;
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            PointerEventKind::Cancel => {
+                if self.drag_candidate.take().is_some() {
+                    self.drag_keys.clear();
+                    self.drag_target = None;
+                    self.dirty = true;
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            PointerEventKind::Enter | PointerEventKind::Leave => {}
+        }
+    }
+
     fn is_focusable(&self) -> bool {
         false
     }
@@ -947,14 +1201,16 @@ impl Widget for ProjectExplorer {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.tree);
+        visitor(&self.tree_scroll);
+        visitor(&self.context_menu);
         if self.rename_target.is_some() {
             visitor(&self.rename_input);
         }
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.tree);
+        visitor(&mut self.tree_scroll);
+        visitor(&mut self.context_menu);
         if self.rename_target.is_some() {
             visitor(&mut self.rename_input);
         }
@@ -970,7 +1226,9 @@ impl Widget for ProjectExplorer {
                 style.header_height = value;
             }
             self.style = style;
-            self.tree.apply_theme(theme);
+            configure_tree_style(self.tree_mut(), theme);
+            configure_scroll_style(&mut self.tree_scroll, theme);
+            self.context_menu.apply_theme(theme);
             self.rename_input.apply_theme(theme);
             self.layout_dirty = true;
             self.dirty = true;
@@ -1130,6 +1388,37 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+fn rect_intersects(left: Rect, right: Rect) -> bool {
+    left.max.x >= right.min.x
+        && left.min.x <= right.max.x
+        && left.max.y >= right.min.y
+        && left.min.y <= right.max.y
+}
+
+fn configure_tree_style(tree: &mut TreeView, theme: &eui::Theme) {
+    let style = tree.style_mut();
+    *style = TreeViewStyle::from_theme(theme);
+    style.background = None;
+    style.border_color = None;
+    style.border_width = 0.0;
+    style.corner_radii = CornerRadii::ZERO;
+    style.focus_ring_width = 0.0;
+    style.min_width = 0.0;
+}
+
+fn configure_scroll_style(scroll: &mut ScrollView, theme: &eui::Theme) {
+    scroll.set_padding(Vec2::ZERO);
+    scroll.set_allow_horizontal_scroll(false);
+    scroll.set_allow_vertical_scroll(true);
+    let style = scroll.style_mut();
+    *style = PanelStyle::from_theme(theme);
+    style.background = None;
+    style.border_color = None;
+    style.border_width = 0.0;
+    style.corner_radii = CornerRadii::ZERO;
+    style.shadow = None;
+}
+
 fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
 }
@@ -1271,7 +1560,11 @@ mod tests {
             });
         }
         explorer.set_model(model).unwrap();
-        explorer.layout(Vec2::ZERO, Vec2::new(260.0, 700.0));
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: None,
+            expanded_keys: vec!["project".into(), "folder:Blueprints".into()],
+        });
+        explorer.layout(Vec2::ZERO, Vec2::new(260.0, 240.0));
         let mut font = eui::FontAtlas::default();
         let mut renderer = eui::Renderer::new(&mut font, None);
         explorer.render(&mut renderer);
@@ -1279,6 +1572,215 @@ mod tests {
 
         assert_eq!(explorer.visible_item_count(), 10_003);
         assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+        assert_eq!(explorer.tree_scroll.bounds().height(), 205.0);
+        assert!(explorer.tree_scroll.vertical_scroll_range() > 0.0);
+        assert_eq!(explorer.tree().style().border_color, None);
+        assert_eq!(explorer.tree().style().border_width, 0.0);
+    }
+
+    #[test]
+    fn secondary_click_opens_rename_delete_context_menu() {
+        let mut model = ready_model();
+        model.items[2].capabilities.rename = true;
+        model.items[2].capabilities.delete = true;
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: None,
+            expanded_keys: vec!["project".into(), "folder:Blueprints".into()],
+        });
+        let explorer_id = explorer.id();
+        let context_id = explorer.context_menu.id();
+        let mut scene = eui::UiScene::new(explorer);
+        let size = Vec2::new(260.0, 300.0);
+        scene.update(size, eui::UiInput::default());
+        let row = scene
+            .with_widget(explorer_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectExplorer>()
+                    .unwrap()
+                    .tree()
+                    .row_bounds_for_key("asset:player")
+                    .unwrap()
+            })
+            .unwrap();
+        let position = (row.min + row.max) * 0.5;
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                secondary_pointer_pressed: true,
+                ..eui::UiInput::default()
+            },
+        );
+
+        assert_eq!(scene.overlay_manager().entries().len(), 1);
+        let menu = scene
+            .with_widget(context_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ContextMenu>()
+                    .unwrap()
+                    .clone()
+            })
+            .unwrap();
+        assert!(menu.is_visible());
+        assert_eq!(
+            menu.items()
+                .iter()
+                .map(|item| (item.label.as_str(), item.enabled))
+                .collect::<Vec<_>>(),
+            vec![("重命名", true), ("删除", true)]
+        );
+
+        let rename_action = UiAction::new(context_id, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(
+                    scene
+                        .with_widget(explorer_id, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<ProjectExplorer>()
+                                .unwrap()
+                                .context_rename
+                        })
+                        .unwrap(),
+                )),
+            },
+        );
+        let mapped = scene
+            .with_widget_mut(explorer_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .unwrap()
+                    .actions_from_ui(&rename_action)
+            })
+            .unwrap();
+        assert_eq!(
+            mapped,
+            vec![ProjectExplorerAction::BeginRename {
+                key: "asset:player".into()
+            }]
+        );
+        assert_eq!(
+            scene
+                .with_widget(explorer_id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectExplorer>()
+                        .unwrap()
+                        .rename_target()
+                        .map(str::to_owned)
+                })
+                .flatten(),
+            Some("asset:player".into())
+        );
+    }
+
+    #[test]
+    fn pointer_drag_emits_transactional_tree_drop_action() {
+        let mut model = ready_model();
+        model.items[0].capabilities.create = true;
+        model.items[1].capabilities.create = true;
+        model.items[2].capabilities.duplicate = true;
+        model.items.push(ProjectExplorerItem {
+            key: "folder:UI".into(),
+            parent_key: Some("project".into()),
+            label: "UI".into(),
+            secondary: None,
+            tooltip: None,
+            kind: ProjectExplorerItemKind::Folder,
+            state: ProjectExplorerItemState::Clean,
+            capabilities: ProjectExplorerCapabilities {
+                create: true,
+                ..ProjectExplorerCapabilities::default()
+            },
+        });
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: Some("asset:player".into()),
+            expanded_keys: vec!["project".into(), "folder:Blueprints".into()],
+        });
+        let explorer_id = explorer.id();
+        let mut scene = eui::UiScene::new(explorer);
+        let size = Vec2::new(260.0, 320.0);
+        scene.update(size, eui::UiInput::default());
+        let (source, target) = scene
+            .with_widget(explorer_id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                (
+                    explorer.tree().row_bounds_for_key("asset:player").unwrap(),
+                    explorer.tree().row_bounds_for_key("folder:UI").unwrap(),
+                )
+            })
+            .unwrap();
+        let source = (source.min + source.max) * 0.5;
+        let target = (target.min + target.max) * 0.5;
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: source,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..eui::UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                ..eui::UiInput::default()
+            },
+        );
+        let dropped = scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                ..eui::UiInput::default()
+            },
+        );
+        let action = dropped
+            .actions
+            .iter()
+            .find(|action| action.source == explorer_id && action.kind == UiActionKind::Moved)
+            .cloned()
+            .expect("drag release should emit a ProjectExplorer move action");
+        let mapped = scene
+            .with_widget_mut(explorer_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .unwrap()
+                    .actions_from_ui(&action)
+            })
+            .unwrap();
+        assert_eq!(
+            mapped,
+            vec![ProjectExplorerAction::DropEntries {
+                keys: vec!["asset:player".into()],
+                destination_key: "folder:UI".into(),
+                copy: false,
+            }]
+        );
     }
 
     #[test]

@@ -40,6 +40,16 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前
 Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 
+常用快捷键遵循 Desktop 编辑器习惯：创建项目 `Cmd/Ctrl+Shift+N`、打开 `Cmd/Ctrl+O`、保存
+`Cmd/Ctrl+S`、撤销 `Cmd/Ctrl+Z`、恢复 `Cmd+Shift+Z` 或 `Ctrl+Y`，以及剪切/复制/粘贴的
+`Cmd/Ctrl+X/C/V`。Blueprint、UI、Scene 使用 `Cmd/Ctrl+Alt+B/U/S`。命令没有有效上下文时菜单项
+显示为禁用；History 为空时撤销/恢复默认置灰，并在事务后实时刷新。
+
+Project Explorer 使用无外框 TreeView 填满侧栏内容区，溢出后出现纵向滚动条。节点右键菜单提供
+重命名和两阶段确认删除；主键拖动到项目根或文件夹会提交 Move，按住 Alt/Control 拖动会提交
+Copy。单击 Blueprint/UI/Scene 资源会把中央工作区路由到对应编辑器状态；当前阶段只验证选择与
+路由响应，不实现完整编辑画布。
+
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
 cargo test -p cell_editor

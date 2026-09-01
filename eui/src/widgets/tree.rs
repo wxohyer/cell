@@ -388,6 +388,20 @@ impl TreeView {
             .map(|row| row.id)
     }
 
+    pub fn key_at(&self, position: Vec2) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| rect_contains(row.bounds, position) && row.enabled)
+            .map(|row| row.key.as_str())
+    }
+
+    pub fn row_bounds_for_key(&self, key: &str) -> Option<Rect> {
+        self.rows
+            .iter()
+            .find(|row| row.key == key)
+            .map(|row| row.bounds)
+    }
+
     pub fn update_interaction(&mut self, interaction: EventState) -> TreeViewEvent {
         let mut event = TreeViewEvent::default();
         let previous_selected = self.selected;

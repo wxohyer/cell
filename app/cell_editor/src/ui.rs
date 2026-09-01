@@ -12,6 +12,7 @@ use eui_winit::{
     EuiApplication, FrameOutput, NativeMenuGroup, NativeMenuItem, PlatformCapabilities,
     WindowChromeHitTest,
 };
+use input::{InputConfig, InputFrame};
 use math::Vec2;
 
 use crate::command::{
@@ -137,6 +138,7 @@ impl CellEditor {
                 ..WorkbenchStylePatch::default()
             });
         });
+        app.sync_command_states();
         app
     }
 
@@ -180,14 +182,14 @@ impl CellEditor {
             .unwrap_or(false)
     }
 
-    fn explorer_actions(&self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
+    fn explorer_actions(&mut self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
         self.declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.project_explorer, |widget| {
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.project_explorer, |widget| {
                 widget
-                    .as_any()
-                    .downcast_ref::<ProjectExplorer>()
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
                     .expect("project-explorer id must reference ProjectExplorer")
                     .actions_from_ui(action)
             })
@@ -223,6 +225,16 @@ impl CellEditor {
         self.with_workbench_mut(|workbench| {
             workbench.chrome_mut().status_left = outcome.status;
         });
+        let active_status = self.project_controller.active_editor_status();
+        self.declarative.view_model_mut().insert(
+            "editor.active-status".into(),
+            UiValue::Text(active_status.clone()),
+        );
+        self.declarative.view_model_mut().insert(
+            "editor.properties-empty".into(),
+            UiValue::Text(active_status),
+        );
+        self.sync_command_states();
     }
 
     fn command_context(&self) -> CellEditorCommandContext {
@@ -248,6 +260,12 @@ impl CellEditor {
             return false;
         };
         let mut context = self.command_context();
+        if !self
+            .commands
+            .is_enabled(command, &context, &self.project_controller)
+        {
+            return false;
+        }
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
@@ -286,6 +304,48 @@ impl CellEditor {
         };
         self.apply_project_outcome(outcome);
         true
+    }
+
+    fn sync_command_states(&mut self) {
+        let context = self.command_context();
+        let states = self
+            .commands
+            .groups()
+            .iter()
+            .flat_map(|group| group.commands.iter().copied())
+            .map(|command| {
+                (
+                    command,
+                    self.commands
+                        .is_enabled(command, &context, &self.project_controller),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.title_menu, |widget| {
+                let Some(menu) = widget.as_any_mut().downcast_mut::<eui::Menu>() else {
+                    return;
+                };
+                for (command, enabled) in states {
+                    menu.set_item_enabled(command.id(), enabled);
+                    menu.set_item_extra(command.id(), command.title_shortcut().map(str::to_owned));
+                }
+            });
+    }
+
+    fn text_editor_focused(&self) -> bool {
+        let scene = self.declarative.runtime().scene();
+        let focused = scene.focused_widget();
+        scene
+            .with_widget(self.ids.project_explorer, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectExplorer>()
+                    .is_some_and(|explorer| focused == Some(explorer.rename_input_id()))
+            })
+            .unwrap_or(false)
     }
 
     fn handle_editor_command(&mut self, command: &str) {
@@ -337,18 +397,50 @@ impl EuiApplication for CellEditor {
         self.declarative.runtime_mut()
     }
 
+    fn input_config() -> InputConfig {
+        CellEditorCommandRegistry::new().input_config()
+    }
+
+    fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        let Some(command) = self.commands.triggered_command(input) else {
+            return;
+        };
+        if self.text_editor_focused()
+            && matches!(
+                command,
+                crate::command::CellEditorCommand::Undo
+                    | crate::command::CellEditorCommand::Redo
+                    | crate::command::CellEditorCommand::Cut
+                    | crate::command::CellEditorCommand::Copy
+                    | crate::command::CellEditorCommand::Paste
+            )
+        {
+            return;
+        }
+        self.execute_command_id(command.id());
+    }
+
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         if self.platform.supports_native_menu() {
             self.commands
                 .groups()
                 .iter()
                 .map(|group| {
+                    let context = self.command_context();
                     NativeMenuGroup::new(
                         group.title,
-                        group
-                            .commands
-                            .iter()
-                            .map(|command| NativeMenuItem::new(command.id(), command.title())),
+                        group.commands.iter().map(|command| {
+                            let mut item = NativeMenuItem::new(command.id(), command.title())
+                                .with_enabled(self.commands.is_enabled(
+                                    *command,
+                                    &context,
+                                    &self.project_controller,
+                                ));
+                            if let Some(accelerator) = command.accelerator() {
+                                item = item.with_accelerator(accelerator);
+                            }
+                            item
+                        }),
                     )
                 })
                 .collect()
@@ -362,11 +454,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        if input.undo_requested() {
-            self.handle_explorer_action(ProjectExplorerAction::Undo);
-        } else if input.redo_requested() {
-            self.handle_explorer_action(ProjectExplorerAction::Redo);
-        }
         let shortcut_action = if input.rename_requested() {
             self.declarative.runtime_mut().scene_mut().with_widget_mut(
                 self.ids.project_explorer,
@@ -634,6 +721,19 @@ mod tests {
         assert_eq!(groups[0].items.len(), 6);
         assert_eq!(groups[1].items.len(), 5);
         assert_eq!(groups[2].items.len(), 2);
+        let save = groups[0]
+            .items
+            .iter()
+            .find(|item| item.command == "file.save-project")
+            .unwrap();
+        assert!(!save.enabled);
+        assert_eq!(save.accelerator.as_deref(), Some("CmdOrCtrl+S"));
+        let undo = groups[1]
+            .items
+            .iter()
+            .find(|item| item.command == "edit.undo")
+            .unwrap();
+        assert!(!undo.enabled);
         assert!(
             app.declarative
                 .runtime()
@@ -655,7 +755,11 @@ mod tests {
             let scene = app.declarative.runtime().scene();
             let menu_bounds = scene
                 .with_widget(app.ids.title_menu, |widget| {
-                    assert!(widget.as_any().downcast_ref::<Menu>().is_some());
+                    let menu = widget.as_any().downcast_ref::<Menu>().unwrap();
+                    assert_eq!(menu.item_enabled("file.save-project"), Some(false));
+                    assert_eq!(menu.item_enabled("edit.undo"), Some(false));
+                    assert_eq!(menu.item_enabled("edit.redo"), Some(false));
+                    assert_eq!(menu.item_extra("file.open-project"), Some("Ctrl+O"));
                     widget.bounds()
                 })
                 .unwrap();
@@ -710,8 +814,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(status, "Cell 文档：docs/README.md");
-        assert!(app.execute_command_id("file.save-project"));
-        assert!(app.execute_command_id("edit.undo"));
+        assert!(!app.execute_command_id("file.save-project"));
+        assert!(!app.execute_command_id("edit.undo"));
         assert!(!app.execute_command_id("unknown.command"));
     }
 
@@ -750,6 +854,20 @@ mod tests {
         assert!(app.execute_command_id("file.new-scene"));
         assert!(app.execute_command_id("file.save-project"));
         assert!(app.project_controller.model().can_undo);
+        let (undo_enabled, redo_enabled) = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.title_menu, |widget| {
+                let menu = widget.as_any().downcast_ref::<Menu>().unwrap();
+                (
+                    menu.item_enabled("edit.undo"),
+                    menu.item_enabled("edit.redo"),
+                )
+            })
+            .unwrap();
+        assert_eq!(undo_enabled, Some(true));
+        assert_eq!(redo_enabled, Some(false));
         assert!(
             app.project_controller
                 .model()
@@ -770,6 +888,68 @@ mod tests {
                 .items
                 .iter()
                 .any(|item| item.kind == eui_components::ProjectExplorerItemKind::Scene)
+        );
+        let ui_key = app
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| item.kind == eui_components::ProjectExplorerItemKind::UiDocument)
+            .unwrap()
+            .key
+            .clone();
+        app.handle_explorer_action(ProjectExplorerAction::OpenPreview { key: ui_key });
+        assert!(
+            matches!(
+                app.declarative
+                    .view_model()
+                    .get("editor.active-status"),
+                Some(UiValue::Text(status)) if status.contains("UI Editor")
+            ),
+            "clicking a UI resource should route the center workspace to UI"
+        );
+        let blueprint_key = app
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| item.kind == eui_components::ProjectExplorerItemKind::Blueprint)
+            .unwrap()
+            .key
+            .clone();
+        app.handle_explorer_action(ProjectExplorerAction::OpenPreview {
+            key: blueprint_key.clone(),
+        });
+        assert!(matches!(
+            app.declarative
+                .view_model()
+                .get("editor.active-status"),
+            Some(UiValue::Text(status)) if status.contains("Blueprint")
+        ));
+        let ui_folder = app
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| {
+                item.kind == eui_components::ProjectExplorerItemKind::Folder && item.label == "UI"
+            })
+            .unwrap()
+            .key
+            .clone();
+        app.handle_explorer_action(ProjectExplorerAction::DropEntries {
+            keys: vec![blueprint_key.clone()],
+            destination_key: ui_folder.clone(),
+            copy: false,
+        });
+        assert_eq!(
+            app.project_controller
+                .model()
+                .items
+                .iter()
+                .find(|item| item.key == blueprint_key)
+                .and_then(|item| item.parent_key.as_deref()),
+            Some(ui_folder.as_str())
         );
 
         drop(app);

@@ -43,6 +43,8 @@ use winit::{
 pub struct NativeMenuItem {
     pub command: String,
     pub title: String,
+    pub enabled: bool,
+    pub accelerator: Option<String>,
 }
 
 impl NativeMenuItem {
@@ -50,7 +52,19 @@ impl NativeMenuItem {
         Self {
             command: command.into(),
             title: title.into(),
+            enabled: true,
+            accelerator: None,
         }
+    }
+
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn with_accelerator(mut self, accelerator: impl Into<String>) -> Self {
+        self.accelerator = Some(accelerator.into());
+        self
     }
 }
 
@@ -355,7 +369,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.effective_title_bar_style(),
     ))?;
     #[cfg(target_os = "macos")]
-    let native_menu_groups = state.app.native_menu_groups();
+    let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
     let mut native_menu = None;
     let mut scheduler = FrameScheduler::default();
@@ -428,6 +442,24 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         #[cfg(not(target_os = "macos"))]
         Event::UserEvent(event) => match event {},
         Event::AboutToWait => {
+            #[cfg(target_os = "macos")]
+            {
+                let latest = state.app.native_menu_groups();
+                if latest != native_menu_groups {
+                    native_menu_groups = latest;
+                    native_menu = if native_menu_groups.is_empty() {
+                        None
+                    } else {
+                        match install_macos_menu(&native_menu_groups) {
+                            Ok(menu) => Some(menu),
+                            Err(error) => {
+                                log::error!("failed to refresh macOS application menu: {error}");
+                                None
+                            }
+                        }
+                    };
+                }
+            }
             scheduler.request_redraw_if_due(&window);
             target.set_control_flow(scheduler.control_flow());
         }
@@ -467,7 +499,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         },
     )]);
     #[cfg(target_os = "macos")]
-    let native_menu_groups = windows
+    let mut native_menu_groups = windows
         .get(&primary_window)
         .expect("primary window was just inserted")
         .state
@@ -633,6 +665,24 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         #[cfg(not(target_os = "macos"))]
         Event::UserEvent(event) => match event {},
         Event::AboutToWait => {
+            #[cfg(target_os = "macos")]
+            if let Some(primary) = windows.get(&primary_window) {
+                let latest = primary.state.app.native_menu_groups();
+                if latest != native_menu_groups {
+                    native_menu_groups = latest;
+                    native_menu = if native_menu_groups.is_empty() {
+                        None
+                    } else {
+                        match install_macos_menu(&native_menu_groups) {
+                            Ok(menu) => Some(menu),
+                            Err(error) => {
+                                log::error!("failed to refresh macOS application menu: {error}");
+                                None
+                            }
+                        }
+                    };
+                }
+            }
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
                 host.scheduler.request_redraw_if_due(&host.state.window);
@@ -678,7 +728,13 @@ fn install_macos_menu(groups: &[NativeMenuGroup]) -> anyhow::Result<muda::Menu> 
     for group in groups {
         let submenu = Submenu::new(&group.title, true);
         for item in &group.items {
-            submenu.append(&MenuItem::with_id(&item.command, &item.title, true, None))?;
+            let accelerator = item.accelerator.as_deref().map(str::parse).transpose()?;
+            submenu.append(&MenuItem::with_id(
+                &item.command,
+                &item.title,
+                item.enabled,
+                accelerator,
+            ))?;
         }
         menu.append(&submenu)?;
     }
@@ -1519,6 +1575,15 @@ mod tests {
             overlay.title_bar_style_for(PlatformCapabilities::for_platform(PlatformKind::Web)),
             WindowTitleBarStyle::System
         );
+    }
+
+    #[test]
+    fn native_menu_item_carries_dynamic_state_and_accelerator() {
+        let item = NativeMenuItem::new("edit.undo", "Undo")
+            .with_enabled(false)
+            .with_accelerator("CmdOrCtrl+Z");
+        assert!(!item.enabled);
+        assert_eq!(item.accelerator.as_deref(), Some("CmdOrCtrl+Z"));
     }
 
     #[test]

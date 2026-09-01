@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use eui_components::ProjectExplorerAction;
+use input::{InputConfig, InputFrame};
 
 use crate::project_controller::{
     ProjectAssetTemplate, ProjectController, ProjectControllerOutcome,
@@ -57,6 +58,40 @@ impl CellEditorCommand {
             Self::Paste => "粘贴",
             Self::Documentation => "Cell 文档",
             Self::About => "关于 Cell Editor",
+        }
+    }
+
+    pub const fn accelerator(self) -> Option<&'static str> {
+        match self {
+            Self::NewProject => Some("CmdOrCtrl+Shift+N"),
+            Self::OpenProject => Some("CmdOrCtrl+O"),
+            Self::SaveProject => Some("CmdOrCtrl+S"),
+            Self::NewBlueprint => Some("CmdOrCtrl+Alt+B"),
+            Self::NewUi => Some("CmdOrCtrl+Alt+U"),
+            Self::NewScene => Some("CmdOrCtrl+Alt+S"),
+            Self::Undo => Some("CmdOrCtrl+Z"),
+            Self::Redo => Some("CmdOrCtrl+Shift+Z"),
+            Self::Cut => Some("CmdOrCtrl+X"),
+            Self::Copy => Some("CmdOrCtrl+C"),
+            Self::Paste => Some("CmdOrCtrl+V"),
+            Self::Documentation | Self::About => None,
+        }
+    }
+
+    pub const fn title_shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::NewProject => Some("Ctrl+Shift+N"),
+            Self::OpenProject => Some("Ctrl+O"),
+            Self::SaveProject => Some("Ctrl+S"),
+            Self::NewBlueprint => Some("Ctrl+Alt+B"),
+            Self::NewUi => Some("Ctrl+Alt+U"),
+            Self::NewScene => Some("Ctrl+Alt+S"),
+            Self::Undo => Some("Ctrl+Z"),
+            Self::Redo => Some("Ctrl+Y"),
+            Self::Cut => Some("Ctrl+X"),
+            Self::Copy => Some("Ctrl+C"),
+            Self::Paste => Some("Ctrl+V"),
+            Self::Documentation | Self::About => None,
         }
     }
 }
@@ -149,6 +184,123 @@ impl CellEditorCommandRegistry {
         COMMAND_GROUPS
     }
 
+    pub fn input_config(&self) -> InputConfig {
+        InputConfig::from_ron_str(
+            r#"(
+                contexts: [(
+                    name: "cell-editor-shortcuts",
+                    priority: 1000,
+                    enabled: true,
+                    actions: [
+                        (name: "shortcut.command", bindings: [
+                            (type: "keyboard", key: "SuperLeft"),
+                            (type: "keyboard", key: "SuperRight"),
+                            (type: "keyboard", key: "ControlLeft"),
+                            (type: "keyboard", key: "ControlRight"),
+                        ]),
+                        (name: "shortcut.shift", bindings: [
+                            (type: "keyboard", key: "ShiftLeft"),
+                            (type: "keyboard", key: "ShiftRight"),
+                        ]),
+                        (name: "shortcut.alt", bindings: [
+                            (type: "keyboard", key: "AltLeft"),
+                            (type: "keyboard", key: "AltRight"),
+                        ]),
+                        (name: "file.new-project", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                            (type: "chord", action: "shortcut.shift"),
+                        ], bindings: [(type: "keyboard", key: "KeyN")]),
+                        (name: "file.open-project", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyO")]),
+                        (name: "file.save-project", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyS")]),
+                        (name: "file.new-blueprint", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                            (type: "chord", action: "shortcut.alt"),
+                        ], bindings: [(type: "keyboard", key: "KeyB")]),
+                        (name: "file.new-ui", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                            (type: "chord", action: "shortcut.alt"),
+                        ], bindings: [(type: "keyboard", key: "KeyU")]),
+                        (name: "file.new-scene", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                            (type: "chord", action: "shortcut.alt"),
+                        ], bindings: [(type: "keyboard", key: "KeyS")]),
+                        (name: "edit.undo", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyZ")]),
+                        (name: "edit.redo", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                            (type: "chord", action: "shortcut.shift"),
+                        ], bindings: [(type: "keyboard", key: "KeyZ")]),
+                        (name: "edit.redo-alternate", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyY")]),
+                        (name: "edit.cut", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyX")]),
+                        (name: "edit.copy", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyC")]),
+                        (name: "edit.paste", consume: true, triggers: [
+                            (type: "chord", action: "shortcut.command"),
+                        ], bindings: [(type: "keyboard", key: "KeyV")]),
+                    ],
+                )],
+            )"#,
+        )
+        .expect("Cell Editor shortcut configuration must remain valid")
+    }
+
+    pub fn triggered_command(&self, input: &InputFrame) -> Option<CellEditorCommand> {
+        for command in [
+            CellEditorCommand::NewProject,
+            CellEditorCommand::OpenProject,
+            CellEditorCommand::NewBlueprint,
+            CellEditorCommand::NewUi,
+            CellEditorCommand::NewScene,
+            CellEditorCommand::SaveProject,
+            CellEditorCommand::Redo,
+            CellEditorCommand::Undo,
+            CellEditorCommand::Cut,
+            CellEditorCommand::Copy,
+            CellEditorCommand::Paste,
+        ] {
+            if input.just_triggered(command.id()) {
+                return Some(command);
+            }
+        }
+        input
+            .just_triggered("edit.redo-alternate")
+            .then_some(CellEditorCommand::Redo)
+    }
+
+    pub fn is_enabled(
+        &self,
+        command: CellEditorCommand,
+        context: &CellEditorCommandContext,
+        project: &ProjectController,
+    ) -> bool {
+        match command {
+            CellEditorCommand::NewProject
+            | CellEditorCommand::OpenProject
+            | CellEditorCommand::Documentation
+            | CellEditorCommand::About => true,
+            CellEditorCommand::SaveProject
+            | CellEditorCommand::NewBlueprint
+            | CellEditorCommand::NewUi
+            | CellEditorCommand::NewScene => project.has_open_project(),
+            CellEditorCommand::Undo => project.can_undo(),
+            CellEditorCommand::Redo => project.can_redo(),
+            CellEditorCommand::Cut | CellEditorCommand::Copy => {
+                !context.selected_entries.is_empty()
+            }
+            CellEditorCommand::Paste => project.can_paste(),
+        }
+    }
+
     pub fn execute(
         &self,
         command: CellEditorCommand,
@@ -212,6 +364,8 @@ fn status(message: impl Into<String>) -> ProjectControllerOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use input::{InputEvent, InputManager};
+    use winit::{event::ElementState, keyboard::KeyCode};
 
     #[test]
     fn registry_resolves_every_stable_command_id_once() {
@@ -229,6 +383,51 @@ mod tests {
             }
         }
         assert_eq!(registry.resolve("unknown.command"), None);
+        let config = registry.input_config();
+        let action_names = config.contexts[0]
+            .action_configs()
+            .map(|action| action.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(action_names.contains(&"file.new-project"));
+        assert!(action_names.contains(&"file.open-project"));
+        assert!(action_names.contains(&"file.save-project"));
+        assert!(action_names.contains(&"edit.undo"));
+        assert!(action_names.contains(&"edit.redo"));
+        assert_eq!(
+            CellEditorCommand::NewProject.accelerator(),
+            Some("CmdOrCtrl+Shift+N")
+        );
+        assert_eq!(CellEditorCommand::Redo.title_shortcut(), Some("Ctrl+Y"));
+    }
+
+    #[test]
+    fn common_shortcuts_trigger_the_registered_commands() {
+        let registry = CellEditorCommandRegistry::new();
+        let mut input = InputManager::new();
+        input.apply_config(registry.input_config()).unwrap();
+
+        input.handle_input_event(InputEvent::keyboard(
+            KeyCode::ControlLeft,
+            ElementState::Pressed,
+        ));
+        input.handle_input_event(InputEvent::keyboard(
+            KeyCode::ShiftLeft,
+            ElementState::Pressed,
+        ));
+        input.handle_input_event(InputEvent::keyboard(KeyCode::KeyN, ElementState::Pressed));
+        let frame = input.next_frame();
+        assert_eq!(
+            registry.triggered_command(&frame),
+            Some(CellEditorCommand::NewProject)
+        );
+
+        input.handle_input_event(InputEvent::keyboard(KeyCode::KeyN, ElementState::Released));
+        input.handle_input_event(InputEvent::keyboard(KeyCode::KeyZ, ElementState::Pressed));
+        let frame = input.next_frame();
+        assert_eq!(
+            registry.triggered_command(&frame),
+            Some(CellEditorCommand::Redo)
+        );
     }
 
     #[test]

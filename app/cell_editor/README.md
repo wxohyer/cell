@@ -47,8 +47,9 @@ Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版�
 
 Project Explorer 使用无外框 TreeView 填满侧栏内容区，溢出后出现纵向滚动条。节点右键菜单提供
 重命名和两阶段确认删除；主键拖动到项目根或文件夹会提交 Move，按住 Alt/Control 拖动会提交
-Copy。单击 Blueprint/UI/Scene 资源会把中央工作区路由到对应编辑器状态；当前阶段只验证选择与
-路由响应，不实现完整编辑画布。
+Copy。拖动资源时，全局浮层会让资源图标与名称跟随指针，可接收的文件夹以整行强调色显示落点。
+单击 Blueprint/UI/Scene 资源会把中央工作区路由到对应编辑器状态；当前阶段只验证选择与路由响应，
+不实现完整编辑画布。
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor

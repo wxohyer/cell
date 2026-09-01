@@ -2,10 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
-    ContextMenu, EventContext, EventState, MenuItem as ContextMenuItem, MenuItemId, PointerButton,
-    PointerEventKind, SemanticsRole, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
-    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    ContextMenu, EventContext, EventState, MenuItem as ContextMenuItem, MenuItemId,
+    OverlayDescriptor, OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton,
+    PointerEventKind, SemanticsRole, StrokeStyle, TextInput, TreeNode, TreeNodeIcon, TreeView,
+    TreeViewState, TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind,
+    UiEventPhase, UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+    WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
 use serde::{Deserialize, Serialize};
@@ -283,6 +285,8 @@ pub struct ProjectExplorer {
 struct ProjectExplorerDragCandidate {
     key: String,
     origin: Vec2,
+    position: Vec2,
+    copy: bool,
     active: bool,
 }
 
@@ -860,6 +864,20 @@ impl ProjectExplorer {
             })
     }
 
+    fn drag_preview_bounds(&self) -> Option<Rect> {
+        let candidate = self
+            .drag_candidate
+            .as_ref()
+            .filter(|candidate| candidate.active)?;
+        let item = self.items.get(&candidate.key)?;
+        let count_width = if self.drag_keys.len() > 1 { 24.0 } else { 0.0 };
+        let copy_width = if candidate.copy { 18.0 } else { 0.0 };
+        let width = (item.label.chars().count() as f32 * 7.0 + 38.0 + count_width + copy_width)
+            .clamp(112.0, 280.0);
+        let origin = candidate.position + Vec2::new(12.0, 12.0);
+        Some(Rect::from_min_max(origin, origin + Vec2::new(width, 28.0)))
+    }
+
     fn body_message(&self) -> Option<&str> {
         if self.model.items.is_empty()
             || matches!(
@@ -1024,16 +1042,118 @@ impl Widget for ProjectExplorer {
             {
                 let offset = self.tree_scroll.scroll_offset();
                 let translated = Rect::from_min_max(row.min - offset, row.max - offset);
-                if rect_intersects(translated, self.tree_scroll.viewport_rect()) {
+                let viewport = self.tree_scroll.viewport_rect();
+                if rect_intersects(translated, viewport) {
+                    let target_bounds = Rect::from_min_max(
+                        Vec2::new(viewport.min.x, translated.min.y.max(viewport.min.y)),
+                        Vec2::new(viewport.max.x, translated.max.y.min(viewport.max.y)),
+                    );
+                    let accent = self.style.accent;
                     renderer.draw_rounded_rect(
-                        translated,
+                        target_bounds,
                         CornerRadii::same(self.style.corner_radius),
-                        None,
-                        Some(eui::StrokeStyle::new(self.style.accent, 1.5)),
+                        Some(Color32::from_rgba_unmultiplied(
+                            accent.r(),
+                            accent.g(),
+                            accent.b(),
+                            38,
+                        )),
+                        Some(StrokeStyle::new(accent, 1.0)),
                     );
                 }
             }
         }
+    }
+
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        self.drag_preview_bounds().map(|bounds| OverlayDescriptor {
+            kind: OverlayKind::DragPreview,
+            bounds,
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: false,
+            creates_stacking_context: false,
+        })
+    }
+
+    fn render_overlay(&self, renderer: &mut eui::Renderer) {
+        let (Some(candidate), Some(bounds)) = (&self.drag_candidate, self.drag_preview_bounds())
+        else {
+            return;
+        };
+        let Some(item) = self.items.get(&candidate.key) else {
+            return;
+        };
+        let accent = self.style.accent;
+        renderer.draw_rounded_rect(
+            bounds,
+            CornerRadii::same(4.0),
+            Some(self.style.hover),
+            Some(StrokeStyle::new(
+                if self.drag_target.is_some() {
+                    accent
+                } else {
+                    self.style.border
+                },
+                1.0,
+            )),
+        );
+        renderer.draw_text(
+            bounds.min + Vec2::new(8.0, 7.0),
+            drag_icon_glyph(&item.kind),
+            if self.drag_target.is_some() {
+                accent
+            } else {
+                self.style.muted
+            },
+            11.0,
+            Some(22.0),
+        );
+        let mut trailing_width = 8.0;
+        if candidate.copy {
+            let badge = Rect::from_min_max(
+                Vec2::new(bounds.max.x - 18.0, bounds.min.y + 6.0),
+                Vec2::new(bounds.max.x - 6.0, bounds.min.y + 18.0),
+            );
+            renderer.draw_rounded_rect(badge, CornerRadii::same(6.0), Some(accent), None);
+            renderer.draw_text(
+                badge.min + Vec2::new(2.5, 0.5),
+                "+",
+                self.style.background,
+                10.0,
+                Some(9.0),
+            );
+            trailing_width += 18.0;
+        }
+        if self.drag_keys.len() > 1 {
+            let right = bounds.max.x - trailing_width;
+            let badge = Rect::from_min_max(
+                Vec2::new(right - 18.0, bounds.min.y + 6.0),
+                Vec2::new(right, bounds.min.y + 18.0),
+            );
+            renderer.draw_rounded_rect(
+                badge,
+                CornerRadii::same(6.0),
+                Some(self.style.pressed),
+                None,
+            );
+            renderer.draw_text(
+                badge.min + Vec2::new(3.0, 1.0),
+                &self.drag_keys.len().to_string(),
+                self.style.text,
+                9.0,
+                Some(13.0),
+            );
+            trailing_width += 24.0;
+        }
+        renderer.draw_text(
+            bounds.min + Vec2::new(28.0, 8.0),
+            &item.label,
+            self.style.text,
+            11.0,
+            Some((bounds.width() - 32.0 - trailing_width).max(0.0)),
+        );
     }
 
     fn apply_event_state(
@@ -1102,6 +1222,8 @@ impl Widget for ProjectExplorer {
                     self.drag_candidate = Some(ProjectExplorerDragCandidate {
                         key,
                         origin: pointer.position,
+                        position: pointer.position,
+                        copy: pointer.modifiers.alt || pointer.modifiers.control,
                         active: false,
                     });
                 }
@@ -1123,11 +1245,13 @@ impl Widget for ProjectExplorer {
                     }
                     ctx.capture_pointer();
                 }
-                if self
+                if let Some(candidate) = self
                     .drag_candidate
-                    .as_ref()
-                    .is_some_and(|candidate| candidate.active)
+                    .as_mut()
+                    .filter(|candidate| candidate.active)
                 {
+                    candidate.position = pointer.position;
+                    candidate.copy = pointer.modifiers.alt || pointer.modifiers.control;
                     self.drag_target = self
                         .tree_key_at_pointer(pointer.position)
                         .filter(|key| self.valid_drop_target(key));
@@ -1328,8 +1452,12 @@ fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
             1.75,
         );
     }
-    TreeNodeIcon::glyph(match kind {
-        ProjectExplorerItemKind::ProjectRoot => unreachable!(),
+    TreeNodeIcon::glyph(drag_icon_glyph(kind))
+}
+
+fn drag_icon_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
+    match kind {
+        ProjectExplorerItemKind::ProjectRoot => "▣",
         ProjectExplorerItemKind::Folder => "▱",
         ProjectExplorerItemKind::Blueprint => "B",
         ProjectExplorerItemKind::UiDocument => "U",
@@ -1347,7 +1475,7 @@ fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
         ProjectExplorerItemKind::Custom(_) => "C",
         ProjectExplorerItemKind::Loading => "…",
         ProjectExplorerItemKind::Error => "!",
-    })
+    }
 }
 
 fn item_badge(state: ProjectExplorerItemState) -> Option<&'static str> {
@@ -1747,6 +1875,41 @@ mod tests {
                 ..eui::UiInput::default()
             },
         );
+        let preview = scene
+            .overlay_manager()
+            .entries()
+            .iter()
+            .find(|entry| entry.owner == explorer_id && entry.kind == OverlayKind::DragPreview)
+            .cloned()
+            .expect("active tree drag should register a global drag preview");
+        assert_eq!(preview.pointer_policy, OverlayPointerPolicy::PassThrough);
+        assert_eq!(preview.bounds.min, target + Vec2::new(12.0, 12.0));
+        let preview_mesh = scene
+            .with_widget(explorer_id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                let mut font = eui::FontAtlas::default();
+                let mut renderer = eui::Renderer::new(&mut font, None);
+                explorer.render_overlay(&mut renderer);
+                renderer.into_mesh()
+            })
+            .unwrap();
+        assert!(!preview_mesh.vertices.is_empty());
+        assert!(!preview_mesh.glyphs.is_empty());
+        let (drag_target, drag_label, drag_icon) = scene
+            .with_widget(explorer_id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                let candidate = explorer.drag_candidate.as_ref().unwrap();
+                let item = explorer.items.get(&candidate.key).unwrap();
+                (
+                    explorer.drag_target.clone(),
+                    item.label.clone(),
+                    drag_icon_glyph(&item.kind),
+                )
+            })
+            .unwrap();
+        assert_eq!(drag_target.as_deref(), Some("folder:UI"));
+        assert_eq!(drag_label, "Player");
+        assert_eq!(drag_icon, "B");
         let dropped = scene.update(
             size,
             eui::UiInput {
@@ -1757,6 +1920,11 @@ mod tests {
                 }),
                 ..eui::UiInput::default()
             },
+        );
+        assert!(
+            scene.overlay_manager().entries().iter().all(|entry| {
+                entry.owner != explorer_id || entry.kind != OverlayKind::DragPreview
+            })
         );
         let action = dropped
             .actions

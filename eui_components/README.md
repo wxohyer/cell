@@ -122,8 +122,9 @@ splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目�
 
 `ProjectExplorer` 的 TreeView 位于无边框 `ScrollView` 中：视口始终填满宿主，内容高度超过视口
 时显示编辑器风格滚动条。右键菜单只输出 Rename/Delete 语义，主键拖放输出包含稳定资源 key、目标
-文件夹和 Copy/Move 意图的 `DropEntries`；真正的事务、权限、引用检查和 Undo 仍由应用交给
-`ProjectSession`。
+文件夹和 Copy/Move 意图的 `DropEntries`。拖动越过阈值后，资源类型图标、名称、数量与 Copy 标记
+会进入全局 `DragPreview` 层并跟随指针；可接收的项目根/文件夹以整行强调色反馈落点。真正的事务、
+权限、引用检查和 Undo 仍由应用交给 `ProjectSession`。
 
 声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
 `CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay`、`EditorWorkspaceShell` 和

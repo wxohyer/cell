@@ -309,15 +309,16 @@ M8 已实现平台无关的多选、drag payload、Drop Move/Copy 和外部 Impo
 
 - 树内拖动默认 Move；
 - 按住 Option/Ctrl 复制；
-- 文件夹 Drop Target 显示整行反馈；
+- 超过拖动阈值后，资源类型图标、名称、多选数量和 Copy 标记进入全局 `DragPreview` 并跟随指针；
+- 文件夹 Drop Target 显示整行强调色反馈；
 - 同级排序不改变按名称排序策略，除非未来引入手动排序；
 - 外部文件拖入执行 Import，不直接复制到最终目录；
 - 大文件导入支持进度和取消；
 - 多项拖放只形成一个 ChangeSet；
 - 不能放入自身后代、只读目录或无权限目标。
 
-Desktop/Web 宿主的原生文件选择器、拖动预览和进度浮层继续作为平台 UI 适配，不改变 Explorer
-Action 或 ProjectSession 契约。
+Desktop/Web 宿主的原生文件选择器和进度浮层继续作为平台 UI 适配，不改变 Explorer Action 或
+ProjectSession 契约；树内拖动预览由共享 `ProjectExplorer` 保持跨平台一致。
 
 ## 过滤与搜索
 

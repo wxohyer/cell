@@ -6,11 +6,12 @@ use crate::skybox_presets::{
 use animation::io::gltf::load_skins_from_file;
 use animation::skeletal::SkeletalAnimator;
 use eui::{
-    Button, ButtonEvent, Label, Panel, SharedFontAtlas, Slider, UiFrame, UiRuntime, WidgetId,
+    Button, Label, Panel, SharedFontAtlas, SharedUiMesh, Slider, UiActionKind, UiActionValue,
+    UiFrame, UiRuntime, Widget, WidgetId,
 };
 use input::{InputFrame, InputManager};
 use log::{error, info, warn};
-use math::{Point3, UiMesh, Vec2, Vec3};
+use math::{Point3, Vec2, Vec3};
 use render::core::context::RenderContext;
 use render::playground::{
     CameraUniformRaw, ModelBounds, PlaygroundRenderer, RenderMode, SkyboxMeshMode, SkyboxMode,
@@ -1092,53 +1093,61 @@ impl PlaygroundUi {
 
     fn process_events(&mut self, frame: &UiFrame) -> UiActions {
         let mut actions = UiActions::default();
-        for (id, event) in &frame.button_events {
-            if !matches!(event, ButtonEvent::Clicked) {
+        for event in &frame.actions {
+            if event.kind == UiActionKind::Activated {
+                if event.source == self.controller_button {
+                    actions.toggle_controller = true;
+                } else if event.source == self.render_mode_button {
+                    actions.toggle_render_mode = true;
+                } else if event.source == self.model_button {
+                    actions.cycle_model = true;
+                } else if event.source == self.skybox_button {
+                    actions.cycle_skybox = true;
+                }
                 continue;
             }
-            if *id == self.controller_button {
-                actions.toggle_controller = true;
-            } else if *id == self.render_mode_button {
-                actions.toggle_render_mode = true;
-            } else if *id == self.model_button {
-                actions.cycle_model = true;
-            } else if *id == self.skybox_button {
-                actions.cycle_skybox = true;
-            }
-        }
-        let mut center_changed = false;
-        let mut dome_radius_changed = false;
-        for (id, response) in &frame.slider_events {
-            if !response.changed {
+            if event.kind != UiActionKind::ValueChanged {
                 continue;
             }
+            let value = match &event.value {
+                UiActionValue::Number(value) => Some(*value as f32),
+                _ => None,
+            };
+            if value.is_none() {
+                continue;
+            }
+            let value = value.unwrap();
             if let Some(axis) = self
                 .center_sliders
                 .iter()
-                .position(|slider_id| slider_id == id)
+                .position(|slider_id| *slider_id == event.source)
             {
-                self.current_center[axis] = response.value;
-                center_changed = true;
+                self.current_center[axis] = value;
+                actions.projection_center = Some(self.current_center);
+                actions.projection_changed = true;
                 self.refresh_projection_label(axis, true);
-            } else if *id == self.dome_radius_slider {
-                self.current_dome_radius = response.value;
-                dome_radius_changed = true;
+                continue;
+            }
+            if event.source == self.dome_radius_slider {
+                self.current_dome_radius = value;
+                actions.projection_dome_radius = Some(self.current_dome_radius);
+                actions.projection_changed = true;
                 self.refresh_dome_radius_label();
             }
-        }
-        if center_changed {
-            actions.projection_center = Some(self.current_center);
-            actions.projection_changed = true;
-        }
-        if dome_radius_changed {
-            actions.projection_dome_radius = Some(self.current_dome_radius);
-            actions.projection_changed = true;
         }
         actions
     }
 
-    fn render(&mut self, size: Vec2) -> UiMesh {
+    fn render(&mut self, size: Vec2) -> SharedUiMesh {
         self.runtime.render(size)
+    }
+
+    fn root_panel(&mut self) -> Option<&mut Panel> {
+        self.runtime
+            .scene_mut()
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<Panel>()
     }
 
     fn set_mode(&mut self, mode: ControllerMode) {

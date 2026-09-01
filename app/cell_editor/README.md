@@ -1,7 +1,7 @@
 # Cell Editor
 
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS，不复用三个 Arena 试炼应用的
-页面布局；系统层只创建一个 DesktopProjectSession、一个 ProjectExplorer、一个全局 History 和
+页面布局；系统层只创建一个平台 ProjectSession、一个 ProjectExplorer、一个全局 History 和
 一个 EditorRegistry。
 
 EditorRegistry 按 AssetKind 路由：
@@ -40,9 +40,11 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 
-“创建项目 / 打开项目”命令接受显式项目路径；Desktop 菜单通过原生 Save/Folder Dialog 补全路径，
-再创建或打开真实 `.cell` 工作区。Web 使用 IndexedDB 逻辑项目身份，不把浏览器下载路径伪装成本地
-目录；对应 Web 会话适配器仍需独立实现。“保存项目”创建持久 Checkpoint；“创建蓝图 / UI / 场景”
+“创建项目 / 打开项目”命令接受平台项目选择；Desktop 菜单通过原生 Save/Folder Dialog 补全路径，
+再创建或打开真实 `.cell` 工作区。Web 使用 EUI 项目对话框和 IndexedDB 逻辑 `ProjectId`，通过
+`WebProjectSessionRegistry` 创建、列举和重新打开项目，不把浏览器下载路径伪装成本地目录。
+Web 的 IndexedDB 操作通过异步任务队列返回 UI，并在等待期间保持宿主帧更新。“保存项目”创建持久
+Checkpoint；“创建蓝图 / UI / 场景”
 在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前
 Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 

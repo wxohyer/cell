@@ -3,6 +3,7 @@
 mod command;
 mod editor_registry;
 mod project_controller;
+#[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
 mod ui;
 

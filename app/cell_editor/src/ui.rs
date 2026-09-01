@@ -4,6 +4,8 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, ThemeDefinition, UiActionKind,
     UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
 };
+#[cfg(target_arch = "wasm32")]
+use eui::{ListItem, ListItemId, ListView, Modal, TextInput};
 use eui_components::{
     ActivityBar, ProjectExplorer, ProjectExplorerAction, Workbench, WorkbenchStylePatch,
     register_declarative_factories,
@@ -15,18 +17,21 @@ use eui_winit::{
 use input::{InputConfig, InputFrame};
 use math::Vec2;
 
+#[cfg(target_arch = "wasm32")]
+use crate::command::{CellEditorCommand, ProjectSelection};
 use crate::command::{
     CellEditorCommandContext, CellEditorCommandExecution, CellEditorCommandRegistry,
-    ProjectPathPurpose,
+    ProjectSelectionPurpose,
 };
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
-use crate::project_picker::{PlatformProjectPathPicker, ProjectPathPicker, ProjectPathSelection};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::project_picker::{PlatformProjectPicker, ProjectPicker, ProjectSelectionResult};
 
 pub const APPLICATION_NAME: &str = "Cell Editor";
 const LAYOUT_XML: &str = include_str!("../ui/cell_editor.eui.xml");
 const LAYOUT_CSS: &str = include_str!("../ui/cell_editor.eui.css");
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct CellEditorIds {
     workbench: WidgetId,
@@ -36,6 +41,11 @@ struct CellEditorIds {
     panel: WidgetId,
     project_explorer: WidgetId,
     title_menu: WidgetId,
+    project_modal: WidgetId,
+    project_name_input: WidgetId,
+    project_list: WidgetId,
+    project_dialog_cancel: WidgetId,
+    project_dialog_confirm: WidgetId,
 }
 
 pub struct CellEditor {
@@ -44,7 +54,12 @@ pub struct CellEditor {
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     commands: CellEditorCommandRegistry,
-    project_picker: Box<dyn ProjectPathPicker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    project_picker: Box<dyn ProjectPicker>,
+    #[cfg(target_arch = "wasm32")]
+    project_dialog: Option<ProjectSelectionPurpose>,
+    #[cfg(target_arch = "wasm32")]
+    web_project_items: Vec<(ListItemId, db::ProjectId)>,
 }
 
 impl CellEditor {
@@ -53,12 +68,23 @@ impl CellEditor {
     }
 
     fn new_with_platform(platform: PlatformCapabilities) -> Self {
-        Self::new_with_platform_and_picker(platform, Box::new(PlatformProjectPathPicker))
+        #[cfg(not(target_arch = "wasm32"))]
+        return Self::new_with_platform_and_picker(platform, Box::new(PlatformProjectPicker));
+        #[cfg(target_arch = "wasm32")]
+        return Self::new_with_platform_inner(platform);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn new_with_platform_and_picker(
         platform: PlatformCapabilities,
-        project_picker: Box<dyn ProjectPathPicker>,
+        project_picker: Box<dyn ProjectPicker>,
+    ) -> Self {
+        Self::new_with_platform_inner(platform, project_picker)
+    }
+
+    fn new_with_platform_inner(
+        platform: PlatformCapabilities,
+        #[cfg(not(target_arch = "wasm32"))] project_picker: Box<dyn ProjectPicker>,
     ) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
@@ -84,6 +110,14 @@ impl CellEditor {
                     UiValue::Text(
                         "Scene Editor · Hierarchy、Component、Prefab 与 Transform".into(),
                     ),
+                ),
+                (
+                    "project.dialog-title".into(),
+                    UiValue::Text("打开 Web 项目".into()),
+                ),
+                (
+                    "project.dialog-message".into(),
+                    UiValue::Text("浏览器项目保存在 IndexedDB 中".into()),
                 ),
             ]),
             theme,
@@ -122,7 +156,12 @@ impl CellEditor {
             platform,
             project_controller,
             commands: CellEditorCommandRegistry::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             project_picker,
+            #[cfg(target_arch = "wasm32")]
+            project_dialog: None,
+            #[cfg(target_arch = "wasm32")]
+            web_project_items: Vec::new(),
         };
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -201,8 +240,17 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        #[cfg(target_arch = "wasm32")]
+        if outcome.project_list_changed {
+            self.sync_web_project_list();
+        }
         if outcome.model_changed || outcome.finish_rename {
             let model = self.project_controller.model().clone();
+            #[cfg(target_arch = "wasm32")]
+            let restored_tree_state = outcome
+                .project_list_changed
+                .then(|| self.project_controller.restored_tree_state())
+                .flatten();
             self.declarative.runtime_mut().scene_mut().with_widget_mut(
                 self.ids.project_explorer,
                 |widget| {
@@ -217,6 +265,10 @@ impl CellEditor {
                     }
                     if outcome.finish_rename {
                         explorer.finish_rename();
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(state) = &restored_tree_state {
+                        explorer.restore_tree_state(state);
                     }
                 },
             );
@@ -258,6 +310,7 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        #[allow(unused_mut)]
         let mut context = self.command_context();
         if !self
             .commands
@@ -265,32 +318,39 @@ impl CellEditor {
         {
             return false;
         }
+        #[allow(unused_mut)]
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
-        if let CellEditorCommandExecution::NeedsProjectPath(purpose) = execution {
+        if let CellEditorCommandExecution::NeedsProjectSelection(purpose) = execution {
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.open_web_project_dialog(purpose);
+                return true;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             match self.project_picker.pick(purpose) {
-                ProjectPathSelection::Selected(path) => {
+                ProjectSelectionResult::Selected(selection) => {
                     context = self.command_context();
                     match purpose {
-                        ProjectPathPurpose::Create => context.new_project_path = Some(path),
-                        ProjectPathPurpose::Open => context.open_project_path = Some(path),
+                        ProjectSelectionPurpose::Create => context.new_project = Some(selection),
+                        ProjectSelectionPurpose::Open => context.open_project = Some(selection),
                     }
                     execution =
                         self.commands
                             .execute(command, context, &mut self.project_controller);
                 }
-                ProjectPathSelection::Cancelled => {
+                ProjectSelectionResult::Cancelled => {
                     execution = CellEditorCommandExecution::Completed(ProjectControllerOutcome {
                         status: match purpose {
-                            ProjectPathPurpose::Create => "已取消创建项目",
-                            ProjectPathPurpose::Open => "已取消打开项目",
+                            ProjectSelectionPurpose::Create => "已取消创建项目",
+                            ProjectSelectionPurpose::Open => "已取消打开项目",
                         }
                         .into(),
                         ..ProjectControllerOutcome::default()
                     });
                 }
-                ProjectPathSelection::Unsupported(message) => {
+                ProjectSelectionResult::Unsupported(message) => {
                     execution = CellEditorCommandExecution::Completed(ProjectControllerOutcome {
                         status: message,
                         ..ProjectControllerOutcome::default()
@@ -359,6 +419,177 @@ impl CellEditor {
         self.apply_project_outcome(outcome);
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn open_web_project_dialog(&mut self, purpose: ProjectSelectionPurpose) {
+        self.project_dialog = Some(purpose);
+        let (title, message, name, name_enabled) = match purpose {
+            ProjectSelectionPurpose::Create => (
+                "创建 Web 项目",
+                "项目会保存在当前浏览器的 IndexedDB 中。",
+                "Untitled",
+                true,
+            ),
+            ProjectSelectionPurpose::Open => {
+                ("打开 Web 项目", "选择此浏览器中已有的逻辑项目。", "", false)
+            }
+        };
+        self.declarative
+            .view_model_mut()
+            .insert("project.dialog-title".into(), UiValue::Text(title.into()));
+        self.declarative.view_model_mut().insert(
+            "project.dialog-message".into(),
+            UiValue::Text(message.into()),
+        );
+        self.declarative.apply_bindings();
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_name_input,
+            |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<TextInput>()
+                    .expect("project-name-input must reference TextInput");
+                input.set_text(name);
+                input.set_enabled(name_enabled);
+                input.clear_error();
+            },
+        );
+        self.sync_web_project_list();
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_modal,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Modal>()
+                    .expect("project-modal must reference Modal")
+                    .set_visible(true);
+            },
+        );
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_web_project_list(&mut self) {
+        let projects = self.project_controller.web_projects().to_vec();
+        let mut mapping = Vec::with_capacity(projects.len());
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_list,
+            |widget| {
+                let list = widget
+                    .as_any_mut()
+                    .downcast_mut::<ListView>()
+                    .expect("project-list must reference ListView");
+                list.clear_items();
+                for project in projects {
+                    let id = list.add_item(
+                        ListItem::new(project.name)
+                            .with_key(project.project_id.to_string())
+                            .with_secondary(format!("ProjectId {}", project.project_id)),
+                    );
+                    mapping.push((id, project.project_id));
+                }
+                list.set_selected(mapping.first().map(|(id, _)| *id));
+            },
+        );
+        self.web_project_items = mapping;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn confirm_web_project_dialog(&mut self) {
+        let Some(purpose) = self.project_dialog else {
+            return;
+        };
+        let selection = match purpose {
+            ProjectSelectionPurpose::Create => {
+                let name = self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(self.ids.project_name_input, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<TextInput>()
+                            .expect("project-name-input must reference TextInput")
+                            .text()
+                            .trim()
+                            .to_owned()
+                    })
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        self.ids.project_name_input,
+                        |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<TextInput>()
+                                .expect("project-name-input must reference TextInput")
+                                .set_error("请输入项目名称");
+                        },
+                    );
+                    return;
+                }
+                ProjectSelection::WebProjectName(name)
+            }
+            ProjectSelectionPurpose::Open => {
+                let selected = self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(self.ids.project_list, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<ListView>()
+                            .expect("project-list must reference ListView")
+                            .selected()
+                    })
+                    .flatten();
+                let Some(project) = selected.and_then(|selected| {
+                    self.web_project_items
+                        .iter()
+                        .find(|(item, _)| *item == selected)
+                        .map(|(_, project)| *project)
+                }) else {
+                    self.declarative.view_model_mut().insert(
+                        "project.dialog-message".into(),
+                        UiValue::Text("请选择一个项目".into()),
+                    );
+                    self.declarative.apply_bindings();
+                    return;
+                };
+                ProjectSelection::WebProject(project)
+            }
+        };
+        self.close_web_project_dialog();
+        let command = match purpose {
+            ProjectSelectionPurpose::Create => CellEditorCommand::NewProject,
+            ProjectSelectionPurpose::Open => CellEditorCommand::OpenProject,
+        };
+        let mut context = self.command_context();
+        match purpose {
+            ProjectSelectionPurpose::Create => context.new_project = Some(selection),
+            ProjectSelectionPurpose::Open => context.open_project = Some(selection),
+        }
+        if let CellEditorCommandExecution::Completed(outcome) =
+            self.commands
+                .execute(command, context, &mut self.project_controller)
+        {
+            self.apply_project_outcome(outcome);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn close_web_project_dialog(&mut self) {
+        self.project_dialog = None;
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_modal,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Modal>()
+                    .expect("project-modal must reference Modal")
+                    .set_visible(false);
+            },
+        );
+    }
+
     fn persist_explorer_state(&self) {
         if let Some(state) =
             self.declarative
@@ -419,6 +650,10 @@ impl EuiApplication for CellEditor {
         self.execute_command_id(command.id());
     }
 
+    fn needs_continuous_redraw(&self) -> bool {
+        self.project_controller.has_pending_operation()
+    }
+
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         if self.platform.supports_native_menu() {
             self.commands
@@ -453,6 +688,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        if let Some(outcome) = self.project_controller.poll_async() {
+            self.apply_project_outcome(outcome);
+        }
         let shortcut_action = if input.rename_requested() {
             self.declarative.runtime_mut().scene_mut().with_widget_mut(
                 self.ids.project_explorer,
@@ -515,6 +753,28 @@ impl EuiApplication for CellEditor {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
+            #[cfg(target_arch = "wasm32")]
+            if action.source == self.ids.project_dialog_cancel
+                && action.kind == UiActionKind::Activated
+            {
+                self.close_web_project_dialog();
+                changed = true;
+                continue;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if action.source == self.ids.project_dialog_confirm
+                && action.kind == UiActionKind::Activated
+            {
+                self.confirm_web_project_dialog();
+                changed = true;
+                continue;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if action.source == self.ids.project_modal && action.kind == UiActionKind::Dismissed {
+                self.project_dialog = None;
+                changed = true;
+                continue;
+            }
             if action.source == self.ids.title_menu
                 && action.kind == UiActionKind::Activated
                 && let UiActionValue::Text(command) = &action.value
@@ -594,6 +854,11 @@ impl CellEditorIds {
             panel: id("panel-host")?,
             project_explorer: id("project-explorer")?,
             title_menu: id("title-menu")?,
+            project_modal: id("project-modal")?,
+            project_name_input: id("project-name-input")?,
+            project_list: id("project-list")?,
+            project_dialog_cancel: id("project-dialog-cancel")?,
+            project_dialog_confirm: id("project-dialog-confirm")?,
         })
     }
 }
@@ -601,7 +866,8 @@ impl CellEditorIds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_picker::{FixedProjectPathPicker, ProjectPathSelection};
+    use crate::command::ProjectSelection;
+    use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
     use eui::Menu;
     use eui_components::{ActivityGroup, SideBarHost};
     use eui_winit::PlatformKind;
@@ -841,8 +1107,8 @@ mod tests {
     fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("Picked.cell");
-        let picker = FixedProjectPathPicker::new([ProjectPathSelection::Selected(
-            root.to_string_lossy().into_owned(),
+        let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
+            ProjectSelection::NativePath(root.to_string_lossy().into_owned()),
         )]);
         let mut app = CellEditor::new_with_platform_and_picker(
             PlatformCapabilities::for_platform(PlatformKind::Windows),
@@ -978,8 +1244,8 @@ mod tests {
             pollster::block_on(db::ResourceRepository::open_with_system_ids(storage)).unwrap();
         assert_eq!(repository.catalog().checkpoints.len(), 1);
 
-        let picker = FixedProjectPathPicker::new([ProjectPathSelection::Selected(
-            root.to_string_lossy().into_owned(),
+        let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
+            ProjectSelection::NativePath(root.to_string_lossy().into_owned()),
         )]);
         let mut reopened = CellEditor::new_with_platform_and_picker(
             PlatformCapabilities::for_platform(PlatformKind::Windows),

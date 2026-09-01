@@ -1,4 +1,5 @@
 Label { font-family: system-ui, sans-serif; }
+.ce-root { spacing: 0; }
 .ce-shell {
   background: token(color.canvas); title-background: token(color.surface);
   activity-background: token(color.surface); side-bar-background: token(color.surface);
@@ -41,3 +42,29 @@ Label { font-family: system-ui, sans-serif; }
 .ce-editor-action.danger { color: token(color.danger); }
 .ce-editor-status { color: token(color.muted); font-size: 12; padding: 6 0; }
 .ce-empty-panel { background: token(color.surface); border-color: none; }
+.ce-project-modal { padding: 28; mask-color: #000000a8; }
+.ce-project-dialog {
+  preferred-width: 520; preferred-height: 430; padding: 22 24;
+  background: token(color.surface); border-color: token(color.border); border-width: 1;
+  corner-radius: 8;
+}
+.ce-project-dialog-content { spacing: 12; }
+.ce-project-dialog-title { color: token(color.text); font-size: 18; font-weight: 600; }
+.ce-project-dialog-message { color: token(color.muted); font-size: 12; }
+.ce-project-name-input {
+  preferred-width: 470; min-height: 34; padding: 7 10;
+  background: token(color.field); border-color: token(color.border);
+  color: token(color.text); placeholder-color: token(color.muted);
+}
+.ce-project-list {
+  preferred-width: 470; preferred-height: 250; min-height: 180;
+  background: token(color.canvas); border-color: token(color.border); border-width: 1;
+  item-height: 42; item-padding: 8 10;
+}
+.ce-project-dialog-actions { spacing: 8; horizontal-align: right; }
+.ce-project-dialog-button {
+  min-width: 84; min-height: 30; padding: 6 12; font-size: 12;
+  background: token(color.field); background-hover: token(color.elevated);
+  border-color: token(color.border); color: token(color.text);
+}
+.ce-project-dialog-button.primary { background: token(color.accent); color: token(color.canvas); }

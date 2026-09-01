@@ -1,28 +1,44 @@
 use eui::TreeViewState;
-use eui_components::{ProjectExplorerAction, ProjectExplorerItemKind, ProjectExplorerModel};
-#[cfg(not(target_arch = "wasm32"))]
 use eui_components::{
-    ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemState,
-    ProjectExplorerState,
+    ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
+    ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
-    DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
-    ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
-    ProjectExplorerSnapshot, ProjectExternalChangeState, ProjectHistoryState, ProjectImportFile,
+    DesktopProjectSession, DesktopProjectSessionRegistry, ProjectExternalChangeState,
 };
+use cell_project::{
+    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef,
+    ProjectEntryState, ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile,
+};
+#[cfg(target_arch = "wasm32")]
+use cell_storage::{AsyncStorage, WebStorage};
 #[cfg(not(target_arch = "wasm32"))]
-use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, VirtualPath};
+use cell_storage::{DesktopFsStorage, Storage};
+use cell_storage::{OperationContext, StorageScheme, VirtualPath};
+use db::AssetKind;
 #[cfg(not(target_arch = "wasm32"))]
-use db::{AssetKind, ProjectManifest, ProjectWorkspace, ResourceRepository};
-#[cfg(not(target_arch = "wasm32"))]
+use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
+#[cfg(target_arch = "wasm32")]
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+    sync::Arc,
+};
 
+#[cfg(target_arch = "wasm32")]
+use cell_project::ProjectCommandResult;
+#[cfg(target_arch = "wasm32")]
+use cell_project::{WebProjectRecord, WebProjectSession, WebProjectSessionRegistry};
+
+use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
 
 pub struct ProjectController {
@@ -31,6 +47,10 @@ pub struct ProjectController {
     session: Option<Arc<DesktopProjectSession>>,
     #[cfg(not(target_arch = "wasm32"))]
     view_state: Option<(DesktopFsStorage, VirtualPath)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    registry: DesktopProjectSessionRegistry,
+    #[cfg(target_arch = "wasm32")]
+    web: WebProjectRuntime,
     editor_registry: EditorRegistry,
     active_editor: EditorKind,
     clipboard: Option<ProjectClipboard>,
@@ -79,14 +99,45 @@ pub struct ProjectControllerOutcome {
     pub status: String,
     pub model_changed: bool,
     pub finish_rename: bool,
+    pub project_list_changed: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WebProjectRuntime {
+    registry: Option<Rc<WebProjectSessionRegistry>>,
+    session: Option<Rc<WebProjectSession>>,
+    projects: Vec<WebProjectRecord>,
+    events: Rc<RefCell<VecDeque<WebProjectEvent>>>,
+    pending: Rc<Cell<bool>>,
+    restored_tree_state: Option<TreeViewState>,
+}
+
+#[cfg(target_arch = "wasm32")]
+enum WebProjectEvent {
+    RegistryReady {
+        registry: Rc<WebProjectSessionRegistry>,
+        projects: Vec<WebProjectRecord>,
+    },
+    ProjectOpened {
+        session: Rc<WebProjectSession>,
+        projects: Vec<WebProjectRecord>,
+        label: String,
+        tree_state: Option<TreeViewState>,
+    },
+    CommandCompleted {
+        result: ProjectCommandResult,
+        label: String,
+        finish_rename: bool,
+    },
+    Failed(String),
 }
 
 impl ProjectController {
     pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let registry = DesktopProjectSessionRegistry::new();
             if let Ok(path) = std::env::var("CELL_PROJECT_PATH") {
-                let registry = DesktopProjectSessionRegistry::new();
                 return match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
                     Ok(session) => {
                         let adapters = [
@@ -109,6 +160,7 @@ impl ProjectController {
                                 },
                                 session: None,
                                 view_state: None,
+                                registry,
                                 editor_registry: EditorRegistry::new(),
                                 active_editor: EditorKind::Scene,
                                 clipboard: None,
@@ -119,6 +171,7 @@ impl ProjectController {
                             model,
                             view_state: view_state_target(session.manifest().project_id),
                             session: Some(session),
+                            registry,
                             editor_registry: EditorRegistry::new(),
                             active_editor: EditorKind::Scene,
                             clipboard: None,
@@ -132,6 +185,7 @@ impl ProjectController {
                         },
                         session: None,
                         view_state: None,
+                        registry,
                         editor_registry: EditorRegistry::new(),
                         active_editor: EditorKind::Scene,
                         clipboard: None,
@@ -142,17 +196,23 @@ impl ProjectController {
                 model: ProjectExplorerModel::default(),
                 session: None,
                 view_state: None,
+                registry,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
             }
         }
         #[cfg(target_arch = "wasm32")]
-        Self {
-            model: ProjectExplorerModel::default(),
-            editor_registry: EditorRegistry::new(),
-            active_editor: EditorKind::Scene,
-            clipboard: None,
+        {
+            let mut controller = Self {
+                model: ProjectExplorerModel::default(),
+                web: WebProjectRuntime::new(),
+                editor_registry: EditorRegistry::new(),
+                active_editor: EditorKind::Scene,
+                clipboard: None,
+            };
+            controller.start_web_registry();
+            controller
         }
     }
 
@@ -164,7 +224,33 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         return self.session.is_some();
         #[cfg(target_arch = "wasm32")]
-        false
+        self.web.session.is_some()
+    }
+
+    pub fn can_select_project(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return true;
+        #[cfg(target_arch = "wasm32")]
+        return self.web.registry.is_some() && !self.web.pending.get();
+    }
+
+    pub fn can_open_project(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return true;
+        #[cfg(target_arch = "wasm32")]
+        return self.can_select_project() && !self.web.projects.is_empty();
+    }
+
+    pub fn has_pending_operation(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return false;
+        #[cfg(target_arch = "wasm32")]
+        return self.web.pending.get();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn web_projects(&self) -> &[WebProjectRecord] {
+        &self.web.projects
     }
 
     pub fn can_undo(&self) -> bool {
@@ -194,9 +280,12 @@ impl ProjectController {
         outcome(self.active_editor_status())
     }
 
-    pub fn create_project(&mut self, path: &str) -> ProjectControllerOutcome {
+    pub fn create_project(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let ProjectSelection::NativePath(path) = selection else {
+                return outcome("Desktop 项目创建需要原生 .cell 路径");
+            };
             let root = std::path::PathBuf::from(path);
             let name = root
                 .file_stem()
@@ -231,18 +320,27 @@ impl ProjectController {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = path;
-            outcome("Web 项目创建适配器尚未接入")
+            let ProjectSelection::WebProjectName(name) = selection else {
+                return outcome("Web 项目创建需要逻辑项目名称");
+            };
+            self.begin_web_create(name)
         }
     }
 
-    pub fn open_project(&mut self, path: &str) -> ProjectControllerOutcome {
+    pub fn open_project(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.open_project_path(std::path::Path::new(path), "打开项目");
+        {
+            let ProjectSelection::NativePath(path) = selection else {
+                return outcome("Desktop 项目打开需要原生 .cell 路径");
+            };
+            return self.open_project_path(std::path::Path::new(&path), "打开项目");
+        }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = path;
-            outcome("Web 项目打开适配器尚未接入")
+            let ProjectSelection::WebProject(project) = selection else {
+                return outcome("Web 项目打开需要逻辑 ProjectId");
+            };
+            self.begin_web_open(project)
         }
     }
 
@@ -263,11 +361,11 @@ impl ProjectController {
                 ..ProjectControllerOutcome::default()
             };
         }
-        let registry = DesktopProjectSessionRegistry::new();
-        let session = match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
-            Ok(session) => session,
-            Err(error) => return outcome(format!("{label}失败：{error}")),
-        };
+        let session =
+            match pollster::block_on(self.registry.open(path, ProjectAccessMode::Writable)) {
+                Ok(session) => session,
+                Err(error) => return outcome(format!("{label}失败：{error}")),
+            };
         for result in [
             session.register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new())),
             session.register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new())),
@@ -289,16 +387,13 @@ impl ProjectController {
     }
 
     pub fn save_project(&mut self) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.execute(
+        self.execute(
             ProjectCommand::CreateCheckpoint {
                 message: "Cell Editor manual save".into(),
             },
             "保存项目",
             false,
-        );
-        #[cfg(target_arch = "wasm32")]
-        outcome("Web 项目保存会话尚未打开")
+        )
     }
 
     pub fn create_asset(
@@ -306,9 +401,8 @@ impl ProjectController {
         parent_key: Option<&str>,
         template: ProjectAssetTemplate,
     ) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.session.is_none() {
+            if !self.has_open_project() {
                 return outcome("未打开可写项目");
             }
             let root_key = self
@@ -342,11 +436,6 @@ impl ProjectController {
                 label,
                 false,
             );
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (parent_key, template);
-            outcome("Web 项目写会话尚未打开")
         }
     }
 
@@ -388,9 +477,8 @@ impl ProjectController {
         let Some(clipboard) = self.clipboard.clone() else {
             return outcome("项目剪贴板为空");
         };
-        #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.session.is_none() {
+            if !self.has_open_project() {
                 return outcome("未打开可写项目");
             }
             let root_key = self
@@ -446,11 +534,6 @@ impl ProjectController {
             }
             return result;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (clipboard, destination_key);
-            outcome("Web 项目写会话尚未打开")
-        }
     }
 
     pub fn restored_tree_state(&self) -> Option<TreeViewState> {
@@ -465,7 +548,7 @@ impl ProjectController {
             })
         }
         #[cfg(target_arch = "wasm32")]
-        None
+        self.web.restored_tree_state.clone()
     }
 
     pub fn save_tree_state(&self, _state: &TreeViewState) {
@@ -478,17 +561,24 @@ impl ProjectController {
         {
             let _ = storage.write_atomic(path, &bytes, &OperationContext::default());
         }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(session) = &self.web.session {
+            let project = session.manifest().project_id;
+            let state = _state.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = save_web_tree_state(project, &state).await;
+            });
+        }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn open_asset(&mut self, key: &str, pinned: bool) -> ProjectControllerOutcome {
         let Some(ProjectEntryRef::Asset { id }) = self.entry(key) else {
             return outcome(format!("{key} 不是可打开资源"));
         };
-        let Some(session) = &self.session else {
-            return outcome("未打开项目");
+        let catalog = match self.current_catalog() {
+            Ok(catalog) => catalog,
+            Err(error) => return outcome(error),
         };
-        let catalog = session.current_catalog();
         let Some(asset) = catalog.assets.get(&id) else {
             return outcome("资源已不存在");
         };
@@ -503,22 +593,10 @@ impl ProjectController {
     }
 
     pub fn handle(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.handle_desktop(action);
-        #[cfg(target_arch = "wasm32")]
-        ProjectControllerOutcome {
-            status: match action {
-                ProjectExplorerAction::Select { key } => format!("已选择 {key}"),
-                ProjectExplorerAction::OpenPreview { key } => format!("Preview {key}"),
-                ProjectExplorerAction::OpenPinned { key } => format!("打开 {key}"),
-                _ => "Web 项目写会话尚未打开".into(),
-            },
-            ..ProjectControllerOutcome::default()
-        }
+        self.handle_project(action)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn handle_desktop(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
+    fn handle_project(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
         match action {
             ProjectExplorerAction::CreateFolder { parent_key } => {
                 let name = self.unique_child_name(&parent_key, "New Folder", "");
@@ -625,43 +703,69 @@ impl ProjectController {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn execute(
         &mut self,
         command: ProjectCommand,
         label: &str,
         finish_rename: bool,
     ) -> ProjectControllerOutcome {
-        let Some(session) = self.session.clone() else {
-            return outcome("未打开可写项目");
-        };
-        let result = match session.execute_command(command, label) {
-            Ok(result) => result,
-            Err(error) => return outcome(error.to_string()),
-        };
-        if result.status == ProjectCommandStatus::Applied {
-            self.refresh();
-            ProjectControllerOutcome {
-                status: format!("{label} · Revision {}", result.revision.value()),
-                model_changed: true,
-                finish_rename,
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(session) = self.session.clone() else {
+                return outcome("未打开可写项目");
+            };
+            let result = match session.execute_command(command, label) {
+                Ok(result) => result,
+                Err(error) => return outcome(error.to_string()),
+            };
+            if result.status == ProjectCommandStatus::Applied {
+                self.refresh();
+                ProjectControllerOutcome {
+                    status: format!("{label} · Revision {}", result.revision.value()),
+                    model_changed: true,
+                    finish_rename,
+                    project_list_changed: false,
+                }
+            } else {
+                let message = result
+                    .diagnostics
+                    .first()
+                    .map_or_else(|| format!("{label}失败"), |value| value.message.clone());
+                self.model.state = ProjectExplorerState::Conflict;
+                self.model.message = message.clone();
+                ProjectControllerOutcome {
+                    status: message,
+                    model_changed: true,
+                    ..ProjectControllerOutcome::default()
+                }
             }
-        } else {
-            let message = result
-                .diagnostics
-                .first()
-                .map_or_else(|| format!("{label}失败"), |value| value.message.clone());
-            self.model.state = ProjectExplorerState::Conflict;
-            self.model.message = message.clone();
-            ProjectControllerOutcome {
-                status: message,
-                model_changed: true,
-                ..ProjectControllerOutcome::default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(session) = self.web.session.clone() else {
+                return outcome("未打开可写项目");
+            };
+            if self.web.pending.replace(true) {
+                return outcome("项目操作正在进行，请稍候");
             }
+            let events = Rc::clone(&self.web.events);
+            let label = label.to_owned();
+            let pending_label = label.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let event = match session.execute_command(command, label.clone()).await {
+                    Ok(result) => WebProjectEvent::CommandCompleted {
+                        result,
+                        label,
+                        finish_rename,
+                    },
+                    Err(error) => WebProjectEvent::Failed(error.to_string()),
+                };
+                events.borrow_mut().push_back(event);
+            });
+            outcome(format!("{pending_label}…"))
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn execute_drop(
         &mut self,
         keys: Vec<String>,
@@ -707,83 +811,118 @@ impl ProjectController {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn refresh(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(session) = &self.session {
             self.model = model_from_session(session);
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn refresh_external(&mut self) -> ProjectControllerOutcome {
-        let Some(session) = self.session.clone() else {
-            return outcome("未打开项目");
-        };
-        match session.poll_external_changes() {
-            Ok(ProjectExternalChangeState::Unchanged) => {
-                self.refresh();
-                ProjectControllerOutcome {
-                    status: "已从 ProjectSession 刷新项目树".into(),
-                    model_changed: true,
-                    ..ProjectControllerOutcome::default()
+        #[cfg(target_arch = "wasm32")]
+        if let Some(session) = &self.web.session {
+            match model_from_web_session(session) {
+                Ok(model) => self.model = model,
+                Err(error) => {
+                    self.model.state = ProjectExplorerState::Error;
+                    self.model.message = error;
                 }
             }
-            Ok(ProjectExternalChangeState::ReloadAvailable { paths }) => {
-                match session.reload_external_changes() {
-                    Ok(()) => {
-                        self.refresh();
-                        ProjectControllerOutcome {
-                            status: format!("已重新加载 {} 个外部变化", paths.len()),
-                            model_changed: true,
-                            ..ProjectControllerOutcome::default()
-                        }
-                    }
-                    Err(error) => outcome(error.to_string()),
-                }
-            }
-            Ok(ProjectExternalChangeState::Conflict { paths }) => {
-                self.model.state = ProjectExplorerState::Conflict;
-                self.model.message = format!("{} 个外部变化与本地历史冲突", paths.len());
-                ProjectControllerOutcome {
-                    status: self.model.message.clone(),
-                    model_changed: true,
-                    ..ProjectControllerOutcome::default()
-                }
-            }
-            Err(error) => outcome(error.to_string()),
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn entry(&self, key: &str) -> Option<ProjectEntryRef> {
-        self.session.as_ref().and_then(|session| {
-            session
-                .current_explorer_snapshot()
-                .entries
-                .into_iter()
-                .find(|entry| entry_key(&entry.key) == key)
-                .map(|entry| entry.key)
-        })
+    fn refresh_external(&mut self) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(session) = self.session.clone() else {
+                return outcome("未打开项目");
+            };
+            match session.poll_external_changes() {
+                Ok(ProjectExternalChangeState::Unchanged) => {
+                    self.refresh();
+                    ProjectControllerOutcome {
+                        status: "已从 ProjectSession 刷新项目树".into(),
+                        model_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    }
+                }
+                Ok(ProjectExternalChangeState::ReloadAvailable { paths }) => {
+                    match session.reload_external_changes() {
+                        Ok(()) => {
+                            self.refresh();
+                            ProjectControllerOutcome {
+                                status: format!("已重新加载 {} 个外部变化", paths.len()),
+                                model_changed: true,
+                                ..ProjectControllerOutcome::default()
+                            }
+                        }
+                        Err(error) => outcome(error.to_string()),
+                    }
+                }
+                Ok(ProjectExternalChangeState::Conflict { paths }) => {
+                    self.model.state = ProjectExplorerState::Conflict;
+                    self.model.message = format!("{} 个外部变化与本地历史冲突", paths.len());
+                    ProjectControllerOutcome {
+                        status: self.model.message.clone(),
+                        model_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    }
+                }
+                Err(error) => outcome(error.to_string()),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.refresh();
+            ProjectControllerOutcome {
+                status: "已从 Web ProjectSession 刷新项目树".into(),
+                model_changed: true,
+                ..ProjectControllerOutcome::default()
+            }
+        }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    fn entry(&self, key: &str) -> Option<ProjectEntryRef> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.session.as_ref().and_then(|session| {
+                session
+                    .current_explorer_snapshot()
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry_key(&entry.key) == key)
+                    .map(|entry| entry.key)
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web
+                .session
+                .as_ref()
+                .and_then(|session| session.entry(key).ok().flatten())
+        }
+    }
+
     fn entry_or_root(&self, key: &str) -> ProjectEntryRef {
         self.entry(key).unwrap_or_else(|| self.project_root())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn project_root(&self) -> ProjectEntryRef {
-        ProjectEntryRef::Project {
-            id: self
-                .session
-                .as_ref()
-                .expect("project root requires a session")
-                .manifest()
-                .project_id,
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let id = self
+            .session
+            .as_ref()
+            .expect("project root requires a session")
+            .manifest()
+            .project_id;
+        #[cfg(target_arch = "wasm32")]
+        let id = self
+            .web
+            .session
+            .as_ref()
+            .expect("project root requires a session")
+            .manifest()
+            .project_id;
+        ProjectEntryRef::Project { id }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn unique_child_name(&self, parent: &str, stem: &str, extension: &str) -> String {
         let labels = self
             .model
@@ -803,6 +942,204 @@ impl ProjectController {
             .find(|candidate| !labels.contains(candidate.as_str()))
             .unwrap_or_else(|| format!("{stem} 10001{extension}"))
     }
+
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.session
+                .as_ref()
+                .map(|session| session.current_catalog())
+                .ok_or_else(|| "未打开项目".to_owned())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web
+                .session
+                .as_ref()
+                .ok_or_else(|| "未打开项目".to_owned())?
+                .current_catalog()
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return None;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let event = self.web.events.borrow_mut().pop_front()?;
+            self.web.pending.set(false);
+            Some(match event {
+                WebProjectEvent::RegistryReady { registry, projects } => {
+                    self.web.registry = Some(registry);
+                    self.web.projects = projects;
+                    ProjectControllerOutcome {
+                        status: "Web 项目服务已就绪".into(),
+                        project_list_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    }
+                }
+                WebProjectEvent::ProjectOpened {
+                    session,
+                    projects,
+                    label,
+                    tree_state,
+                } => {
+                    self.web.session = Some(session);
+                    self.web.projects = projects;
+                    self.web.restored_tree_state = tree_state;
+                    self.clipboard = None;
+                    self.refresh();
+                    ProjectControllerOutcome {
+                        status: label,
+                        model_changed: true,
+                        project_list_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    }
+                }
+                WebProjectEvent::CommandCompleted {
+                    result,
+                    label,
+                    finish_rename,
+                } => {
+                    if result.status == ProjectCommandStatus::Applied {
+                        self.refresh();
+                        ProjectControllerOutcome {
+                            status: format!("{label} · Revision {}", result.revision.value()),
+                            model_changed: true,
+                            finish_rename,
+                            ..ProjectControllerOutcome::default()
+                        }
+                    } else {
+                        let message = result
+                            .diagnostics
+                            .first()
+                            .map_or_else(|| format!("{label}失败"), |value| value.message.clone());
+                        self.model.state = ProjectExplorerState::Conflict;
+                        self.model.message = message.clone();
+                        ProjectControllerOutcome {
+                            status: message,
+                            model_changed: true,
+                            ..ProjectControllerOutcome::default()
+                        }
+                    }
+                }
+                WebProjectEvent::Failed(message) => {
+                    self.model.state = if self.web.session.is_some() {
+                        ProjectExplorerState::Conflict
+                    } else {
+                        ProjectExplorerState::Error
+                    };
+                    self.model.message = message.clone();
+                    ProjectControllerOutcome {
+                        status: message,
+                        model_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    }
+                }
+            })
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn start_web_registry(&mut self) {
+        self.web.pending.set(true);
+        let events = Rc::clone(&self.web.events);
+        wasm_bindgen_futures::spawn_local(async move {
+            let event = match WebProjectSessionRegistry::open().await {
+                Ok(registry) => {
+                    let registry = Rc::new(registry);
+                    match registry.projects().await {
+                        Ok(projects) => WebProjectEvent::RegistryReady { registry, projects },
+                        Err(error) => WebProjectEvent::Failed(error.to_string()),
+                    }
+                }
+                Err(error) => WebProjectEvent::Failed(error.to_string()),
+            };
+            events.borrow_mut().push_back(event);
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn begin_web_create(&mut self, name: String) -> ProjectControllerOutcome {
+        let Some(registry) = self.web.registry.clone() else {
+            return outcome("Web 项目服务仍在初始化");
+        };
+        if self.web.pending.replace(true) {
+            return outcome("项目操作正在进行，请稍候");
+        }
+        let pending_status = format!("正在创建 Web 项目“{}”…", name.trim());
+        let events = Rc::clone(&self.web.events);
+        wasm_bindgen_futures::spawn_local(async move {
+            let event = match registry.create_project(&name).await {
+                Ok(session) => match register_web_adapters(&session) {
+                    Ok(()) => match registry.projects().await {
+                        Ok(projects) => WebProjectEvent::ProjectOpened {
+                            label: format!("创建项目 · {}", session.manifest().name),
+                            tree_state: None,
+                            session,
+                            projects,
+                        },
+                        Err(error) => WebProjectEvent::Failed(error.to_string()),
+                    },
+                    Err(error) => WebProjectEvent::Failed(error),
+                },
+                Err(error) => WebProjectEvent::Failed(error.to_string()),
+            };
+            events.borrow_mut().push_back(event);
+        });
+        outcome(pending_status)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn begin_web_open(&mut self, project: db::ProjectId) -> ProjectControllerOutcome {
+        let Some(registry) = self.web.registry.clone() else {
+            return outcome("Web 项目服务仍在初始化");
+        };
+        if self.web.pending.replace(true) {
+            return outcome("项目操作正在进行，请稍候");
+        }
+        let events = Rc::clone(&self.web.events);
+        wasm_bindgen_futures::spawn_local(async move {
+            let event = match registry
+                .open_project(project, ProjectAccessMode::Writable)
+                .await
+            {
+                Ok(session) => match register_web_adapters(&session) {
+                    Ok(()) => match registry.projects().await {
+                        Ok(projects) => {
+                            let tree_state = load_web_tree_state(project).await.ok().flatten();
+                            WebProjectEvent::ProjectOpened {
+                                label: format!("打开项目 · {}", session.manifest().name),
+                                session,
+                                projects,
+                                tree_state,
+                            }
+                        }
+                        Err(error) => WebProjectEvent::Failed(error.to_string()),
+                    },
+                    Err(error) => WebProjectEvent::Failed(error),
+                },
+                Err(error) => WebProjectEvent::Failed(error.to_string()),
+            };
+            events.borrow_mut().push_back(event);
+        });
+        outcome("正在打开 Web 项目…")
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl WebProjectRuntime {
+    fn new() -> Self {
+        Self {
+            registry: None,
+            session: None,
+            projects: Vec::new(),
+            events: Rc::new(RefCell::new(VecDeque::new())),
+            pending: Rc::new(Cell::new(false)),
+            restored_tree_state: None,
+        }
+    }
 }
 
 impl Default for ProjectController {
@@ -818,6 +1155,25 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn register_web_adapters(session: &WebProjectSession) -> Result<(), String> {
+    if session
+        .registered_domain_adapter_count()
+        .map_err(|error| error.to_string())?
+        == 3
+    {
+        return Ok(());
+    }
+    for result in [
+        session.register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new())),
+        session.register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new())),
+        session.register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new())),
+    ] {
+        result.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn model_from_session(session: &DesktopProjectSession) -> ProjectExplorerModel {
     explorer_model(
@@ -826,7 +1182,16 @@ fn model_from_session(session: &DesktopProjectSession) -> ProjectExplorerModel {
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
+fn model_from_web_session(session: &WebProjectSession) -> Result<ProjectExplorerModel, String> {
+    Ok(explorer_model(
+        &session
+            .current_explorer_snapshot()
+            .map_err(|error| error.to_string())?,
+        session.history_state().map_err(|error| error.to_string())?,
+    ))
+}
+
 fn explorer_model(
     snapshot: &ProjectExplorerSnapshot,
     history: ProjectHistoryState,
@@ -871,7 +1236,6 @@ fn explorer_model(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn entry_key(entry: &ProjectEntryRef) -> String {
     match entry {
         ProjectEntryRef::Project { id } => id.to_string(),
@@ -880,7 +1244,6 @@ fn entry_key(entry: &ProjectEntryRef) -> String {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn item_kind(kind: &ProjectEntryKind) -> ProjectExplorerItemKind {
     match kind {
         ProjectEntryKind::ProjectRoot => ProjectExplorerItemKind::ProjectRoot,
@@ -908,7 +1271,6 @@ fn item_kind(kind: &ProjectEntryKind) -> ProjectExplorerItemKind {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn secondary_label(kind: &ProjectEntryKind) -> Option<&'static str> {
     match kind {
         ProjectEntryKind::Asset { asset_kind } => Some(match asset_kind {
@@ -931,7 +1293,6 @@ fn secondary_label(kind: &ProjectEntryKind) -> Option<&'static str> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn item_state(state: ProjectEntryState) -> ProjectExplorerItemState {
     match state {
         ProjectEntryState::Clean => ProjectExplorerItemState::Clean,
@@ -945,7 +1306,6 @@ fn item_state(state: ProjectEntryState) -> ProjectExplorerItemState {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize, Deserialize)]
 struct StoredExplorerViewState {
     selected_key: Option<String>,
@@ -969,6 +1329,57 @@ fn view_state_target(project: db::ProjectId) -> Option<(DesktopFsStorage, Virtua
     )
     .ok()?;
     Some((storage, path))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_web_tree_state(project: db::ProjectId) -> Result<Option<TreeViewState>, String> {
+    let storage = WebStorage::open("cell-editor-user-state-v1")
+        .await
+        .map_err(|error| error.to_string())?;
+    let path = web_view_state_path(project)?;
+    let bytes = match storage
+        .read_async(&path, &OperationContext::default())
+        .await
+    {
+        Ok(bytes) => bytes,
+        Err(cell_storage::StorageError::NotFound(_)) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let state = serde_json::from_slice::<StoredExplorerViewState>(&bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(TreeViewState {
+        selected_key: state.selected_key,
+        expanded_keys: state.expanded_keys,
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn save_web_tree_state(project: db::ProjectId, state: &TreeViewState) -> Result<(), String> {
+    let storage = WebStorage::open("cell-editor-user-state-v1")
+        .await
+        .map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&StoredExplorerViewState {
+        selected_key: state.selected_key.clone(),
+        expanded_keys: state.expanded_keys.clone(),
+    })
+    .map_err(|error| error.to_string())?;
+    storage
+        .write_atomic_async(
+            &web_view_state_path(project)?,
+            &bytes,
+            &OperationContext::default(),
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_view_state_path(project: db::ProjectId) -> Result<VirtualPath, String> {
+    VirtualPath::new(
+        StorageScheme::User,
+        format!("projects/{project}/cell_editor/explorer.json"),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1052,6 +1463,7 @@ mod tests {
             model: model_from_session(&session),
             session: Some(session),
             view_state: None,
+            registry: DesktopProjectSessionRegistry::new(),
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,

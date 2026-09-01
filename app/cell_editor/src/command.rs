@@ -7,6 +7,16 @@ use crate::project_controller::{
     ProjectAssetTemplate, ProjectController, ProjectControllerOutcome,
 };
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProjectSelection {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    NativePath(String),
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    WebProjectName(String),
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    WebProject(db::ProjectId),
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum CellEditorCommand {
     NewProject,
@@ -141,12 +151,12 @@ pub const COMMAND_GROUPS: &[CellEditorCommandGroup] = &[
 pub struct CellEditorCommandContext {
     pub selected_entries: Vec<String>,
     pub destination_key: Option<String>,
-    pub new_project_path: Option<String>,
-    pub open_project_path: Option<String>,
+    pub new_project: Option<ProjectSelection>,
+    pub open_project: Option<ProjectSelection>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProjectPathPurpose {
+pub enum ProjectSelectionPurpose {
     Create,
     Open,
 }
@@ -154,7 +164,7 @@ pub enum ProjectPathPurpose {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
-    NeedsProjectPath(ProjectPathPurpose),
+    NeedsProjectSelection(ProjectSelectionPurpose),
 }
 
 pub struct CellEditorCommandRegistry {
@@ -284,10 +294,9 @@ impl CellEditorCommandRegistry {
         project: &ProjectController,
     ) -> bool {
         match command {
-            CellEditorCommand::NewProject
-            | CellEditorCommand::OpenProject
-            | CellEditorCommand::Documentation
-            | CellEditorCommand::About => true,
+            CellEditorCommand::NewProject => project.can_select_project(),
+            CellEditorCommand::OpenProject => project.can_open_project(),
+            CellEditorCommand::Documentation | CellEditorCommand::About => true,
             CellEditorCommand::SaveProject
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
@@ -309,18 +318,20 @@ impl CellEditorCommandRegistry {
     ) -> CellEditorCommandExecution {
         let outcome = match command {
             CellEditorCommand::NewProject => {
-                let Some(path) = context.new_project_path else {
-                    return CellEditorCommandExecution::NeedsProjectPath(
-                        ProjectPathPurpose::Create,
+                let Some(selection) = context.new_project else {
+                    return CellEditorCommandExecution::NeedsProjectSelection(
+                        ProjectSelectionPurpose::Create,
                     );
                 };
-                project.create_project(&path)
+                project.create_project(selection)
             }
             CellEditorCommand::OpenProject => {
-                let Some(path) = context.open_project_path else {
-                    return CellEditorCommandExecution::NeedsProjectPath(ProjectPathPurpose::Open);
+                let Some(selection) = context.open_project else {
+                    return CellEditorCommandExecution::NeedsProjectSelection(
+                        ProjectSelectionPurpose::Open,
+                    );
                 };
-                project.open_project(&path)
+                project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::NewBlueprint => project.create_asset(
@@ -452,7 +463,7 @@ mod tests {
         );
         assert_eq!(
             outcome,
-            CellEditorCommandExecution::NeedsProjectPath(ProjectPathPurpose::Create)
+            CellEditorCommandExecution::NeedsProjectSelection(ProjectSelectionPurpose::Create)
         );
     }
 
@@ -468,7 +479,7 @@ mod tests {
         let created = registry.execute(
             CellEditorCommand::NewProject,
             CellEditorCommandContext {
-                new_project_path: Some(path.clone()),
+                new_project: Some(ProjectSelection::NativePath(path.clone())),
                 ..CellEditorCommandContext::default()
             },
             &mut project,
@@ -483,7 +494,7 @@ mod tests {
         let already_open = registry.execute(
             CellEditorCommand::OpenProject,
             CellEditorCommandContext {
-                open_project_path: Some(path.clone()),
+                open_project: Some(ProjectSelection::NativePath(path.clone())),
                 ..CellEditorCommandContext::default()
             },
             &mut project,
@@ -498,7 +509,7 @@ mod tests {
         let opened = registry.execute(
             CellEditorCommand::OpenProject,
             CellEditorCommandContext {
-                open_project_path: Some(path),
+                open_project: Some(ProjectSelection::NativePath(path)),
                 ..CellEditorCommandContext::default()
             },
             &mut reopened,

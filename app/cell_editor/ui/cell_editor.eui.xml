@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<VBox id="cell-editor-root" class="ce-root">
 <Workbench id="workbench" class="ce-shell" primary-side="left" panel-position="bottom"
            primary-size="260" secondary-size="300" panel-size="180">
   <TitleBar>
@@ -66,3 +67,22 @@
   </SecondarySideBar>
   <PanelRegion><SideBarHost id="panel-host" class="ce-empty-panel"/></PanelRegion>
 </Workbench>
+<Modal id="project-modal" class="ce-project-modal" open="false"
+       dismiss-on-background="true" dismiss-on-escape="true">
+  <Frame class="ce-project-dialog">
+    <VBox class="ce-project-dialog-content">
+      <Label class="ce-project-dialog-title" bind="project.dialog-title"/>
+      <Label class="ce-project-dialog-message" bind="project.dialog-message"/>
+      <TextInput id="project-name-input" class="ce-project-name-input"
+                 placeholder="项目名称"/>
+      <ListView id="project-list" class="ce-project-list"/>
+      <HBox class="ce-project-dialog-actions">
+        <Button id="project-dialog-cancel" class="ce-project-dialog-button"
+                text="取消" on-click="project-dialog-cancel"/>
+        <Button id="project-dialog-confirm" class="ce-project-dialog-button primary"
+                text="确认" on-click="project-dialog-confirm"/>
+      </HBox>
+    </VBox>
+  </Frame>
+</Modal>
+</VBox>

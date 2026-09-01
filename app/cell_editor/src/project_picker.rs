@@ -1,43 +1,45 @@
-use crate::command::ProjectPathPurpose;
+use crate::command::{ProjectSelection, ProjectSelectionPurpose};
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ProjectPathSelection {
-    Selected(String),
+pub enum ProjectSelectionResult {
+    Selected(ProjectSelection),
     Cancelled,
     Unsupported(String),
 }
 
-pub trait ProjectPathPicker {
-    fn pick(&mut self, purpose: ProjectPathPurpose) -> ProjectPathSelection;
+pub trait ProjectPicker {
+    fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult;
 }
 
 #[derive(Default)]
-pub struct PlatformProjectPathPicker;
+pub struct PlatformProjectPicker;
 
-impl ProjectPathPicker for PlatformProjectPathPicker {
-    fn pick(&mut self, purpose: ProjectPathPurpose) -> ProjectPathSelection {
+impl ProjectPicker for PlatformProjectPicker {
+    fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let selected = match purpose {
-                ProjectPathPurpose::Create => rfd::FileDialog::new()
+                ProjectSelectionPurpose::Create => rfd::FileDialog::new()
                     .set_title("创建 Cell 项目")
                     .add_filter("Cell Project", &["cell"])
                     .set_file_name("Untitled.cell")
                     .save_file()
                     .map(ensure_cell_extension),
-                ProjectPathPurpose::Open => rfd::FileDialog::new()
+                ProjectSelectionPurpose::Open => rfd::FileDialog::new()
                     .set_title("打开 Cell 项目目录")
                     .pick_folder(),
             };
-            return selected.map_or(ProjectPathSelection::Cancelled, |path| {
-                ProjectPathSelection::Selected(path.to_string_lossy().into_owned())
+            return selected.map_or(ProjectSelectionResult::Cancelled, |path| {
+                ProjectSelectionResult::Selected(ProjectSelection::NativePath(
+                    path.to_string_lossy().into_owned(),
+                ))
             });
         }
         #[cfg(target_arch = "wasm32")]
         {
             let _ = purpose;
-            ProjectPathSelection::Unsupported(
+            ProjectSelectionResult::Unsupported(
                 "Web 项目使用 IndexedDB 逻辑身份，不能选择本地目录".into(),
             )
         }
@@ -53,13 +55,13 @@ fn ensure_cell_extension(mut path: std::path::PathBuf) -> std::path::PathBuf {
 }
 
 #[cfg(test)]
-pub struct FixedProjectPathPicker {
-    selections: std::collections::VecDeque<ProjectPathSelection>,
+pub struct FixedProjectPicker {
+    selections: std::collections::VecDeque<ProjectSelectionResult>,
 }
 
 #[cfg(test)]
-impl FixedProjectPathPicker {
-    pub fn new(selections: impl IntoIterator<Item = ProjectPathSelection>) -> Self {
+impl FixedProjectPicker {
+    pub fn new(selections: impl IntoIterator<Item = ProjectSelectionResult>) -> Self {
         Self {
             selections: selections.into_iter().collect(),
         }
@@ -67,11 +69,11 @@ impl FixedProjectPathPicker {
 }
 
 #[cfg(test)]
-impl ProjectPathPicker for FixedProjectPathPicker {
-    fn pick(&mut self, _purpose: ProjectPathPurpose) -> ProjectPathSelection {
+impl ProjectPicker for FixedProjectPicker {
+    fn pick(&mut self, _purpose: ProjectSelectionPurpose) -> ProjectSelectionResult {
         self.selections
             .pop_front()
-            .unwrap_or(ProjectPathSelection::Cancelled)
+            .unwrap_or(ProjectSelectionResult::Cancelled)
     }
 }
 

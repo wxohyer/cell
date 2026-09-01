@@ -14,9 +14,8 @@ use eui_winit::{
 };
 use math::Vec2;
 
-use crate::project_controller::{
-    ProjectAssetTemplate, ProjectController, ProjectControllerOutcome,
-};
+use crate::command::{CellEditorCommandContext, CellEditorCommandRegistry};
+use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 
 pub const APPLICATION_NAME: &str = "Cell Editor";
 const LAYOUT_XML: &str = include_str!("../ui/cell_editor.eui.xml");
@@ -42,6 +41,7 @@ pub struct CellEditor {
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
+    commands: CellEditorCommandRegistry,
 }
 
 impl CellEditor {
@@ -111,6 +111,7 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
+            commands: CellEditorCommandRegistry::new(),
         };
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
@@ -213,7 +214,7 @@ impl CellEditor {
         });
     }
 
-    fn explorer_command_context(&self) -> (Vec<String>, Option<String>) {
+    fn command_context(&self) -> CellEditorCommandContext {
         self.declarative
             .runtime()
             .scene()
@@ -222,52 +223,23 @@ impl CellEditor {
                     .as_any()
                     .downcast_ref::<ProjectExplorer>()
                     .expect("project-explorer id must reference ProjectExplorer");
-                (
-                    explorer.selected_keys(),
-                    explorer.selected_creation_parent_key(),
-                )
+                CellEditorCommandContext {
+                    selected_entries: explorer.selected_keys(),
+                    destination_key: explorer.selected_creation_parent_key(),
+                    ..CellEditorCommandContext::default()
+                }
             })
             .unwrap_or_default()
     }
 
-    fn execute_menu_command(&mut self, command: &str) -> bool {
-        let (selected, destination) = self.explorer_command_context();
-        let outcome = match command {
-            "file.new-project" => ProjectControllerOutcome {
-                status: "创建项目需要选择目标目录；项目路径选择器尚未接入".into(),
-                ..ProjectControllerOutcome::default()
-            },
-            "file.open-project" => ProjectControllerOutcome {
-                status: "打开项目需要选择 .cell 目录；项目路径选择器尚未接入".into(),
-                ..ProjectControllerOutcome::default()
-            },
-            "file.save-project" => self.project_controller.save_project(),
-            "file.new-blueprint" => self
-                .project_controller
-                .create_asset(destination.as_deref(), ProjectAssetTemplate::Blueprint),
-            "file.new-ui" => self
-                .project_controller
-                .create_asset(destination.as_deref(), ProjectAssetTemplate::Ui),
-            "file.new-scene" => self
-                .project_controller
-                .create_asset(destination.as_deref(), ProjectAssetTemplate::Scene),
-            "edit.undo" => self.project_controller.handle(ProjectExplorerAction::Undo),
-            "edit.redo" => self.project_controller.handle(ProjectExplorerAction::Redo),
-            "edit.cut" => self.project_controller.copy_entries(selected, true),
-            "edit.copy" => self.project_controller.copy_entries(selected, false),
-            "edit.paste" => self
-                .project_controller
-                .paste_entries(destination.as_deref()),
-            "help.documentation" => ProjectControllerOutcome {
-                status: "Cell 文档：docs/README.md".into(),
-                ..ProjectControllerOutcome::default()
-            },
-            "help.about" => ProjectControllerOutcome {
-                status: "Cell Editor · Blueprint / UI / Scene Unified Workbench".into(),
-                ..ProjectControllerOutcome::default()
-            },
-            _ => return false,
+    fn execute_command_id(&mut self, id: &str) -> bool {
+        let Some(command) = self.commands.resolve(id) else {
+            return false;
         };
+        let context = self.command_context();
+        let outcome = self
+            .commands
+            .execute(command, context, &mut self.project_controller);
         self.apply_project_outcome(outcome);
         true
     }
@@ -323,14 +295,26 @@ impl EuiApplication for CellEditor {
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
         if self.platform.supports_native_menu() {
-            cell_editor_menu_groups()
+            self.commands
+                .groups()
+                .iter()
+                .map(|group| {
+                    NativeMenuGroup::new(
+                        group.title,
+                        group
+                            .commands
+                            .iter()
+                            .map(|command| NativeMenuItem::new(command.id(), command.title())),
+                    )
+                })
+                .collect()
         } else {
             Vec::new()
         }
     }
 
     fn handle_native_menu_command(&mut self, command: &str) -> bool {
-        self.execute_menu_command(command)
+        self.execute_command_id(command)
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
@@ -405,7 +389,7 @@ impl EuiApplication for CellEditor {
                 && matches!(action.source, source if source == self.ids.file_menu || source == self.ids.edit_menu || source == self.ids.help_menu)
                 && let UiActionValue::Text(command) = &action.value
             {
-                changed |= self.execute_menu_command(command);
+                changed |= self.execute_command_id(command);
                 continue;
             }
             if action.kind == UiActionKind::Activated
@@ -485,39 +469,6 @@ impl CellEditorIds {
             help_menu: id("help-menu")?,
         })
     }
-}
-
-fn cell_editor_menu_groups() -> Vec<NativeMenuGroup> {
-    vec![
-        NativeMenuGroup::new(
-            "文件",
-            [
-                NativeMenuItem::new("file.new-project", "创建项目"),
-                NativeMenuItem::new("file.open-project", "打开项目"),
-                NativeMenuItem::new("file.save-project", "保存项目"),
-                NativeMenuItem::new("file.new-blueprint", "创建蓝图"),
-                NativeMenuItem::new("file.new-ui", "创建 UI"),
-                NativeMenuItem::new("file.new-scene", "创建场景"),
-            ],
-        ),
-        NativeMenuGroup::new(
-            "编辑",
-            [
-                NativeMenuItem::new("edit.undo", "撤销"),
-                NativeMenuItem::new("edit.redo", "恢复"),
-                NativeMenuItem::new("edit.cut", "剪切"),
-                NativeMenuItem::new("edit.copy", "复制"),
-                NativeMenuItem::new("edit.paste", "粘贴"),
-            ],
-        ),
-        NativeMenuGroup::new(
-            "帮助",
-            [
-                NativeMenuItem::new("help.documentation", "Cell 文档"),
-                NativeMenuItem::new("help.about", "关于 Cell Editor"),
-            ],
-        ),
-    ]
 }
 
 #[cfg(test)]
@@ -681,12 +632,13 @@ mod tests {
 
     #[test]
     fn title_bar_and_native_menus_use_the_same_command_ids() {
-        for group in cell_editor_menu_groups() {
-            for item in group.items {
+        let registry = CellEditorCommandRegistry::new();
+        for group in registry.groups() {
+            for command in group.commands {
                 assert!(
-                    LAYOUT_XML.contains(&format!("key=\"{}\"", item.command)),
+                    LAYOUT_XML.contains(&format!("key=\"{}\"", command.id())),
                     "title menu is missing native command {}",
-                    item.command
+                    command.id()
                 );
             }
         }
@@ -698,7 +650,7 @@ mod tests {
             PlatformKind::Windows,
         ));
 
-        assert!(app.execute_menu_command("help.documentation"));
+        assert!(app.execute_command_id("help.documentation"));
         let status = app
             .declarative
             .runtime()
@@ -714,8 +666,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(status, "Cell 文档：docs/README.md");
-        assert!(app.execute_menu_command("file.save-project"));
-        assert!(app.execute_menu_command("edit.undo"));
-        assert!(!app.execute_menu_command("unknown.command"));
+        assert!(app.execute_command_id("file.save-project"));
+        assert!(app.execute_command_id("edit.undo"));
+        assert!(!app.execute_command_id("unknown.command"));
     }
 }

@@ -1,5 +1,6 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
+mod command;
 mod editor_registry;
 mod project_controller;
 mod ui;

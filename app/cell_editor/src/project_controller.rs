@@ -7,6 +7,8 @@ use eui_components::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
+use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
+#[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
     DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
     ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
@@ -15,7 +17,7 @@ use cell_project::{
 #[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, VirtualPath};
 #[cfg(not(target_arch = "wasm32"))]
-use db::AssetKind;
+use db::{AssetKind, ProjectManifest, ProjectWorkspace, ResourceRepository};
 #[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +47,31 @@ pub enum ProjectAssetTemplate {
 struct ProjectClipboard {
     keys: Vec<String>,
     cut: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ProjectCreationIds {
+    project: Option<CellId>,
+    system: SystemIdGenerator,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ProjectCreationIds {
+    fn new(project: CellId) -> Self {
+        Self {
+            project: Some(project),
+            system: SystemIdGenerator,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl IdGenerator for ProjectCreationIds {
+    fn next_raw(&mut self) -> CellId {
+        self.project
+            .take()
+            .unwrap_or_else(|| self.system.next_raw())
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -146,6 +173,89 @@ impl ProjectController {
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
         outcome(self.active_editor_status())
+    }
+
+    pub fn create_project(&mut self, path: &str) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = std::path::PathBuf::from(path);
+            let name = root
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|value| !value.is_empty())
+                .unwrap_or("Untitled");
+            let mut ids = SystemIdGenerator;
+            let project = ids.generate();
+            let workspace =
+                match ProjectWorkspace::create(&root, ProjectManifest::new(project, name)) {
+                    Ok(workspace) => workspace,
+                    Err(error) => return outcome(format!("创建项目失败：{error}")),
+                };
+            let storage = match DesktopFsStorage::builder()
+                .mount(
+                    StorageScheme::Project,
+                    workspace.layout().resource_storage_root(),
+                )
+                .build()
+            {
+                Ok(storage) => storage,
+                Err(error) => return outcome(format!("创建项目存储失败：{error}")),
+            };
+            if let Err(error) = pollster::block_on(ResourceRepository::create(
+                storage,
+                ProjectCreationIds::new(project.into_raw()),
+                name,
+            )) {
+                return outcome(format!("创建项目资源目录失败：{error}"));
+            }
+            return self.open_project_path(&root, "创建项目");
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            outcome("Web 项目创建适配器尚未接入")
+        }
+    }
+
+    pub fn open_project(&mut self, path: &str) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.open_project_path(std::path::Path::new(path), "打开项目");
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            outcome("Web 项目打开适配器尚未接入")
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_project_path(
+        &mut self,
+        path: &std::path::Path,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        let registry = DesktopProjectSessionRegistry::new();
+        let session = match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
+            Ok(session) => session,
+            Err(error) => return outcome(format!("{label}失败：{error}")),
+        };
+        for result in [
+            session.register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new())),
+            session.register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new())),
+            session.register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new())),
+        ] {
+            if let Err(error) = result {
+                return outcome(format!("{label}失败：{error}"));
+            }
+        }
+        self.model = model_from_session(&session);
+        self.view_state = view_state_target(session.manifest().project_id);
+        self.session = Some(session.clone());
+        self.clipboard = None;
+        ProjectControllerOutcome {
+            status: format!("{label} · {}", session.manifest().name),
+            model_changed: true,
+            ..ProjectControllerOutcome::default()
+        }
     }
 
     pub fn save_project(&mut self) -> ProjectControllerOutcome {

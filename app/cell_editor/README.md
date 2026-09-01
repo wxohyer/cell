@@ -30,12 +30,13 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 
 - macOS 使用系统全局菜单栏；
 - Windows、Linux 和 Web 在 Workbench Title Bar 显示“文件 / 编辑 / 帮助”下拉菜单；
-- 两种表现共享同一组 command ID 和处理入口。
+- `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
+- 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 
-“保存项目”创建持久 Checkpoint；“创建蓝图 / UI / 场景”在 Explorer 当前目录创建对应类型资源；
-撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前 Explorer 项目资源。创建项目和打开项目的
-命令入口已经保留，但在跨平台项目路径选择器接入前会显示明确提示，不会虚构项目已创建或打开。
-帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
+“创建项目 / 打开项目”命令接受显式项目路径，Desktop 已能创建或打开真实 `.cell` 工作区；菜单在
+跨平台路径选择器接入前因缺少路径参数显示明确提示。“保存项目”创建持久 Checkpoint；“创建蓝图
+/ UI / 场景”在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴
+操作当前 Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor

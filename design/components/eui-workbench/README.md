@@ -56,6 +56,8 @@ Accent，不能通过加粗整个面板边框模拟命中状态。外层 Workben
 - 所有子内容都保留在 Widget Tree 中，隐藏区域使用布局显隐而不是销毁后重建。
 - Primary Side Bar、Secondary Side Bar 和 Panel 是同一个 Tool View 拖放域，页面可以六向互移；
   即使 Panel 初始为空，也使用空 `SideBarHost` 保留落点。
+- Primary/Secondary 内容区使用上/下 Dock；Bottom Panel 内容区使用左/右 Dock。Panel 移到
+  Left/Right 后，Dock 轴同步切回上/下。
 - Editor Area 内部使用可嵌套 View Split Tree；Tab Bar Center Drop 负责移动/排序，内容四边
   Drop Zone 负责创建 Left/Right/Top/Bottom Group，布局反馈使用透明 Accent 面。
 - Editor Area 的文档/View Group 不加入 Tool View 拖放域，不能拖入 Primary、Secondary 或 Panel。

@@ -35,7 +35,8 @@ pub use project_explorer::{
     ProjectExplorerStylePatch,
 };
 pub use side_bar_host::{
-    SideBarHost, SideBarHostStyle, SideBarPage, SideBarPageInfo, SideBarView, SideBarViewPlacement,
+    SideBarHost, SideBarHostStyle, SideBarPage, SideBarPageInfo, SideBarView, SideBarViewAxis,
+    SideBarViewPlacement,
 };
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
 pub use view_grid::{

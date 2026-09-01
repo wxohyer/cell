@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::SideBarPage;
-use crate::{ActivityBar, ActivityIcon, ActivityItem, SideBarHost, SideBarViewPlacement};
+use crate::{
+    ActivityBar, ActivityIcon, ActivityItem, SideBarHost, SideBarViewAxis, SideBarViewPlacement,
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum WorkbenchSide {
@@ -497,15 +499,18 @@ impl Workbench {
     ) -> Self {
         if let Some(host) = primary_side_bar.as_any_mut().downcast_mut::<SideBarHost>() {
             host.set_tab_bar_visibility(eui::TabBarVisibility::Hidden);
+            host.set_view_axis(SideBarViewAxis::Vertical);
         }
         if let Some(host) = secondary_side_bar
             .as_any_mut()
             .downcast_mut::<SideBarHost>()
         {
             host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+            host.set_view_axis(SideBarViewAxis::Vertical);
         }
         if let Some(host) = panel.as_any_mut().downcast_mut::<SideBarHost>() {
             host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+            host.set_view_axis(SideBarViewAxis::Horizontal);
         }
         Self {
             id: Uuid::new_v4(),
@@ -654,6 +659,7 @@ impl Workbench {
     pub fn set_panel_position(&mut self, position: WorkbenchPanelPosition) {
         if self.layout_state.panel_position != position {
             self.layout_state.panel_position = position;
+            self.sync_hosts_from_layout();
             self.dirty = true;
         }
     }
@@ -857,6 +863,7 @@ impl Workbench {
             .downcast_mut::<SideBarHost>()
         {
             host.set_visible(primary_visible);
+            host.set_view_axis(SideBarViewAxis::Vertical);
         }
         if let Some(host) = self
             .secondary_side_bar
@@ -864,9 +871,17 @@ impl Workbench {
             .downcast_mut::<SideBarHost>()
         {
             host.set_visible(secondary_visible);
+            host.set_view_axis(SideBarViewAxis::Vertical);
         }
         if let Some(host) = self.panel.as_any_mut().downcast_mut::<SideBarHost>() {
             host.set_visible(panel_visible);
+            host.set_view_axis(
+                if self.layout_state.panel_position == WorkbenchPanelPosition::Bottom {
+                    SideBarViewAxis::Horizontal
+                } else {
+                    SideBarViewAxis::Vertical
+                },
+            );
         }
     }
 
@@ -1097,17 +1112,34 @@ impl Workbench {
             if rect_contains(content, position)
                 && let Some(target_key) = host.active_key()
             {
-                let midpoint = (content.min.y + content.max.y) * 0.5;
-                let (placement, bounds) = if position.y < midpoint {
-                    (
-                        SideBarViewPlacement::Top,
-                        Rect::from_min_max(content.min, Vec2::new(content.max.x, midpoint)),
-                    )
+                let horizontal = target == SideBarSlot::Panel
+                    && self.layout_state.panel_position == WorkbenchPanelPosition::Bottom;
+                let (placement, bounds) = if horizontal {
+                    let midpoint = (content.min.x + content.max.x) * 0.5;
+                    if position.x < midpoint {
+                        (
+                            SideBarViewPlacement::Left,
+                            Rect::from_min_max(content.min, Vec2::new(midpoint, content.max.y)),
+                        )
+                    } else {
+                        (
+                            SideBarViewPlacement::Right,
+                            Rect::from_min_max(Vec2::new(midpoint, content.min.y), content.max),
+                        )
+                    }
                 } else {
-                    (
-                        SideBarViewPlacement::Bottom,
-                        Rect::from_min_max(Vec2::new(content.min.x, midpoint), content.max),
-                    )
+                    let midpoint = (content.min.y + content.max.y) * 0.5;
+                    if position.y < midpoint {
+                        (
+                            SideBarViewPlacement::Top,
+                            Rect::from_min_max(content.min, Vec2::new(content.max.x, midpoint)),
+                        )
+                    } else {
+                        (
+                            SideBarViewPlacement::Bottom,
+                            Rect::from_min_max(Vec2::new(content.min.x, midpoint), content.max),
+                        )
+                    }
                 };
                 return Some(SideBarPageDropTarget {
                     target,
@@ -1209,8 +1241,8 @@ impl Workbench {
                 placement,
             } => {
                 let index = match placement {
-                    SideBarViewPlacement::Top => 0,
-                    SideBarViewPlacement::Bottom => self
+                    SideBarViewPlacement::Top | SideBarViewPlacement::Left => 0,
+                    SideBarViewPlacement::Bottom | SideBarViewPlacement::Right => self
                         .side_bar_host(target_slot)
                         .and_then(|host| host.view_count(&target_key))
                         .unwrap_or(0),
@@ -4108,6 +4140,117 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["outline", "terminal", "properties"]
         );
+    }
+
+    #[test]
+    fn panel_content_drop_axis_follows_its_workbench_position() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+        let mut secondary = SideBarHost::new();
+        secondary.add_page(
+            "properties",
+            "PROPERTIES",
+            Box::new(Label::new("properties")),
+        );
+        let mut panel = SideBarHost::new();
+        panel.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(panel),
+        );
+        let size = Vec2::new(1200.0, 800.0);
+        workbench.layout(Vec2::ZERO, size);
+        let content = workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .content_bounds();
+        let left = workbench
+            .side_bar_drop_target_at(Vec2::new(
+                content.min.x + 8.0,
+                (content.min.y + content.max.y) * 0.5,
+            ))
+            .unwrap();
+        let right = workbench
+            .side_bar_drop_target_at(Vec2::new(
+                content.max.x - 8.0,
+                (content.min.y + content.max.y) * 0.5,
+            ))
+            .unwrap();
+        assert!(matches!(
+            left.mode,
+            SideBarPageDropMode::Merge {
+                placement: SideBarViewPlacement::Left,
+                ..
+            }
+        ));
+        assert!(matches!(
+            right.mode,
+            SideBarPageDropMode::Merge {
+                placement: SideBarViewPlacement::Right,
+                ..
+            }
+        ));
+        assert_eq!(
+            workbench
+                .side_bar_host(SideBarSlot::Panel)
+                .unwrap()
+                .view_axis(),
+            SideBarViewAxis::Horizontal
+        );
+        assert!(workbench.perform_side_bar_drop(SideBarSlot::Secondary, "properties", left));
+        workbench.layout(Vec2::ZERO, size);
+        let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+        let properties = panel.view_content_bounds("terminal", "properties").unwrap();
+        let terminal = panel.view_content_bounds("terminal", "terminal").unwrap();
+        assert_eq!(properties.max.x, terminal.min.x);
+        assert_eq!(properties.min.y, terminal.min.y);
+
+        workbench.set_panel_position(WorkbenchPanelPosition::Left);
+        workbench.layout(Vec2::ZERO, size);
+        let content = workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .content_bounds();
+        let top = workbench
+            .side_bar_drop_target_at(Vec2::new(
+                (content.min.x + content.max.x) * 0.5,
+                content.min.y + 8.0,
+            ))
+            .unwrap();
+        let bottom = workbench
+            .side_bar_drop_target_at(Vec2::new(
+                (content.min.x + content.max.x) * 0.5,
+                content.max.y - 8.0,
+            ))
+            .unwrap();
+        assert!(matches!(
+            top.mode,
+            SideBarPageDropMode::Merge {
+                placement: SideBarViewPlacement::Top,
+                ..
+            }
+        ));
+        assert!(matches!(
+            bottom.mode,
+            SideBarPageDropMode::Merge {
+                placement: SideBarViewPlacement::Bottom,
+                ..
+            }
+        ));
+        assert_eq!(
+            workbench
+                .side_bar_host(SideBarSlot::Panel)
+                .unwrap()
+                .view_axis(),
+            SideBarViewAxis::Vertical
+        );
+        let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+        let properties = panel.view_content_bounds("terminal", "properties").unwrap();
+        let terminal = panel.view_content_bounds("terminal", "terminal").unwrap();
+        assert_eq!(properties.min.x, terminal.min.x);
+        assert!(properties.max.y < terminal.min.y);
     }
 
     #[test]

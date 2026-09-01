@@ -108,8 +108,10 @@ Editor View 拖放域，只能在 Editor Area 内重排、拆分或请求浮动�
 或 Panel。应用需要给三个 Tool View Slot 都提供 `SideBarHost`；空的 Bottom Panel 也必须保留空
 Host，不能用普通 `VBox` 代替，否则该区域没有可注册的 View 落点。
 落到 Activity Bar 或文字 Tab 左右半区时，页面作为独立 View Container 插入到准确顺序；落到
-当前页面内容的上半区或下半区时，页面内容会并入目标 Container，成为纵向排列的 View，并只
-保留目标 Container 对应的 Activity 图标。这两种落点共享同一套拖拽优先级与预览层。
+Primary/Secondary 当前页面内容的上半区或下半区时，页面内容会并入目标 Container，成为纵向排列
+的 View。Panel 位于 Bottom 时，内容落点改为左半区或右半区，合并后的 View 横向排列并使用竖向
+sash；Panel 移到 Left/Right 时恢复上/下落点和纵向排列。合并后只保留目标 Container 对应的
+Activity 图标。这些落点共享同一套拖拽优先级与预览层。
 同一 Container 内有多个 View 时，每个 View 使用紧凑标题栏和展开箭头：点击标题折叠/展开，
 拖动相邻 View 之间的水平 sash 调整高度比例，按住标题越过拖拽阈值则把单个 View 再次拖出。
 拖出的 View 可在 Activity Bar/Tab Bar 重新成为独立 Container，也可投放到其它 Container 的

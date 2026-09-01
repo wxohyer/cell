@@ -77,6 +77,15 @@ impl SideBarView {
 pub enum SideBarViewPlacement {
     Top,
     Bottom,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SideBarViewAxis {
+    #[default]
+    Vertical,
+    Horizontal,
 }
 
 impl SideBarPage {
@@ -121,8 +130,10 @@ struct SideBarViewStack {
     views: Vec<SideBarView>,
     layouts: Vec<SideBarViewLayout>,
     bounds: Rect,
+    axis: SideBarViewAxis,
     header_height: f32,
-    min_body_height: f32,
+    min_body_extent: f32,
+    collapsed_width: f32,
     splitter_hit_extend: f32,
     background: Color32,
     header_background: Color32,
@@ -160,21 +171,23 @@ impl Default for SideBarViewLayout {
 #[derive(Clone, Copy, Debug)]
 struct SideBarViewSplitterDrag {
     index: usize,
-    pointer_start_y: f32,
-    upper_start: f32,
-    lower_start: f32,
+    pointer_start: f32,
+    leading_start: f32,
+    trailing_start: f32,
 }
 
 impl SideBarViewStack {
-    fn new(views: Vec<SideBarView>) -> Self {
+    fn new(views: Vec<SideBarView>, axis: SideBarViewAxis) -> Self {
         let theme = eui::Theme::default();
         Self {
             id: Uuid::new_v4(),
             views,
             layouts: Vec::new(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            axis,
             header_height: 27.0,
-            min_body_height: 40.0,
+            min_body_extent: 40.0,
+            collapsed_width: 96.0,
             splitter_hit_extend: 4.0,
             background: theme.palette.surface,
             header_background: theme.palette.surface,
@@ -188,6 +201,16 @@ impl SideBarViewStack {
             dragging_splitter: None,
             dirty: true,
             layout_dirty: true,
+        }
+    }
+
+    fn set_axis(&mut self, axis: SideBarViewAxis) {
+        if self.axis != axis {
+            self.axis = axis;
+            self.layouts.clear();
+            self.cancel_interaction();
+            self.layout_dirty = true;
+            self.dirty = true;
         }
     }
 
@@ -223,11 +246,13 @@ impl SideBarViewStack {
             view.weight = (view.weight * scale).max(0.01);
         }
         match placement {
-            SideBarViewPlacement::Top => {
+            SideBarViewPlacement::Top | SideBarViewPlacement::Left => {
                 views.append(&mut self.views);
                 self.views = views;
             }
-            SideBarViewPlacement::Bottom => self.views.append(&mut views),
+            SideBarViewPlacement::Bottom | SideBarViewPlacement::Right => {
+                self.views.append(&mut views)
+            }
         }
         self.layout_dirty = true;
         self.dirty = true;
@@ -323,8 +348,33 @@ impl SideBarViewStack {
     fn sync_weights_from_layout(&mut self) {
         for (view, layout) in self.views.iter_mut().zip(&self.layouts) {
             if view.expanded {
-                view.weight = layout.content.height().max(0.01);
+                view.weight = match self.axis {
+                    SideBarViewAxis::Vertical => layout.content.height(),
+                    SideBarViewAxis::Horizontal => layout.content.width(),
+                }
+                .max(0.01);
             }
+        }
+    }
+
+    fn splitter_cursor(&self) -> CursorIcon {
+        match self.axis {
+            SideBarViewAxis::Vertical => CursorIcon::NsResize,
+            SideBarViewAxis::Horizontal => CursorIcon::EwResize,
+        }
+    }
+
+    fn pointer_position(&self, position: Vec2) -> f32 {
+        match self.axis {
+            SideBarViewAxis::Vertical => position.y,
+            SideBarViewAxis::Horizontal => position.x,
+        }
+    }
+
+    fn content_extent(&self, layout: SideBarViewLayout) -> f32 {
+        match self.axis {
+            SideBarViewAxis::Vertical => layout.content.height(),
+            SideBarViewAxis::Horizontal => layout.content.width(),
         }
     }
 }
@@ -335,6 +385,22 @@ impl Widget for SideBarViewStack {
     }
 
     fn preferred_size(&self) -> Vec2 {
+        if self.axis == SideBarViewAxis::Horizontal && self.views.len() > 1 {
+            let mut preferred = Vec2::ZERO;
+            for view in &self.views {
+                let size = view.content.preferred_size();
+                preferred.x += if view.expanded {
+                    size.x
+                } else {
+                    self.collapsed_width
+                };
+                if view.expanded {
+                    preferred.y = preferred.y.max(size.y);
+                }
+            }
+            preferred.y += self.header_height;
+            return preferred;
+        }
         let mut preferred = Vec2::ZERO;
         for view in &self.views {
             let size = view.content.preferred_size();
@@ -369,6 +435,87 @@ impl Widget for SideBarViewStack {
                 splitter_hit: zero_rect(),
             };
             self.views[0].content.layout(origin, max_size);
+            self.layout_dirty = false;
+            return;
+        }
+        if self.axis == SideBarViewAxis::Horizontal {
+            self.layouts
+                .resize(self.views.len(), SideBarViewLayout::default());
+            let expanded_weight = self
+                .views
+                .iter()
+                .filter(|view| view.expanded)
+                .map(|view| view.weight.max(0.01))
+                .sum::<f32>()
+                .max(0.01);
+            let expanded = self
+                .views
+                .iter()
+                .map(|view| view.expanded)
+                .collect::<Vec<_>>();
+            let collapsed_count = expanded.iter().filter(|expanded| !**expanded).count();
+            let collapsed_width = self
+                .collapsed_width
+                .min(max_size.x / self.views.len().max(1) as f32);
+            let available_body = (max_size.x - collapsed_width * collapsed_count as f32).max(0.0);
+            let last_expanded = self.views.iter().rposition(|view| view.expanded);
+            let view_count = self.views.len();
+            let mut x = origin.x;
+            let mut allocated_body = 0.0;
+            for (index, view) in self.views.iter_mut().enumerate() {
+                let width = if !view.expanded {
+                    collapsed_width
+                } else if Some(index) == last_expanded {
+                    (available_body - allocated_body).max(0.0)
+                } else {
+                    let width = available_body * view.weight.max(0.01) / expanded_weight;
+                    allocated_body += width;
+                    width
+                };
+                let header = Rect::from_min_max(
+                    Vec2::new(x, origin.y),
+                    Vec2::new(x + width, origin.y + self.header_height),
+                );
+                let content = if view.expanded {
+                    Rect::from_min_max(
+                        Vec2::new(x, header.max.y),
+                        Vec2::new(x + width, origin.y + max_size.y),
+                    )
+                } else {
+                    Rect::from_min_max(header.max, header.max)
+                };
+                view.content.layout(content.min, content.size());
+                x += width;
+                let splitter_visual =
+                    if index + 1 < view_count && view.expanded && expanded[index + 1] {
+                        Rect::from_min_max(
+                            Vec2::new(x - 0.5, origin.y),
+                            Vec2::new(x + 0.5, origin.y + max_size.y),
+                        )
+                    } else {
+                        zero_rect()
+                    };
+                let splitter_hit = if splitter_visual.height() > 0.0 {
+                    Rect::from_min_max(
+                        Vec2::new(
+                            splitter_visual.min.x - self.splitter_hit_extend,
+                            splitter_visual.min.y,
+                        ),
+                        Vec2::new(
+                            splitter_visual.max.x + self.splitter_hit_extend,
+                            splitter_visual.max.y,
+                        ),
+                    )
+                } else {
+                    zero_rect()
+                };
+                self.layouts[index] = SideBarViewLayout {
+                    header,
+                    content,
+                    splitter_visual,
+                    splitter_hit,
+                };
+            }
             self.layout_dirty = false;
             return;
         }
@@ -508,7 +655,7 @@ impl Widget for SideBarViewStack {
                     );
                 }
             }
-            if view.expanded && layout.content.height() > 0.0 {
+            if view.expanded && layout.content.width() > 0.0 && layout.content.height() > 0.0 {
                 renderer.render_widget(view.content.as_ref());
             }
             if layout.splitter_visual.width() > 0.0 {
@@ -560,14 +707,15 @@ impl Widget for SideBarViewStack {
             PointerEventKind::Down => {
                 if let Some(index) = splitter {
                     self.sync_weights_from_layout();
+                    let cursor = self.splitter_cursor();
                     self.dragging_splitter = Some(SideBarViewSplitterDrag {
                         index,
-                        pointer_start_y: pointer.position.y,
-                        upper_start: self.layouts[index].content.height(),
-                        lower_start: self.layouts[index + 1].content.height(),
+                        pointer_start: self.pointer_position(pointer.position),
+                        leading_start: self.content_extent(self.layouts[index]),
+                        trailing_start: self.content_extent(self.layouts[index + 1]),
                     });
                     ctx.capture_pointer();
-                    ctx.set_cursor_icon(CursorIcon::NsResize);
+                    ctx.set_cursor_icon(cursor);
                 } else if let Some(index) = header {
                     self.pressed_header = Some(index);
                     ctx.capture_pointer();
@@ -576,23 +724,24 @@ impl Widget for SideBarViewStack {
             }
             PointerEventKind::Move => {
                 if let Some(drag) = self.dragging_splitter {
-                    let total = drag.upper_start + drag.lower_start;
-                    let min = self.min_body_height.min(total * 0.45);
-                    let upper = (drag.upper_start + pointer.position.y - drag.pointer_start_y)
+                    let total = drag.leading_start + drag.trailing_start;
+                    let min = self.min_body_extent.min(total * 0.45);
+                    let leading = (drag.leading_start + self.pointer_position(pointer.position)
+                        - drag.pointer_start)
                         .clamp(min, (total - min).max(min));
-                    let lower = (total - upper).max(min);
-                    self.views[drag.index].weight = upper.max(0.01);
-                    self.views[drag.index + 1].weight = lower.max(0.01);
+                    let trailing = (total - leading).max(min);
+                    self.views[drag.index].weight = leading.max(0.01);
+                    self.views[drag.index + 1].weight = trailing.max(0.01);
                     self.layout_dirty = true;
                     self.dirty = true;
                     ctx.request_layout();
                     ctx.emit_action_value(
                         UiActionKind::Resized,
-                        UiActionValue::Number((upper / total.max(1.0)) as f64),
+                        UiActionValue::Number((leading / total.max(1.0)) as f64),
                     );
-                    ctx.set_cursor_icon(CursorIcon::NsResize);
+                    ctx.set_cursor_icon(self.splitter_cursor());
                 } else if splitter.is_some() {
-                    ctx.set_cursor_icon(CursorIcon::NsResize);
+                    ctx.set_cursor_icon(self.splitter_cursor());
                     ctx.request_paint();
                 }
             }
@@ -625,7 +774,7 @@ impl Widget for SideBarViewStack {
             }
             PointerEventKind::Enter | PointerEventKind::Leave => {
                 if splitter.is_some() {
-                    ctx.set_cursor_icon(CursorIcon::NsResize);
+                    ctx.set_cursor_icon(self.splitter_cursor());
                 }
                 ctx.request_paint();
             }
@@ -726,6 +875,7 @@ pub struct SideBarHost {
     pages: Vec<SideBarPageInfo>,
     tabs: TabView,
     toolbar: Option<WidgetRef>,
+    view_axis: SideBarViewAxis,
     style: SideBarHostStyle,
     bounds: Rect,
     visible: bool,
@@ -743,6 +893,7 @@ impl SideBarHost {
             pages: Vec::new(),
             tabs,
             toolbar: None,
+            view_axis: SideBarViewAxis::Vertical,
             style: SideBarHostStyle::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: true,
@@ -786,13 +937,10 @@ impl SideBarHost {
             .first()
             .map(|view| view.title.clone())
             .unwrap_or(title);
-        let presentation_icon = views
-            .first()
-            .and_then(|view| view.icon.clone())
-            .or(icon);
+        let presentation_icon = views.first().and_then(|view| view.icon.clone()).or(icon);
         let mut tab = TabPage::new(
             presentation_title.clone(),
-            SideBarViewStack::new(views),
+            SideBarViewStack::new(views, self.view_axis),
         );
         tab.set_key(Some(key.clone()));
         self.tabs.insert_page(index, tab);
@@ -1079,6 +1227,28 @@ impl SideBarHost {
 
     pub fn set_toolbar(&mut self, toolbar: Option<WidgetRef>) {
         self.toolbar = toolbar;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn view_axis(&self) -> SideBarViewAxis {
+        self.view_axis
+    }
+
+    pub fn set_view_axis(&mut self, axis: SideBarViewAxis) {
+        if self.view_axis == axis {
+            return;
+        }
+        self.view_axis = axis;
+        for page in self.tabs.pages_mut() {
+            if let Some(stack) = page
+                .content_mut()
+                .as_any_mut()
+                .downcast_mut::<SideBarViewStack>()
+            {
+                stack.set_axis(axis);
+            }
+        }
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -1640,6 +1810,80 @@ mod tests {
             .unwrap();
         assert!(after_upper > before_upper);
         assert!(after_lower < before_lower);
+    }
+
+    #[test]
+    fn horizontal_view_stack_docks_left_right_and_resizes_widths() {
+        let mut host = SideBarHost::new();
+        host.set_view_axis(SideBarViewAxis::Horizontal);
+        host.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+        host.add_page("output", "OUTPUT", Box::new(Label::new("output")));
+        let output = host.take_page("output").unwrap();
+        assert!(host.merge_page_into("terminal", output, SideBarViewPlacement::Right));
+        let id = host.id();
+        let size = Vec2::new(640.0, 260.0);
+        let mut scene = UiScene::new(host);
+        scene.update(size, UiInput::default());
+        let (before_left, before_right, splitter) = scene
+            .with_widget(id, |widget| {
+                let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+                let left = host.view_content_bounds("terminal", "terminal").unwrap();
+                let right = host.view_content_bounds("terminal", "output").unwrap();
+                (
+                    left.width(),
+                    right.width(),
+                    Vec2::new(left.max.x, (left.min.y + left.max.y) * 0.5),
+                )
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: splitter,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let target = splitter + Vec2::new(80.0, 0.0);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: target,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        let (after_left, after_right, left, right) = scene
+            .with_widget(id, |widget| {
+                let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+                let left = host.view_content_bounds("terminal", "terminal").unwrap();
+                let right = host.view_content_bounds("terminal", "output").unwrap();
+                (left.width(), right.width(), left, right)
+            })
+            .unwrap();
+        assert_eq!(left.max.x, right.min.x);
+        assert_eq!(left.min.y, right.min.y);
+        assert!(after_left > before_left);
+        assert!(after_right < before_right);
     }
 
     #[test]

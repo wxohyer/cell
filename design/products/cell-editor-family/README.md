@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：星舟细胞 v6](screens/web-splash-cosmic-ark-v6.png)](screens/web-splash-cosmic-ark-v6.png)
+
+v6“星舟细胞”将最大世界珠缩小到约 2/3、方舟放大约一倍，并以能量罩、中心核心和分布式
+动力单元建立“飞船 × 细胞”的双重意象。详细说明见
+[星舟细胞 v6](screens/web-splash-cosmic-ark-v6.md)。
+
 [![Cell Editor Web Splash：星河远舟 v5](screens/web-splash-cosmic-ark-v5.png)](screens/web-splash-cosmic-ark-v5.png)
 
 v5“星河远舟”拉远镜头并将方舟缩到画面三分之一以内，使星河和小千世界重新成为主空间，

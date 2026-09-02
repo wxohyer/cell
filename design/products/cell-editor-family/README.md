@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：护界方舟 v4](screens/web-splash-cosmic-ark-v4.png)](screens/web-splash-cosmic-ark-v4.png)
+
+v4“护界方舟”将开放式巨构改为完全密封的文明级星际方舟，并增加包裹整船、具有折射与
+干涉反馈的透明能量罩。详细说明见
+[护界方舟 v4](screens/web-splash-cosmic-ark-v4.md)。
+
 [![Cell Editor Web Splash：星海小千 v3](screens/web-splash-cosmic-ark-v3.png)](screens/web-splash-cosmic-ark-v3.png)
 
 v3“星海小千”将空舟提升为文明尺度的星际方舟，并用多层世界壁、独立山河云海和运行天轨

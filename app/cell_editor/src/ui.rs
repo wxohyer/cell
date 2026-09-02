@@ -118,7 +118,7 @@ impl CellEditor {
                 ),
                 (
                     "project.dialog-message".into(),
-                    UiValue::Text("浏览器项目保存在 IndexedDB 中".into()),
+                    UiValue::Text("浏览器项目由 IndexedDB 与 OPFS Provider 持久化".into()),
                 ),
             ]),
             theme,
@@ -428,7 +428,7 @@ impl CellEditor {
             ProjectSelectionPurpose::Create => (
                 "创建 Web 项目",
                 if service_ready {
-                    "项目会保存在当前浏览器的 IndexedDB 中。"
+                    "元数据以 IndexedDB 为权威，项目内容由 OPFS 安全镜像。"
                 } else {
                     "Web 项目服务正在初始化；可以先输入项目名称。"
                 },

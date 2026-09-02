@@ -40,7 +40,7 @@ impl ProjectPicker for PlatformProjectPicker {
         {
             let _ = purpose;
             ProjectSelectionResult::Unsupported(
-                "Web 项目使用 IndexedDB 逻辑身份，不能选择本地目录".into(),
+                "Web 项目使用浏览器逻辑身份与存储 Provider，不能选择本地目录".into(),
             )
         }
     }

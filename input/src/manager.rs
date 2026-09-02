@@ -1052,6 +1052,48 @@ mod tests {
     }
 
     #[test]
+    fn consuming_chord_only_blocks_its_key_while_modifier_is_active() {
+        let high = ContextConfig::new("shortcuts")
+            .with_priority(200)
+            .with_action(
+                ActionConfig::new("shortcut.command", ActionKind::Digital)
+                    .with_binding(keyboard("ControlLeft")),
+            )
+            .with_action(
+                ActionConfig::new("file.open", ActionKind::Digital)
+                    .with_binding(keyboard("KeyO"))
+                    .with_trigger(TriggerConfig::Chord {
+                        action: "shortcut.command".into(),
+                    })
+                    .consuming(),
+            );
+        let low = ContextConfig::new("text").with_priority(100).with_action(
+            ActionConfig::new("text.o", ActionKind::Digital).with_binding(keyboard("KeyO")),
+        );
+        let mut manager = InputManager::new();
+        manager
+            .apply_config(InputConfig {
+                contexts: vec![low, high],
+            })
+            .unwrap();
+
+        assert!(!manager.handle_input_event(key_event(KeyCode::KeyO, ElementState::Pressed)));
+        let plain = manager.next_frame();
+        assert!(plain.bool("text.o"));
+        assert!(!plain.triggered("file.open"));
+        assert!(!manager.handle_input_event(key_event(KeyCode::KeyO, ElementState::Released)));
+        manager.next_frame();
+
+        assert!(
+            !manager.handle_input_event(key_event(KeyCode::ControlLeft, ElementState::Pressed))
+        );
+        assert!(manager.handle_input_event(key_event(KeyCode::KeyO, ElementState::Pressed)));
+        let chorded = manager.next_frame();
+        assert!(chorded.just_triggered("file.open"));
+        assert!(!chorded.bool("text.o"));
+    }
+
+    #[test]
     fn consume_is_consistent_for_mouse_pointer_and_touchpad_sources() {
         let high = ContextConfig::new("high")
             .with_priority(200)

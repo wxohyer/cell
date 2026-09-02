@@ -87,14 +87,21 @@ impl InputContext {
             return false;
         }
 
-        let mut consumed = false;
         // Context 内的所有 Action 都有机会读取同一个事件；consume 只阻止更低
         // 优先级 Context，避免声明顺序意外改变同一 Context 的行为。
+        let mut matched = Vec::with_capacity(self.actions.len());
         for action in &mut self.actions {
-            let matched = action.handle_event(event, pressed_mouse_buttons);
-            consumed |= action.consume && matched;
+            matched.push(action.handle_event(event, pressed_mouse_buttons));
         }
-        consumed
+        let active_actions = self
+            .actions
+            .iter()
+            .filter(|action| action.value.is_active(action.kind))
+            .map(|action| action.id.clone())
+            .collect::<HashSet<_>>();
+        self.actions.iter().zip(matched).any(|(action, matched)| {
+            matched && action.consume && action.consuming_chords_active(&active_actions)
+        })
     }
 
     pub fn reset(&mut self) {
@@ -217,6 +224,13 @@ impl ActionRuntime {
             self.value = aggregate_value(self.kind, &self.bindings);
         }
         matched
+    }
+
+    fn consuming_chords_active(&self, active_actions: &HashSet<ActionId>) -> bool {
+        self.triggers.iter().all(|trigger| match trigger {
+            TriggerConfig::Chord { action } => active_actions.contains(action.as_str()),
+            TriggerConfig::Hold { .. } | TriggerConfig::Tap { .. } => true,
+        })
     }
 
     fn reset(&mut self) {

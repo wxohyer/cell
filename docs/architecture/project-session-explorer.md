@@ -40,6 +40,8 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 6. Explorer 是项目快照的展示投影，不直接扫描并修改磁盘；
 7. 项目内容采用单写者租约，过渡期不允许三个独立进程同时写同一 `.cell/` 工程；
 8. `rollback`、会话 Undo/Redo、恢复日志和永久 Checkpoint 保持不同生命周期。
+9. 编辑器业务逻辑只依赖 `ProjectSessionPort` 高层契约；Desktop、Web 与后续远程 Session 的
+   存储、租约、日志和同步策略必须留在实现侧。
 
 ## 当前实现基线
 

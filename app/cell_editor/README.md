@@ -4,6 +4,10 @@
 页面布局；系统层只创建一个平台 ProjectSession、一个 ProjectExplorer、一个全局 History 和
 一个 EditorRegistry。
 
+业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
+`DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
+平台项目发现与创建仍由组合根选择的 Provider 负责。
+
 EditorRegistry 按 AssetKind 路由：
 
 - Blueprint → `BlueprintProjectAdapter`；

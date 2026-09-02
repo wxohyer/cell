@@ -12,7 +12,8 @@ use crate::{
     ProjectCommandRequest, ProjectCommandResult, ProjectExplorerSnapshot,
     ProjectExternalChangeError, ProjectExternalChangeState, ProjectHistoryState,
     ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
-    ProjectSessionCore, ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
+    ProjectSessionCore, ProjectSessionExternalState, ProjectSessionFuture, ProjectSessionPort,
+    ProjectSessionPortError, ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
     project_explorer_snapshot_from_resource_state,
 };
 
@@ -28,6 +29,79 @@ pub struct DesktopProjectSession {
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
+}
+
+impl ProjectSessionPort for DesktopProjectSession {
+    fn manifest(&self) -> &ProjectManifest {
+        DesktopProjectSession::manifest(self)
+    }
+
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        Ok(DesktopProjectSession::current_explorer_snapshot(self))
+    }
+
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        Ok(DesktopProjectSession::history_state(self))
+    }
+
+    fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
+        Ok(DesktopProjectSession::current_catalog(self))
+    }
+
+    fn register_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        DesktopProjectSession::register_domain_adapter(self, adapter)
+            .map_err(|error| ProjectSessionPortError::new("register adapter", error.to_string()))
+    }
+
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        Ok(DesktopProjectSession::registered_domain_adapter_count(self))
+    }
+
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        Box::pin(async move {
+            DesktopProjectSession::execute_command(self, command, label)
+                .map_err(|error| ProjectSessionPortError::new("execute command", error.to_string()))
+        })
+    }
+
+    fn poll_external_changes(
+        &self,
+    ) -> Result<ProjectSessionExternalState, ProjectSessionPortError> {
+        DesktopProjectSession::poll_external_changes(self)
+            .map(|state| match state {
+                ProjectExternalChangeState::Unchanged => ProjectSessionExternalState::Unchanged,
+                ProjectExternalChangeState::ReloadAvailable { paths } => {
+                    ProjectSessionExternalState::ReloadAvailable {
+                        paths: paths.into_iter().map(|path| path.to_string()).collect(),
+                    }
+                }
+                ProjectExternalChangeState::Conflict { paths } => {
+                    ProjectSessionExternalState::Conflict {
+                        paths: paths.into_iter().map(|path| path.to_string()).collect(),
+                    }
+                }
+            })
+            .map_err(|error| {
+                ProjectSessionPortError::new("poll external changes", error.to_string())
+            })
+    }
+
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            DesktopProjectSession::reload_external_changes(self).map_err(|error| {
+                ProjectSessionPortError::new("reload external changes", error.to_string())
+            })
+        })
+    }
 }
 
 impl DesktopProjectSession {

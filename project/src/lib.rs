@@ -23,6 +23,7 @@ mod registry;
 mod resource_operation;
 mod revision;
 mod session;
+mod session_port;
 mod snapshot;
 mod staging;
 mod transaction;
@@ -64,6 +65,10 @@ pub use resource_operation::{
 };
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session::{ProjectAccessMode, ProjectSessionCore};
+pub use session_port::{
+    ProjectSessionExternalState, ProjectSessionFuture, ProjectSessionHandle, ProjectSessionPort,
+    ProjectSessionPortError,
+};
 pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,

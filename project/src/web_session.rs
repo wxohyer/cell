@@ -16,8 +16,8 @@ use crate::{
     ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
     ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef,
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
-    ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
-    WebProjectGenerationChannel, WebProjectWriteLease,
+    ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionFuture,
+    ProjectSessionPort, ProjectSessionPortError, WebProjectGenerationChannel, WebProjectWriteLease,
     project_explorer_snapshot_from_resource_state,
 };
 
@@ -32,6 +32,66 @@ pub struct WebProjectRecord {
     pub name: String,
     pub created_at: DateTime<Utc>,
     pub last_opened_at: DateTime<Utc>,
+}
+
+impl ProjectSessionPort for WebProjectSession {
+    fn manifest(&self) -> &ProjectManifest {
+        WebProjectSession::manifest(self)
+    }
+
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        WebProjectSession::current_explorer_snapshot(self).map_err(|error| {
+            ProjectSessionPortError::new("read explorer snapshot", error.to_string())
+        })
+    }
+
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        WebProjectSession::history_state(self)
+            .map_err(|error| ProjectSessionPortError::new("read history", error.to_string()))
+    }
+
+    fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
+        WebProjectSession::current_catalog(self)
+            .map_err(|error| ProjectSessionPortError::new("read catalog", error.to_string()))
+    }
+
+    fn register_domain_adapter(
+        &self,
+        adapter: std::sync::Arc<dyn ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        WebProjectSession::register_domain_adapter(self, adapter)
+            .map_err(|error| ProjectSessionPortError::new("register adapter", error.to_string()))
+    }
+
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        WebProjectSession::registered_domain_adapter_count(self).map_err(|error| {
+            ProjectSessionPortError::new("count registered adapters", error.to_string())
+        })
+    }
+
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        Box::pin(async move {
+            WebProjectSession::execute_command(self, command, label)
+                .await
+                .map_err(|error| ProjectSessionPortError::new("execute command", error.to_string()))
+        })
+    }
+
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            WebProjectSession::reload_external_changes(self)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::new("reload external changes", error.to_string())
+                })
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

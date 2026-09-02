@@ -12,9 +12,10 @@ use crate::{
     ProjectCommandRequest, ProjectCommandResult, ProjectExplorerSnapshot,
     ProjectExternalChangeError, ProjectExternalChangeState, ProjectHistoryState,
     ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
-    ProjectSessionCore, ProjectSessionExternalState, ProjectSessionFuture, ProjectSessionPort,
-    ProjectSessionPortError, ProjectSnapshot, ProjectWriteLease, project_explorer_snapshot,
-    project_explorer_snapshot_from_resource_state,
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
+    ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
+    ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort, ProjectSnapshot,
+    ProjectWriteLease, project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
 };
 
 pub struct DesktopProjectSession {
@@ -31,7 +32,7 @@ pub struct DesktopProjectSession {
     _lease: Option<ProjectWriteLease>,
 }
 
-impl ProjectSessionPort for DesktopProjectSession {
+impl ProjectSessionQueryPort for DesktopProjectSession {
     fn manifest(&self) -> &ProjectManifest {
         DesktopProjectSession::manifest(self)
     }
@@ -49,19 +50,23 @@ impl ProjectSessionPort for DesktopProjectSession {
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
         Ok(DesktopProjectSession::current_catalog(self))
     }
+}
 
+impl ProjectSessionAdapterPort for DesktopProjectSession {
     fn register_domain_adapter(
         &self,
         adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
     ) -> Result<(), ProjectSessionPortError> {
         DesktopProjectSession::register_domain_adapter(self, adapter)
-            .map_err(|error| ProjectSessionPortError::new("register adapter", error.to_string()))
+            .map_err(|error| desktop_port_error("register adapter", error))
     }
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
         Ok(DesktopProjectSession::registered_domain_adapter_count(self))
     }
+}
 
+impl ProjectSessionCommandPort for DesktopProjectSession {
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -69,10 +74,12 @@ impl ProjectSessionPort for DesktopProjectSession {
     ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
         Box::pin(async move {
             DesktopProjectSession::execute_command(self, command, label)
-                .map_err(|error| ProjectSessionPortError::new("execute command", error.to_string()))
+                .map_err(|error| desktop_port_error("execute command", error))
         })
     }
+}
 
+impl ProjectSessionExternalPort for DesktopProjectSession {
     fn poll_external_changes(
         &self,
     ) -> Result<ProjectSessionExternalState, ProjectSessionPortError> {
@@ -91,16 +98,68 @@ impl ProjectSessionPort for DesktopProjectSession {
                 }
             })
             .map_err(|error| {
-                ProjectSessionPortError::new("poll external changes", error.to_string())
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::StorageUnavailable,
+                    "poll external changes",
+                    error.to_string(),
+                )
             })
     }
 
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
         Box::pin(async move {
-            DesktopProjectSession::reload_external_changes(self).map_err(|error| {
-                ProjectSessionPortError::new("reload external changes", error.to_string())
-            })
+            DesktopProjectSession::reload_external_changes(self)
+                .map_err(|error| desktop_port_error("reload external changes", error))
         })
+    }
+}
+
+fn desktop_port_error(
+    operation: &'static str,
+    error: DesktopProjectCommandError,
+) -> ProjectSessionPortError {
+    match error {
+        DesktopProjectCommandError::ReadOnly => ProjectSessionPortError::new(
+            ProjectSessionErrorCode::ReadOnly,
+            operation,
+            "project session is read-only",
+        ),
+        DesktopProjectCommandError::Poisoned => ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Internal,
+            operation,
+            "project session state lock is poisoned",
+        ),
+        DesktopProjectCommandError::Command(error) => {
+            ProjectSessionPortError::from_command(operation, error.code, error.message)
+        }
+        DesktopProjectCommandError::External(error) => ProjectSessionPortError::new(
+            ProjectSessionErrorCode::StorageUnavailable,
+            operation,
+            error.to_string(),
+        ),
+        DesktopProjectCommandError::ExternalChangesPending(state) => ProjectSessionPortError::new(
+            ProjectSessionErrorCode::ExternalConflict,
+            operation,
+            format!("external project changes require resolution: {state:?}"),
+        ),
+        DesktopProjectCommandError::ResourceSession(error) => {
+            let code = match &error {
+                ProjectResourceSessionError::Storage(_) => {
+                    ProjectSessionErrorCode::StorageUnavailable
+                }
+                ProjectResourceSessionError::DirtyExternalReload => {
+                    ProjectSessionErrorCode::ExternalConflict
+                }
+                ProjectResourceSessionError::UnsupportedSchema { .. }
+                | ProjectResourceSessionError::AtomicReplaceRequired => {
+                    ProjectSessionErrorCode::Unsupported
+                }
+                ProjectResourceSessionError::Commit(_)
+                | ProjectResourceSessionError::Json(_)
+                | ProjectResourceSessionError::Operation(_) => ProjectSessionErrorCode::Internal,
+            };
+            ProjectSessionPortError::new(code, operation, error.to_string())
+        }
     }
 }
 

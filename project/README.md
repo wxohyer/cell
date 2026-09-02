@@ -1,10 +1,8 @@
 # cell_project
 
-`cell_project` 是 UI 无关的项目会话编排层。M1 已实现 Project Revision、Command、Snapshot、
-Diff、Adapter 和内存状态机契约；M2 已实现 Desktop `.cell/` MetadataOnly 打开、进程内唯一
-Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现可逆资源事务和项目级
-历史；M4B 已实现 Catalog、Session State 与 Content 的联合 staging、发布和恢复。Explorer
-修改入口和编辑器领域接入仍未实现。
+`cell_project` 是 UI 无关的项目会话编排层。当前已实现 Project Revision、Command、Snapshot、
+Diff、领域 Adapter、Desktop/Web Session、单写者租约、Explorer 投影、项目级历史、Catalog /
+Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote Gateway。
 
 ## 边界
 
@@ -15,14 +13,17 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 
 ## 当前入口
 
-- `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一可见的高层会话边界，统一提供
-  Manifest、Explorer Snapshot、History、Catalog、领域 Adapter、命令执行与外部变化刷新；具体
-  Desktop/Web Session 的存储、租约和并发机制不暴露给调用方；
+- `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一持有的高层会话边界；内部拆分
+  Query、Command、Adapter Registry、External Change 四个子接口，具体 Desktop/Web/Remote
+  Session 的存储、租约和并发机制不暴露给调用方；
+- `ProjectSessionErrorCode` / `ProjectStoreErrorCode`：稳定区分 ReadOnly、Busy、LeaseBusy、
+  PermissionDenied、AuthenticationRequired、Offline、Conflict、Unsupported 等失败；
 - `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与
   项目级用户状态；Desktop Provider 封装 `.cell` 工作区和原生文件存储，Web Provider 封装
   IndexedDB 项目索引，应用不直接构造存储后端；
-- `RemoteProjectGateway` / `RemoteProjectStoreProvider`：为认证后的远程 DB、对象存储或服务端
-  Session 提供可注入边界；远程协议和凭证不进入编辑器，未配置 Gateway 时不虚构联网能力；
+- `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
+  客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
+  `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
 - `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
@@ -52,6 +53,7 @@ Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另
 不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
 
 架构见[项目会话、单一 Explorer 与统一事务系统](../docs/architecture/project-session-explorer.md)，
+远程协议见[远程项目 Gateway 与会话协议](../docs/architecture/remote-project-gateway.md)，
 执行顺序见[实施计划](../docs/development/project-session-explorer-implementation-plan.md)。
 
 ## 验证

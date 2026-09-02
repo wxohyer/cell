@@ -3,10 +3,11 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use db::{ProjectManifest, ResourceCatalog};
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    ProjectCommand, ProjectCommandResult, ProjectDomainAdapter, ProjectExplorerSnapshot,
-    ProjectHistoryState,
+    ProjectCommand, ProjectCommandResult, ProjectDomainAdapter, ProjectErrorCode,
+    ProjectExplorerSnapshot, ProjectHistoryState,
 };
 
 /// A local future that works for both native thread-safe sessions and browser-local sessions.
@@ -14,7 +15,8 @@ pub type ProjectSessionFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProjectSessionPortError>> + 'a>>;
 
 /// Normalized external-change state exposed to application business logic.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
 pub enum ProjectSessionExternalState {
     #[default]
     Unchanged,
@@ -27,19 +29,59 @@ pub enum ProjectSessionExternalState {
 }
 
 /// Backend-neutral error preserving the failed operation and provider message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSessionErrorCode {
+    InvalidRequest,
+    ReadOnly,
+    Busy,
+    LeaseBusy,
+    NotFound,
+    RevisionConflict,
+    PermissionDenied,
+    ExternalConflict,
+    StorageUnavailable,
+    AuthenticationRequired,
+    Offline,
+    Transport,
+    Unsupported,
+    RecoveryRequired,
+    FaultedSession,
+    Internal,
+}
+
+/// Backend-neutral error preserving a stable code, failed operation and provider message.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("project session {operation} failed: {message}")]
+#[error("project session {operation} failed ({code:?}): {message}")]
 pub struct ProjectSessionPortError {
+    code: ProjectSessionErrorCode,
     operation: &'static str,
     message: String,
 }
 
 impl ProjectSessionPortError {
-    pub fn new(operation: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(
+        code: ProjectSessionErrorCode,
+        operation: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
+            code,
             operation,
             message: message.into(),
         }
+    }
+
+    pub fn from_command(
+        operation: &'static str,
+        code: ProjectErrorCode,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(project_error_code(code), operation, message)
+    }
+
+    pub const fn code(&self) -> ProjectSessionErrorCode {
+        self.code
     }
 
     pub const fn operation(&self) -> &'static str {
@@ -51,11 +93,8 @@ impl ProjectSessionPortError {
     }
 }
 
-/// High-level project operations available to editors regardless of persistence backend.
-///
-/// Implementations own storage, leases, journals and platform coordination. Callers only see
-/// manifests, snapshots, commands and domain adapters.
-pub trait ProjectSessionPort {
+/// Read-only project session queries.
+pub trait ProjectSessionQueryPort {
     fn manifest(&self) -> &ProjectManifest;
 
     fn current_explorer_snapshot(&self)
@@ -64,20 +103,29 @@ pub trait ProjectSessionPort {
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError>;
+}
 
+/// Domain adapter registration owned by the application composition root.
+pub trait ProjectSessionAdapterPort {
     fn register_domain_adapter(
         &self,
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectSessionPortError>;
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+}
 
+/// Revisioned project command execution.
+pub trait ProjectSessionCommandPort {
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
         label: String,
     ) -> ProjectSessionFuture<'a, ProjectCommandResult>;
+}
 
+/// External-change observation and explicit reload.
+pub trait ProjectSessionExternalPort {
     fn poll_external_changes(
         &self,
     ) -> Result<ProjectSessionExternalState, ProjectSessionPortError> {
@@ -85,6 +133,45 @@ pub trait ProjectSessionPort {
     }
 
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
+}
+
+/// Complete high-level project session boundary available to editors.
+///
+/// Implementations own storage, leases, journals and platform coordination. The sub-interfaces
+/// keep query, command, adapter and external-change responsibilities independently testable while
+/// callers continue to hold one object-safe handle.
+pub trait ProjectSessionPort:
+    ProjectSessionQueryPort
+    + ProjectSessionAdapterPort
+    + ProjectSessionCommandPort
+    + ProjectSessionExternalPort
+{
+}
+
+impl<T> ProjectSessionPort for T where
+    T: ProjectSessionQueryPort
+        + ProjectSessionAdapterPort
+        + ProjectSessionCommandPort
+        + ProjectSessionExternalPort
+{
+}
+
+fn project_error_code(code: ProjectErrorCode) -> ProjectSessionErrorCode {
+    match code {
+        ProjectErrorCode::InvalidRequest => ProjectSessionErrorCode::InvalidRequest,
+        ProjectErrorCode::RevisionConflict | ProjectErrorCode::RevisionOverflow => {
+            ProjectSessionErrorCode::RevisionConflict
+        }
+        ProjectErrorCode::PermissionDenied => ProjectSessionErrorCode::PermissionDenied,
+        ProjectErrorCode::TargetNotFound => ProjectSessionErrorCode::NotFound,
+        ProjectErrorCode::PathConflict => ProjectSessionErrorCode::ExternalConflict,
+        ProjectErrorCode::Unsupported => ProjectSessionErrorCode::Unsupported,
+        ProjectErrorCode::RecoveryRequired => ProjectSessionErrorCode::RecoveryRequired,
+        ProjectErrorCode::FaultedSession => ProjectSessionErrorCode::FaultedSession,
+        ProjectErrorCode::AdapterFailure | ProjectErrorCode::OperationFailed => {
+            ProjectSessionErrorCode::Internal
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -99,9 +186,24 @@ mod tests {
 
     #[test]
     fn port_error_keeps_operation_separate_from_provider_message() {
-        let error = ProjectSessionPortError::new("open", "lease busy");
+        let error =
+            ProjectSessionPortError::new(ProjectSessionErrorCode::LeaseBusy, "open", "lease busy");
+        assert_eq!(error.code(), ProjectSessionErrorCode::LeaseBusy);
         assert_eq!(error.operation(), "open");
         assert_eq!(error.provider_message(), "lease busy");
-        assert_eq!(error.to_string(), "project session open failed: lease busy");
+        assert_eq!(
+            error.to_string(),
+            "project session open failed (LeaseBusy): lease busy"
+        );
+    }
+
+    #[test]
+    fn command_error_codes_map_to_stable_session_codes() {
+        let error = ProjectSessionPortError::from_command(
+            "execute command",
+            ProjectErrorCode::PermissionDenied,
+            "denied",
+        );
+        assert_eq!(error.code(), ProjectSessionErrorCode::PermissionDenied);
     }
 }

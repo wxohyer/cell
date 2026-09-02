@@ -17,8 +17,10 @@ use crate::{
     ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
     ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef,
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
-    ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionFuture,
-    ProjectSessionPort, ProjectSessionPortError, WebProjectGenerationChannel, WebProjectWriteLease,
+    ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionAdapterPort,
+    ProjectSessionCommandPort, ProjectSessionErrorCode, ProjectSessionExternalPort,
+    ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
+    WebProjectGenerationChannel, WebProjectLeaseError, WebProjectWriteLease,
     project_explorer_snapshot_from_resource_state,
 };
 
@@ -35,7 +37,7 @@ pub struct WebProjectRecord {
     pub last_opened_at: DateTime<Utc>,
 }
 
-impl ProjectSessionPort for WebProjectSession {
+impl ProjectSessionQueryPort for WebProjectSession {
     fn manifest(&self) -> &ProjectManifest {
         WebProjectSession::manifest(self)
     }
@@ -43,35 +45,37 @@ impl ProjectSessionPort for WebProjectSession {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
-        WebProjectSession::current_explorer_snapshot(self).map_err(|error| {
-            ProjectSessionPortError::new("read explorer snapshot", error.to_string())
-        })
+        WebProjectSession::current_explorer_snapshot(self)
+            .map_err(|error| web_port_error("read explorer snapshot", error))
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
         WebProjectSession::history_state(self)
-            .map_err(|error| ProjectSessionPortError::new("read history", error.to_string()))
+            .map_err(|error| web_port_error("read history", error))
     }
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
         WebProjectSession::current_catalog(self)
-            .map_err(|error| ProjectSessionPortError::new("read catalog", error.to_string()))
+            .map_err(|error| web_port_error("read catalog", error))
     }
+}
 
+impl ProjectSessionAdapterPort for WebProjectSession {
     fn register_domain_adapter(
         &self,
         adapter: std::sync::Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectSessionPortError> {
         WebProjectSession::register_domain_adapter(self, adapter)
-            .map_err(|error| ProjectSessionPortError::new("register adapter", error.to_string()))
+            .map_err(|error| web_port_error("register adapter", error))
     }
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
-        WebProjectSession::registered_domain_adapter_count(self).map_err(|error| {
-            ProjectSessionPortError::new("count registered adapters", error.to_string())
-        })
+        WebProjectSession::registered_domain_adapter_count(self)
+            .map_err(|error| web_port_error("count registered adapters", error))
     }
+}
 
+impl ProjectSessionCommandPort for WebProjectSession {
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -80,19 +84,64 @@ impl ProjectSessionPort for WebProjectSession {
         Box::pin(async move {
             WebProjectSession::execute_command(self, command, label)
                 .await
-                .map_err(|error| ProjectSessionPortError::new("execute command", error.to_string()))
+                .map_err(|error| web_port_error("execute command", error))
         })
     }
+}
 
+impl ProjectSessionExternalPort for WebProjectSession {
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
         Box::pin(async move {
             WebProjectSession::reload_external_changes(self)
                 .await
-                .map_err(|error| {
-                    ProjectSessionPortError::new("reload external changes", error.to_string())
-                })
+                .map_err(|error| web_port_error("reload external changes", error))
         })
     }
+}
+
+fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSessionPortError {
+    let code = match &error {
+        WebProjectError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
+        WebProjectError::Json(_)
+        | WebProjectError::Manifest(_)
+        | WebProjectError::ResourceOperation(_)
+        | WebProjectError::Permission(_) => ProjectSessionErrorCode::Internal,
+        WebProjectError::ResourceSession(error) => match error {
+            ProjectResourceSessionError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
+            ProjectResourceSessionError::DirtyExternalReload => {
+                ProjectSessionErrorCode::ExternalConflict
+            }
+            ProjectResourceSessionError::UnsupportedSchema { .. }
+            | ProjectResourceSessionError::AtomicReplaceRequired => {
+                ProjectSessionErrorCode::Unsupported
+            }
+            ProjectResourceSessionError::Json(_)
+            | ProjectResourceSessionError::Operation(_)
+            | ProjectResourceSessionError::Commit(_) => ProjectSessionErrorCode::Internal,
+        },
+        WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => ProjectSessionErrorCode::LeaseBusy,
+        WebProjectError::Lease(WebProjectLeaseError::Unsupported) => {
+            ProjectSessionErrorCode::Unsupported
+        }
+        WebProjectError::Lease(_) | WebProjectError::Browser(_) => {
+            ProjectSessionErrorCode::Transport
+        }
+        WebProjectError::Command(error) => {
+            return ProjectSessionPortError::from_command(
+                operation,
+                error.code,
+                error.message.clone(),
+            );
+        }
+        WebProjectError::InvalidProjectName => ProjectSessionErrorCode::InvalidRequest,
+        WebProjectError::UnsupportedIndexSchema { .. } => ProjectSessionErrorCode::Unsupported,
+        WebProjectError::ProjectNotIndexed(_) => ProjectSessionErrorCode::NotFound,
+        WebProjectError::ProjectIdentityMismatch { .. }
+        | WebProjectError::ExternalGeneration { .. } => ProjectSessionErrorCode::ExternalConflict,
+        WebProjectError::ExistingSessionReadOnly => ProjectSessionErrorCode::ReadOnly,
+        WebProjectError::SessionBusy => ProjectSessionErrorCode::Busy,
+    };
+    ProjectSessionPortError::new(code, operation, error.to_string())
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

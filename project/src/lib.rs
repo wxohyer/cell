@@ -20,6 +20,7 @@ mod lease;
 mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
+mod remote_http;
 mod resource_operation;
 mod revision;
 mod session;
@@ -60,6 +61,15 @@ pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWri
 pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession};
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::DesktopProjectSessionRegistry;
+pub use remote_http::{
+    HttpRemoteProjectConfig, HttpRemoteProjectGateway, REMOTE_PROJECT_API_VERSION,
+    RemoteCommandRequest, RemoteCommandResponse, RemoteCreateProjectRequest, RemoteEmptyRequest,
+    RemoteEmptyResponse, RemoteHttpMethod, RemoteHttpRequest, RemoteHttpResponse,
+    RemoteHttpTransport, RemoteHttpTransportHandle, RemoteOpenSessionRequest,
+    RemoteOpenSessionResponse, RemoteProjectListResponse, RemoteProjectSummary, RemoteSessionState,
+    RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
+    http_remote_gateway_handle,
+};
 pub use resource_operation::{
     ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
     ProjectResourceTombstone, ProjectWorkingCopy,
@@ -67,8 +77,9 @@ pub use resource_operation::{
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use session_port::{
-    ProjectSessionExternalState, ProjectSessionFuture, ProjectSessionHandle, ProjectSessionPort,
-    ProjectSessionPortError,
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,
+    ProjectSessionExternalPort, ProjectSessionExternalState, ProjectSessionFuture,
+    ProjectSessionHandle, ProjectSessionPort, ProjectSessionPortError, ProjectSessionQueryPort,
 };
 pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
@@ -85,9 +96,9 @@ pub(crate) use staging::{
 pub use store::DesktopProjectStoreProvider;
 pub use store::{
     EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectLocator, ProjectStoreCapabilities,
-    ProjectStoreError, ProjectStoreFuture, ProjectStoreProvider, ProjectStoreProviderHandle,
-    ProjectStoreRecord, RemoteProjectGateway, RemoteProjectGatewayHandle,
-    RemoteProjectStoreProvider,
+    ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture, ProjectStoreProvider,
+    ProjectStoreProviderHandle, ProjectStoreRecord, RemoteProjectGateway,
+    RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};

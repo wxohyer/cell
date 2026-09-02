@@ -3,32 +3,34 @@
 use std::{future::Future, path::PathBuf, pin::Pin};
 
 use db::ProjectId;
+use serde::{Deserialize, Serialize};
 
 use crate::{ProjectAccessMode, ProjectSessionHandle};
 
 pub const EXPLORER_VIEW_STATE_KEY: &str = "explorer-view";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
 pub enum ProjectLocator {
     DesktopPath(PathBuf),
     BrowserProject(ProjectId),
     RemoteProject(String),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectCreateRequest {
     pub name: String,
     pub locator: Option<ProjectLocator>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectStoreRecord {
     pub project_id: ProjectId,
     pub name: String,
     pub locator: ProjectLocator,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectStoreCapabilities {
     pub create: bool,
     pub open: bool,
@@ -48,16 +50,48 @@ pub enum ProjectStoreError {
     InvalidLocator(ProjectLocator),
     #[error("project store {operation} failed: {message}")]
     Provider {
+        code: ProjectStoreErrorCode,
         operation: &'static str,
         message: String,
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStoreErrorCode {
+    InvalidRequest,
+    InvalidLocator,
+    NotFound,
+    AlreadyExists,
+    LeaseBusy,
+    PermissionDenied,
+    StorageUnavailable,
+    AuthenticationRequired,
+    Offline,
+    Conflict,
+    Transport,
+    Unsupported,
+    Internal,
+}
+
 impl ProjectStoreError {
-    fn provider(operation: &'static str, error: impl std::fmt::Display) -> Self {
+    pub fn provider_with_code(
+        code: ProjectStoreErrorCode,
+        operation: &'static str,
+        error: impl std::fmt::Display,
+    ) -> Self {
         Self::Provider {
+            code,
             operation,
             message: error.to_string(),
+        }
+    }
+
+    pub const fn code(&self) -> ProjectStoreErrorCode {
+        match self {
+            Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
+            Self::InvalidLocator(_) => ProjectStoreErrorCode::InvalidLocator,
+            Self::Provider { code, .. } => *code,
         }
     }
 }
@@ -212,10 +246,12 @@ mod desktop {
     use cell_storage::{
         DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
     };
-    use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
+    use db::{
+        ProjectLayoutError, ProjectManifest, ProjectWorkspace, ResourceError, ResourceRepository,
+    };
 
     use super::*;
-    use crate::DesktopProjectSessionRegistry;
+    use crate::{DesktopProjectOpenError, DesktopProjectSessionRegistry, ProjectLeaseError};
 
     pub struct DesktopProjectStoreProvider {
         registry: DesktopProjectSessionRegistry,
@@ -272,6 +308,7 @@ mod desktop {
                 let name = request.name.trim();
                 if name.is_empty() {
                     return Err(ProjectStoreError::Provider {
+                        code: ProjectStoreErrorCode::InvalidRequest,
                         operation: "create project",
                         message: "project name cannot be empty".into(),
                     });
@@ -280,21 +317,27 @@ mod desktop {
                 let project = ids.generate();
                 let workspace =
                     ProjectWorkspace::create(&root, ProjectManifest::new(project, name))
-                        .map_err(|error| ProjectStoreError::provider("create workspace", error))?;
+                        .map_err(|error| desktop_layout_error("create workspace", error))?;
                 let storage = DesktopFsStorage::builder()
                     .mount(
                         StorageScheme::Project,
                         workspace.layout().resource_storage_root(),
                     )
                     .build()
-                    .map_err(|error| ProjectStoreError::provider("mount project storage", error))?;
+                    .map_err(|error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "mount project storage",
+                            error,
+                        )
+                    })?;
                 ResourceRepository::create(
                     storage,
                     ProjectCreationIds::new(project.into_raw()),
                     name,
                 )
                 .await
-                .map_err(|error| ProjectStoreError::provider("create resource catalog", error))?;
+                .map_err(|error| resource_store_error("create resource catalog", error))?;
                 self.open_project(
                     ProjectLocator::DesktopPath(root),
                     ProjectAccessMode::Writable,
@@ -316,7 +359,7 @@ mod desktop {
                     .registry
                     .open(root, access_mode)
                     .await
-                    .map_err(|error| ProjectStoreError::provider("open project", error))?;
+                    .map_err(|error| desktop_open_error("open project", error))?;
                 let session: ProjectSessionHandle = session;
                 Ok(session)
             })
@@ -334,7 +377,11 @@ mod desktop {
                 match storage.read(&path, &OperationContext::default()) {
                     Ok(bytes) => Ok(Some(bytes)),
                     Err(StorageError::NotFound(_)) => Ok(None),
-                    Err(error) => Err(ProjectStoreError::provider("read user state", error)),
+                    Err(error) => Err(ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "read user state",
+                        error,
+                    )),
                 }
             })
         }
@@ -354,7 +401,13 @@ mod desktop {
                         &bytes,
                         &OperationContext::default(),
                     )
-                    .map_err(|error| ProjectStoreError::provider("write user state", error))
+                    .map_err(|error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "write user state",
+                            error,
+                        )
+                    })
             })
         }
     }
@@ -390,15 +443,92 @@ mod desktop {
         DesktopFsStorage::builder()
             .mount(StorageScheme::User, root)
             .build()
-            .map_err(|error| ProjectStoreError::provider("mount user state", error))
+            .map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                    "mount user state",
+                    error,
+                )
+            })
+    }
+
+    fn desktop_layout_error(
+        operation: &'static str,
+        error: ProjectLayoutError,
+    ) -> ProjectStoreError {
+        ProjectStoreError::provider_with_code(layout_error_code(&error), operation, error)
+    }
+
+    fn layout_error_code(error: &ProjectLayoutError) -> ProjectStoreErrorCode {
+        match error {
+            ProjectLayoutError::InvalidWorkspacePath(_)
+            | ProjectLayoutError::InvalidManifest(_)
+            | ProjectLayoutError::Json(_) => ProjectStoreErrorCode::InvalidRequest,
+            ProjectLayoutError::AlreadyExists(_) => ProjectStoreErrorCode::AlreadyExists,
+            ProjectLayoutError::MissingRequiredPath(_) => ProjectStoreErrorCode::NotFound,
+            ProjectLayoutError::UnsupportedFormat(_)
+            | ProjectLayoutError::UnsupportedVersion { .. } => ProjectStoreErrorCode::Unsupported,
+            ProjectLayoutError::Io(_) | ProjectLayoutError::ExpectedDirectory(_) => {
+                ProjectStoreErrorCode::StorageUnavailable
+            }
+        }
+    }
+
+    fn resource_store_error(operation: &'static str, error: ResourceError) -> ProjectStoreError {
+        let code = match &error {
+            ResourceError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
+            ResourceError::AssetNotFound(_) | ResourceError::RevisionNotFound(_) => {
+                ProjectStoreErrorCode::NotFound
+            }
+            ResourceError::DuplicateAssetPath(_) | ResourceError::DuplicateAssetId(_) => {
+                ProjectStoreErrorCode::AlreadyExists
+            }
+            ResourceError::UnsupportedSchema { .. } => ProjectStoreErrorCode::Unsupported,
+            ResourceError::Json(_)
+            | ResourceError::InvalidAssetPath(_)
+            | ResourceError::RevisionAssetMismatch { .. }
+            | ResourceError::InconsistentCatalog(_) => ProjectStoreErrorCode::Internal,
+        };
+        ProjectStoreError::provider_with_code(code, operation, error)
+    }
+
+    fn desktop_open_error(
+        operation: &'static str,
+        error: DesktopProjectOpenError,
+    ) -> ProjectStoreError {
+        let code = match &error {
+            DesktopProjectOpenError::Layout(error) => layout_error_code(error),
+            DesktopProjectOpenError::Lease(ProjectLeaseError::Busy(_)) => {
+                ProjectStoreErrorCode::LeaseBusy
+            }
+            DesktopProjectOpenError::Permission(_) => ProjectStoreErrorCode::PermissionDenied,
+            DesktopProjectOpenError::ExistingSessionReadOnly
+            | DesktopProjectOpenError::ProjectIdentityMismatch { .. } => {
+                ProjectStoreErrorCode::Conflict
+            }
+            DesktopProjectOpenError::Storage(_)
+            | DesktopProjectOpenError::Resource(_)
+            | DesktopProjectOpenError::ResourceSession(_)
+            | DesktopProjectOpenError::ResourceOperation(_)
+            | DesktopProjectOpenError::External(_)
+            | DesktopProjectOpenError::Canonicalize(_)
+            | DesktopProjectOpenError::Lease(_) => ProjectStoreErrorCode::StorageUnavailable,
+        };
+        ProjectStoreError::provider_with_code(code, operation, error)
     }
 
     fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
         VirtualPath::new(
             StorageScheme::User,
-            &format!("projects/{}/{key}.json", project.as_raw()),
+            format!("projects/{}/{key}.json", project.as_raw()),
         )
-        .map_err(|error| ProjectStoreError::provider("resolve user state path", error))
+        .map_err(|error| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidRequest,
+                "resolve user state path",
+                error,
+            )
+        })
     }
 
     fn platform_data_root() -> Option<PathBuf> {
@@ -438,7 +568,7 @@ mod web {
     };
 
     use super::*;
-    use crate::WebProjectSessionRegistry;
+    use crate::{WebProjectError, WebProjectLeaseError, WebProjectSessionRegistry};
 
     const USER_STATE_DATABASE: &str = "cell-editor-user-state-v1";
 
@@ -449,9 +579,9 @@ mod web {
     impl WebProjectStoreProvider {
         pub async fn open() -> Result<Self, ProjectStoreError> {
             Ok(Self {
-                registry: WebProjectSessionRegistry::open().await.map_err(|error| {
-                    ProjectStoreError::provider("open browser project index", error)
-                })?,
+                registry: WebProjectSessionRegistry::open()
+                    .await
+                    .map_err(|error| web_store_error("open browser project index", error))?,
             })
         }
     }
@@ -482,7 +612,7 @@ mod web {
                             })
                             .collect()
                     })
-                    .map_err(|error| ProjectStoreError::provider("list projects", error))
+                    .map_err(|error| web_store_error("list projects", error))
             })
         }
 
@@ -500,7 +630,7 @@ mod web {
                     .registry
                     .create_project(&request.name)
                     .await
-                    .map_err(|error| ProjectStoreError::provider("create project", error))?;
+                    .map_err(|error| web_store_error("create project", error))?;
                 let session: ProjectSessionHandle = session;
                 Ok(session)
             })
@@ -519,7 +649,7 @@ mod web {
                     .registry
                     .open_project(project, access_mode)
                     .await
-                    .map_err(|error| ProjectStoreError::provider("open project", error))?;
+                    .map_err(|error| web_store_error("open project", error))?;
                 let session: ProjectSessionHandle = session;
                 Ok(session)
             })
@@ -534,7 +664,13 @@ mod web {
             Box::pin(async move {
                 let storage = WebStorage::open(USER_STATE_DATABASE)
                     .await
-                    .map_err(|error| ProjectStoreError::provider("open user state", error))?;
+                    .map_err(|error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "open user state",
+                            error,
+                        )
+                    })?;
                 match storage
                     .read_async(
                         &user_state_path(project, &key)?,
@@ -544,7 +680,11 @@ mod web {
                 {
                     Ok(bytes) => Ok(Some(bytes)),
                     Err(StorageError::NotFound(_)) => Ok(None),
-                    Err(error) => Err(ProjectStoreError::provider("read user state", error)),
+                    Err(error) => Err(ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "read user state",
+                        error,
+                    )),
                 }
             })
         }
@@ -559,7 +699,13 @@ mod web {
             Box::pin(async move {
                 let storage = WebStorage::open(USER_STATE_DATABASE)
                     .await
-                    .map_err(|error| ProjectStoreError::provider("open user state", error))?;
+                    .map_err(|error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "open user state",
+                            error,
+                        )
+                    })?;
                 storage
                     .write_atomic_async(
                         &user_state_path(project, &key)?,
@@ -567,7 +713,13 @@ mod web {
                         &OperationContext::default(),
                     )
                     .await
-                    .map_err(|error| ProjectStoreError::provider("write user state", error))
+                    .map_err(|error| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            "write user state",
+                            error,
+                        )
+                    })
             })
         }
     }
@@ -575,9 +727,42 @@ mod web {
     fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
         VirtualPath::new(
             StorageScheme::User,
-            &format!("projects/{}/{key}.json", project.as_raw()),
+            format!("projects/{}/{key}.json", project.as_raw()),
         )
-        .map_err(|error| ProjectStoreError::provider("resolve user state path", error))
+        .map_err(|error| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidRequest,
+                "resolve user state path",
+                error,
+            )
+        })
+    }
+
+    fn web_store_error(operation: &'static str, error: WebProjectError) -> ProjectStoreError {
+        let code = match &error {
+            WebProjectError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
+            WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => {
+                ProjectStoreErrorCode::LeaseBusy
+            }
+            WebProjectError::Lease(WebProjectLeaseError::Unsupported)
+            | WebProjectError::UnsupportedIndexSchema { .. } => ProjectStoreErrorCode::Unsupported,
+            WebProjectError::ProjectNotIndexed(_) => ProjectStoreErrorCode::NotFound,
+            WebProjectError::InvalidProjectName => ProjectStoreErrorCode::InvalidRequest,
+            WebProjectError::ProjectIdentityMismatch { .. }
+            | WebProjectError::ExistingSessionReadOnly
+            | WebProjectError::ExternalGeneration { .. } => ProjectStoreErrorCode::Conflict,
+            WebProjectError::Browser(_) | WebProjectError::Lease(_) => {
+                ProjectStoreErrorCode::Transport
+            }
+            WebProjectError::Json(_)
+            | WebProjectError::Manifest(_)
+            | WebProjectError::ResourceSession(_)
+            | WebProjectError::ResourceOperation(_)
+            | WebProjectError::Permission(_)
+            | WebProjectError::Command(_)
+            | WebProjectError::SessionBusy => ProjectStoreErrorCode::Internal,
+        };
+        ProjectStoreError::provider_with_code(code, operation, error)
     }
 
     pub fn into_handle(provider: WebProjectStoreProvider) -> ProjectStoreProviderHandle {

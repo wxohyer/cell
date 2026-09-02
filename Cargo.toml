@@ -74,6 +74,8 @@ sha2 = "0.10"
 thiserror = "2.0.19"
 tempfile = "3.10"
 hex = "0.4"
+ureq = { version = "3.3", features = ["json"] }
+url = { version = "2.5", features = ["serde"] }
 uuid = "1.24.0"
 wasm-bindgen = "0.2"
 wasm-bindgen-test = "0.3"
@@ -82,6 +84,8 @@ wgpu = { version = "29.0.4", features = ["wgsl", "webgl"] }
 winit = "0.30.13"
 windows = "=0.62.2"
 web-sys = { version = "0.3", features = [
+    "AbortController",
+    "AbortSignal",
     "Blob",
     "Document",
     "DomStringList",
@@ -106,6 +110,11 @@ web-sys = { version = "0.3", features = [
     "Performance",
     "Node",
     "Navigator",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
     "StorageManager",
     "WritableStream",
     "Window",

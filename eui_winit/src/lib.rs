@@ -883,6 +883,7 @@ mod web {
 
             let slot = Rc::clone(&self.state);
             let clear_color = self.spec.clear_color;
+            set_startup_status("Initializing graphics · selecting browser GPU backend…");
             wasm_bindgen_futures::spawn_local(async move {
                 match HostState::<U>::new(
                     Arc::clone(&window),
@@ -1092,7 +1093,25 @@ mod web {
             return;
         };
         if let Some(status) = document.get_element_by_id("workbench-startup-status") {
-            status.set_text_content(Some(message));
+            if let Some(text) = document.get_element_by_id("workbench-startup-status-text") {
+                let (stage, localized) = if message.starts_with("WASM started") {
+                    ("wasm", "正在点亮思维引擎")
+                } else if message.starts_with("Initializing graphics") {
+                    ("graphics", "正在铺开星图")
+                } else if message.starts_with("GPU ready") {
+                    ("workspace", "正在打开你的小天地")
+                } else {
+                    ("wasm", "正在唤醒 Cell")
+                };
+                let _ = status.set_attribute("data-stage", stage);
+                text.set_text_content(Some(localized));
+                if let Some(detail) = document.get_element_by_id("workbench-startup-status-detail")
+                {
+                    detail.set_text_content(Some(message));
+                }
+            } else {
+                status.set_text_content(Some(message));
+            }
         }
     }
 
@@ -1101,7 +1120,17 @@ mod web {
             return;
         };
         if let Some(status) = document.get_element_by_id("workbench-startup-status") {
-            status.remove();
+            if document
+                .get_element_by_id("workbench-startup-status-text")
+                .is_some()
+            {
+                let _ = status.set_attribute("data-stage", "ready");
+                if let Some(body) = document.body() {
+                    let _ = body.set_attribute("data-eui-ready", "true");
+                }
+            } else {
+                status.remove();
+            }
         }
     }
 
@@ -1109,7 +1138,17 @@ mod web {
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
-        clear_startup_status();
+        if let Some(status) = document.get_element_by_id("workbench-startup-status")
+            && let Some(text) = document.get_element_by_id("workbench-startup-status-text")
+        {
+            let _ = status.set_attribute("data-stage", "error");
+            text.set_text_content(Some("这次没有顺利点火"));
+            if let Some(detail) = document.get_element_by_id("workbench-startup-status-detail") {
+                detail.set_text_content(Some("ERROR · STARTUP DIAGNOSTICS AVAILABLE"));
+            }
+        } else {
+            clear_startup_status();
+        }
         let Ok(panel) = document.create_element("pre") else {
             return;
         };

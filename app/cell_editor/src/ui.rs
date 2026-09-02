@@ -1011,6 +1011,23 @@ mod tests {
     }
 
     #[test]
+    fn web_entry_keeps_the_verified_splash_asset_and_stage_contract() {
+        let html = include_str!("../index.html");
+        for required in [
+            "web-splash-cosmic-ark-v7.png",
+            "workbench-startup-status",
+            "workbench-startup-status-text",
+            "workbench-startup-status-detail",
+            "data-stage-item=\"wasm\"",
+            "data-stage-item=\"graphics\"",
+            "data-stage-item=\"workspace\"",
+            "prefers-reduced-motion",
+        ] {
+            assert!(html.contains(required), "Web Splash is missing {required}");
+        }
+    }
+
+    #[test]
     fn editor_switches_use_one_registry_without_rebuilding_explorer() {
         let mut app = CellEditor::new();
         let explorer_id = app.ids.project_explorer;

@@ -57,6 +57,15 @@ Checkpoint；“创建蓝图 / UI / 场景”
 在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前
 Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 
+## Web Splash
+
+Web Bootstrap 使用“万象星海 v7”作为启动背景，在 WASM 下载/启动、图形后端初始化和首个
+Workspace Frame 准备期间显示真实阶段。Splash 属于 `index.html` 的 DOM Bootstrap 层，不进入
+EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并从 DOM 删除。
+
+慢速网络下显示 `WASM / GRAPHICS / WORKSPACE` 阶段和不定长进度，不伪造百分比。启动失败时
+保留背景并显示可复制诊断；`prefers-reduced-motion` 下停用进度位移动效。
+
 常用快捷键遵循 Desktop 编辑器习惯：创建项目 `Cmd/Ctrl+Shift+N`、打开 `Cmd/Ctrl+O`、保存
 `Cmd/Ctrl+S`、撤销 `Cmd/Ctrl+Z`、恢复 `Cmd+Shift+Z` 或 `Ctrl+Y`，以及剪切/复制/粘贴的
 `Cmd/Ctrl+X/C/V`。Blueprint、UI、Scene 使用 `Cmd/Ctrl+Alt+B/U/S`。命令没有有效上下文时菜单项

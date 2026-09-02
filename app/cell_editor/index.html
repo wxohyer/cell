@@ -8,25 +8,184 @@
   <script>
     function showCellEditorStartupError(reason) {
       if (document.getElementById("workbench-startup-error")) return;
+      const splash = document.getElementById("workbench-startup-status");
+      if (splash) {
+        splash.dataset.stage = "error";
+        const text = document.getElementById("workbench-startup-status-text");
+        if (text) text.textContent = "这次没有顺利点火";
+      }
       const panel = document.createElement("pre");
       panel.id = "workbench-startup-error";
-      panel.style.cssText = "position:fixed;inset:24px;margin:0;padding:18px;border:1px solid #5b6575;border-radius:6px;background:#171a21;color:#d7dde8;white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace;z-index:9999";
+      panel.className = "ce-splash-error";
       panel.textContent = "Cell Editor Web initialization failed\n\n" + String(reason);
       document.body.appendChild(panel);
     }
     window.addEventListener("error", event => showCellEditorStartupError(event.error || event.message));
     window.addEventListener("unhandledrejection", event => showCellEditorStartupError(event.reason));
+    window.addEventListener("DOMContentLoaded", () => {
+      const splash = document.getElementById("workbench-startup-status");
+      if (!splash) return;
+      const observer = new MutationObserver(() => {
+        if (splash.dataset.stage !== "ready") return;
+        observer.disconnect();
+        window.setTimeout(() => splash.remove(), 280);
+      });
+      observer.observe(splash, { attributes: true, attributeFilter: ["data-stage"] });
+    });
   </script>
   <link data-trunk rel="rust" data-target-name="cell_editor" data-wasm-opt="0" />
+  <link data-trunk rel="copy-file" href="assets/web-splash-cosmic-ark-v7.png"
+        data-target-file="web-splash-cosmic-ark-v7.png" />
   <style>
-    :root { color-scheme: dark; background: #101216; font-family: system-ui, sans-serif; }
-    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #101216; }
-    canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+    :root {
+      color-scheme: dark;
+      background: #080c11;
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    html, body {
+      width: 100%; height: 100%; margin: 0; overflow: hidden; background: #080c11;
+    }
+    canvas {
+      display: block; width: 100vw !important; height: 100vh !important; outline: none;
+      opacity: 0; transition: opacity 220ms ease-out;
+    }
+    body[data-eui-ready="true"] canvas { opacity: 1; }
+
+    .ce-splash {
+      position: fixed; inset: 0; z-index: 9998; overflow: hidden;
+      color: #eaf3f9; background: #080c11;
+      opacity: 1; visibility: visible;
+      transition: opacity 240ms ease-out, visibility 240ms step-end;
+    }
+    .ce-splash[data-stage="ready"] {
+      opacity: 0; visibility: hidden; pointer-events: none;
+    }
+    .ce-splash__image {
+      position: absolute; inset: -1px;
+      background-image: url("web-splash-cosmic-ark-v7.png");
+      background-size: cover; background-position: 58% 50%;
+      transform: scale(1.002);
+    }
+    .ce-splash__veil {
+      position: absolute; inset: 0;
+      background:
+        linear-gradient(90deg, rgba(5, 9, 14, .94) 0%, rgba(5, 9, 14, .73) 22%, rgba(5, 9, 14, .18) 49%, rgba(5, 9, 14, 0) 72%),
+        linear-gradient(0deg, rgba(5, 8, 12, .72) 0%, rgba(5, 8, 12, 0) 42%);
+    }
+    .ce-splash__brand {
+      position: absolute; top: 52px; left: 64px; display: flex; align-items: center; gap: 14px;
+      font-size: 17px; font-weight: 680; letter-spacing: .28em;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, .6);
+    }
+    .ce-splash__mark {
+      position: relative; width: 30px; height: 30px; border: 1px solid rgba(83, 196, 255, .88);
+      border-radius: 9px; background: rgba(11, 23, 32, .72); box-shadow: 0 0 24px rgba(63, 178, 255, .18);
+    }
+    .ce-splash__mark::before, .ce-splash__mark::after {
+      content: ""; position: absolute; border-radius: 4px;
+    }
+    .ce-splash__mark::before { inset: 7px; background: #3fb2ff; }
+    .ce-splash__mark::after { inset: 12px; background: #091018; }
+    .ce-splash__edition {
+      margin-left: 4px; color: #66798a; font: 9px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: .16em;
+    }
+    .ce-splash__status {
+      position: absolute; left: 64px; bottom: 58px; width: min(430px, calc(100vw - 128px));
+      text-shadow: 0 2px 16px rgba(0, 0, 0, .72);
+    }
+    .ce-splash__eyebrow {
+      margin-bottom: 13px; color: #6f8494;
+      font: 9px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: .22em;
+    }
+    .ce-splash__message { font-size: 15px; font-weight: 570; letter-spacing: .04em; }
+    .ce-splash__detail {
+      min-height: 16px; margin-top: 8px; color: #607383;
+      font: 9px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: .08em; text-transform: uppercase;
+    }
+    .ce-splash__progress {
+      position: relative; height: 2px; margin-top: 17px; overflow: hidden;
+      border-radius: 1px; background: rgba(89, 115, 132, .32);
+    }
+    .ce-splash__progress::after {
+      content: ""; position: absolute; top: 0; bottom: 0; width: 34%;
+      background: linear-gradient(90deg, rgba(63, 178, 255, 0), #3fb2ff 62%, #9ee3ff);
+      box-shadow: 0 0 16px rgba(63, 178, 255, .7);
+      animation: ce-splash-progress 1.65s cubic-bezier(.35, 0, .2, 1) infinite;
+    }
+    .ce-splash__stages {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px;
+      color: #536675; font: 8px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: .15em;
+    }
+    .ce-splash__stage { display: flex; align-items: center; gap: 8px; transition: color 160ms ease-out; }
+    .ce-splash__dot {
+      width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: #324553;
+      transition: background 160ms ease-out, box-shadow 160ms ease-out;
+    }
+    .ce-splash[data-stage="wasm"] [data-stage-item="wasm"],
+    .ce-splash[data-stage="graphics"] [data-stage-item="graphics"],
+    .ce-splash[data-stage="workspace"] [data-stage-item="workspace"] { color: #9ddfff; }
+    .ce-splash[data-stage="graphics"] [data-stage-item="wasm"],
+    .ce-splash[data-stage="workspace"] [data-stage-item="wasm"],
+    .ce-splash[data-stage="workspace"] [data-stage-item="graphics"] { color: #7294a8; }
+    .ce-splash[data-stage="wasm"] [data-stage-item="wasm"] .ce-splash__dot,
+    .ce-splash[data-stage="graphics"] [data-stage-item="graphics"] .ce-splash__dot,
+    .ce-splash[data-stage="workspace"] [data-stage-item="workspace"] .ce-splash__dot {
+      background: #6fd0ff; box-shadow: 0 0 12px rgba(63, 178, 255, .8);
+    }
+    .ce-splash[data-stage="graphics"] [data-stage-item="wasm"] .ce-splash__dot,
+    .ce-splash[data-stage="workspace"] [data-stage-item="wasm"] .ce-splash__dot,
+    .ce-splash[data-stage="workspace"] [data-stage-item="graphics"] .ce-splash__dot { background: #3c718d; }
+    .ce-splash[data-stage="error"] .ce-splash__message { color: #ffb6b6; }
+    .ce-splash[data-stage="error"] .ce-splash__progress::after { animation: none; width: 100%; background: #a85757; }
+    .ce-splash-error {
+      position: fixed; left: 64px; right: 64px; bottom: 142px; max-height: 34vh; margin: 0; padding: 16px 18px;
+      overflow: auto; border: 1px solid #704d55; border-radius: 7px;
+      background: rgba(19, 18, 24, .94); color: #e2c9ce; white-space: pre-wrap;
+      font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; z-index: 9999;
+    }
+    @keyframes ce-splash-progress {
+      from { transform: translateX(-110%); }
+      to { transform: translateX(310%); }
+    }
+    @media (max-width: 720px) {
+      .ce-splash__image { background-position: 64% 50%; }
+      .ce-splash__veil { background: linear-gradient(90deg, rgba(5, 9, 14, .92), rgba(5, 9, 14, .35) 74%); }
+      .ce-splash__brand { top: 28px; left: 28px; }
+      .ce-splash__edition { display: none; }
+      .ce-splash__status { left: 28px; bottom: 34px; width: calc(100vw - 56px); }
+      .ce-splash-error { left: 28px; right: 28px; bottom: 132px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      canvas, .ce-splash { transition-duration: 0ms; }
+      .ce-splash__progress::after { animation: none; width: 42%; transform: none; }
+      .ce-splash__image { transform: none; }
+    }
   </style>
 </head>
 <body>
-  <div id="workbench-startup-status" style="position:fixed;inset:24px;margin:0;padding:18px;border:1px solid #3f4856;border-radius:6px;background:#171a21;color:#d7dde8;font:13px/1.5 ui-monospace,monospace;z-index:9998">
-    Cell Editor Web · loading WASM…
+  <div id="workbench-startup-status" class="ce-splash" data-stage="wasm" role="status" aria-live="polite">
+    <div class="ce-splash__image" aria-hidden="true"></div>
+    <div class="ce-splash__veil" aria-hidden="true"></div>
+    <div class="ce-splash__brand" aria-label="Cell Editor">
+      <span class="ce-splash__mark" aria-hidden="true"></span>
+      <span>CELL</span>
+      <span class="ce-splash__edition">THOUGHT WORKSPACE</span>
+    </div>
+    <div class="ce-splash__status">
+      <div class="ce-splash__eyebrow">TRAVERSING WORLDS</div>
+      <div id="workbench-startup-status-text" class="ce-splash__message">正在点亮思维引擎</div>
+      <div id="workbench-startup-status-detail" class="ce-splash__detail">BOOTSTRAP · LOADING WEBASSEMBLY</div>
+      <div class="ce-splash__progress" aria-hidden="true"></div>
+      <div class="ce-splash__stages" aria-hidden="true">
+        <div class="ce-splash__stage" data-stage-item="wasm"><span class="ce-splash__dot"></span>WASM</div>
+        <div class="ce-splash__stage" data-stage-item="graphics"><span class="ce-splash__dot"></span>GRAPHICS</div>
+        <div class="ce-splash__stage" data-stage-item="workspace"><span class="ce-splash__dot"></span>WORKSPACE</div>
+      </div>
+    </div>
   </div>
   <noscript>Cell Editor 需要启用 JavaScript、WebAssembly、IndexedDB 和 Web Locks。</noscript>
 </body>

@@ -7,6 +7,9 @@ pub enum DocError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("storage error: {0}")]
+    Storage(#[from] cell_storage::StorageError),
+
     #[error("serialization error: {0}")]
     Serialize(#[from] ron::Error),
 

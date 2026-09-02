@@ -15,7 +15,7 @@
 - 只读导入旧 RON 工程，并把旧文档、画布和节点 ID 确定性迁移为类型化 ID；
 - 定义 `Project`、`Document`、`Canvas` 和持久化节点模型；
 - 加载和保存工程数据；
-- 通过 `ProjectRepository` 和事务控制写入；
+- 在 Desktop 兼容层通过 `ProjectRepository` 和事务控制旧 RON 工程写入；
 - 提供快照式撤销/重做历史。
 
 ## 非职责
@@ -50,8 +50,9 @@ cargo test -p db
 `project://objects/<hash-prefix>/<sha256>`，在请求具体版本时才读取并校验。
 
 当前实现已包含资源级不可变版本、内容去重、当前版本回退、工程检查点和通用操作式
-撤销/重做内核。旧的 RON `ProjectRepository` API 仍然保留，且仍使用快照式 `History`；
-尚未把它接入新目录和操作内核。`LegacyProjectImporter` 可以只读加载旧目录，并通过单次
+撤销/重做内核。旧的 RON `ProjectRepository` API 仅在 Desktop 保留，仍使用快照式 `History`；
+其读写已统一经过 `cell_storage`，文档使用内容寻址文件并最后原子切换 Manifest，因此失败不会
+破坏最后有效快照，但尚未接入新目录和操作内核。`LegacyProjectImporter` 可以只读加载旧目录，并通过单次
 原子目录发布导入新仓库；源目录不会被改写。`AuthorizedResourceRepository` 为不可信
 用户请求统一执行资源权限判定和审计，策略随目录持久化；底层 `ResourceRepository`
 仅供可信宿主和内部迁移使用。自动恢复日志和发布包仍属于后续实施范围，不能视为现有

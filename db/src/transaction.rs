@@ -236,7 +236,7 @@ mod tests {
         fs::write(&blocked_parent, "block project directory creation").unwrap();
         repo.root = blocked_parent.join("project.cell");
 
-        assert!(matches!(repo.undo(), Err(DocError::Io(_))));
+        assert!(matches!(repo.undo(), Err(DocError::Storage(_))));
         assert_eq!(repo.project(), &committed);
         assert!(repo.history.can_undo());
         assert!(!repo.history.can_redo());
@@ -247,7 +247,7 @@ mod tests {
         let undone = repo.project().clone();
         repo.root = blocked_parent.join("project.cell");
 
-        assert!(matches!(repo.redo(), Err(DocError::Io(_))));
+        assert!(matches!(repo.redo(), Err(DocError::Storage(_))));
         assert_eq!(repo.project(), &undone);
         assert!(!repo.history.can_undo());
         assert!(repo.history.can_redo());

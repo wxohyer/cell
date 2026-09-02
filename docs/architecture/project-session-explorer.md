@@ -44,6 +44,8 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
    存储、租约、日志和同步策略必须留在实现侧。
 10. 项目发现、创建、打开和项目级用户状态通过 `ProjectStoreProvider` 隔离；业务层使用
     `ProjectLocator`，不得把原生路径、IndexedDB 数据库或远程对象键当作统一文件系统。
+11. 远程系统通过 `RemoteProjectGateway` 注入 Session Handle；URL、认证、DB/对象键和重试策略
+    属于 Gateway 实现，未配置远程宿主时必须显式不支持，不能伪装成本地路径。
 
 ## 当前实现基线
 

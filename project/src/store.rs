@@ -106,6 +106,106 @@ pub type ProjectStoreProviderHandle = std::sync::Arc<dyn ProjectStoreProvider + 
 #[cfg(target_arch = "wasm32")]
 pub type ProjectStoreProviderHandle = std::rc::Rc<dyn ProjectStoreProvider>;
 
+/// Transport-facing boundary implemented by an authenticated remote project service adapter.
+///
+/// The gateway returns the same high-level Session Handle as local providers; network protocol,
+/// DB/object-store layout and credential refresh remain outside editor business logic.
+pub trait RemoteProjectGateway {
+    fn capabilities(&self) -> ProjectStoreCapabilities;
+    fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>>;
+    fn create_project(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
+    fn open_project(
+        &self,
+        remote_id: String,
+        access_mode: ProjectAccessMode,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
+    fn delete_project(&self, remote_id: String) -> ProjectStoreFuture<'_, ()>;
+    fn read_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+    ) -> ProjectStoreFuture<'_, Option<Vec<u8>>>;
+    fn write_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> ProjectStoreFuture<'_, ()>;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type RemoteProjectGatewayHandle = std::sync::Arc<dyn RemoteProjectGateway + Send + Sync>;
+
+#[cfg(target_arch = "wasm32")]
+pub type RemoteProjectGatewayHandle = std::rc::Rc<dyn RemoteProjectGateway>;
+
+pub struct RemoteProjectStoreProvider {
+    gateway: RemoteProjectGatewayHandle,
+}
+
+impl RemoteProjectStoreProvider {
+    pub fn new(gateway: RemoteProjectGatewayHandle) -> Self {
+        Self { gateway }
+    }
+}
+
+impl ProjectStoreProvider for RemoteProjectStoreProvider {
+    fn capabilities(&self) -> ProjectStoreCapabilities {
+        self.gateway.capabilities()
+    }
+
+    fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+        self.gateway.list_projects()
+    }
+
+    fn create_project(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        self.gateway.create_project(request)
+    }
+
+    fn open_project(
+        &self,
+        locator: ProjectLocator,
+        access_mode: ProjectAccessMode,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        match locator {
+            ProjectLocator::RemoteProject(remote_id) => {
+                self.gateway.open_project(remote_id, access_mode)
+            }
+            locator => Box::pin(async move { Err(ProjectStoreError::InvalidLocator(locator)) }),
+        }
+    }
+
+    fn delete_project(&self, locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
+        match locator {
+            ProjectLocator::RemoteProject(remote_id) => self.gateway.delete_project(remote_id),
+            locator => Box::pin(async move { Err(ProjectStoreError::InvalidLocator(locator)) }),
+        }
+    }
+
+    fn read_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+    ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+        self.gateway.read_user_state(project, key)
+    }
+
+    fn write_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> ProjectStoreFuture<'_, ()> {
+        self.gateway.write_user_state(project, key, bytes)
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
@@ -540,5 +640,105 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(reopened.manifest().project_id, project);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    struct MockRemoteGateway {
+        record: ProjectStoreRecord,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl RemoteProjectGateway for MockRemoteGateway {
+        fn capabilities(&self) -> ProjectStoreCapabilities {
+            ProjectStoreCapabilities {
+                create: false,
+                open: true,
+                list: true,
+                delete: false,
+                persistent_user_state: true,
+            }
+        }
+
+        fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            let record = self.record.clone();
+            Box::pin(async move { Ok(vec![record]) })
+        }
+
+        fn create_project(
+            &self,
+            _request: ProjectCreateRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async {
+                Err(ProjectStoreError::Unsupported {
+                    operation: "remote create",
+                })
+            })
+        }
+
+        fn open_project(
+            &self,
+            _remote_id: String,
+            _access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async {
+                Err(ProjectStoreError::Unsupported {
+                    operation: "mock remote open",
+                })
+            })
+        }
+
+        fn delete_project(&self, _remote_id: String) -> ProjectStoreFuture<'_, ()> {
+            Box::pin(async {
+                Err(ProjectStoreError::Unsupported {
+                    operation: "remote delete",
+                })
+            })
+        }
+
+        fn read_user_state(
+            &self,
+            _project: ProjectId,
+            _key: &str,
+        ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn write_user_state(
+            &self,
+            _project: ProjectId,
+            _key: &str,
+            _bytes: Vec<u8>,
+        ) -> ProjectStoreFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn remote_provider_delegates_records_and_rejects_non_remote_locators() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+        let mut ids = SequenceIdGenerator::default();
+        let project = ids.generate();
+        let gateway: RemoteProjectGatewayHandle = std::sync::Arc::new(MockRemoteGateway {
+            record: ProjectStoreRecord {
+                project_id: project,
+                name: "Remote".into(),
+                locator: ProjectLocator::RemoteProject("tenant/project".into()),
+            },
+        });
+        let provider = RemoteProjectStoreProvider::new(gateway);
+        assert!(provider.capabilities().list);
+        assert_eq!(
+            pollster::block_on(provider.list_projects()).unwrap()[0].locator,
+            ProjectLocator::RemoteProject("tenant/project".into())
+        );
+        assert!(matches!(
+            pollster::block_on(provider.open_project(
+                ProjectLocator::BrowserProject(project),
+                ProjectAccessMode::ReadOnly,
+            )),
+            Err(ProjectStoreError::InvalidLocator(ProjectLocator::BrowserProject(id))) if id == project
+        ));
     }
 }

@@ -10,6 +10,7 @@ pub mod resource_error;
 pub mod resource_id;
 pub mod resource_repository;
 pub mod storage;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod transaction;
 
 pub use error::DocError;
@@ -45,4 +46,5 @@ pub use resource_id::{
 };
 pub use resource_repository::ResourceRepository;
 pub use storage::{ProjectLoader, ProjectSaver};
+#[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{ProjectRepository, ProjectTransaction};

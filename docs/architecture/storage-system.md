@@ -2,8 +2,8 @@
 
 > 状态：`cell_storage` v1 同步/异步契约、内存、桌面、只读包、IndexedDB 与 OPFS 混合 Web 后端
 > 已实现；`db::ResourceRepository` 已建立在异步契约之上。变更观察和跨操作总配额
-> 仍待实现；旧 `db::ProjectRepository` 兼容 API 仍直接使用桌面
-> `std::fs` 写入 RON 目录。
+> 仍待实现；旧 `db::ProjectRepository` 兼容 API 仍使用快照式 History，但其 RON 持久化已改为
+> `cell_storage` 虚拟路径、内容寻址文档和最后切换 Manifest，不再直接操作 `std::fs`。
 
 根目录 `storage/` 中的 `cell_storage` 提供平台无关的字节存储、虚拟路径和原子文件
 操作。它不理解 Asset、Blueprint、版本、权限或 UI；`db` 在它之上实现文档与资源

@@ -86,7 +86,8 @@ pub use store::DesktopProjectStoreProvider;
 pub use store::{
     EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectLocator, ProjectStoreCapabilities,
     ProjectStoreError, ProjectStoreFuture, ProjectStoreProvider, ProjectStoreProviderHandle,
-    ProjectStoreRecord,
+    ProjectStoreRecord, RemoteProjectGateway, RemoteProjectGatewayHandle,
+    RemoteProjectStoreProvider,
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};

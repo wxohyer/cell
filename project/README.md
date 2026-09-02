@@ -21,6 +21,8 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 - `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与
   项目级用户状态；Desktop Provider 封装 `.cell` 工作区和原生文件存储，Web Provider 封装
   IndexedDB 项目索引，应用不直接构造存储后端；
+- `RemoteProjectGateway` / `RemoteProjectStoreProvider`：为认证后的远程 DB、对象存储或服务端
+  Session 提供可注入边界；远程协议和凭证不进入编辑器，未配置 Gateway 时不虚构联网能力；
 - `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`

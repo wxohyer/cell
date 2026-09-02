@@ -12,6 +12,7 @@
 - Pointer、Wheel、Key、Text、IME、Focus、Command 的捕获、目标、冒泡三阶段事件路由；
 - 带异常流 Cancel 清理的指针捕获、FocusScope、滚动、IME 组合文字和剪贴板编辑命令；
 - 统一 `OverlayManager`，让绘制、命中阻断和 Modal / Drawer 焦点读取同一浮层栈；
+- `ApplicationLayerHost` 为全屏 Content 和应用级 GlobalOverlays 提供稳定根级 owner；
 - 保序 `UiMesh` 绘制区段，正确交错几何、图片、文字与 Portal 浮层；
 - 控件无关的 `UiAction` 应用输出流；`UiFrame` 不再复制控件专用 typed event 数组；
 - 由 `animation` 提供的可反向 Hover/Pressed 缓动，以及动画完成后自动休眠的帧需求；

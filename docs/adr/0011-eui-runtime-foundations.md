@@ -71,6 +71,8 @@ Scene 已可从统一 Widget 状态生成平台中立的 Semantics Tree；主题
 - 绘制、命中测试、裁剪、事件阻断和焦点约束读取同一份 Overlay Stack；
 - Popup 通过 Portal 脱离普通容器裁剪。Window 与 Modal 建立堆叠上下文，使内部 Popup
   高于所属表面，但不能穿过更高层的 Modal；
+- 应用根使用 `ApplicationLayerHost` 持有唯一全屏 Content 和应用级 GlobalOverlays owner；
+  它不建立第二套图层列表，排序、命中、阻断和焦点仍由同一个 OverlayManager 决定；
 - UI 绘制结果保持几何、图片和文字的原始批次顺序，不再通过删除被高层矩形覆盖的低层
   字形来模拟图层。
 

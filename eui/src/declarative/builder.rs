@@ -18,21 +18,21 @@ use crate::{
         VBox, WrapBox,
     },
     widgets::{
-        AutoComplete, AutoCompleteOption, Badge, BadgeRibbon, BadgeRibbonPlacement,
-        BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button, ButtonStyle, ButtonVisual,
-        Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger,
-        ColorFormat, ColorPicker, ContextMenu, DatePicker, DateValue, Divider, DividerOrientation,
-        Drawer, DrawerPlacement, Dropdown, DropdownPlacement, DropdownTrigger, FrameClip,
-        FrameContainer, Icon, Image, ImageSource, InputNumber, Inspector, InspectorCategory,
-        InspectorProperty, InspectorStyle, InspectorValue, Label, LabelStyle, ListItem, ListView,
-        ListViewStyle, Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message,
-        MessageConfig, MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem,
-        NavigationSubMenu, Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel,
-        ScrollView, SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility,
-        TabPage, TabView, Text, TextInput, TimePicker, TimeValue, TreeNode, TreeView,
-        TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations, TypographyEditable,
-        TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind, UiFrame, UiScene,
-        Widget, WidgetId, WidgetRef, Window,
+        ApplicationLayerHost, AutoComplete, AutoCompleteOption, Badge, BadgeRibbon,
+        BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button,
+        ButtonStyle, ButtonVisual, Checkbox, Collapse, CollapseIconMode, CollapseItem,
+        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, ContextMenu, DatePicker,
+        DateValue, Divider, DividerOrientation, Drawer, DrawerPlacement, Dropdown,
+        DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, Image, ImageSource,
+        InputNumber, Inspector, InspectorCategory, InspectorProperty, InspectorStyle,
+        InspectorValue, Label, LabelStyle, LayoutParticipation, ListItem, ListView, ListViewStyle,
+        Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig,
+        MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu,
+        Popconfirm, Popover, ProgressBar, RadioButton, RetainerPanel, ScrollView, SegmentedControl,
+        Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput,
+        TimePicker, TimeValue, TreeNode, TreeView, TreeViewStyle, Typography, TypographyCopyable,
+        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
+        TypographyVariant, UiActionKind, UiFrame, UiScene, Widget, WidgetId, WidgetRef, Window,
     },
 };
 
@@ -420,6 +420,16 @@ impl WidgetFactoryRegistry {
             "bind",
         ];
         let keyed_properties = &["items", "selected", "mode", "disabled", "bind"];
+
+        builtin!(
+            "ApplicationLayerHost",
+            None,
+            None,
+            build_application_layer_host,
+            &[],
+            &[],
+            Multiple
+        );
 
         builtin!(
             "Panel",
@@ -1790,6 +1800,53 @@ impl WidgetBuildContext for Builder<'_> {
 }
 
 impl Builder<'_> {
+    fn build_application_layer_host(
+        &mut self,
+        element: &UiElement,
+        _style: &ResolvedStyle,
+    ) -> Result<ApplicationLayerHost, DeclarativeError> {
+        let mut content = None;
+        let mut global_overlays = None;
+        for region in &element.children {
+            match region.tag.as_str() {
+                "Content" if content.is_none() => content = Some(region),
+                "GlobalOverlays" if global_overlays.is_none() => global_overlays = Some(region),
+                "Content" | "GlobalOverlays" => {
+                    return Err(build_error(
+                        region,
+                        format!("ApplicationLayerHost has duplicate {} region", region.tag),
+                    ));
+                }
+                other => {
+                    return Err(build_error(
+                        region,
+                        format!(
+                            "ApplicationLayerHost child must be Content or GlobalOverlays, got '{other}'"
+                        ),
+                    ));
+                }
+            }
+        }
+        let content = content.ok_or_else(|| {
+            build_error(element, "ApplicationLayerHost requires one Content region")
+        })?;
+        let mut host = ApplicationLayerHost::new(self.build_element(only_child(content)?)?);
+        if let Some(overlays) = global_overlays {
+            for child in &overlays.children {
+                let overlay = self.build_element(child)?;
+                if overlay.layout_participation() != LayoutParticipation::Overlay {
+                    return Err(build_error(
+                        child,
+                        "GlobalOverlays children must use LayoutParticipation::Overlay",
+                    ));
+                }
+                host.add_global_overlay(overlay)
+                    .map_err(|error| build_error(child, error))?;
+            }
+        }
+        Ok(host)
+    }
+
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let style = self.styles.resolve_with_theme(element, self.theme)?;
@@ -6243,6 +6300,46 @@ mod tests {
     }
 
     #[test]
+    fn application_layer_host_builds_one_content_tree_and_global_overlays() {
+        let mut output = build(
+            r#"
+            <ApplicationLayerHost id="root-layers">
+              <Content><Panel id="content"/></Content>
+              <GlobalOverlays>
+                <Modal id="project-modal" open="false"><Button text="Confirm"/></Modal>
+              </GlobalOverlays>
+            </ApplicationLayerHost>
+            "#,
+        );
+        assert!(output.id("content").is_some());
+        assert!(output.id("project-modal").is_some());
+        let root = output.take_root();
+        let host = root
+            .as_any()
+            .downcast_ref::<ApplicationLayerHost>()
+            .unwrap();
+        assert_eq!(host.global_overlays().len(), 1);
+    }
+
+    #[test]
+    fn application_layer_host_rejects_flow_widgets_in_global_overlays() {
+        let document = UiDocument::parse(
+            r#"
+            <ApplicationLayerHost>
+              <Content><Panel/></Content>
+              <GlobalOverlays><Button text="Wrong"/></GlobalOverlays>
+            </ApplicationLayerHost>
+            "#,
+        )
+        .unwrap();
+        let error = document
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .err()
+            .expect("flow widget must be rejected from GlobalOverlays");
+        assert!(error.to_string().contains("LayoutParticipation::Overlay"));
+    }
+
+    #[test]
     fn label_accepts_css_font_family_fallback_stack() {
         let document = UiDocument::parse(r#"<Label id="localized">中文 Text</Label>"#).unwrap();
         let style = StyleSheet::parse(
@@ -6266,7 +6363,7 @@ mod tests {
     fn registry_exposes_complete_deterministic_builtin_schema() {
         let registry = WidgetFactoryRegistry::new();
         let descriptors = registry.descriptors();
-        assert_eq!(descriptors.len(), 51);
+        assert_eq!(descriptors.len(), 52);
         assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
         assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
         assert!(

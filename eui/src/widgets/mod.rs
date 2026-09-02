@@ -3,6 +3,7 @@
 //! 这里的类型主要表达“用户看到了什么、能做什么”；布局容器虽然实现了同一套
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
 pub mod action;
+pub mod application_layer_host;
 pub mod auto_complete;
 pub mod badge;
 pub mod button;
@@ -58,6 +59,7 @@ pub use action::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiDockRegion,
     UiOpenSource, UiPropertyValue, UiSelectionKey,
 };
+pub use application_layer_host::ApplicationLayerHost;
 pub use auto_complete::{AutoComplete, AutoCompleteOption, AutoCompleteStyle};
 pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,

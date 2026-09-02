@@ -23,6 +23,20 @@ EUI 使用一个 `OverlayManager` 管理所有脱离普通内容绘制顺序的�
 Dropdown、Window、Drawer 等全局浮层必须提供 `OverlayDescriptor`。不能把布局覆盖当成全局
 Portal，也不能因为一个 Widget 使用 Portal 就让它参与父容器普通布局。
 
+## 应用根级图层宿主
+
+应用级界面使用 `ApplicationLayerHost` 表达一个全屏 `Content` 与一组稳定的
+`GlobalOverlays` owner。它只负责 Widget Tree 所有权，不维护第二套层级或 z-index：
+
+- `Content` 恰好一个并始终填满 Scene viewport；
+- `GlobalOverlays` 子项必须使用 `LayoutParticipation::Overlay`；
+- 项目创建、全局设置、命令面板等应用级 Modal 挂在 `GlobalOverlays`；
+- 控件 Popup 和文档局部浮层仍保留在自己的逻辑 owner 子树；
+- 所有浮层继续通过 `OverlayDescriptor` 进入唯一 `OverlayManager`。
+
+不得把应用级 Modal 挂到 EditorArea、Sidebar 或 Panel 再依赖 Portal 模拟全局所有权。Portal
+只改变绘制阶段，根级宿主负责提供稳定、与业务区域无关的 owner 路径。
+
 ## 图层模型
 
 普通 Widget Tree 先绘制，之后 Scene 按 `OverlayLayer` 从低到高绘制六个正式浮层层级。

@@ -1276,8 +1276,23 @@ fn blocking_overlay_path_from_manager(
     if hit_path.contains(&owner) {
         Some(hit_path)
     } else {
-        index.active_path(owner).map(<[_]>::to_vec)
+        overlay_owner_hit_path(root, index, owner, position)
+            .or_else(|| index.active_path(owner).map(<[_]>::to_vec))
     }
+}
+
+fn overlay_owner_hit_path(
+    root: &dyn Widget,
+    index: &WidgetTreeIndex,
+    owner: WidgetId,
+    position: Vec2,
+) -> Option<Vec<WidgetId>> {
+    let owner_path = index.active_path(owner)?;
+    let relative =
+        visit_widget_on_path(root, owner_path, |widget| hit_test_path(widget, position))??;
+    let mut path = owner_path[..owner_path.len().saturating_sub(1)].to_vec();
+    path.extend(relative);
+    Some(path)
 }
 
 fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
@@ -3907,6 +3922,62 @@ mod tests {
         assert!(path.contains(&id));
         let outside_path = blocking_overlay_path(scene.root(), Vec2::new(400.0, 20.0)).unwrap();
         assert!(outside_path.contains(&id));
+    }
+
+    #[test]
+    fn portal_modal_retargets_pointer_to_child_over_a_later_flow_sibling() {
+        let confirm = Button::new("Confirm");
+        let confirm_id = confirm.id();
+        let modal = Modal::new(Box::new(confirm));
+        let modal_id = modal.id();
+        let mut cover = SizeBox::new();
+        cover.set_width(Some(320.0));
+        cover.set_height(Some(240.0));
+        let cover_id = cover.id();
+        let mut root = Panel::new();
+        root.set_padding(0.0);
+        root.set_spacing(0.0);
+        root.add_child(Box::new(modal));
+        root.add_child(Box::new(cover));
+        let mut scene = UiScene::new(root);
+        let size = Vec2::new(320.0, 240.0);
+        scene.render(size);
+        let confirm_bounds = scene.widget(confirm_id).unwrap().bounds();
+        let point = (confirm_bounds.min + confirm_bounds.max) * 0.5;
+
+        let normal_path = pointer_event_path(scene.root(), point);
+        assert_eq!(normal_path.last(), Some(&cover_id));
+        assert!(!normal_path.contains(&modal_id));
+        let overlay_path = blocking_overlay_path(scene.root(), point).unwrap();
+        assert!(overlay_path.contains(&modal_id));
+        assert_eq!(overlay_path.last(), Some(&confirm_id));
+
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: point,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        let clicked = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: point,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(clicked.actions.iter().any(|action| {
+            action.source == confirm_id && action.kind == UiActionKind::Activated
+        }));
     }
 
     #[test]

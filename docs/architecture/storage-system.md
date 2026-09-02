@@ -1,8 +1,8 @@
 # 跨平台存储系统
 
-> 状态：`cell_storage` v1 同步/异步契约、内存、桌面、只读包和 IndexedDB Web 后端
-> 已实现；`db::ResourceRepository` 已建立在异步契约之上。变更观察、跨操作总配额和
-> OPFS/分块随机读取仍待实现；旧 `db::ProjectRepository` 兼容 API 仍直接使用桌面
+> 状态：`cell_storage` v1 同步/异步契约、内存、桌面、只读包、IndexedDB 与 OPFS 混合 Web 后端
+> 已实现；`db::ResourceRepository` 已建立在异步契约之上。变更观察和跨操作总配额
+> 仍待实现；旧 `db::ProjectRepository` 兼容 API 仍直接使用桌面
 > `std::fs` 写入 RON 目录。
 
 根目录 `storage/` 中的 `cell_storage` 提供平台无关的字节存储、虚拟路径和原子文件
@@ -43,16 +43,17 @@ package://   已挂载的只读发布包
 | --- | --- |
 | `MemoryStorage` | 单元测试、故障注入、确定性回放和同一锁内的原子批量变更 |
 | `DesktopFsStorage` | 桌面目录、单文件原子 rename 和范围读取；跨文件事务由上层 journal 协调 |
-| `WebStorage` | IndexedDB；多目标批量变更使用单个 read-write transaction；OPFS/分块存储待后续性能阶段 |
+| `WebStorage` | IndexedDB；多目标批量变更使用单个 read-write transaction |
+| `WebHybridStorage` | IndexedDB 是事务权威；OPFS 镜像 `project://Content/**`，stamp 失配时回退权威副本，范围读取使用 Blob slice |
 | `PackageStorage` | `.cellpack` 只读随机访问 |
 
 公开接口不把 `std::fs::File`、浏览器对象或平台路径暴露给 `db` 和领域模块。跨平台
 调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端还提供同步 `Storage`。平台
 实现通过 target 配置隔离。
 
-IndexedDB v1 的范围读取语义正确，但当前会读取完整值后切片，不应当作大 Blob 的高性能
-随机访问。资源系统接入时需要以内容分块或 OPFS 实现真正的范围读取，并在性能基线中
-验证。
+纯 IndexedDB 的范围读取语义正确，但会读取完整值后切片。项目会话的混合后端只在
+IndexedDB 权威 stamp 与 OPFS stamp 一致时从 OPFS 做真实范围读取；多文件原子发布仍完全由
+一个 IndexedDB transaction 决定，OPFS 不成为第二个 Catalog 或事务权威。
 
 ## 与其它模块的关系
 

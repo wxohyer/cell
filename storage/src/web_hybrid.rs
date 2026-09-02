@@ -1,0 +1,489 @@
+//! IndexedDB-authoritative Web storage with an OPFS content mirror.
+
+use js_sys::Uint8Array;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{
+    File, FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemGetDirectoryOptions,
+    FileSystemGetFileOptions, FileSystemWritableFileStream,
+};
+
+use crate::{
+    AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
+    StorageMetadata, StorageMutation, StorageScheme, VirtualPath, WebStorage,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WebStorageTier {
+    IndexedDbOnly,
+    IndexedDbWithOpfsContent,
+}
+
+/// Keeps IndexedDB as the atomic authority and mirrors `project://Content/**` into OPFS.
+///
+/// An OPFS failure never exposes a partially committed project: reads fall back to IndexedDB and
+/// all multi-key publication remains one IndexedDB transaction. OPFS is a content acceleration
+/// tier, not a second metadata authority.
+pub struct WebHybridStorage {
+    indexed_db: WebStorage,
+    opfs: Option<OpfsContentMirror>,
+}
+
+impl WebHybridStorage {
+    pub async fn open(name: &str) -> Result<Self, StorageError> {
+        let indexed_db = WebStorage::open(name).await?;
+        let opfs = OpfsContentMirror::open(&sanitize_namespace(name))
+            .await
+            .ok();
+        Ok(Self { indexed_db, opfs })
+    }
+
+    pub const fn tier(&self) -> WebStorageTier {
+        if self.opfs.is_some() {
+            WebStorageTier::IndexedDbWithOpfsContent
+        } else {
+            WebStorageTier::IndexedDbOnly
+        }
+    }
+
+    async fn mirror_write(&self, path: &VirtualPath, bytes: &[u8]) {
+        if is_content_path(path)
+            && let Some(opfs) = &self.opfs
+            && let Ok(stamp_path) = mirror_stamp_path(path)
+        {
+            let stamp = content_stamp(bytes);
+            if opfs.write(path, bytes).await.is_ok() {
+                let _ = opfs.write(&stamp_path, &stamp).await;
+            }
+        }
+    }
+
+    async fn mirror_remove(&self, path: &VirtualPath) {
+        if is_content_path(path)
+            && let Some(opfs) = &self.opfs
+        {
+            let _ = opfs.remove(path).await;
+            if let Ok(stamp_path) = mirror_stamp_path(path) {
+                let _ = opfs.remove(&stamp_path).await;
+            }
+        }
+    }
+
+    async fn mirror_is_current(&self, path: &VirtualPath) -> bool {
+        let Some(opfs) = &self.opfs else {
+            return false;
+        };
+        let Ok(stamp_path) = mirror_stamp_path(path) else {
+            return false;
+        };
+        let context = OperationContext::default();
+        let Ok(authoritative) = self.indexed_db.read_async(&stamp_path, &context).await else {
+            return false;
+        };
+        opfs.read(&stamp_path)
+            .await
+            .is_ok_and(|mirrored| mirrored == authoritative)
+    }
+}
+
+impl AsyncStorage for WebHybridStorage {
+    fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities> {
+        self.indexed_db.capabilities_async(scheme)
+    }
+
+    fn read_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            context.check(0)?;
+            if is_content_path(path)
+                && self.mirror_is_current(path).await
+                && let Some(opfs) = &self.opfs
+                && let Ok(bytes) = opfs.read(path).await
+            {
+                context.check(bytes.len() as u64)?;
+                return Ok(bytes);
+            }
+            self.indexed_db.read_async(path, context).await
+        })
+    }
+
+    fn read_range_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            context.check(range.length)?;
+            if is_content_path(path)
+                && self.mirror_is_current(path).await
+                && let Some(opfs) = &self.opfs
+                && let Ok(bytes) = opfs.read_range(path, range).await
+            {
+                return Ok(bytes);
+            }
+            self.indexed_db.read_range_async(path, range, context).await
+        })
+    }
+
+    fn write_atomic_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        bytes: &'a [u8],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            if is_content_path(path) {
+                self.indexed_db
+                    .apply_batch_atomic_async(
+                        &[
+                            StorageMutation::Write {
+                                path: path.clone(),
+                                bytes: bytes.to_vec(),
+                            },
+                            StorageMutation::Write {
+                                path: mirror_stamp_path(path)?,
+                                bytes: content_stamp(bytes).to_vec(),
+                            },
+                        ],
+                        context,
+                    )
+                    .await?;
+            } else {
+                self.indexed_db
+                    .write_atomic_async(path, bytes, context)
+                    .await?;
+            }
+            self.mirror_write(path, bytes).await;
+            Ok(())
+        })
+    }
+
+    fn apply_batch_atomic_async<'a>(
+        &'a self,
+        mutations: &'a [StorageMutation],
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let mut authoritative = Vec::with_capacity(mutations.len() * 2);
+            for mutation in mutations {
+                authoritative.push(mutation.clone());
+                if is_content_path(mutation.path()) {
+                    authoritative.push(match mutation {
+                        StorageMutation::Write { path, bytes } => StorageMutation::Write {
+                            path: mirror_stamp_path(path)?,
+                            bytes: content_stamp(bytes).to_vec(),
+                        },
+                        StorageMutation::Remove { path } => StorageMutation::Remove {
+                            path: mirror_stamp_path(path)?,
+                        },
+                    });
+                }
+            }
+            self.indexed_db
+                .apply_batch_atomic_async(&authoritative, context)
+                .await?;
+            for mutation in mutations {
+                match mutation {
+                    StorageMutation::Write { path, bytes } => {
+                        self.mirror_write(path, bytes).await;
+                    }
+                    StorageMutation::Remove { path } => self.mirror_remove(path).await,
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {
+        self.indexed_db.metadata_async(path)
+    }
+
+    fn list_async<'a>(
+        &'a self,
+        directory: &'a VirtualPath,
+    ) -> StorageFuture<'a, Vec<StorageMetadata>> {
+        self.indexed_db.list_async(directory)
+    }
+
+    fn copy_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let bytes = self.read_async(source, context).await?;
+            self.write_atomic_async(destination, &bytes, context).await
+        })
+    }
+
+    fn move_path_async<'a>(
+        &'a self,
+        source: &'a VirtualPath,
+        destination: &'a VirtualPath,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let bytes = self.read_async(source, context).await?;
+            self.write_atomic_async(destination, &bytes, context)
+                .await?;
+            self.remove_async(source).await
+        })
+    }
+
+    fn remove_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            if is_content_path(path) {
+                self.indexed_db
+                    .apply_batch_atomic_async(
+                        &[
+                            StorageMutation::Remove { path: path.clone() },
+                            StorageMutation::Remove {
+                                path: mirror_stamp_path(path)?,
+                            },
+                        ],
+                        &OperationContext::default(),
+                    )
+                    .await?;
+            } else {
+                self.indexed_db.remove_async(path).await?;
+            }
+            self.mirror_remove(path).await;
+            Ok(())
+        })
+    }
+
+    fn flush_async(&self, scheme: StorageScheme) -> StorageFuture<'_, ()> {
+        self.indexed_db.flush_async(scheme)
+    }
+}
+
+struct OpfsContentMirror {
+    root: FileSystemDirectoryHandle,
+}
+
+impl OpfsContentMirror {
+    async fn open(namespace: &str) -> Result<Self, StorageError> {
+        let window =
+            web_sys::window().ok_or_else(|| opfs_error("open OPFS", "Window unavailable"))?;
+        let root = JsFuture::from(window.navigator().storage().get_directory())
+            .await
+            .map_err(|error| js_error("open OPFS root", error))?
+            .dyn_into::<FileSystemDirectoryHandle>()
+            .map_err(|error| js_error("decode OPFS root", error))?;
+        let options = FileSystemGetDirectoryOptions::new();
+        options.set_create(true);
+        let root = JsFuture::from(root.get_directory_handle_with_options(namespace, &options))
+            .await
+            .map_err(|error| js_error("open OPFS namespace", error))?
+            .dyn_into::<FileSystemDirectoryHandle>()
+            .map_err(|error| js_error("decode OPFS namespace", error))?;
+        Ok(Self { root })
+    }
+
+    async fn read(&self, path: &VirtualPath) -> Result<Vec<u8>, StorageError> {
+        let file = self.file(path, false).await?;
+        let file = JsFuture::from(file.get_file())
+            .await
+            .map_err(|error| js_error("read OPFS file", error))?
+            .dyn_into::<File>()
+            .map_err(|error| js_error("decode OPFS file", error))?;
+        let buffer = JsFuture::from(file.array_buffer())
+            .await
+            .map_err(|error| js_error("read OPFS bytes", error))?;
+        Ok(Uint8Array::new(&buffer).to_vec())
+    }
+
+    async fn read_range(
+        &self,
+        path: &VirtualPath,
+        range: ByteRange,
+    ) -> Result<Vec<u8>, StorageError> {
+        let file = self.file(path, false).await?;
+        let file = JsFuture::from(file.get_file())
+            .await
+            .map_err(|error| js_error("read OPFS file", error))?
+            .dyn_into::<File>()
+            .map_err(|error| js_error("decode OPFS file", error))?;
+        let size = file.size() as u64;
+        let end =
+            range
+                .offset
+                .checked_add(range.length)
+                .ok_or_else(|| StorageError::InvalidRange {
+                    path: path.clone(),
+                    offset: range.offset,
+                    length: range.length,
+                    size,
+                })?;
+        if end > size {
+            return Err(StorageError::InvalidRange {
+                path: path.clone(),
+                offset: range.offset,
+                length: range.length,
+                size,
+            });
+        }
+        let slice = file
+            .slice_with_f64_and_f64(range.offset as f64, end as f64)
+            .map_err(|error| js_error("slice OPFS file", error))?;
+        let buffer = JsFuture::from(slice.array_buffer())
+            .await
+            .map_err(|error| js_error("read OPFS range", error))?;
+        Ok(Uint8Array::new(&buffer).to_vec())
+    }
+
+    async fn write(&self, path: &VirtualPath, bytes: &[u8]) -> Result<(), StorageError> {
+        let file = self.file(path, true).await?;
+        let stream = JsFuture::from(file.create_writable())
+            .await
+            .map_err(|error| js_error("create OPFS writer", error))?
+            .dyn_into::<FileSystemWritableFileStream>()
+            .map_err(|error| js_error("decode OPFS writer", error))?;
+        JsFuture::from(
+            stream
+                .write_with_u8_array(bytes)
+                .map_err(|error| js_error("write OPFS bytes", error))?,
+        )
+        .await
+        .map_err(|error| js_error("complete OPFS write", error))?;
+        JsFuture::from(stream.close())
+            .await
+            .map_err(|error| js_error("close OPFS writer", error))?;
+        Ok(())
+    }
+
+    async fn remove(&self, path: &VirtualPath) -> Result<(), StorageError> {
+        let (directory, name) = self.parent(path, false).await?;
+        JsFuture::from(directory.remove_entry(&name))
+            .await
+            .map_err(|error| js_error("remove OPFS file", error))?;
+        Ok(())
+    }
+
+    async fn file(
+        &self,
+        path: &VirtualPath,
+        create: bool,
+    ) -> Result<FileSystemFileHandle, StorageError> {
+        let (directory, name) = self.parent(path, create).await?;
+        let options = FileSystemGetFileOptions::new();
+        options.set_create(create);
+        JsFuture::from(directory.get_file_handle_with_options(&name, &options))
+            .await
+            .map_err(|error| js_error("open OPFS file", error))?
+            .dyn_into::<FileSystemFileHandle>()
+            .map_err(|error| js_error("decode OPFS file handle", error))
+    }
+
+    async fn parent(
+        &self,
+        path: &VirtualPath,
+        create: bool,
+    ) -> Result<(FileSystemDirectoryHandle, String), StorageError> {
+        let mut components = path.path().split('/').collect::<Vec<_>>();
+        let name = components
+            .pop()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| StorageError::IsDirectory(path.clone()))?
+            .to_owned();
+        let options = FileSystemGetDirectoryOptions::new();
+        options.set_create(create);
+        let mut directory = self.root.clone();
+        for component in components {
+            directory =
+                JsFuture::from(directory.get_directory_handle_with_options(component, &options))
+                    .await
+                    .map_err(|error| js_error("open OPFS directory", error))?
+                    .dyn_into::<FileSystemDirectoryHandle>()
+                    .map_err(|error| js_error("decode OPFS directory", error))?;
+        }
+        Ok((directory, name))
+    }
+}
+
+fn is_content_path(path: &VirtualPath) -> bool {
+    path.scheme() == StorageScheme::Project
+        && (path.path() == "Content" || path.path().starts_with("Content/"))
+}
+
+fn mirror_stamp_path(path: &VirtualPath) -> Result<VirtualPath, StorageError> {
+    VirtualPath::new(
+        StorageScheme::Project,
+        &format!(".cell/opfs-mirror/{}.stamp", path.path()),
+    )
+}
+
+fn content_stamp(bytes: &[u8]) -> [u8; 16] {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let mut stamp = [0_u8; 16];
+    stamp[..8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    stamp[8..].copy_from_slice(&hash.to_le_bytes());
+    stamp
+}
+
+fn sanitize_namespace(name: &str) -> String {
+    name.chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn opfs_error(operation: &'static str, message: impl Into<String>) -> StorageError {
+    StorageError::Io {
+        operation,
+        message: message.into(),
+    }
+}
+
+fn js_error(operation: &'static str, value: wasm_bindgen::JsValue) -> StorageError {
+    opfs_error(
+        operation,
+        value.as_string().unwrap_or_else(|| format!("{value:?}")),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_project_content_is_eligible_for_opfs_mirroring() {
+        assert!(is_content_path(
+            &"project://Content/Scenes/Main.scene".parse().unwrap()
+        ));
+        assert!(!is_content_path(
+            &"project://.cell/catalog.json".parse().unwrap()
+        ));
+        assert!(!is_content_path(
+            &"user://projects/index.json".parse().unwrap()
+        ));
+    }
+
+    #[test]
+    fn namespace_is_safe_for_an_opfs_directory_name() {
+        assert_eq!(
+            sanitize_namespace("cell-project-project:123"),
+            "cell-project-project-123"
+        );
+    }
+
+    #[test]
+    fn content_stamp_changes_with_length_or_bytes() {
+        assert_ne!(content_stamp(b"abc"), content_stamp(b"abd"));
+        assert_ne!(content_stamp(b"abc"), content_stamp(b"abc\0"));
+    }
+}

@@ -50,6 +50,8 @@ Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化�
 `WebProjectSessionRegistry` 创建、列举和重新打开项目，不把浏览器下载路径伪装成本地目录。
 Web 的 IndexedDB 操作通过异步任务队列返回 UI，并在等待期间保持宿主帧更新；可写 Session 使用
 Web Locks API 持有 `ProjectId` 级跨 Tab 写租约，并用 BroadcastChannel generation 拒绝陈旧写入。
+项目元数据、事务和恢复状态以 IndexedDB 为权威；`Content/**` 由存储 Provider 镜像到 OPFS，
+stamp 不一致时自动回退 IndexedDB，不向编辑器业务暴露后端差异。
 “保存项目”创建持久
 Checkpoint；“创建蓝图 / UI / 场景”
 在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前

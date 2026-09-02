@@ -5,7 +5,8 @@ use std::rc::{Rc, Weak};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_permission::PrincipalContext;
 use cell_storage::{
-    AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath, WebStorage,
+    AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath, WebHybridStorage,
+    WebStorage, WebStorageTier,
 };
 use chrono::{DateTime, Utc};
 use db::{ProjectId, ProjectManifest, ResourceCatalog};
@@ -187,7 +188,7 @@ impl WebProjectIndex {
 pub struct WebProjectSession {
     manifest: ProjectManifest,
     principal: PrincipalContext,
-    resource: RefCell<ProjectResourceSession<WebStorage>>,
+    resource: RefCell<ProjectResourceSession<WebHybridStorage>>,
     command_ids: RefCell<SystemIdGenerator>,
     generation: WebProjectGenerationChannel,
     _lease: Option<WebProjectWriteLease>,
@@ -201,7 +202,7 @@ impl WebProjectSession {
         }
         let lease = WebProjectWriteLease::acquire(project).await?;
         let manifest = ProjectManifest::new(project, name);
-        let storage = WebStorage::open(&project_database_name(project)).await?;
+        let storage = WebHybridStorage::open(&project_database_name(project)).await?;
         let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
         storage
             .write_atomic_async(
@@ -241,7 +242,7 @@ impl WebProjectSession {
             ProjectAccessMode::ReadOnly => None,
             ProjectAccessMode::Writable => Some(WebProjectWriteLease::acquire(project).await?),
         };
-        let storage = WebStorage::open(&project_database_name(project)).await?;
+        let storage = WebHybridStorage::open(&project_database_name(project)).await?;
         let bytes = storage
             .read_async(&manifest_path()?, &OperationContext::default())
             .await?;
@@ -277,6 +278,15 @@ impl WebProjectSession {
 
     pub fn manifest(&self) -> &ProjectManifest {
         &self.manifest
+    }
+
+    pub fn storage_tier(&self) -> Result<WebStorageTier, WebProjectError> {
+        Ok(self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?
+            .storage()
+            .tier())
     }
 
     pub fn access_mode(&self) -> Result<ProjectAccessMode, WebProjectError> {

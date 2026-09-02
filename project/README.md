@@ -24,7 +24,8 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 - `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
-  创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；
+  创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
+  IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；
 - `ProjectWriteLease`：Desktop 可写工程的非抢占式单写者锁；
 - `project_explorer_snapshot`：从 Manifest/Catalog 生成确定性、Content 扁平的只读投影。
 - `ProjectResourceSession`：执行 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint，

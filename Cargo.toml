@@ -82,10 +82,18 @@ wgpu = { version = "29.0.4", features = ["wgsl", "webgl"] }
 winit = "0.30.13"
 windows = "=0.62.2"
 web-sys = { version = "0.3", features = [
+    "Blob",
     "Document",
     "DomStringList",
     "Element",
     "Event",
+    "File",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemWritableFileStream",
     "HtmlElement",
     "IdbDatabase",
     "IdbFactory",
@@ -98,6 +106,8 @@ web-sys = { version = "0.3", features = [
     "Performance",
     "Node",
     "Navigator",
+    "StorageManager",
+    "WritableStream",
     "Window",
 ] }
 eui_winit = { path = "eui_winit" }

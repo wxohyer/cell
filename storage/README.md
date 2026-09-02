@@ -11,10 +11,13 @@
 - `PackageStorage`：由包解析器填充的只读随机访问后端。
 - `WebStorage`：WASM 下的 IndexedDB 持久化后端，单值替换和多目标批量变更分别在一个
   read-write transaction 中提交。
+- `WebHybridStorage`：IndexedDB 继续作为事务权威；`project://Content/**` 同步镜像到 OPFS，
+  通过原子提交的内容 stamp 校验镜像新鲜度，OPFS 缺失或失配时安全回退 IndexedDB。OPFS 可用时
+  内容范围读取直接使用 Blob slice。
 
 跨平台调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端通过 blanket adapter
-同时实现该异步契约，仍保留同步 `Storage` 便捷 API。Web v1 的范围读取会先读取完整
-IndexedDB 值再切片，后续资源分块阶段再提供真正的分块随机访问。
+同时实现该异步契约，仍保留同步 `Storage` 便捷 API。纯 `WebStorage` 的范围读取仍会先读取完整
+IndexedDB 值；项目会话使用 `WebHybridStorage`，在 OPFS 镜像通过 stamp 校验时执行真实范围读取。
 
 ```rust
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};

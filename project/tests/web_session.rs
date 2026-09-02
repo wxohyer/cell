@@ -4,15 +4,20 @@ use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, WebProjectError,
     WebProjectLeaseError, WebProjectSessionRegistry,
 };
+use cell_storage::WebStorageTier;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test(async)]
-async fn web_project_create_checkpoint_and_reopen_use_one_indexeddb_session_contract() {
+async fn web_project_create_checkpoint_and_reopen_use_one_hybrid_session_contract() {
     let name = format!("Web Session {}", js_sys::Date::now());
     let registry = WebProjectSessionRegistry::open().await.unwrap();
     let session = registry.create_project(&name).await.unwrap();
+    assert_eq!(
+        session.storage_tier().unwrap(),
+        WebStorageTier::IndexedDbWithOpfsContent
+    );
     let project = session.manifest().project_id;
 
     let created = session

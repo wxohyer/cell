@@ -9,6 +9,8 @@ mod storage;
 mod desktop;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+mod web_hybrid;
 
 pub use async_storage::{AsyncStorage, StorageFuture};
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,3 +25,5 @@ pub use storage::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use web::WebStorage;
+#[cfg(target_arch = "wasm32")]
+pub use web_hybrid::{WebHybridStorage, WebStorageTier};

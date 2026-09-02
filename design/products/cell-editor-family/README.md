@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：空舟万象 v2](screens/web-splash-cosmic-ark-v2.png)](screens/web-splash-cosmic-ark-v2.png)
+
+v2“空舟万象”以星际空舟和半透明世界珠表达思想的承载与孕育，将速度感藏在航向、星云流势
+和空间纵深中。详细说明见
+[空舟万象 v2](screens/web-splash-cosmic-ark-v2.md)。
+
 [![Cell Editor Web Splash v1](screens/web-splash-v1.svg)](screens/web-splash-v1.svg)
 
 “思想的超跑 × 一方小天地”的 Web Bootstrap 方向稿。WASM、GPU 与 EUI 首帧准备期间使用

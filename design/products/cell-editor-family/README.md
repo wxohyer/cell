@@ -24,6 +24,14 @@
 
 ## 视觉稿
 
+### Web Splash
+
+[![Cell Editor Web Splash v1](screens/web-splash-v1.svg)](screens/web-splash-v1.svg)
+
+“思想的超跑 × 一方小天地”的 Web Bootstrap 方向稿。WASM、GPU 与 EUI 首帧准备期间使用
+真实阶段状态，不显示虚假百分比；详细说明见
+[Web Splash v1](screens/web-splash-v1.md)。
+
 ### Blueprint Editor
 
 [![Blueprint Editor 工作台 v1](screens/blueprint-editor-workspace-v1.png)](screens/blueprint-editor-workspace-v1.png)

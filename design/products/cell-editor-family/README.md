@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：万象星海 v7](screens/web-splash-cosmic-ark-v7.png)](screens/web-splash-cosmic-ark-v7.png)
+
+v7“万象星海”将星舟细胞缩小并推向中远景，通过深黑负空间、星河消失点和多级世界珠尺度
+把宇宙本身提升为主叙事。详细说明见
+[万象星海 v7](screens/web-splash-cosmic-ark-v7.md)。
+
 [![Cell Editor Web Splash：星舟细胞 v6](screens/web-splash-cosmic-ark-v6.png)](screens/web-splash-cosmic-ark-v6.png)
 
 v6“星舟细胞”将最大世界珠缩小到约 2/3、方舟放大约一倍，并以能量罩、中心核心和分布式

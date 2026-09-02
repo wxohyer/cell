@@ -409,11 +409,28 @@ impl Menu {
                 .zip(self.horizontal_popup.as_ref())
                 .is_some_and(|(pointer, popup)| rect_contains(popup.bounds(), pointer.position));
             if pointer_in_popup {
+                let released_key = interaction
+                    .pointer
+                    .filter(|pointer| pointer.released)
+                    .and_then(|pointer| {
+                        self.horizontal_popup.as_ref().and_then(|popup| {
+                            popup
+                                .rows
+                                .iter()
+                                .find(|row| {
+                                    row.enabled && rect_contains(row.bounds, pointer.position)
+                                })
+                                .and_then(|row| row.key.clone())
+                        })
+                    });
                 let mut event = self
                     .horizontal_popup
                     .as_mut()
                     .map(|popup| popup.update_interaction(interaction))
                     .unwrap_or_default();
+                if event.clicked.is_none() {
+                    event.clicked = released_key;
+                }
                 if let Some(clicked) = event.clicked.clone() {
                     if self.selectable && self.selected_key.as_deref() != Some(clicked.as_str()) {
                         self.selected_key = Some(clicked.clone());
@@ -1480,6 +1497,50 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(activated.clicked.as_deref(), Some("file.open"));
+        assert!(menu.overlay_descriptor().is_none());
+    }
+
+    #[test]
+    fn horizontal_popup_activates_leaf_on_release_when_host_consumed_press() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.set_selectable(false);
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("file", "文件")
+                .with_children([MenuEntry::item("file.new", "创建项目")]),
+        ))
+        .unwrap();
+        menu.layout(Vec2::ZERO, Vec2::new(400.0, 28.0));
+        let trigger = menu.rows[0].bounds;
+        let trigger_point = (trigger.min + trigger.max) * 0.5;
+        menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: trigger_point,
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: trigger_point,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+
+        let leaf = menu.horizontal_popup.as_ref().unwrap().rows[0].bounds;
+        let activated = menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: (leaf.min + leaf.max) * 0.5,
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        });
+
+        assert_eq!(activated.clicked.as_deref(), Some("file.new"));
         assert!(menu.overlay_descriptor().is_none());
     }
 

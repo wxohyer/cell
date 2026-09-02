@@ -876,6 +876,15 @@ mod tests {
     fn unified_layout_owns_one_explorer_and_independent_page_structure() {
         let app = CellEditor::new();
         let scene = app.declarative.runtime().scene();
+        let mut root_children = Vec::new();
+        scene
+            .root()
+            .visit_children(&mut |widget| root_children.push(widget.id()));
+        assert_eq!(
+            root_children,
+            vec![app.ids.workbench],
+            "Workbench must remain the declarative root so it receives the full viewport"
+        );
         let activity = scene
             .with_widget(app.ids.activity_bar, |widget| {
                 widget

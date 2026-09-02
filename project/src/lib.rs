@@ -26,6 +26,7 @@ mod session;
 mod session_port;
 mod snapshot;
 mod staging;
+mod store;
 mod transaction;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
@@ -80,6 +81,15 @@ pub use staging::{
 pub(crate) use staging::{
     commit_resource_state, initialize_resource_state, recover_resource_state,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use store::DesktopProjectStoreProvider;
+pub use store::{
+    EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectLocator, ProjectStoreCapabilities,
+    ProjectStoreError, ProjectStoreFuture, ProjectStoreProvider, ProjectStoreProviderHandle,
+    ProjectStoreRecord,
+};
+#[cfg(target_arch = "wasm32")]
+pub use store::{WebProjectStoreProvider, web_provider_handle};
 pub(crate) use transaction::{
     prepare_commit_working_copy, prepare_domain_change_set, prepare_resource_change_set,
 };

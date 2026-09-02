@@ -42,6 +42,8 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 8. `rollback`、会话 Undo/Redo、恢复日志和永久 Checkpoint 保持不同生命周期。
 9. 编辑器业务逻辑只依赖 `ProjectSessionPort` 高层契约；Desktop、Web 与后续远程 Session 的
    存储、租约、日志和同步策略必须留在实现侧。
+10. 项目发现、创建、打开和项目级用户状态通过 `ProjectStoreProvider` 隔离；业务层使用
+    `ProjectLocator`，不得把原生路径、IndexedDB 数据库或远程对象键当作统一文件系统。
 
 ## 当前实现基线
 

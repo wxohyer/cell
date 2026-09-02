@@ -5,24 +5,18 @@ use eui_components::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
-#[cfg(not(target_arch = "wasm32"))]
-use cell_project::DesktopProjectSessionRegistry;
+use cell_project::DesktopProjectStoreProvider;
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::ProjectSessionExternalState;
-use cell_project::{
-    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef,
-    ProjectEntryState, ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile,
-    ProjectSessionHandle, ProjectSessionPort,
-};
 #[cfg(target_arch = "wasm32")]
-use cell_storage::{AsyncStorage, WebStorage};
-#[cfg(not(target_arch = "wasm32"))]
-use cell_storage::{DesktopFsStorage, Storage};
-use cell_storage::{OperationContext, StorageScheme, VirtualPath};
+use cell_project::ProjectStoreRecord;
+use cell_project::{
+    EXPLORER_VIEW_STATE_KEY, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
+    ProjectCreateRequest, ProjectEntryKind, ProjectEntryRef, ProjectEntryState,
+    ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile, ProjectLocator,
+    ProjectSessionHandle, ProjectSessionPort, ProjectStoreProviderHandle,
+};
 use db::AssetKind;
-#[cfg(not(target_arch = "wasm32"))]
-use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
@@ -35,7 +29,7 @@ use std::{
 #[cfg(target_arch = "wasm32")]
 use cell_project::ProjectCommandResult;
 #[cfg(target_arch = "wasm32")]
-use cell_project::{WebProjectRecord, WebProjectSessionRegistry};
+use cell_project::{WebProjectStoreProvider, web_provider_handle};
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
@@ -43,10 +37,7 @@ use crate::editor_registry::{EditorKind, EditorRegistry};
 pub struct ProjectController {
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
-    #[cfg(not(target_arch = "wasm32"))]
-    view_state: Option<(DesktopFsStorage, VirtualPath)>,
-    #[cfg(not(target_arch = "wasm32"))]
-    registry: DesktopProjectSessionRegistry,
+    provider: Option<ProjectStoreProviderHandle>,
     #[cfg(target_arch = "wasm32")]
     web: WebProjectRuntime,
     editor_registry: EditorRegistry,
@@ -67,31 +58,6 @@ struct ProjectClipboard {
     cut: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-struct ProjectCreationIds {
-    project: Option<CellId>,
-    system: SystemIdGenerator,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl ProjectCreationIds {
-    fn new(project: CellId) -> Self {
-        Self {
-            project: Some(project),
-            system: SystemIdGenerator,
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl IdGenerator for ProjectCreationIds {
-    fn next_raw(&mut self) -> CellId {
-        self.project
-            .take()
-            .unwrap_or_else(|| self.system.next_raw())
-    }
-}
-
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
     pub status: String,
@@ -102,8 +68,7 @@ pub struct ProjectControllerOutcome {
 
 #[cfg(target_arch = "wasm32")]
 struct WebProjectRuntime {
-    registry: Option<Rc<WebProjectSessionRegistry>>,
-    projects: Vec<WebProjectRecord>,
+    projects: Vec<ProjectStoreRecord>,
     events: Rc<RefCell<VecDeque<WebProjectEvent>>>,
     pending: Rc<Cell<bool>>,
     restored_tree_state: Option<TreeViewState>,
@@ -111,13 +76,13 @@ struct WebProjectRuntime {
 
 #[cfg(target_arch = "wasm32")]
 enum WebProjectEvent {
-    RegistryReady {
-        registry: Rc<WebProjectSessionRegistry>,
-        projects: Vec<WebProjectRecord>,
+    ProviderReady {
+        provider: ProjectStoreProviderHandle,
+        projects: Vec<ProjectStoreRecord>,
     },
     ProjectOpened {
         session: ProjectSessionHandle,
-        projects: Vec<WebProjectRecord>,
+        projects: Vec<ProjectStoreRecord>,
         label: String,
         tree_state: Option<TreeViewState>,
     },
@@ -133,9 +98,12 @@ impl ProjectController {
     pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let registry = DesktopProjectSessionRegistry::new();
+            let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             if let Ok(path) = std::env::var("CELL_PROJECT_PATH") {
-                return match pollster::block_on(registry.open(path, ProjectAccessMode::Writable)) {
+                return match pollster::block_on(provider.open_project(
+                    ProjectLocator::DesktopPath(path.into()),
+                    ProjectAccessMode::Writable,
+                )) {
                     Ok(session) => {
                         if let Err(error) = register_session_adapters(session.as_ref()) {
                             return Self {
@@ -145,8 +113,7 @@ impl ProjectController {
                                     ..ProjectExplorerModel::default()
                                 },
                                 session: None,
-                                view_state: None,
-                                registry,
+                                provider: Some(provider),
                                 editor_registry: EditorRegistry::new(),
                                 active_editor: EditorKind::Scene,
                                 clipboard: None,
@@ -157,9 +124,8 @@ impl ProjectController {
                             .unwrap_or_else(error_explorer_model);
                         Self {
                             model,
-                            view_state: view_state_target(session.manifest().project_id),
                             session: Some(session),
-                            registry,
+                            provider: Some(provider),
                             editor_registry: EditorRegistry::new(),
                             active_editor: EditorKind::Scene,
                             clipboard: None,
@@ -172,8 +138,7 @@ impl ProjectController {
                             ..ProjectExplorerModel::default()
                         },
                         session: None,
-                        view_state: None,
-                        registry,
+                        provider: Some(provider),
                         editor_registry: EditorRegistry::new(),
                         active_editor: EditorKind::Scene,
                         clipboard: None,
@@ -183,8 +148,7 @@ impl ProjectController {
             Self {
                 model: ProjectExplorerModel::default(),
                 session: None,
-                view_state: None,
-                registry,
+                provider: Some(provider),
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
@@ -195,6 +159,7 @@ impl ProjectController {
             let mut controller = Self {
                 model: ProjectExplorerModel::default(),
                 session: None,
+                provider: None,
                 web: WebProjectRuntime::new(),
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
@@ -217,7 +182,7 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         return true;
         #[cfg(target_arch = "wasm32")]
-        return self.web.registry.is_none() || !self.web.pending.get();
+        return self.provider.is_none() || !self.web.pending.get();
     }
 
     pub fn can_open_project(&self) -> bool {
@@ -232,7 +197,7 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         return true;
         #[cfg(target_arch = "wasm32")]
-        return self.web.registry.is_some();
+        return self.provider.is_some();
     }
 
     pub fn has_pending_operation(&self) -> bool {
@@ -243,7 +208,7 @@ impl ProjectController {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn web_projects(&self) -> &[WebProjectRecord] {
+    pub fn web_projects(&self) -> &[ProjectStoreRecord] {
         &self.web.projects
     }
 
@@ -285,32 +250,19 @@ impl ProjectController {
                 .file_stem()
                 .and_then(|value| value.to_str())
                 .filter(|value| !value.is_empty())
-                .unwrap_or("Untitled");
-            let mut ids = SystemIdGenerator;
-            let project = ids.generate();
-            let workspace =
-                match ProjectWorkspace::create(&root, ProjectManifest::new(project, name)) {
-                    Ok(workspace) => workspace,
-                    Err(error) => return outcome(format!("创建项目失败：{error}")),
-                };
-            let storage = match DesktopFsStorage::builder()
-                .mount(
-                    StorageScheme::Project,
-                    workspace.layout().resource_storage_root(),
-                )
-                .build()
-            {
-                Ok(storage) => storage,
-                Err(error) => return outcome(format!("创建项目存储失败：{error}")),
+                .unwrap_or("Untitled")
+                .to_owned();
+            let Some(provider) = self.provider.clone() else {
+                return outcome("项目存储服务未就绪");
             };
-            if let Err(error) = pollster::block_on(ResourceRepository::create(
-                storage,
-                ProjectCreationIds::new(project.into_raw()),
+            let session = match pollster::block_on(provider.create_project(ProjectCreateRequest {
                 name,
-            )) {
-                return outcome(format!("创建项目资源目录失败：{error}"));
-            }
-            self.open_project_path(&root, "创建项目")
+                locator: Some(ProjectLocator::DesktopPath(root)),
+            })) {
+                Ok(session) => session,
+                Err(error) => return outcome(format!("创建项目失败：{error}")),
+            };
+            self.install_session(session, "创建项目")
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -344,11 +296,25 @@ impl ProjectController {
         path: &std::path::Path,
         label: &str,
     ) -> ProjectControllerOutcome {
-        let session =
-            match pollster::block_on(self.registry.open(path, ProjectAccessMode::Writable)) {
-                Ok(session) => session,
-                Err(error) => return outcome(format!("{label}失败：{error}")),
-            };
+        let Some(provider) = self.provider.clone() else {
+            return outcome("项目存储服务未就绪");
+        };
+        let session = match pollster::block_on(provider.open_project(
+            ProjectLocator::DesktopPath(path.to_owned()),
+            ProjectAccessMode::Writable,
+        )) {
+            Ok(session) => session,
+            Err(error) => return outcome(format!("{label}失败：{error}")),
+        };
+        self.install_session(session, label)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn install_session(
+        &mut self,
+        session: ProjectSessionHandle,
+        label: &str,
+    ) -> ProjectControllerOutcome {
         if self
             .session
             .as_ref()
@@ -365,8 +331,6 @@ impl ProjectController {
         if let Err(error) = register_session_adapters(session.as_ref()) {
             return outcome(format!("{label}失败：{error}"));
         }
-        self.view_state = view_state_target(session.manifest().project_id);
-        let session: ProjectSessionHandle = session;
         self.model = match model_from_session(session.as_ref()) {
             Ok(model) => model,
             Err(error) => return outcome(format!("{label}失败：{error}")),
@@ -533,13 +497,12 @@ impl ProjectController {
     pub fn restored_tree_state(&self) -> Option<TreeViewState> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (storage, path) = self.view_state.as_ref()?;
-            let bytes = storage.read(path, &OperationContext::default()).ok()?;
-            let state = serde_json::from_slice::<StoredExplorerViewState>(&bytes).ok()?;
-            Some(TreeViewState {
-                selected_key: state.selected_key,
-                expanded_keys: state.expanded_keys,
-            })
+            let provider = self.provider.as_ref()?;
+            let project = self.session.as_ref()?.manifest().project_id;
+            let bytes =
+                pollster::block_on(provider.read_user_state(project, EXPLORER_VIEW_STATE_KEY))
+                    .ok()??;
+            decode_tree_state(&bytes)
         }
         #[cfg(target_arch = "wasm32")]
         self.web.restored_tree_state.clone()
@@ -547,20 +510,28 @@ impl ProjectController {
 
     pub fn save_tree_state(&self, _state: &TreeViewState) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((storage, path)) = &self.view_state
-            && let Ok(bytes) = serde_json::to_vec(&StoredExplorerViewState {
-                selected_key: _state.selected_key.clone(),
-                expanded_keys: _state.expanded_keys.clone(),
-            })
-        {
-            let _ = storage.write_atomic(path, &bytes, &OperationContext::default());
+        if let (Some(provider), Some(session), Ok(bytes)) = (
+            self.provider.as_ref(),
+            self.session.as_ref(),
+            encode_tree_state(_state),
+        ) {
+            let _ = pollster::block_on(provider.write_user_state(
+                session.manifest().project_id,
+                EXPLORER_VIEW_STATE_KEY,
+                bytes,
+            ));
         }
         #[cfg(target_arch = "wasm32")]
-        if let Some(session) = &self.session {
+        if let (Some(provider), Some(session), Ok(bytes)) = (
+            self.provider.clone(),
+            self.session.as_ref(),
+            encode_tree_state(_state),
+        ) {
             let project = session.manifest().project_id;
-            let state = _state.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let _ = save_web_tree_state(project, &state).await;
+                let _ = provider
+                    .write_user_state(project, EXPLORER_VIEW_STATE_KEY, bytes)
+                    .await;
             });
         }
     }
@@ -923,6 +894,11 @@ impl ProjectController {
             .map_err(|error| error.to_string())
     }
 
+    #[cfg(test)]
+    pub(crate) fn current_catalog_for_test(&self) -> Result<db::ResourceCatalog, String> {
+        self.current_catalog()
+    }
+
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
         #[cfg(not(target_arch = "wasm32"))]
         return None;
@@ -931,8 +907,8 @@ impl ProjectController {
             let event = self.web.events.borrow_mut().pop_front()?;
             self.web.pending.set(false);
             Some(match event {
-                WebProjectEvent::RegistryReady { registry, projects } => {
-                    self.web.registry = Some(registry);
+                WebProjectEvent::ProviderReady { provider, projects } => {
+                    self.provider = Some(provider);
                     self.web.projects = projects;
                     ProjectControllerOutcome {
                         status: "Web 项目服务已就绪".into(),
@@ -1007,11 +983,11 @@ impl ProjectController {
         self.web.pending.set(true);
         let events = Rc::clone(&self.web.events);
         wasm_bindgen_futures::spawn_local(async move {
-            let event = match WebProjectSessionRegistry::open().await {
-                Ok(registry) => {
-                    let registry = Rc::new(registry);
-                    match registry.projects().await {
-                        Ok(projects) => WebProjectEvent::RegistryReady { registry, projects },
+            let event = match WebProjectStoreProvider::open().await {
+                Ok(provider) => {
+                    let provider = web_provider_handle(provider);
+                    match provider.list_projects().await {
+                        Ok(projects) => WebProjectEvent::ProviderReady { provider, projects },
                         Err(error) => WebProjectEvent::Failed(error.to_string()),
                     }
                 }
@@ -1023,7 +999,7 @@ impl ProjectController {
 
     #[cfg(target_arch = "wasm32")]
     fn begin_web_create(&mut self, name: String) -> ProjectControllerOutcome {
-        let Some(registry) = self.web.registry.clone() else {
+        let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
         if self.web.pending.replace(true) {
@@ -1032,12 +1008,17 @@ impl ProjectController {
         let pending_status = format!("正在创建 Web 项目“{}”…", name.trim());
         let events = Rc::clone(&self.web.events);
         wasm_bindgen_futures::spawn_local(async move {
-            let event = match registry.create_project(&name).await {
+            let event = match provider
+                .create_project(ProjectCreateRequest {
+                    name,
+                    locator: None,
+                })
+                .await
+            {
                 Ok(session) => match register_session_adapters(session.as_ref()) {
-                    Ok(()) => match registry.projects().await {
+                    Ok(()) => match provider.list_projects().await {
                         Ok(projects) => {
                             let label = format!("创建项目 · {}", session.manifest().name);
-                            let session: ProjectSessionHandle = session;
                             WebProjectEvent::ProjectOpened {
                                 label,
                                 tree_state: None,
@@ -1058,7 +1039,7 @@ impl ProjectController {
 
     #[cfg(target_arch = "wasm32")]
     fn begin_web_open(&mut self, project: db::ProjectId) -> ProjectControllerOutcome {
-        let Some(registry) = self.web.registry.clone() else {
+        let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
         if self.web.pending.replace(true) {
@@ -1066,16 +1047,23 @@ impl ProjectController {
         }
         let events = Rc::clone(&self.web.events);
         wasm_bindgen_futures::spawn_local(async move {
-            let event = match registry
-                .open_project(project, ProjectAccessMode::Writable)
+            let event = match provider
+                .open_project(
+                    ProjectLocator::BrowserProject(project),
+                    ProjectAccessMode::Writable,
+                )
                 .await
             {
                 Ok(session) => match register_session_adapters(session.as_ref()) {
-                    Ok(()) => match registry.projects().await {
+                    Ok(()) => match provider.list_projects().await {
                         Ok(projects) => {
-                            let tree_state = load_web_tree_state(project).await.ok().flatten();
+                            let tree_state = provider
+                                .read_user_state(project, EXPLORER_VIEW_STATE_KEY)
+                                .await
+                                .ok()
+                                .flatten()
+                                .and_then(|bytes| decode_tree_state(&bytes));
                             let label = format!("打开项目 · {}", session.manifest().name);
-                            let session: ProjectSessionHandle = session;
                             WebProjectEvent::ProjectOpened {
                                 label,
                                 session,
@@ -1099,7 +1087,6 @@ impl ProjectController {
 impl WebProjectRuntime {
     fn new() -> Self {
         Self {
-            registry: None,
             projects: Vec::new(),
             events: Rc::new(RefCell::new(VecDeque::new())),
             pending: Rc::new(Cell::new(false)),
@@ -1277,143 +1264,35 @@ struct StoredExplorerViewState {
     expanded_keys: Vec<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn view_state_target(project: db::ProjectId) -> Option<(DesktopFsStorage, VirtualPath)> {
-    let root = user_data_root()?;
-    let storage = DesktopFsStorage::builder()
-        .mount(StorageScheme::User, root)
-        .build()
-        .ok()?;
-    let path = VirtualPath::new(
-        StorageScheme::User,
-        format!(
-            "projects/{}/{}/explorer.json",
-            project.as_raw(),
-            env!("CARGO_PKG_NAME")
-        ),
-    )
-    .ok()?;
-    Some((storage, path))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn load_web_tree_state(project: db::ProjectId) -> Result<Option<TreeViewState>, String> {
-    let storage = WebStorage::open("cell-editor-user-state-v1")
-        .await
-        .map_err(|error| error.to_string())?;
-    let path = web_view_state_path(project)?;
-    let bytes = match storage
-        .read_async(&path, &OperationContext::default())
-        .await
-    {
-        Ok(bytes) => bytes,
-        Err(cell_storage::StorageError::NotFound(_)) => return Ok(None),
-        Err(error) => return Err(error.to_string()),
-    };
-    let state = serde_json::from_slice::<StoredExplorerViewState>(&bytes)
-        .map_err(|error| error.to_string())?;
-    Ok(Some(TreeViewState {
-        selected_key: state.selected_key,
-        expanded_keys: state.expanded_keys,
-    }))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn save_web_tree_state(project: db::ProjectId, state: &TreeViewState) -> Result<(), String> {
-    let storage = WebStorage::open("cell-editor-user-state-v1")
-        .await
-        .map_err(|error| error.to_string())?;
-    let bytes = serde_json::to_vec(&StoredExplorerViewState {
+fn encode_tree_state(state: &TreeViewState) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(&StoredExplorerViewState {
         selected_key: state.selected_key.clone(),
         expanded_keys: state.expanded_keys.clone(),
     })
-    .map_err(|error| error.to_string())?;
-    storage
-        .write_atomic_async(
-            &web_view_state_path(project)?,
-            &bytes,
-            &OperationContext::default(),
-        )
-        .await
-        .map_err(|error| error.to_string())
 }
 
-#[cfg(target_arch = "wasm32")]
-fn web_view_state_path(project: db::ProjectId) -> Result<VirtualPath, String> {
-    VirtualPath::new(
-        StorageScheme::User,
-        format!("projects/{project}/cell_editor/explorer.json"),
-    )
-    .map_err(|error| error.to_string())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn user_data_root() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("CELL_USER_DATA_PATH") {
-        return Some(path.into());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .map(|path| path.join("Library/Application Support/Cell"))
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA")
-            .map(std::path::PathBuf::from)
-            .map(|path| path.join("Cell"))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(std::path::PathBuf::from)
-                    .map(|path| path.join(".local/share"))
-            })
-            .map(|path| path.join("Cell"))
-    }
+fn decode_tree_state(bytes: &[u8]) -> Option<TreeViewState> {
+    let state = serde_json::from_slice::<StoredExplorerViewState>(bytes).ok()?;
+    Some(TreeViewState {
+        selected_key: state.selected_key,
+        expanded_keys: state.expanded_keys,
+    })
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    use cell_project::DesktopProjectSession;
-    use cell_storage::{DesktopFsStorage, StorageScheme};
-    use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
-
     use super::*;
 
     #[test]
     fn unified_controller_registers_three_domains_on_one_session() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("Unified.cell");
-        let mut ids = SequenceIdGenerator::default();
-        let project = ids.generate();
-        let workspace =
-            ProjectWorkspace::create(&root, ProjectManifest::new(project, "Unified")).unwrap();
-        let storage = DesktopFsStorage::builder()
-            .mount(
-                StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
-            .build()
-            .unwrap();
-        pollster::block_on(ResourceRepository::create(
-            storage,
-            SequenceIdGenerator::default(),
-            "Unified",
-        ))
+        let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
+        let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: "Unified".into(),
+            locator: Some(ProjectLocator::DesktopPath(root)),
+        }))
         .unwrap();
-        let session = Arc::new(
-            pollster::block_on(DesktopProjectSession::open(
-                &root,
-                ProjectAccessMode::Writable,
-            ))
-            .unwrap(),
-        );
         session
             .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
             .unwrap();
@@ -1423,14 +1302,12 @@ mod tests {
         session
             .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
             .unwrap();
-        assert_eq!(session.registered_domain_adapter_count(), 3);
+        assert_eq!(session.registered_domain_adapter_count().unwrap(), 3);
 
-        let session: ProjectSessionHandle = session;
         let mut controller = ProjectController {
             model: model_from_session(session.as_ref()).unwrap(),
             session: Some(session),
-            view_state: None,
-            registry: DesktopProjectSessionRegistry::new(),
+            provider: Some(provider),
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,

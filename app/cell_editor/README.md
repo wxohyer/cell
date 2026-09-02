@@ -6,7 +6,8 @@
 
 业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
-平台项目发现与创建仍由组合根选择的 Provider 负责。
+平台项目发现、创建/打开和 Explorer 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
+依赖 `DesktopFsStorage`、`WebStorage`、`ProjectWorkspace` 或 `ResourceRepository`。
 
 EditorRegistry 按 AssetKind 路由：
 

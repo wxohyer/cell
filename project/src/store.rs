@@ -1,0 +1,544 @@
+//! Project discovery, creation and user-state providers.
+
+use std::{future::Future, path::PathBuf, pin::Pin};
+
+use db::ProjectId;
+
+use crate::{ProjectAccessMode, ProjectSessionHandle};
+
+pub const EXPLORER_VIEW_STATE_KEY: &str = "explorer-view";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProjectLocator {
+    DesktopPath(PathBuf),
+    BrowserProject(ProjectId),
+    RemoteProject(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectCreateRequest {
+    pub name: String,
+    pub locator: Option<ProjectLocator>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectStoreRecord {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub locator: ProjectLocator,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ProjectStoreCapabilities {
+    pub create: bool,
+    pub open: bool,
+    pub list: bool,
+    pub delete: bool,
+    pub persistent_user_state: bool,
+}
+
+pub type ProjectStoreFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, ProjectStoreError>> + 'a>>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectStoreError {
+    #[error("project store does not support {operation}")]
+    Unsupported { operation: &'static str },
+    #[error("project locator is invalid for this provider: {0:?}")]
+    InvalidLocator(ProjectLocator),
+    #[error("project store {operation} failed: {message}")]
+    Provider {
+        operation: &'static str,
+        message: String,
+    },
+}
+
+impl ProjectStoreError {
+    fn provider(operation: &'static str, error: impl std::fmt::Display) -> Self {
+        Self::Provider {
+            operation,
+            message: error.to_string(),
+        }
+    }
+}
+
+pub trait ProjectStoreProvider {
+    fn capabilities(&self) -> ProjectStoreCapabilities;
+
+    fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>>;
+
+    fn create_project(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
+
+    fn open_project(
+        &self,
+        locator: ProjectLocator,
+        access_mode: ProjectAccessMode,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
+
+    fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "delete project",
+            })
+        })
+    }
+
+    fn read_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+    ) -> ProjectStoreFuture<'_, Option<Vec<u8>>>;
+
+    fn write_user_state(
+        &self,
+        project: ProjectId,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> ProjectStoreFuture<'_, ()>;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type ProjectStoreProviderHandle = std::sync::Arc<dyn ProjectStoreProvider + Send + Sync>;
+
+#[cfg(target_arch = "wasm32")]
+pub type ProjectStoreProviderHandle = std::rc::Rc<dyn ProjectStoreProvider>;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop {
+    use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
+    use cell_storage::{
+        DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
+    };
+    use db::{ProjectManifest, ProjectWorkspace, ResourceRepository};
+
+    use super::*;
+    use crate::DesktopProjectSessionRegistry;
+
+    pub struct DesktopProjectStoreProvider {
+        registry: DesktopProjectSessionRegistry,
+        user_state_root: Option<PathBuf>,
+    }
+
+    impl DesktopProjectStoreProvider {
+        pub fn new() -> Self {
+            Self {
+                registry: DesktopProjectSessionRegistry::new(),
+                user_state_root: platform_data_root(),
+            }
+        }
+
+        pub fn with_user_state_root(root: impl Into<PathBuf>) -> Self {
+            Self {
+                registry: DesktopProjectSessionRegistry::new(),
+                user_state_root: Some(root.into()),
+            }
+        }
+    }
+
+    impl Default for DesktopProjectStoreProvider {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn capabilities(&self) -> ProjectStoreCapabilities {
+            ProjectStoreCapabilities {
+                create: true,
+                open: true,
+                list: false,
+                delete: false,
+                persistent_user_state: self.user_state_root.is_some(),
+            }
+        }
+
+        fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn create_project(
+            &self,
+            request: ProjectCreateRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
+                    return Err(ProjectStoreError::Unsupported {
+                        operation: "create without a desktop path",
+                    });
+                };
+                let name = request.name.trim();
+                if name.is_empty() {
+                    return Err(ProjectStoreError::Provider {
+                        operation: "create project",
+                        message: "project name cannot be empty".into(),
+                    });
+                }
+                let mut ids = SystemIdGenerator;
+                let project = ids.generate();
+                let workspace =
+                    ProjectWorkspace::create(&root, ProjectManifest::new(project, name))
+                        .map_err(|error| ProjectStoreError::provider("create workspace", error))?;
+                let storage = DesktopFsStorage::builder()
+                    .mount(
+                        StorageScheme::Project,
+                        workspace.layout().resource_storage_root(),
+                    )
+                    .build()
+                    .map_err(|error| ProjectStoreError::provider("mount project storage", error))?;
+                ResourceRepository::create(
+                    storage,
+                    ProjectCreationIds::new(project.into_raw()),
+                    name,
+                )
+                .await
+                .map_err(|error| ProjectStoreError::provider("create resource catalog", error))?;
+                self.open_project(
+                    ProjectLocator::DesktopPath(root),
+                    ProjectAccessMode::Writable,
+                )
+                .await
+            })
+        }
+
+        fn open_project(
+            &self,
+            locator: ProjectLocator,
+            access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let session = self
+                    .registry
+                    .open(root, access_mode)
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("open project", error))?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            })
+        }
+
+        fn read_user_state(
+            &self,
+            project: ProjectId,
+            key: &str,
+        ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                let storage = user_state_storage(self.user_state_root.as_deref())?;
+                let path = user_state_path(project, &key)?;
+                match storage.read(&path, &OperationContext::default()) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(StorageError::NotFound(_)) => Ok(None),
+                    Err(error) => Err(ProjectStoreError::provider("read user state", error)),
+                }
+            })
+        }
+
+        fn write_user_state(
+            &self,
+            project: ProjectId,
+            key: &str,
+            bytes: Vec<u8>,
+        ) -> ProjectStoreFuture<'_, ()> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                let storage = user_state_storage(self.user_state_root.as_deref())?;
+                storage
+                    .write_atomic(
+                        &user_state_path(project, &key)?,
+                        &bytes,
+                        &OperationContext::default(),
+                    )
+                    .map_err(|error| ProjectStoreError::provider("write user state", error))
+            })
+        }
+    }
+
+    struct ProjectCreationIds {
+        project: Option<CellId>,
+        system: SystemIdGenerator,
+    }
+
+    impl ProjectCreationIds {
+        fn new(project: CellId) -> Self {
+            Self {
+                project: Some(project),
+                system: SystemIdGenerator,
+            }
+        }
+    }
+
+    impl IdGenerator for ProjectCreationIds {
+        fn next_raw(&mut self) -> CellId {
+            self.project
+                .take()
+                .unwrap_or_else(|| self.system.next_raw())
+        }
+    }
+
+    fn user_state_storage(
+        root: Option<&std::path::Path>,
+    ) -> Result<DesktopFsStorage, ProjectStoreError> {
+        let root = root.ok_or(ProjectStoreError::Unsupported {
+            operation: "persistent desktop user state",
+        })?;
+        DesktopFsStorage::builder()
+            .mount(StorageScheme::User, root)
+            .build()
+            .map_err(|error| ProjectStoreError::provider("mount user state", error))
+    }
+
+    fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
+        VirtualPath::new(
+            StorageScheme::User,
+            &format!("projects/{}/{key}.json", project.as_raw()),
+        )
+        .map_err(|error| ProjectStoreError::provider("resolve user state path", error))
+    }
+
+    fn platform_data_root() -> Option<PathBuf> {
+        if let Some(path) = std::env::var_os("CELL_USER_DATA_PATH") {
+            return Some(path.into());
+        }
+        if cfg!(target_os = "macos") {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|path| path.join("Library/Application Support/Cell"))
+        } else if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .map(|path| path.join("Cell"))
+        } else {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .map(|path| path.join(".local/share"))
+                })
+                .map(|path| path.join("Cell"))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::DesktopProjectStoreProvider;
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::rc::Rc;
+
+    use cell_storage::{
+        AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath, WebStorage,
+    };
+
+    use super::*;
+    use crate::WebProjectSessionRegistry;
+
+    const USER_STATE_DATABASE: &str = "cell-editor-user-state-v1";
+
+    pub struct WebProjectStoreProvider {
+        registry: WebProjectSessionRegistry,
+    }
+
+    impl WebProjectStoreProvider {
+        pub async fn open() -> Result<Self, ProjectStoreError> {
+            Ok(Self {
+                registry: WebProjectSessionRegistry::open().await.map_err(|error| {
+                    ProjectStoreError::provider("open browser project index", error)
+                })?,
+            })
+        }
+    }
+
+    impl ProjectStoreProvider for WebProjectStoreProvider {
+        fn capabilities(&self) -> ProjectStoreCapabilities {
+            ProjectStoreCapabilities {
+                create: true,
+                open: true,
+                list: true,
+                delete: false,
+                persistent_user_state: true,
+            }
+        }
+
+        fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            Box::pin(async move {
+                self.registry
+                    .projects()
+                    .await
+                    .map(|projects| {
+                        projects
+                            .into_iter()
+                            .map(|record| ProjectStoreRecord {
+                                project_id: record.project_id,
+                                name: record.name,
+                                locator: ProjectLocator::BrowserProject(record.project_id),
+                            })
+                            .collect()
+                    })
+                    .map_err(|error| ProjectStoreError::provider("list projects", error))
+            })
+        }
+
+        fn create_project(
+            &self,
+            request: ProjectCreateRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                if request.locator.is_some() {
+                    return Err(ProjectStoreError::Unsupported {
+                        operation: "create browser project at an explicit locator",
+                    });
+                }
+                let session = self
+                    .registry
+                    .create_project(&request.name)
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("create project", error))?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            })
+        }
+
+        fn open_project(
+            &self,
+            locator: ProjectLocator,
+            access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                let session = self
+                    .registry
+                    .open_project(project, access_mode)
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("open project", error))?;
+                let session: ProjectSessionHandle = session;
+                Ok(session)
+            })
+        }
+
+        fn read_user_state(
+            &self,
+            project: ProjectId,
+            key: &str,
+        ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                let storage = WebStorage::open(USER_STATE_DATABASE)
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("open user state", error))?;
+                match storage
+                    .read_async(
+                        &user_state_path(project, &key)?,
+                        &OperationContext::default(),
+                    )
+                    .await
+                {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(StorageError::NotFound(_)) => Ok(None),
+                    Err(error) => Err(ProjectStoreError::provider("read user state", error)),
+                }
+            })
+        }
+
+        fn write_user_state(
+            &self,
+            project: ProjectId,
+            key: &str,
+            bytes: Vec<u8>,
+        ) -> ProjectStoreFuture<'_, ()> {
+            let key = key.to_owned();
+            Box::pin(async move {
+                let storage = WebStorage::open(USER_STATE_DATABASE)
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("open user state", error))?;
+                storage
+                    .write_atomic_async(
+                        &user_state_path(project, &key)?,
+                        &bytes,
+                        &OperationContext::default(),
+                    )
+                    .await
+                    .map_err(|error| ProjectStoreError::provider("write user state", error))
+            })
+        }
+    }
+
+    fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
+        VirtualPath::new(
+            StorageScheme::User,
+            &format!("projects/{}/{key}.json", project.as_raw()),
+        )
+        .map_err(|error| ProjectStoreError::provider("resolve user state path", error))
+    }
+
+    pub fn into_handle(provider: WebProjectStoreProvider) -> ProjectStoreProviderHandle {
+        Rc::new(provider)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use web::{WebProjectStoreProvider, into_handle as web_provider_handle};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_default_to_explicitly_unsupported() {
+        assert_eq!(
+            ProjectStoreCapabilities::default(),
+            ProjectStoreCapabilities {
+                create: false,
+                open: false,
+                list: false,
+                delete: false,
+                persistent_user_state: false,
+            }
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_provider_owns_workspace_creation_opening_and_user_state() {
+        let temporary = tempfile::tempdir().unwrap();
+        let provider =
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("user-state"));
+        let root = temporary.path().join("Provider.cell");
+        let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: "Provider".into(),
+            locator: Some(ProjectLocator::DesktopPath(root.clone())),
+        }))
+        .unwrap();
+        assert_eq!(session.manifest().name, "Provider");
+        assert!(provider.capabilities().persistent_user_state);
+
+        let project = session.manifest().project_id;
+        pollster::block_on(provider.write_user_state(
+            project,
+            EXPLORER_VIEW_STATE_KEY,
+            b"state".to_vec(),
+        ))
+        .unwrap();
+        assert_eq!(
+            pollster::block_on(provider.read_user_state(project, EXPLORER_VIEW_STATE_KEY)).unwrap(),
+            Some(b"state".to_vec())
+        );
+
+        drop(session);
+        let reopened = pollster::block_on(provider.open_project(
+            ProjectLocator::DesktopPath(root),
+            ProjectAccessMode::Writable,
+        ))
+        .unwrap();
+        assert_eq!(reopened.manifest().project_id, project);
+    }
+}

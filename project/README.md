@@ -18,6 +18,9 @@ Session Registry、单写者租约和 UI 无关 ExplorerSnapshot；M4A 已实现
 - `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一可见的高层会话边界，统一提供
   Manifest、Explorer Snapshot、History、Catalog、领域 Adapter、命令执行与外部变化刷新；具体
   Desktop/Web Session 的存储、租约和并发机制不暴露给调用方；
+- `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与
+  项目级用户状态；Desktop Provider 封装 `.cell` 工作区和原生文件存储，Web Provider 封装
+  IndexedDB 项目索引，应用不直接构造存储后端；
 - `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`

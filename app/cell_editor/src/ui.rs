@@ -1300,13 +1300,6 @@ mod tests {
         );
 
         drop(app);
-        let storage = cell_storage::DesktopFsStorage::builder()
-            .mount(cell_storage::StorageScheme::Project, root.join(".cell"))
-            .build()
-            .unwrap();
-        let repository =
-            pollster::block_on(db::ResourceRepository::open_with_system_ids(storage)).unwrap();
-        assert_eq!(repository.catalog().checkpoints.len(), 1);
 
         let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
             ProjectSelection::NativePath(root.to_string_lossy().into_owned()),
@@ -1316,6 +1309,15 @@ mod tests {
             Box::new(picker),
         );
         assert!(reopened.execute_command_id("file.open-project"));
+        assert_eq!(
+            reopened
+                .project_controller
+                .current_catalog_for_test()
+                .unwrap()
+                .checkpoints
+                .len(),
+            1
+        );
         assert!(
             reopened
                 .project_controller

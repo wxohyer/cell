@@ -1698,6 +1698,16 @@ impl Workbench {
 
     fn arrange_content(&mut self, content: Rect) {
         self.splitters.clear();
+        if self.layout_state.panel_maximized {
+            let hidden = zero_at(content.min);
+            self.geometry.activity_bar = hidden;
+            self.geometry.primary_side_bar = hidden;
+            self.geometry.editor = hidden;
+            self.geometry.secondary_side_bar = hidden;
+            self.geometry.panel = content;
+            return;
+        }
+
         let (activity_width, primary_width, secondary_width) =
             self.compute_side_sizes(content.width());
         let splitter = self.style.splitter_size;
@@ -1818,12 +1828,6 @@ impl Workbench {
             self.geometry.editor = self.centered_editor_rect(main);
             return;
         }
-        if self.layout_state.panel_maximized {
-            self.geometry.panel = main;
-            self.geometry.editor = zero_at(main.min);
-            return;
-        }
-
         let splitter = self.style.splitter_size;
         match self.layout_state.panel_position {
             WorkbenchPanelPosition::Bottom => {
@@ -4481,23 +4485,81 @@ mod tests {
     #[test]
     fn panel_can_move_to_each_editor_edge_and_maximize() {
         let mut workbench = workbench();
-        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        let origin = Vec2::new(17.0, 23.0);
+        let size = Vec2::new(1200.0, 800.0);
+        workbench.layout(origin, size);
         let bottom = workbench.region_bounds(WorkbenchRegion::Panel);
         assert!(bottom.width() > bottom.height());
 
         workbench.set_panel_position(WorkbenchPanelPosition::Left);
-        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        workbench.layout(origin, size);
         let left = workbench.region_bounds(WorkbenchRegion::Panel);
         assert!(left.height() > left.width());
         assert!(left.max.x < workbench.region_bounds(WorkbenchRegion::Editor).min.x);
 
-        workbench.set_panel_maximized(true);
-        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
-        assert_eq!(
-            workbench.region_bounds(WorkbenchRegion::Editor).size(),
-            Vec2::ZERO
+        let panel_id = workbench.panel().id();
+        let layout_before_maximize = workbench.snapshot();
+        let regions_before_maximize = [
+            workbench.region_bounds(WorkbenchRegion::ActivityBar),
+            workbench.region_bounds(WorkbenchRegion::PrimarySideBar),
+            workbench.region_bounds(WorkbenchRegion::Editor),
+            workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+            workbench.region_bounds(WorkbenchRegion::Panel),
+        ];
+        let expected_content = Rect::from_min_max(
+            Vec2::new(origin.x, origin.y + workbench.style().title_bar_height),
+            Vec2::new(
+                origin.x + size.x,
+                origin.y + size.y - workbench.style().status_bar_height,
+            ),
         );
-        assert!(workbench.region_bounds(WorkbenchRegion::Panel).width() > 320.0);
+
+        workbench.set_panel_maximized(true);
+        workbench.layout(origin, size);
+
+        assert_eq!(
+            workbench.region_bounds(WorkbenchRegion::Panel),
+            expected_content
+        );
+        for region in [
+            WorkbenchRegion::ActivityBar,
+            WorkbenchRegion::PrimarySideBar,
+            WorkbenchRegion::Editor,
+            WorkbenchRegion::SecondarySideBar,
+        ] {
+            assert_eq!(workbench.region_bounds(region).size(), Vec2::ZERO);
+        }
+        assert!(workbench.splitters.is_empty());
+        assert_eq!(workbench.panel().id(), panel_id);
+        assert_eq!(
+            workbench.layout_state().activity_bar_visible,
+            layout_before_maximize.activity_bar_visible
+        );
+        assert_eq!(
+            workbench.layout_state().primary_side_bar_visible,
+            layout_before_maximize.primary_side_bar_visible
+        );
+        assert_eq!(
+            workbench.layout_state().secondary_side_bar_visible,
+            layout_before_maximize.secondary_side_bar_visible
+        );
+
+        workbench.set_panel_maximized(false);
+        workbench.layout(origin, size);
+
+        assert_eq!(workbench.layout_state(), &layout_before_maximize);
+        assert_eq!(workbench.panel().id(), panel_id);
+        assert_eq!(
+            [
+                workbench.region_bounds(WorkbenchRegion::ActivityBar),
+                workbench.region_bounds(WorkbenchRegion::PrimarySideBar),
+                workbench.region_bounds(WorkbenchRegion::Editor),
+                workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+                workbench.region_bounds(WorkbenchRegion::Panel),
+            ],
+            regions_before_maximize
+        );
     }
 
     #[test]

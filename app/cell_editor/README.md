@@ -8,6 +8,9 @@
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
 平台项目发现、创建/打开和 Explorer 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
 依赖 `DesktopFsStorage`、`WebStorage`、`ProjectWorkspace` 或 `ResourceRepository`。
+项目 Future 统一交给 `ProjectTaskHost`：Native 在后台线程执行，Web 使用 `spawn_local`，两端通过
+同一 pending/queue/poll 契约返回；Controller 不再直接选择执行器。失败通过
+`ProjectControllerErrorCode` 向 UI 暴露稳定类型。
 
 EditorRegistry 按 AssetKind 路由：
 

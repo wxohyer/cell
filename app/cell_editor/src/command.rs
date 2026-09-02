@@ -487,6 +487,7 @@ mod tests {
         let CellEditorCommandExecution::Completed(created) = created else {
             panic!("create command should complete with a supplied path");
         };
+        let created = project.complete_pending_for_test(created);
         assert!(created.model_changed, "{}", created.status);
         assert!(root.join("project.json").is_file());
         assert!(root.join(".cell/catalog.json").is_file());
@@ -502,6 +503,7 @@ mod tests {
         let CellEditorCommandExecution::Completed(already_open) = already_open else {
             panic!("open command should accept the current project path");
         };
+        let already_open = project.complete_pending_for_test(already_open);
         assert!(already_open.status.contains("已打开"));
 
         drop(project);
@@ -517,6 +519,7 @@ mod tests {
         let CellEditorCommandExecution::Completed(opened) = opened else {
             panic!("open command should complete with a supplied path");
         };
+        let opened = reopened.complete_pending_for_test(opened);
         assert!(opened.model_changed, "{}", opened.status);
     }
 }

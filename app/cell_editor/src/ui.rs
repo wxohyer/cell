@@ -238,6 +238,8 @@ impl CellEditor {
     fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
         let outcome = self.project_controller.handle(action);
         self.apply_project_outcome(outcome);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        self.wait_for_project_task_for_test();
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
@@ -363,7 +365,25 @@ impl CellEditor {
             unreachable!("project path picker must resolve or cancel the command")
         };
         self.apply_project_outcome(outcome);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        self.wait_for_project_task_for_test();
         true
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    fn wait_for_project_task_for_test(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.project_controller.has_pending_operation() {
+            if let Some(outcome) = self.project_controller.poll_async() {
+                self.apply_project_outcome(outcome);
+            } else {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "project task did not complete"
+                );
+                std::thread::yield_now();
+            }
+        }
     }
 
     fn sync_command_states(&mut self) {

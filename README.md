@@ -81,6 +81,7 @@ cargo test --workspace --all-targets
 - [跨平台存储系统](docs/architecture/storage-system.md)
 - [文档与资源管理系统](docs/architecture/document-resource-system.md)
 - [项目会话、单一 Explorer 与统一事务系统](docs/architecture/project-session-explorer.md)
+- [远程项目 Gateway 与会话协议](docs/architecture/remote-project-gateway.md)
 - [Cell Console 系统](docs/architecture/console-system.md)
 - [构建与测试](docs/development/build-and-test.md)
 - [性能基准测试](docs/development/performance-benchmarking.md)

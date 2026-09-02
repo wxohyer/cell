@@ -40,12 +40,15 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 6. Explorer 是项目快照的展示投影，不直接扫描并修改磁盘；
 7. 项目内容采用单写者租约，过渡期不允许三个独立进程同时写同一 `.cell/` 工程；
 8. `rollback`、会话 Undo/Redo、恢复日志和永久 Checkpoint 保持不同生命周期。
-9. 编辑器业务逻辑只依赖 `ProjectSessionPort` 高层契约；Desktop、Web 与后续远程 Session 的
-   存储、租约、日志和同步策略必须留在实现侧。
+9. 编辑器业务逻辑只持有 `ProjectSessionPort` 高层 Handle；接口由 Query、Command、Adapter、
+   External Change 四个子端口组成，Desktop、Web 与远程 Session 的存储、租约、日志和同步策略
+   必须留在实现侧。
 10. 项目发现、创建、打开和项目级用户状态通过 `ProjectStoreProvider` 隔离；业务层使用
     `ProjectLocator`，不得把原生路径、IndexedDB 数据库或远程对象键当作统一文件系统。
-11. 远程系统通过 `RemoteProjectGateway` 注入 Session Handle；URL、认证、DB/对象键和重试策略
-    属于 Gateway 实现，未配置远程宿主时必须显式不支持，不能伪装成本地路径。
+11. 远程系统通过 `HttpRemoteProjectGateway` 的 REST v1 注入 Session Handle；URL、认证、
+    DB/对象键和重试策略属于 Gateway 实现，未配置远程宿主时必须显式不支持，不能伪装成本地路径。
+12. Session/Store 错误必须携带稳定错误码；`cell_editor` 的项目 Future 统一由
+    `ProjectTaskHost` 调度，Controller 不直接选择平台执行器。
 
 ## 当前实现基线
 

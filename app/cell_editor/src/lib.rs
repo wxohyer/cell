@@ -5,6 +5,7 @@ mod editor_registry;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
+mod project_task_host;
 mod ui;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};

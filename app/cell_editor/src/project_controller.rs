@@ -231,7 +231,7 @@ impl ProjectController {
         #[cfg(not(target_arch = "wasm32"))]
         return true;
         #[cfg(target_arch = "wasm32")]
-        return self.web.registry.is_some() && !self.web.pending.get();
+        return self.web.registry.is_none() || !self.web.pending.get();
     }
 
     pub fn can_open_project(&self) -> bool {
@@ -239,6 +239,14 @@ impl ProjectController {
         return true;
         #[cfg(target_arch = "wasm32")]
         return self.can_select_project() && !self.web.projects.is_empty();
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn project_service_ready(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return true;
+        #[cfg(target_arch = "wasm32")]
+        return self.web.registry.is_some();
     }
 
     pub fn has_pending_operation(&self) -> bool {

@@ -422,10 +422,15 @@ impl CellEditor {
     #[cfg(target_arch = "wasm32")]
     fn open_web_project_dialog(&mut self, purpose: ProjectSelectionPurpose) {
         self.project_dialog = Some(purpose);
+        let service_ready = self.project_controller.project_service_ready();
         let (title, message, name, name_enabled) = match purpose {
             ProjectSelectionPurpose::Create => (
                 "创建 Web 项目",
-                "项目会保存在当前浏览器的 IndexedDB 中。",
+                if service_ready {
+                    "项目会保存在当前浏览器的 IndexedDB 中。"
+                } else {
+                    "Web 项目服务正在初始化；可以先输入项目名称。"
+                },
                 "Untitled",
                 true,
             ),
@@ -497,6 +502,14 @@ impl CellEditor {
         let Some(purpose) = self.project_dialog else {
             return;
         };
+        if !self.project_controller.project_service_ready() {
+            self.declarative.view_model_mut().insert(
+                "project.dialog-message".into(),
+                UiValue::Text("Web 项目服务仍在初始化，请稍候。".into()),
+            );
+            self.declarative.apply_bindings();
+            return;
+        }
         let selection = match purpose {
             ProjectSelectionPurpose::Create => {
                 let name = self
@@ -1079,6 +1092,8 @@ mod tests {
             let menu_bounds = scene
                 .with_widget(app.ids.title_menu, |widget| {
                     let menu = widget.as_any().downcast_ref::<Menu>().unwrap();
+                    assert_eq!(menu.style().background.a(), 0);
+                    assert_eq!(menu.style().popup_background.a(), 255);
                     assert_eq!(menu.item_enabled("file.save-project"), Some(false));
                     assert_eq!(menu.item_enabled("edit.undo"), Some(false));
                     assert_eq!(menu.item_enabled("edit.redo"), Some(false));

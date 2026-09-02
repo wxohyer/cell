@@ -453,10 +453,6 @@ impl Menu {
                 }
                 self.pressed_key = None;
             }
-            if !pointer.pressed && !pointer.released {
-                self.pointer_down = false;
-                self.pressed_key = None;
-            }
         } else {
             self.hovered_key = None;
             self.pointer_down = false;
@@ -668,6 +664,9 @@ impl Menu {
         };
 
         let mut popup_style = self.style;
+        popup_style.background = self.style.popup_background;
+        popup_style.border_color = self.style.popup_border_color;
+        popup_style.border_width = self.style.popup_border_width;
         popup_style.padding = Vec2::splat(4.0);
         popup_style.item_height = popup_style.item_height.max(28.0);
         popup_style.item_padding = Vec2::new(popup_style.item_padding.x.max(12.0), 0.0);
@@ -974,6 +973,9 @@ pub struct MenuStyle {
     pub background: Color32,
     pub border_color: Option<Color32>,
     pub border_width: f32,
+    pub popup_background: Color32,
+    pub popup_border_color: Option<Color32>,
+    pub popup_border_width: f32,
     pub corner_radii: CornerRadii,
     pub item_corner_radii: CornerRadii,
     pub padding: Vec2,
@@ -1009,6 +1011,9 @@ impl MenuStyle {
             background: palette.surface,
             border_color: None,
             border_width: 1.0,
+            popup_background: palette.surface,
+            popup_border_color: Some(palette.border),
+            popup_border_width: 1.0,
             corner_radii: CornerRadii::ZERO,
             item_corner_radii: CornerRadii::same(metrics.corner_radius),
             padding: Vec2::new(4.0, 4.0),
@@ -1403,6 +1408,8 @@ mod tests {
         let mut menu = Menu::new();
         menu.set_mode(MenuMode::Horizontal);
         menu.set_selectable(false);
+        menu.style_mut().background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        menu.style_mut().popup_background = Color32::from_rgba_unmultiplied(20, 24, 31, 255);
         menu.push(MenuEntry::SubMenu(
             NavigationSubMenu::new("file", "文件").with_children([
                 MenuEntry::item("file.open", "打开"),
@@ -1432,6 +1439,19 @@ mod tests {
         });
         assert_eq!(opened.open_changed, Some(("file".into(), true)));
         assert!(menu.overlay_descriptor().is_some());
+        assert_eq!(
+            menu.horizontal_popup.as_ref().unwrap().style().background,
+            menu.style().popup_background
+        );
+        assert_eq!(
+            menu.horizontal_popup
+                .as_ref()
+                .unwrap()
+                .style()
+                .background
+                .a(),
+            255
+        );
 
         let leaf = menu.horizontal_popup.as_ref().unwrap().rows[0].bounds;
         let leaf_point = (leaf.min + leaf.max) * 0.5;
@@ -1439,6 +1459,14 @@ mod tests {
             pointer: Some(PointerState {
                 position: leaf_point,
                 pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        menu.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: leaf_point,
+                pressed: false,
                 released: false,
             }),
             ..Default::default()

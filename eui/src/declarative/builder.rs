@@ -4895,6 +4895,15 @@ impl Builder<'_> {
             if let Some(value) = number(element, style, "border-width")? {
                 target.border_width = value.max(0.0);
             }
+            if let Some(value) = color(element, style, "popup-background")?.flatten() {
+                target.popup_background = value;
+            }
+            if let Some(value) = color(element, style, "popup-border-color")? {
+                target.popup_border_color = value;
+            }
+            if let Some(value) = number(element, style, "popup-border-width")? {
+                target.popup_border_width = value.max(0.0);
+            }
             if let Some(value) = number(element, style, "corner-radius")? {
                 target.corner_radii = CornerRadii::same(value);
             }

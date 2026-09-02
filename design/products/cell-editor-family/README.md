@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：星海小千 v3](screens/web-splash-cosmic-ark-v3.png)](screens/web-splash-cosmic-ark-v3.png)
+
+v3“星海小千”将空舟提升为文明尺度的星际方舟，并用多层世界壁、独立山河云海和运行天轨
+强化“小千世界珠”。详细说明见
+[星海小千 v3](screens/web-splash-cosmic-ark-v3.md)。
+
 [![Cell Editor Web Splash：空舟万象 v2](screens/web-splash-cosmic-ark-v2.png)](screens/web-splash-cosmic-ark-v2.png)
 
 v2“空舟万象”以星际空舟和半透明世界珠表达思想的承载与孕育，将速度感藏在航向、星云流势

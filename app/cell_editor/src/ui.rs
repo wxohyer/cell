@@ -34,6 +34,7 @@ const LAYOUT_CSS: &str = include_str!("../ui/cell_editor.eui.css");
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct CellEditorIds {
+    application_layers: WidgetId,
     workbench: WidgetId,
     activity_bar: WidgetId,
     primary_side_bar: WidgetId,
@@ -860,6 +861,7 @@ impl CellEditorIds {
             })
         };
         Ok(Self {
+            application_layers: id("application-layers")?,
             workbench: id("workbench")?,
             activity_bar: id("activity-bar")?,
             primary_side_bar: id("primary-side-bar")?,
@@ -881,7 +883,7 @@ mod tests {
     use super::*;
     use crate::command::ProjectSelection;
     use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
-    use eui::{ListView, Menu, Modal, TextInput};
+    use eui::{ApplicationLayerHost, ListView, Menu, Modal, TextInput};
     use eui_components::{ActivityGroup, SideBarHost};
     use eui_winit::PlatformKind;
 
@@ -893,11 +895,18 @@ mod tests {
         scene
             .root()
             .visit_children(&mut |widget| root_children.push(widget.id()));
-        assert_eq!(
-            root_children,
-            vec![app.ids.workbench],
-            "Workbench must remain the declarative root so it receives the full viewport"
-        );
+        assert_eq!(root_children, vec![app.ids.application_layers]);
+        scene
+            .with_widget(app.ids.application_layers, |widget| {
+                let host = widget
+                    .as_any()
+                    .downcast_ref::<ApplicationLayerHost>()
+                    .expect("application-layers must reference ApplicationLayerHost");
+                assert_eq!(host.content().id(), app.ids.workbench);
+                assert_eq!(host.global_overlays().len(), 1);
+                assert_eq!(host.global_overlays()[0].id(), app.ids.project_modal);
+            })
+            .unwrap();
         let activity = scene
             .with_widget(app.ids.activity_bar, |widget| {
                 widget
@@ -964,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn web_project_dialog_is_a_local_eui_overlay_with_name_and_project_list() {
+    fn web_project_dialog_is_a_global_eui_overlay_with_name_and_project_list() {
         let app = CellEditor::new();
         let scene = app.declarative.runtime().scene();
         assert!(

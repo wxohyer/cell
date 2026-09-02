@@ -26,6 +26,12 @@
 
 ### Web Splash
 
+[![Cell Editor Web Splash：星河远舟 v5](screens/web-splash-cosmic-ark-v5.png)](screens/web-splash-cosmic-ark-v5.png)
+
+v5“星河远舟”拉远镜头并将方舟缩到画面三分之一以内，使星河和小千世界重新成为主空间，
+同时完整保留密封船体与能量罩。详细说明见
+[星河远舟 v5](screens/web-splash-cosmic-ark-v5.md)。
+
 [![Cell Editor Web Splash：护界方舟 v4](screens/web-splash-cosmic-ark-v4.png)](screens/web-splash-cosmic-ark-v4.png)
 
 v4“护界方舟”将开放式巨构改为完全密封的文明级星际方舟，并增加包裹整船、具有折射与

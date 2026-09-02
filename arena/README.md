@@ -14,7 +14,6 @@
 | `cell_scene_workbench/` | Scene/Prefab 编辑器独立试炼与项目事务回归入口。 | `cargo run -p cell_scene_workbench` | [Scene Workbench](cell_scene_workbench/README.md) |
 | `render_demo/` | 最小化渲染示例，保持渲染环境与依赖配置的可编译状态。 | `cargo run -p render_demo` | [渲染 Demo 备注](render_demo/README.md) |
 | `render_playground/` | 基于 `render` 模块的交互式渲染沙盒，可加载 GLTF 模型并切换控制模式。 | `cargo run -p render_playground` | [渲染沙盒指南](render_playground/README.md) |
-| `main_frame/` | 直接依赖 `eui` 的编辑器主框架原型，验证布局控件的嵌套、缩放与分栏交互。 | `cargo run -p main_frame` | [main_frame 布局验证说明](main_frame/README.md) |
 | `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run -p sdf` | [SDF 实验说明](sdf/README.md) |
 
 ## 迭代建议

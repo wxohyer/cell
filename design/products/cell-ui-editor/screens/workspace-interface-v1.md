@@ -6,9 +6,9 @@
 - 最后更新：2026-08-14
 - 目标平台：macOS / Web
 - 设计画布：1440 × 900
-- 关联实现：`app/cell_ui_editor/ui/cell_ui_editor.eui.xml`、`cell_ui_editor.eui.css`
+- 关联实现：`arena/cell_ui_workbench/ui/cell_ui_workbench.eui.xml`、`cell_ui_workbench.eui.css`
 - 关联视觉系统：[Cell Blueprint 视觉设计](../../cell-blueprint/README.md)（颜色、字体、面板/字段/芯片令牌一致复用）
-- 关联产品说明：[`../../../../app/cell_ui_editor/README.md`](../../../../app/cell_ui_editor/README.md)
+- 关联产品说明：[`../../../../arena/cell_ui_workbench/README.md`](../../../../arena/cell_ui_workbench/README.md)
 
 ## 设计主张
 

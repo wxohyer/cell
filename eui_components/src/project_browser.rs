@@ -275,7 +275,6 @@ struct ProjectAssetView {
     mode: ProjectBrowserViewMode,
     style: ProjectBrowserStyle,
     bounds: Rect,
-    item_bounds: Vec<Rect>,
     hovered: Option<usize>,
     selected_key: Option<String>,
     selected_keys: BTreeSet<String>,
@@ -297,7 +296,6 @@ impl ProjectAssetView {
             mode: ProjectBrowserViewMode::Tiles,
             style,
             bounds: zero_rect(),
-            item_bounds: Vec::new(),
             hovered: None,
             selected_key: None,
             selected_keys: BTreeSet::new(),
@@ -321,7 +319,6 @@ impl ProjectAssetView {
         self.selected_keys
             .retain(|key| items.iter().any(|item| &item.key == key));
         self.items = items;
-        self.item_bounds.resize(self.items.len(), zero_rect());
         self.selection_anchor = None;
         self.last_click = None;
         self.focused_index = self
@@ -378,9 +375,33 @@ impl ProjectAssetView {
     }
 
     fn item_at(&self, position: Vec2) -> Option<usize> {
-        self.item_bounds
-            .iter()
-            .position(|bounds| rect_contains(*bounds, position))
+        if !rect_contains(self.bounds, position) || self.items.is_empty() {
+            return None;
+        }
+        let index = match self.mode {
+            ProjectBrowserViewMode::List => {
+                ((position.y - self.bounds.min.y) / self.style.row_height).floor() as usize
+            }
+            ProjectBrowserViewMode::Tiles => {
+                let relative = position - self.bounds.min - Vec2::splat(self.style.padding);
+                if relative.x < 0.0 || relative.y < 0.0 {
+                    return None;
+                }
+                let stride_x = self.style.tile_width + self.style.gap;
+                let stride_y = self.style.tile_height + self.style.gap;
+                let column = (relative.x / stride_x).floor() as usize;
+                let row = (relative.y / stride_y).floor() as usize;
+                let index = row
+                    .checked_mul(self.tile_columns(self.bounds.width()))?
+                    .checked_add(column)?;
+                let bounds = self.item_bounds(index)?;
+                if !rect_contains(bounds, position) {
+                    return None;
+                }
+                index
+            }
+        };
+        (index < self.items.len()).then_some(index)
     }
 
     fn selection_value(&self, index: usize) -> UiActionValue {
@@ -444,39 +465,67 @@ impl ProjectAssetView {
         );
     }
 
-    fn update_layout(&mut self, width: f32) {
+    fn tile_columns(&self, width: f32) -> usize {
+        let available = (width - self.style.padding * 2.0).max(self.style.tile_width);
+        ((available + self.style.gap) / (self.style.tile_width + self.style.gap))
+            .floor()
+            .max(1.0) as usize
+    }
+
+    fn item_bounds(&self, index: usize) -> Option<Rect> {
+        if index >= self.items.len() {
+            return None;
+        }
         let style = self.style;
-        match self.mode {
+        Some(match self.mode {
             ProjectBrowserViewMode::List => {
-                for (index, bounds) in self.item_bounds.iter_mut().enumerate() {
-                    let y = self.bounds.min.y + index as f32 * style.row_height;
-                    *bounds = Rect::from_min_max(
-                        Vec2::new(self.bounds.min.x, y),
-                        Vec2::new(self.bounds.min.x + width, y + style.row_height),
-                    );
-                }
+                let y = self.bounds.min.y + index as f32 * style.row_height;
+                Rect::from_min_max(
+                    Vec2::new(self.bounds.min.x, y),
+                    Vec2::new(self.bounds.max.x, y + style.row_height),
+                )
             }
             ProjectBrowserViewMode::Tiles => {
-                let available = (width - style.padding * 2.0).max(style.tile_width);
-                let columns = ((available + style.gap) / (style.tile_width + style.gap))
-                    .floor()
-                    .max(1.0) as usize;
-                for (index, bounds) in self.item_bounds.iter_mut().enumerate() {
-                    let column = index % columns;
-                    let row = index / columns;
-                    let x = self.bounds.min.x
-                        + style.padding
-                        + column as f32 * (style.tile_width + style.gap);
-                    let y = self.bounds.min.y
-                        + style.padding
-                        + row as f32 * (style.tile_height + style.gap);
-                    *bounds = Rect::from_min_max(
-                        Vec2::new(x, y),
-                        Vec2::new(x + style.tile_width, y + style.tile_height),
-                    );
-                }
+                let columns = self.tile_columns(self.bounds.width());
+                let column = index % columns;
+                let row = index / columns;
+                let x = self.bounds.min.x
+                    + style.padding
+                    + column as f32 * (style.tile_width + style.gap);
+                let y = self.bounds.min.y
+                    + style.padding
+                    + row as f32 * (style.tile_height + style.gap);
+                Rect::from_min_max(
+                    Vec2::new(x, y),
+                    Vec2::new(x + style.tile_width, y + style.tile_height),
+                )
             }
+        })
+    }
+
+    fn visible_range(&self, clip: Rect, overscan_rows: usize) -> std::ops::Range<usize> {
+        if self.items.is_empty() || clip.max.y < self.bounds.min.y || clip.min.y > self.bounds.max.y
+        {
+            return 0..0;
         }
+        let (row_height, columns, top) = match self.mode {
+            ProjectBrowserViewMode::List => (self.style.row_height, 1, self.bounds.min.y),
+            ProjectBrowserViewMode::Tiles => (
+                self.style.tile_height + self.style.gap,
+                self.tile_columns(self.bounds.width()),
+                self.bounds.min.y + self.style.padding,
+            ),
+        };
+        let first_row = (((clip.min.y - top) / row_height).floor().max(0.0) as usize)
+            .saturating_sub(overscan_rows);
+        let last_row = (((clip.max.y - top) / row_height).ceil().max(0.0) as usize)
+            .saturating_add(overscan_rows);
+        let start = first_row.saturating_mul(columns).min(self.items.len());
+        let end = last_row
+            .saturating_add(1)
+            .saturating_mul(columns)
+            .min(self.items.len());
+        start..end.max(start)
     }
 }
 
@@ -517,7 +566,6 @@ impl Widget for ProjectAssetView {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
-        self.update_layout(max_size.x);
         self.layout_dirty = false;
         self.dirty = true;
     }
@@ -661,7 +709,12 @@ impl Widget for ProjectAssetView {
             );
             return;
         }
-        for (index, (item, bounds)) in self.items.iter().zip(&self.item_bounds).enumerate() {
+        let clip = renderer.clip_rect().unwrap_or(self.bounds);
+        for index in self.visible_range(clip, 1) {
+            let item = &self.items[index];
+            let bounds = self
+                .item_bounds(index)
+                .expect("visible range only contains existing items");
             let selected = self.selected_keys.contains(&item.key);
             let hovered = self.hovered == Some(index);
             let focused = self.focused_index == Some(index);
@@ -675,7 +728,7 @@ impl Widget for ProjectAssetView {
             let stroke = selected
                 .then_some(StrokeStyle::new(self.style.accent, 1.0))
                 .or_else(|| focused.then_some(StrokeStyle::new(self.style.border, 1.0)));
-            renderer.draw_rounded_rect(*bounds, CornerRadii::same(4.0), fill, stroke);
+            renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, stroke);
             match self.mode {
                 ProjectBrowserViewMode::List => {
                     renderer.draw_text(
@@ -3053,7 +3106,8 @@ mod tests {
                     .iter()
                     .position(|item| item.key == key)
                     .expect("asset key must be visible");
-                (asset.item_bounds[index].min + asset.item_bounds[index].max) * 0.5
+                let bounds = asset.item_bounds(index).expect("asset bounds must exist");
+                (bounds.min + bounds.max) * 0.5
             })
             .unwrap();
         scene.update(
@@ -3709,7 +3763,10 @@ mod tests {
         let (center, asset_bounds, asset_viewport) = scene
             .with_widget(browser_id, |widget| {
                 let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-                let bounds = browser.asset_view().item_bounds[0];
+                let bounds = browser
+                    .asset_view()
+                    .item_bounds(0)
+                    .expect("first asset bounds must exist");
                 (
                     (bounds.min + bounds.max) * 0.5,
                     browser.asset_view().bounds(),
@@ -3749,6 +3806,55 @@ mod tests {
             }),
             "asset actions: {:?}",
             released.actions
+        );
+    }
+
+    #[test]
+    fn large_asset_views_compute_only_a_small_visible_range() {
+        let style = ProjectBrowserStyle::default();
+        let mut asset = ProjectAssetView::new(style);
+        asset.set_mode(ProjectBrowserViewMode::List);
+        asset.set_items(
+            (0..100_000)
+                .map(|index| {
+                    item(
+                        &format!("asset-{index}"),
+                        Some("root"),
+                        &format!("Asset {index}"),
+                        ProjectExplorerItemKind::Image,
+                    )
+                })
+                .collect(),
+        );
+        let content_height = asset
+            .measure(LayoutConstraints::loose(Vec2::new(800.0, f32::MAX)))
+            .y;
+        asset.layout(Vec2::ZERO, Vec2::new(800.0, content_height));
+
+        let clip = rect_xywh(0.0, 50_000.0, 800.0, 320.0);
+        let visible = asset.visible_range(clip, 1);
+        assert!(visible.start > 1_000);
+        assert!(visible.end <= asset.items.len());
+        assert!(visible.len() < 20, "visible range was {visible:?}");
+        assert_eq!(asset.item_at(Vec2::new(20.0, 50_010.0)), Some(1786));
+    }
+
+    #[test]
+    fn tile_hit_testing_rejects_spacing_between_virtual_items() {
+        let mut asset = ProjectAssetView::new(ProjectBrowserStyle::default());
+        asset.set_items(vec![
+            item("one", Some("root"), "One", ProjectExplorerItemKind::Image),
+            item("two", Some("root"), "Two", ProjectExplorerItemKind::Image),
+        ]);
+        asset.layout(Vec2::ZERO, Vec2::new(800.0, 300.0));
+        let first = asset.item_bounds(0).unwrap();
+        assert_eq!(asset.item_at((first.min + first.max) * 0.5), Some(0));
+        assert_eq!(
+            asset.item_at(Vec2::new(
+                first.max.x + asset.style.gap * 0.5,
+                first.min.y + 10.0
+            )),
+            None
         );
     }
 }

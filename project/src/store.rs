@@ -291,6 +291,129 @@ mod desktop {
                 ))),
             }
         }
+
+        async fn create_project_transaction(
+            &self,
+            request: ProjectCreateRequest,
+            fail_at: Option<DesktopProjectCreatePhase>,
+        ) -> Result<ProjectSessionHandle, ProjectStoreError> {
+            let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
+                return Err(ProjectStoreError::Unsupported {
+                    operation: "create without a desktop path",
+                });
+            };
+            let name = request.name.trim();
+            if name.is_empty() {
+                return Err(ProjectStoreError::Provider {
+                    code: ProjectStoreErrorCode::InvalidRequest,
+                    operation: "create project",
+                    message: "project name cannot be empty".into(),
+                });
+            }
+            let mut ids = SystemIdGenerator;
+            let project = ids.generate();
+            let staging = ProjectWorkspace::stage(&root, ProjectManifest::new(project, name))
+                .map_err(|error| desktop_layout_error("stage workspace", error))?;
+            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterWorkspace)?;
+
+            let storage = DesktopFsStorage::builder()
+                .mount(
+                    StorageScheme::Project,
+                    staging.layout().resource_storage_root(),
+                )
+                .build()
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "mount staged project storage",
+                        error,
+                    )
+                })?;
+            let repository = ResourceRepository::create(
+                storage,
+                ProjectCreationIds::new(project.into_raw()),
+                name,
+            )
+            .await
+            .map_err(|error| resource_store_error("create staged resource catalog", error))?;
+            if repository.catalog().project_id != project
+                || repository.catalog().project_name != name
+            {
+                return Err(ProjectStoreError::Provider {
+                    code: ProjectStoreErrorCode::Internal,
+                    operation: "validate staged resource catalog",
+                    message: "resource catalog identity does not match project manifest".into(),
+                });
+            }
+            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterCatalog)?;
+
+            let storage = repository.into_storage();
+            storage.flush(StorageScheme::Project).map_err(|error| {
+                ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                    "flush staged project storage",
+                    error,
+                )
+            })?;
+            let reopened = ResourceRepository::open(storage, SystemIdGenerator)
+                .await
+                .map_err(|error| resource_store_error("reopen staged resource catalog", error))?;
+            if reopened.catalog().project_id != project || reopened.catalog().project_name != name {
+                return Err(ProjectStoreError::Provider {
+                    code: ProjectStoreErrorCode::Internal,
+                    operation: "validate reopened resource catalog",
+                    message: "reopened resource catalog identity does not match project manifest"
+                        .into(),
+                });
+            }
+            reopened
+                .storage()
+                .flush(StorageScheme::Project)
+                .map_err(|error| {
+                    ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::StorageUnavailable,
+                        "flush validated project storage",
+                        error,
+                    )
+                })?;
+            drop(reopened);
+            inject_create_failure(fail_at, DesktopProjectCreatePhase::BeforePublish)?;
+
+            let workspace = staging
+                .publish()
+                .map_err(|error| desktop_layout_error("publish workspace", error))?;
+            debug_assert_eq!(workspace.manifest().project_id, project);
+            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterPublish)?;
+            self.open_project(
+                ProjectLocator::DesktopPath(root),
+                ProjectAccessMode::Writable,
+            )
+            .await
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum DesktopProjectCreatePhase {
+        AfterWorkspace,
+        AfterCatalog,
+        BeforePublish,
+        AfterPublish,
+    }
+
+    fn inject_create_failure(
+        fail_at: Option<DesktopProjectCreatePhase>,
+        phase: DesktopProjectCreatePhase,
+    ) -> Result<(), ProjectStoreError> {
+        if fail_at == Some(phase) {
+            Err(ProjectStoreError::Provider {
+                code: ProjectStoreErrorCode::Internal,
+                operation: "create project",
+                message: format!("injected failure at {phase:?}"),
+            })
+        } else {
+            Ok(())
+        }
     }
 
     impl Default for DesktopProjectStoreProvider {
@@ -318,51 +441,7 @@ mod desktop {
             &self,
             request: ProjectCreateRequest,
         ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
-                    return Err(ProjectStoreError::Unsupported {
-                        operation: "create without a desktop path",
-                    });
-                };
-                let name = request.name.trim();
-                if name.is_empty() {
-                    return Err(ProjectStoreError::Provider {
-                        code: ProjectStoreErrorCode::InvalidRequest,
-                        operation: "create project",
-                        message: "project name cannot be empty".into(),
-                    });
-                }
-                let mut ids = SystemIdGenerator;
-                let project = ids.generate();
-                let workspace =
-                    ProjectWorkspace::create(&root, ProjectManifest::new(project, name))
-                        .map_err(|error| desktop_layout_error("create workspace", error))?;
-                let storage = DesktopFsStorage::builder()
-                    .mount(
-                        StorageScheme::Project,
-                        workspace.layout().resource_storage_root(),
-                    )
-                    .build()
-                    .map_err(|error| {
-                        ProjectStoreError::provider_with_code(
-                            ProjectStoreErrorCode::StorageUnavailable,
-                            "mount project storage",
-                            error,
-                        )
-                    })?;
-                ResourceRepository::create(
-                    storage,
-                    ProjectCreationIds::new(project.into_raw()),
-                    name,
-                )
-                .await
-                .map_err(|error| resource_store_error("create resource catalog", error))?;
-                self.open_project(
-                    ProjectLocator::DesktopPath(root),
-                    ProjectAccessMode::Writable,
-                )
-                .await
-            })
+            Box::pin(self.create_project_transaction(request, None))
         }
 
         fn open_project(
@@ -576,7 +655,10 @@ mod desktop {
 
     #[cfg(test)]
     mod tests {
-        use std::sync::{Arc, Barrier};
+        use std::{
+            fs,
+            sync::{Arc, Barrier},
+        };
 
         use super::*;
 
@@ -608,6 +690,125 @@ mod desktop {
                     .iter()
                     .all(|storage| Arc::ptr_eq(storage, &storages[0]))
             );
+        }
+
+        fn create_request(root: &std::path::Path) -> ProjectCreateRequest {
+            ProjectCreateRequest {
+                name: "Atomic".into(),
+                locator: Some(ProjectLocator::DesktopPath(root.to_owned())),
+            }
+        }
+
+        #[test]
+        fn failed_project_initialization_leaves_no_final_workspace_or_staging() {
+            for phase in [
+                DesktopProjectCreatePhase::AfterWorkspace,
+                DesktopProjectCreatePhase::AfterCatalog,
+                DesktopProjectCreatePhase::BeforePublish,
+            ] {
+                let temporary = tempfile::tempdir().unwrap();
+                let root = temporary.path().join("Atomic.cell");
+                let provider = DesktopProjectStoreProvider::with_user_state_root(
+                    temporary.path().join("user-state"),
+                );
+                assert!(
+                    pollster::block_on(
+                        provider.create_project_transaction(create_request(&root), Some(phase),)
+                    )
+                    .is_err()
+                );
+                assert!(!root.exists(), "final path leaked after {phase:?}");
+                assert!(
+                    fs::read_dir(temporary.path()).unwrap().all(|entry| {
+                        !entry
+                            .unwrap()
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".cell-project-")
+                    }),
+                    "staging directory leaked after {phase:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn post_publish_open_failure_still_leaves_a_valid_project() {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().join("Atomic.cell");
+            let provider = DesktopProjectStoreProvider::with_user_state_root(
+                temporary.path().join("user-state"),
+            );
+            assert!(
+                pollster::block_on(provider.create_project_transaction(
+                    create_request(&root),
+                    Some(DesktopProjectCreatePhase::AfterPublish),
+                ))
+                .is_err()
+            );
+
+            let workspace = ProjectWorkspace::open(&root).unwrap();
+            let storage = DesktopFsStorage::builder()
+                .mount(
+                    StorageScheme::Project,
+                    workspace.layout().resource_storage_root(),
+                )
+                .build()
+                .unwrap();
+            let repository =
+                pollster::block_on(ResourceRepository::open(storage, SystemIdGenerator)).unwrap();
+            assert_eq!(
+                repository.catalog().project_id,
+                workspace.manifest().project_id
+            );
+        }
+
+        #[test]
+        fn existing_final_workspace_is_not_modified() {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().join("Existing.cell");
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join("owner.txt"), b"keep").unwrap();
+            let provider = DesktopProjectStoreProvider::with_user_state_root(
+                temporary.path().join("user-state"),
+            );
+
+            let error = match pollster::block_on(provider.create_project(create_request(&root))) {
+                Ok(_) => panic!("an existing destination must be rejected"),
+                Err(error) => error,
+            };
+            assert_eq!(error.code(), ProjectStoreErrorCode::AlreadyExists);
+            assert_eq!(fs::read(root.join("owner.txt")).unwrap(), b"keep");
+        }
+
+        #[test]
+        fn concurrent_project_creation_has_one_winner_and_never_overwrites() {
+            const CREATORS: usize = 2;
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().join("Atomic.cell");
+            let provider = Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+                temporary.path().join("user-state"),
+            ));
+            let barrier = Arc::new(Barrier::new(CREATORS));
+            let creators = (0..CREATORS)
+                .map(|_| {
+                    let provider = Arc::clone(&provider);
+                    let barrier = Arc::clone(&barrier);
+                    let request = create_request(&root);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        pollster::block_on(provider.create_project(request))
+                    })
+                })
+                .collect::<Vec<_>>();
+            let results = creators
+                .into_iter()
+                .map(|creator| creator.join().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+            assert_eq!(results.iter().filter(|result| result.is_err()).count(), 1);
+            drop(results);
+            drop(provider);
+            assert!(ProjectWorkspace::open(root).is_ok());
         }
     }
 }

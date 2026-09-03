@@ -195,6 +195,18 @@ pub struct ProjectWorkspace {
     manifest: ProjectManifest,
 }
 
+/// An unpublished workspace assembled beside its final destination.
+///
+/// Dropping this value removes the staging directory. `publish` is the only
+/// operation that makes the workspace visible at its final `.cell` path.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct StagedProjectWorkspace {
+    destination: ProjectLayout,
+    staged_layout: ProjectLayout,
+    manifest: ProjectManifest,
+    directory: tempfile::TempDir,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl ProjectWorkspace {
     /// Creates a new editable workspace without overwriting an existing path.
@@ -205,21 +217,40 @@ impl ProjectWorkspace {
         root: impl Into<PathBuf>,
         manifest: ProjectManifest,
     ) -> Result<Self, ProjectLayoutError> {
+        Self::stage(root, manifest)?.publish()
+    }
+
+    /// Builds the complete workspace topology without publishing the final
+    /// path. Higher layers can initialize and validate their repositories in
+    /// this staging root before committing it atomically.
+    pub fn stage(
+        root: impl Into<PathBuf>,
+        manifest: ProjectManifest,
+    ) -> Result<StagedProjectWorkspace, ProjectLayoutError> {
         manifest.validate()?;
-        let layout = ProjectLayout::new(root)?;
-        if layout.root().exists() {
-            return Err(ProjectLayoutError::AlreadyExists(layout.root().to_owned()));
+        let destination = ProjectLayout::new(root)?;
+        if destination.root().exists() {
+            return Err(ProjectLayoutError::AlreadyExists(
+                destination.root().to_owned(),
+            ));
         }
 
-        let parent = non_empty_parent(layout.root());
+        let parent = non_empty_parent(destination.root());
         fs::create_dir_all(parent)?;
-        let staging = tempfile::Builder::new()
+        let directory = tempfile::Builder::new()
             .prefix(".cell-project-")
             .tempdir_in(parent)?;
-        materialize(staging.path(), &manifest)?;
-        fs::rename(staging.path(), layout.root())?;
+        materialize(directory.path(), &manifest)?;
+        let staged_layout = ProjectLayout {
+            root: directory.path().to_owned(),
+        };
 
-        Ok(Self { layout, manifest })
+        Ok(StagedProjectWorkspace {
+            destination,
+            staged_layout,
+            manifest,
+            directory,
+        })
     }
 
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
@@ -252,6 +283,39 @@ impl ProjectWorkspace {
 
     pub fn manifest(&self) -> &ProjectManifest {
         &self.manifest
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StagedProjectWorkspace {
+    pub fn layout(&self) -> &ProjectLayout {
+        &self.staged_layout
+    }
+
+    pub fn manifest(&self) -> &ProjectManifest {
+        &self.manifest
+    }
+
+    pub fn publish(self) -> Result<ProjectWorkspace, ProjectLayoutError> {
+        if self.destination.root().exists() {
+            return Err(ProjectLayoutError::AlreadyExists(
+                self.destination.root().to_owned(),
+            ));
+        }
+        sync_workspace(&self.staged_layout)?;
+        if let Err(error) = fs::rename(self.directory.path(), self.destination.root()) {
+            if self.destination.root().exists() {
+                return Err(ProjectLayoutError::AlreadyExists(
+                    self.destination.root().to_owned(),
+                ));
+            }
+            return Err(error.into());
+        }
+        sync_parent(self.destination.root())?;
+        Ok(ProjectWorkspace {
+            layout: self.destination,
+            manifest: self.manifest,
+        })
     }
 }
 
@@ -310,6 +374,27 @@ fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLay
     let mut json = serde_json::to_vec_pretty(manifest)?;
     json.push(b'\n');
     fs::write(root.join(MANIFEST_FILE), json)?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_workspace(layout: &ProjectLayout) -> Result<(), ProjectLayoutError> {
+    fs::File::open(layout.manifest_path())?.sync_all()?;
+    #[cfg(unix)]
+    {
+        fs::File::open(layout.content_root())?.sync_all()?;
+        fs::File::open(layout.resource_storage_root())?.sync_all()?;
+        fs::File::open(layout.root())?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_parent(path: &Path) -> Result<(), ProjectLayoutError> {
+    #[cfg(unix)]
+    fs::File::open(non_empty_parent(path))?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -379,6 +464,34 @@ mod tests {
             ProjectWorkspace::create(existing, manifest()),
             Err(ProjectLayoutError::AlreadyExists(_))
         ));
+    }
+
+    #[test]
+    fn staged_workspace_is_invisible_until_publish_and_cleans_up_on_drop() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Staged.cell");
+        let staged = ProjectWorkspace::stage(&root, manifest()).unwrap();
+        let staging_root = staged.layout().root().to_owned();
+
+        assert!(!root.exists());
+        assert!(staging_root.is_dir());
+        drop(staged);
+        assert!(!root.exists());
+        assert!(!staging_root.exists());
+    }
+
+    #[test]
+    fn staged_workspace_publish_refuses_a_late_destination() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Raced.cell");
+        let staged = ProjectWorkspace::stage(&root, manifest()).unwrap();
+        fs::create_dir(&root).unwrap();
+
+        assert!(matches!(
+            staged.publish(),
+            Err(ProjectLayoutError::AlreadyExists(path)) if path == root
+        ));
+        assert!(root.is_dir());
     }
 
     #[test]

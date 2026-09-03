@@ -25,12 +25,12 @@ pub use operation_history::{
     ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,
     OperationHistoryError, ReversibleOperation,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use project_layout::ProjectWorkspace;
 pub use project_layout::{
     ARCHIVE_EXTENSION, PACKAGE_EXTENSION, PROJECT_FORMAT, PROJECT_FORMAT_VERSION,
     ProjectContainerKind, ProjectLayout, ProjectLayoutError, ProjectManifest, WORKSPACE_EXTENSION,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use project_layout::{ProjectWorkspace, StagedProjectWorkspace};
 pub use resource::{
     AssetImport, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobReference,
     CATALOG_SCHEMA_VERSION, DependencyEdge, ProjectCheckpoint, ResourceCatalog,

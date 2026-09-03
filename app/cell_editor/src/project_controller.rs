@@ -1,13 +1,14 @@
 use eui_components::{
-    ProjectBrowserState, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
-    ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
+    ProjectBrowserEntryRef, ProjectBrowserState, ProjectExplorerAction,
+    ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemKind,
+    ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::DesktopProjectStoreProvider;
 use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
-    ProjectEntryKind, ProjectEntryRef, ProjectEntryState, ProjectErrorCode,
+    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState, ProjectErrorCode,
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile, ProjectLocator,
     ProjectSessionErrorCode, ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort,
     ProjectSessionPortError, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle,
@@ -25,6 +26,7 @@ use crate::project_task_host::{ProjectTaskDispatch, ProjectTaskHost};
 
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
 const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
+const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 
 pub struct ProjectController {
     model: ProjectExplorerModel,
@@ -37,6 +39,7 @@ pub struct ProjectController {
     editor_registry: EditorRegistry,
     active_editor: EditorKind,
     clipboard: Option<ProjectClipboard>,
+    clipboard_generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,8 +51,31 @@ pub enum ProjectAssetTemplate {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ProjectClipboard {
-    keys: Vec<String>,
+    entries: Vec<ProjectBrowserEntryRef>,
     cut: bool,
+    generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct CommandCompletionEffects {
+    finish_rename: bool,
+    clear_clipboard_generation: Option<u64>,
+}
+
+impl CommandCompletionEffects {
+    const fn finish_rename() -> Self {
+        Self {
+            finish_rename: true,
+            clear_clipboard_generation: None,
+        }
+    }
+
+    const fn clear_clipboard(generation: u64) -> Self {
+        Self {
+            finish_rename: false,
+            clear_clipboard_generation: Some(generation),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -67,6 +93,10 @@ pub enum ProjectControllerErrorCode {
     Command(ProjectErrorCode),
     Session(ProjectSessionErrorCode),
     Store(ProjectStoreErrorCode),
+    StaleSource,
+    StaleEntry,
+    StaleDestination,
+    InvalidDestination,
     Internal,
 }
 
@@ -90,7 +120,7 @@ enum ProjectTaskEvent {
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
         label: String,
-        finish_rename: bool,
+        effects: CommandCompletionEffects,
     },
     ExternalReloaded {
         changed_paths: usize,
@@ -118,6 +148,7 @@ impl ProjectController {
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
+                clipboard_generation: 0,
             };
             if let Ok(path) = std::env::var("CELL_PROJECT_PATH") {
                 let _ = controller.open_project(ProjectSelection::NativePath(path));
@@ -136,6 +167,7 @@ impl ProjectController {
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
+                clipboard_generation: 0,
             };
             controller.start_web_registry();
             controller
@@ -314,147 +346,130 @@ impl ProjectController {
                 message: "Cell Editor manual save".into(),
             },
             "保存项目",
-            false,
+            CommandCompletionEffects::default(),
         )
     }
 
     pub fn create_asset(
         &mut self,
-        parent_key: Option<&str>,
+        parent: Option<&ProjectBrowserEntryRef>,
         template: ProjectAssetTemplate,
     ) -> ProjectControllerOutcome {
-        {
-            if !self.has_open_project() {
-                return outcome("未打开可写项目");
+        let parent = match self.resolve_destination(parent) {
+            Ok(parent) => parent,
+            Err(error) => return error,
+        };
+        let parent_key = entry_key(&parent);
+        let (stem, extension, kind, label) = match template {
+            ProjectAssetTemplate::Blueprint => (
+                "New Blueprint",
+                ".blueprint",
+                AssetKind::Blueprint,
+                "创建蓝图",
+            ),
+            ProjectAssetTemplate::Ui => {
+                ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
             }
-            let root_key = self
-                .model
-                .items
-                .iter()
-                .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
-                .map(|item| item.key.clone());
-            let parent_key = parent_key
-                .map(str::to_owned)
-                .or(root_key)
-                .unwrap_or_default();
-            let parent = self.entry_or_root(&parent_key);
-            let (stem, extension, kind, label) = match template {
-                ProjectAssetTemplate::Blueprint => (
-                    "New Blueprint",
-                    ".blueprint",
-                    AssetKind::Blueprint,
-                    "创建蓝图",
-                ),
-                ProjectAssetTemplate::Ui => {
-                    ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
-                }
-                ProjectAssetTemplate::Scene => {
-                    ("New Scene", ".scene", AssetKind::Scene, "创建场景")
-                }
-            };
-            let name = self.unique_child_name(&parent_key, stem, extension);
-            self.execute(
-                ProjectCommand::CreateAsset { parent, name, kind },
-                label,
-                false,
-            )
-        }
+            ProjectAssetTemplate::Scene => ("New Scene", ".scene", AssetKind::Scene, "创建场景"),
+        };
+        let name = self.unique_child_name(&parent_key, stem, extension);
+        self.execute(
+            ProjectCommand::CreateAsset { parent, name, kind },
+            label,
+            CommandCompletionEffects::default(),
+        )
     }
 
-    pub fn copy_entries(&mut self, keys: Vec<String>, cut: bool) -> ProjectControllerOutcome {
-        if keys.is_empty() {
+    pub fn copy_entries(
+        &mut self,
+        entries: Vec<ProjectBrowserEntryRef>,
+        cut: bool,
+    ) -> ProjectControllerOutcome {
+        if entries.is_empty() {
             return outcome(if cut {
                 "没有可剪切的项目资源"
             } else {
                 "没有可复制的项目资源"
             });
         }
-        let selected = keys
+        let selected = match self.resolve_entry_snapshots(&entries) {
+            Ok(selected) => selected,
+            Err(error) => return error,
+        };
+        if selected
             .iter()
-            .filter_map(|key| self.model.items.iter().find(|item| item.key == *key))
-            .collect::<Vec<_>>();
-        if selected.len() != keys.len()
-            || selected
-                .iter()
-                .any(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+            .any(|item| item.kind == ProjectEntryKind::ProjectRoot)
         {
-            return outcome("项目资源选择已经变化，请重新选择");
+            return outcome("项目根目录不能放入项目剪贴板");
         }
         if !cut
             && selected
                 .iter()
-                .any(|item| item.kind == ProjectExplorerItemKind::Folder)
+                .any(|item| item.kind == ProjectEntryKind::Folder)
         {
             return outcome("当前只支持复制资源；文件夹可使用剪切后粘贴移动");
         }
-        let count = keys.len();
-        self.clipboard = Some(ProjectClipboard { keys, cut });
+        let count = entries.len();
+        let generation = self.next_clipboard_generation();
+        self.clipboard = Some(ProjectClipboard {
+            entries,
+            cut,
+            generation,
+        });
         outcome(format!(
             "已{} {count} 个项目资源",
             if cut { "剪切" } else { "复制" }
         ))
     }
 
-    pub fn paste_entries(&mut self, destination_key: Option<&str>) -> ProjectControllerOutcome {
+    pub fn paste_entries(
+        &mut self,
+        destination: Option<&ProjectBrowserEntryRef>,
+    ) -> ProjectControllerOutcome {
         let Some(clipboard) = self.clipboard.clone() else {
             return outcome("项目剪贴板为空");
         };
-        {
-            if !self.has_open_project() {
-                return outcome("未打开可写项目");
-            }
-            let root_key = self
-                .model
-                .items
-                .iter()
-                .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
-                .map(|item| item.key.clone());
-            let destination_key = destination_key
-                .map(str::to_owned)
-                .or(root_key)
-                .unwrap_or_default();
-            let targets = clipboard
-                .keys
-                .iter()
-                .filter_map(|key| self.entry(key))
-                .collect::<Vec<_>>();
-            if targets.len() != clipboard.keys.len() {
-                return outcome("项目剪贴板中的资源已经变化");
-            }
-            let destination = self.entry_or_root(&destination_key);
-            let result = if clipboard.cut {
-                self.execute(
-                    ProjectCommand::MoveEntries {
-                        targets,
-                        destination,
-                    },
-                    "粘贴移动",
-                    false,
-                )
-            } else {
-                let assets = targets
-                    .iter()
-                    .filter_map(|target| match target {
-                        ProjectEntryRef::Asset { id } => Some(*id),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if assets.len() != targets.len() {
-                    return outcome("当前只支持复制资源");
+        let targets = match self.resolve_entries(&clipboard.entries) {
+            Ok(targets) => targets,
+            Err(mut error) => {
+                if error.error_code == Some(ProjectControllerErrorCode::StaleEntry) {
+                    error.status = "项目剪贴板中的资源已经变化".into();
                 }
-                self.execute(
-                    ProjectCommand::DuplicateAssets {
-                        assets,
-                        destination,
-                    },
-                    "粘贴复制",
-                    false,
-                )
-            };
-            if clipboard.cut && result.model_changed {
-                self.clipboard = None;
+                return error;
             }
-            result
+        };
+        let destination = match self.resolve_destination(destination) {
+            Ok(destination) => destination,
+            Err(error) => return error,
+        };
+        if clipboard.cut {
+            self.execute(
+                ProjectCommand::MoveEntries {
+                    targets,
+                    destination,
+                },
+                "粘贴移动",
+                CommandCompletionEffects::clear_clipboard(clipboard.generation),
+            )
+        } else {
+            let assets = targets
+                .iter()
+                .filter_map(|target| match target {
+                    ProjectEntryRef::Asset { id } => Some(*id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if assets.len() != targets.len() {
+                return outcome("当前只支持复制资源");
+            }
+            self.execute(
+                ProjectCommand::DuplicateAssets {
+                    assets,
+                    destination,
+                },
+                "粘贴复制",
+                CommandCompletionEffects::default(),
+            )
         }
     }
 
@@ -477,9 +492,17 @@ impl ProjectController {
         }
     }
 
-    fn open_asset(&mut self, key: &str, pinned: bool) -> ProjectControllerOutcome {
-        let Some(ProjectEntryRef::Asset { id }) = self.entry(key) else {
-            return outcome(format!("{key} 不是可打开资源"));
+    fn open_asset(
+        &mut self,
+        entry: &ProjectBrowserEntryRef,
+        pinned: bool,
+    ) -> ProjectControllerOutcome {
+        let target = match self.resolve_entry(entry) {
+            Ok(target) => target,
+            Err(error) => return error,
+        };
+        let ProjectEntryRef::Asset { id } = target else {
+            return outcome(format!("{} 不是可打开资源", entry.entry_key));
         };
         let catalog = match self.current_catalog() {
             Ok(catalog) => catalog,
@@ -498,110 +521,163 @@ impl ProjectController {
         ))
     }
 
-    pub fn handle(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
-        self.handle_project(action)
+    pub fn handle(
+        &mut self,
+        source_id: &str,
+        action: ProjectExplorerAction,
+    ) -> ProjectControllerOutcome {
+        if source_id != PROJECT_BROWSER_SOURCE_ID {
+            return stale_source(source_id);
+        }
+        self.handle_project(source_id, action)
     }
 
-    fn handle_project(&mut self, action: ProjectExplorerAction) -> ProjectControllerOutcome {
+    fn handle_project(
+        &mut self,
+        source_id: &str,
+        action: ProjectExplorerAction,
+    ) -> ProjectControllerOutcome {
         match action {
             ProjectExplorerAction::CreateFolder { parent_key } => {
+                let parent_ref = browser_entry(source_id, parent_key);
+                let parent = match self.resolve_destination(Some(&parent_ref)) {
+                    Ok(parent) => parent,
+                    Err(error) => return error,
+                };
+                let parent_key = entry_key(&parent);
                 let name = self.unique_child_name(&parent_key, "New Folder", "");
                 self.execute(
-                    ProjectCommand::CreateFolder {
-                        parent: self.entry_or_root(&parent_key),
-                        name,
-                    },
+                    ProjectCommand::CreateFolder { parent, name },
                     "新建文件夹",
-                    false,
+                    CommandCompletionEffects::default(),
                 )
             }
             ProjectExplorerAction::CreateAsset { parent_key } => {
+                let parent_ref = browser_entry(source_id, parent_key);
+                let parent = match self.resolve_destination(Some(&parent_ref)) {
+                    Ok(parent) => parent,
+                    Err(error) => return error,
+                };
+                let parent_key = entry_key(&parent);
                 let name = self.unique_child_name(&parent_key, "New Document", ".document");
                 self.execute(
                     ProjectCommand::CreateAsset {
-                        parent: self.entry_or_root(&parent_key),
+                        parent,
                         name,
                         kind: AssetKind::Document,
                     },
                     "新建资源",
-                    false,
+                    CommandCompletionEffects::default(),
                 )
             }
-            ProjectExplorerAction::CommitRename { key, name } => self.entry(&key).map_or_else(
-                || outcome("重命名目标已不存在"),
-                |target| {
-                    self.execute(
-                        ProjectCommand::RenameEntry { target, name },
-                        "重命名资源",
-                        true,
-                    )
-                },
-            ),
+            ProjectExplorerAction::CommitRename { key, name } => {
+                let entry = browser_entry(source_id, key);
+                let target = match self.resolve_entry(&entry) {
+                    Ok(target) => target,
+                    Err(error) => return error,
+                };
+                self.execute(
+                    ProjectCommand::RenameEntry { target, name },
+                    "重命名资源",
+                    CommandCompletionEffects::finish_rename(),
+                )
+            }
             ProjectExplorerAction::Duplicate { key } => {
-                let Some(ProjectEntryRef::Asset { id }) = self.entry(&key) else {
+                let entry = browser_entry(source_id, key);
+                let snapshot_entry = match self
+                    .resolve_entry_snapshot(&entry, ProjectControllerErrorCode::StaleEntry)
+                {
+                    Ok(entry) => entry,
+                    Err(error) => return error,
+                };
+                let ProjectEntryRef::Asset { id } = snapshot_entry.key else {
                     return outcome("只能复制资源");
                 };
-                let destination = self
-                    .model
-                    .items
-                    .iter()
-                    .find(|item| item.key == key)
-                    .and_then(|item| item.parent_key.as_deref())
-                    .and_then(|parent| self.entry(parent))
-                    .unwrap_or_else(|| self.project_root());
+                let Some(parent) = snapshot_entry.parent else {
+                    return controller_error(
+                        ProjectControllerErrorCode::StaleDestination,
+                        "复制目标的父目录已经变化，请刷新后重试",
+                    );
+                };
+                let parent = browser_entry(source_id, entry_key(&parent));
+                let destination = match self.resolve_destination(Some(&parent)) {
+                    Ok(destination) => destination,
+                    Err(error) => return error,
+                };
                 self.execute(
                     ProjectCommand::DuplicateAssets {
                         assets: vec![id],
                         destination,
                     },
                     "复制资源",
-                    false,
+                    CommandCompletionEffects::default(),
                 )
             }
             ProjectExplorerAction::DeleteImpactRequested { key } => {
                 outcome(format!("{key} 将移入可撤销回收区；再次点击删除确认"))
             }
-            ProjectExplorerAction::DeleteConfirmed { key } => self.entry(&key).map_or_else(
-                || outcome("删除目标已不存在"),
-                |target| {
-                    self.execute(
-                        ProjectCommand::DeleteEntries {
-                            targets: vec![target],
-                        },
-                        "删除资源",
-                        false,
-                    )
-                },
-            ),
+            ProjectExplorerAction::DeleteConfirmed { key } => {
+                let entry = browser_entry(source_id, key);
+                let target = match self.resolve_entry(&entry) {
+                    Ok(target) => target,
+                    Err(error) => return error,
+                };
+                self.execute(
+                    ProjectCommand::DeleteEntries {
+                        targets: vec![target],
+                    },
+                    "删除资源",
+                    CommandCompletionEffects::default(),
+                )
+            }
             ProjectExplorerAction::DropEntries {
                 keys,
                 destination_key,
                 copy,
-            } => self.execute_drop(keys, &destination_key, copy),
+            } => self.execute_drop(source_id, keys, destination_key, copy),
             ProjectExplorerAction::ImportFiles {
                 destination_key,
                 files,
-            } => self.execute(
-                ProjectCommand::ImportFiles {
-                    destination: self.entry_or_root(&destination_key),
-                    files: files
-                        .into_iter()
-                        .map(|file| ProjectImportFile {
-                            name: file.name,
-                            bytes: file.bytes,
-                        })
-                        .collect(),
-                },
-                "导入资源",
-                false,
+            } => {
+                let destination = browser_entry(source_id, destination_key);
+                let destination = match self.resolve_destination(Some(&destination)) {
+                    Ok(destination) => destination,
+                    Err(error) => return error,
+                };
+                self.execute(
+                    ProjectCommand::ImportFiles {
+                        destination,
+                        files: files
+                            .into_iter()
+                            .map(|file| ProjectImportFile {
+                                name: file.name,
+                                bytes: file.bytes,
+                            })
+                            .collect(),
+                    },
+                    "导入资源",
+                    CommandCompletionEffects::default(),
+                )
+            }
+            ProjectExplorerAction::Undo => self.execute(
+                ProjectCommand::Undo,
+                "撤销",
+                CommandCompletionEffects::default(),
             ),
-            ProjectExplorerAction::Undo => self.execute(ProjectCommand::Undo, "撤销", false),
-            ProjectExplorerAction::Redo => self.execute(ProjectCommand::Redo, "重做", false),
+            ProjectExplorerAction::Redo => self.execute(
+                ProjectCommand::Redo,
+                "重做",
+                CommandCompletionEffects::default(),
+            ),
             ProjectExplorerAction::Refresh => self.refresh_external(),
             ProjectExplorerAction::BeginRename { key } => outcome(format!("正在重命名 {key}")),
             ProjectExplorerAction::Select { key } => outcome(format!("已选择 {key}")),
-            ProjectExplorerAction::OpenPreview { key } => self.open_asset(&key, false),
-            ProjectExplorerAction::OpenPinned { key } => self.open_asset(&key, true),
+            ProjectExplorerAction::OpenPreview { key } => {
+                self.open_asset(&browser_entry(source_id, key), false)
+            }
+            ProjectExplorerAction::OpenPinned { key } => {
+                self.open_asset(&browser_entry(source_id, key), true)
+            }
             ProjectExplorerAction::ContextRequested { key } => outcome(format!("资源菜单 {key}")),
             ProjectExplorerAction::Expanded { key } => outcome(format!("展开 {key}")),
             ProjectExplorerAction::Collapsed { key } => outcome(format!("折叠 {key}")),
@@ -613,7 +689,7 @@ impl ProjectController {
         &mut self,
         command: ProjectCommand,
         label: &str,
-        finish_rename: bool,
+        effects: CommandCompletionEffects,
     ) -> ProjectControllerOutcome {
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
@@ -626,7 +702,7 @@ impl ProjectController {
                     Ok(result) => ProjectTaskEvent::CommandCompleted {
                         result,
                         label,
-                        finish_rename,
+                        effects,
                     },
                     Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
                 }
@@ -637,18 +713,30 @@ impl ProjectController {
 
     fn execute_drop(
         &mut self,
+        source_id: &str,
         keys: Vec<String>,
-        destination_key: &str,
+        destination_key: String,
         copy: bool,
     ) -> ProjectControllerOutcome {
-        let targets = keys
+        let entries = keys
             .iter()
-            .filter_map(|key| self.entry(key))
+            .cloned()
+            .map(|key| browser_entry(source_id, key))
             .collect::<Vec<_>>();
-        if targets.len() != keys.len() {
-            return outcome("拖放目标已变化，请刷新后重试");
-        }
-        let destination = self.entry_or_root(destination_key);
+        let targets = match self.resolve_entries(&entries) {
+            Ok(targets) => targets,
+            Err(mut error) => {
+                if error.error_code == Some(ProjectControllerErrorCode::StaleEntry) {
+                    error.status = "拖放目标已变化，请刷新后重试".into();
+                }
+                return error;
+            }
+        };
+        let destination = browser_entry(source_id, destination_key);
+        let destination = match self.resolve_destination(Some(&destination)) {
+            Ok(destination) => destination,
+            Err(error) => return error,
+        };
         if copy {
             let assets = targets
                 .iter()
@@ -666,7 +754,7 @@ impl ProjectController {
                     destination,
                 },
                 "拖放复制",
-                false,
+                CommandCompletionEffects::default(),
             )
         } else {
             self.execute(
@@ -675,7 +763,7 @@ impl ProjectController {
                     destination,
                 },
                 "拖放移动",
-                false,
+                CommandCompletionEffects::default(),
             )
         }
     }
@@ -735,30 +823,126 @@ impl ProjectController {
         }
     }
 
-    fn entry(&self, key: &str) -> Option<ProjectEntryRef> {
-        self.session.as_ref().and_then(|session| {
-            session
-                .current_explorer_snapshot()
-                .ok()?
+    fn resolve_entries(
+        &self,
+        entries: &[ProjectBrowserEntryRef],
+    ) -> Result<Vec<ProjectEntryRef>, ProjectControllerOutcome> {
+        Ok(self
+            .resolve_entry_snapshots(entries)?
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect())
+    }
+
+    fn resolve_entry(
+        &self,
+        entry: &ProjectBrowserEntryRef,
+    ) -> Result<ProjectEntryRef, ProjectControllerOutcome> {
+        Ok(self
+            .resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry)?
+            .key)
+    }
+
+    fn resolve_entry_snapshot(
+        &self,
+        entry: &ProjectBrowserEntryRef,
+        missing_code: ProjectControllerErrorCode,
+    ) -> Result<ProjectEntrySnapshot, ProjectControllerOutcome> {
+        self.resolve_entry_snapshots_with_code(std::slice::from_ref(entry), missing_code)
+            .map(|mut entries| entries.remove(0))
+    }
+
+    fn resolve_entry_snapshots(
+        &self,
+        entries: &[ProjectBrowserEntryRef],
+    ) -> Result<Vec<ProjectEntrySnapshot>, ProjectControllerOutcome> {
+        self.resolve_entry_snapshots_with_code(entries, ProjectControllerErrorCode::StaleEntry)
+    }
+
+    fn resolve_entry_snapshots_with_code(
+        &self,
+        entries: &[ProjectBrowserEntryRef],
+        missing_code: ProjectControllerErrorCode,
+    ) -> Result<Vec<ProjectEntrySnapshot>, ProjectControllerOutcome> {
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.source_id != PROJECT_BROWSER_SOURCE_ID)
+        {
+            return Err(stale_source(&entry.source_id));
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Err(controller_error(
+                ProjectControllerErrorCode::Session(ProjectSessionErrorCode::NotFound),
+                "未打开项目",
+            ));
+        };
+        let snapshot = session.current_explorer_snapshot().map_err(|error| {
+            controller_error(
+                ProjectControllerErrorCode::Session(error.code()),
+                error.to_string(),
+            )
+        })?;
+        let mut resolved = Vec::with_capacity(entries.len());
+        for reference in entries {
+            let Some(entry) = snapshot
                 .entries
-                .into_iter()
-                .find(|entry| entry_key(&entry.key) == key)
-                .map(|entry| entry.key)
-        })
+                .iter()
+                .find(|entry| entry_key(&entry.key) == reference.entry_key)
+            else {
+                return Err(controller_error(
+                    missing_code,
+                    format!("项目条目 {} 已经变化，请刷新后重试", reference.entry_key),
+                ));
+            };
+            resolved.push(entry.clone());
+        }
+        Ok(resolved)
     }
 
-    fn entry_or_root(&self, key: &str) -> ProjectEntryRef {
-        self.entry(key).unwrap_or_else(|| self.project_root())
+    fn resolve_destination(
+        &self,
+        destination: Option<&ProjectBrowserEntryRef>,
+    ) -> Result<ProjectEntryRef, ProjectControllerOutcome> {
+        let Some(destination) = destination else {
+            let Some(session) = self.session.as_ref() else {
+                return Err(controller_error(
+                    ProjectControllerErrorCode::Session(ProjectSessionErrorCode::NotFound),
+                    "未打开项目",
+                ));
+            };
+            return Ok(ProjectEntryRef::Project {
+                id: session.manifest().project_id,
+            });
+        };
+        let entry =
+            self.resolve_entry_snapshot(destination, ProjectControllerErrorCode::StaleDestination)?;
+        match entry.kind {
+            ProjectEntryKind::ProjectRoot | ProjectEntryKind::Folder => Ok(entry.key),
+            _ => Err(controller_error(
+                ProjectControllerErrorCode::InvalidDestination,
+                format!("{} 不是有效的项目目标目录", destination.entry_key),
+            )),
+        }
     }
 
-    fn project_root(&self) -> ProjectEntryRef {
-        let id = self
-            .session
+    fn next_clipboard_generation(&mut self) -> u64 {
+        self.clipboard_generation = self.clipboard_generation.wrapping_add(1).max(1);
+        self.clipboard_generation
+    }
+
+    fn clear_clipboard(&mut self) {
+        self.next_clipboard_generation();
+        self.clipboard = None;
+    }
+
+    fn clear_clipboard_if_generation(&mut self, generation: u64) {
+        if self
+            .clipboard
             .as_ref()
-            .expect("project root requires a session")
-            .manifest()
-            .project_id;
-        ProjectEntryRef::Project { id }
+            .is_some_and(|clipboard| clipboard.generation == generation)
+        {
+            self.clear_clipboard();
+        }
     }
 
     fn unique_child_name(&self, parent: &str, stem: &str, extension: &str) -> String {
@@ -866,7 +1050,7 @@ impl ProjectController {
                     let _ = projects;
                 }
                 self.restored_browser_state = browser_state;
-                self.clipboard = None;
+                self.clear_clipboard();
                 self.refresh();
                 ProjectControllerOutcome {
                     status: if already_open {
@@ -883,14 +1067,17 @@ impl ProjectController {
             ProjectTaskEvent::CommandCompleted {
                 result,
                 label,
-                finish_rename,
+                effects,
             } => {
                 if result.status == ProjectCommandStatus::Applied {
+                    if let Some(generation) = effects.clear_clipboard_generation {
+                        self.clear_clipboard_if_generation(generation);
+                    }
                     self.refresh();
                     ProjectControllerOutcome {
                         status: format!("{label} · Revision {}", result.revision.value()),
                         model_changed: true,
-                        finish_rename,
+                        finish_rename: effects.finish_rename,
                         ..ProjectControllerOutcome::default()
                     }
                 } else {
@@ -1091,6 +1278,31 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
     }
 }
 
+fn controller_error(
+    code: ProjectControllerErrorCode,
+    status: impl Into<String>,
+) -> ProjectControllerOutcome {
+    ProjectControllerOutcome {
+        status: status.into(),
+        error_code: Some(code),
+        ..ProjectControllerOutcome::default()
+    }
+}
+
+fn stale_source(source_id: &str) -> ProjectControllerOutcome {
+    controller_error(
+        ProjectControllerErrorCode::StaleSource,
+        format!("项目来源 {source_id} 已变化或尚未挂载"),
+    )
+}
+
+fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowserEntryRef {
+    ProjectBrowserEntryRef {
+        source_id: source_id.to_owned(),
+        entry_key: entry_key.into(),
+    }
+}
+
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
     if session
         .registered_domain_adapter_count()
@@ -1274,6 +1486,56 @@ mod tests {
         }
     }
 
+    fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join(format!("{name}.cell"));
+        let mut controller = ProjectController::new();
+        let initial = controller.create_project(ProjectSelection::NativePath(
+            root.to_string_lossy().into_owned(),
+        ));
+        let opened = complete_task(&mut controller, initial);
+        assert!(opened.model_changed, "{}", opened.status);
+        (temporary, controller)
+    }
+
+    fn item_key(
+        controller: &ProjectController,
+        predicate: impl Fn(&ProjectExplorerItem) -> bool,
+    ) -> String {
+        controller
+            .model
+            .items
+            .iter()
+            .find(|item| predicate(item))
+            .expect("project fixture item must exist")
+            .key
+            .clone()
+    }
+
+    fn create_asset_for_test(
+        controller: &mut ProjectController,
+        parent: Option<&ProjectBrowserEntryRef>,
+        template: ProjectAssetTemplate,
+    ) -> String {
+        let before = controller
+            .model
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        let initial = controller.create_asset(parent, template);
+        let completed = complete_task(controller, initial);
+        assert!(completed.model_changed, "{}", completed.status);
+        controller
+            .model
+            .items
+            .iter()
+            .find(|item| !before.contains(&item.key))
+            .expect("created asset must appear in the refreshed model")
+            .key
+            .clone()
+    }
+
     #[test]
     fn unified_controller_registers_three_domains_on_one_session() {
         let temporary = tempfile::tempdir().unwrap();
@@ -1304,6 +1566,7 @@ mod tests {
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,
+            clipboard_generation: 0,
         };
         controller.activate_editor("editor-blueprint");
         assert_eq!(controller.active_editor, EditorKind::Blueprint);
@@ -1323,7 +1586,8 @@ mod tests {
             ProjectAssetTemplate::Ui,
             ProjectAssetTemplate::Scene,
         ] {
-            let initial = controller.create_asset(Some(&root_key), template);
+            let parent = browser_entry(PROJECT_BROWSER_SOURCE_ID, root_key.clone());
+            let initial = controller.create_asset(Some(&parent), template);
             assert!(complete_task(&mut controller, initial).model_changed);
         }
         let catalog = controller
@@ -1361,15 +1625,285 @@ mod tests {
             .clone();
         assert!(
             controller
-                .copy_entries(vec![blueprint_key], false)
+                .copy_entries(
+                    vec![browser_entry(PROJECT_BROWSER_SOURCE_ID, blueprint_key)],
+                    false,
+                )
                 .status
                 .contains("复制")
         );
-        let initial = controller.paste_entries(Some(&root_key));
+        let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root_key);
+        let initial = controller.paste_entries(Some(&root));
         assert!(complete_task(&mut controller, initial).model_changed);
         let initial = controller.save_project();
         let save = complete_task(&mut controller, initial);
         assert!(save.status.contains("保存项目"), "{}", save.status);
+    }
+
+    #[test]
+    fn cut_paste_clears_clipboard_after_async_success() {
+        let (_temporary, mut controller) = controller_fixture("CutPasteSuccess");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root);
+        let asset = create_asset_for_test(
+            &mut controller,
+            Some(&root),
+            ProjectAssetTemplate::Blueprint,
+        );
+        let asset = browser_entry(PROJECT_BROWSER_SOURCE_ID, asset);
+        let destination = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui.clone());
+
+        controller.copy_entries(vec![asset.clone()], true);
+        let initial = controller.paste_entries(Some(&destination));
+        assert!(controller.can_paste());
+        let completed = complete_task(&mut controller, initial);
+
+        assert!(completed.model_changed, "{}", completed.status);
+        assert!(!controller.can_paste());
+        assert_eq!(
+            controller
+                .model
+                .items
+                .iter()
+                .find(|item| item.key == asset.entry_key)
+                .and_then(|item| item.parent_key.as_deref()),
+            Some(ui.as_str())
+        );
+    }
+
+    #[test]
+    fn cut_paste_preserves_clipboard_after_failure() {
+        let (_temporary, mut controller) = controller_fixture("CutPasteFailure");
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let ui = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
+
+        controller.copy_entries(vec![ui.clone()], true);
+        let initial = controller.paste_entries(Some(&ui));
+        let completed = complete_task(&mut controller, initial);
+
+        assert_eq!(
+            completed.error_code,
+            Some(ProjectControllerErrorCode::Command(
+                ProjectErrorCode::InvalidRequest
+            ))
+        );
+        assert!(controller.can_paste());
+        assert!(
+            controller
+                .clipboard
+                .as_ref()
+                .is_some_and(|clipboard| { clipboard.cut && clipboard.entries == vec![ui] })
+        );
+    }
+
+    #[test]
+    fn copy_paste_preserves_clipboard_after_success() {
+        let (_temporary, mut controller) = controller_fixture("CopyPasteSuccess");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root);
+        let asset = create_asset_for_test(
+            &mut controller,
+            Some(&root),
+            ProjectAssetTemplate::Blueprint,
+        );
+        let asset = browser_entry(PROJECT_BROWSER_SOURCE_ID, asset);
+        let destination = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
+
+        controller.copy_entries(vec![asset.clone()], false);
+        let generation = controller.clipboard.as_ref().unwrap().generation;
+        let initial = controller.paste_entries(Some(&destination));
+        let completed = complete_task(&mut controller, initial);
+
+        assert!(completed.model_changed, "{}", completed.status);
+        assert!(controller.can_paste());
+        assert!(controller.clipboard.as_ref().is_some_and(|clipboard| {
+            !clipboard.cut && clipboard.generation == generation && clipboard.entries == vec![asset]
+        }));
+    }
+
+    #[test]
+    fn stale_cut_paste_completion_does_not_clear_new_clipboard() {
+        let (_temporary, mut controller) = controller_fixture("StaleCutPasteCompletion");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root);
+        let cut_asset = create_asset_for_test(
+            &mut controller,
+            Some(&root),
+            ProjectAssetTemplate::Blueprint,
+        );
+        let copied_later =
+            create_asset_for_test(&mut controller, Some(&root), ProjectAssetTemplate::Scene);
+        let cut_asset = browser_entry(PROJECT_BROWSER_SOURCE_ID, cut_asset);
+        let copied_later = browser_entry(PROJECT_BROWSER_SOURCE_ID, copied_later);
+        let destination = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
+
+        controller.copy_entries(vec![cut_asset], true);
+        let stale_generation = controller.clipboard.as_ref().unwrap().generation;
+        let initial = controller.paste_entries(Some(&destination));
+        controller.copy_entries(vec![copied_later.clone()], false);
+        let current_generation = controller.clipboard.as_ref().unwrap().generation;
+        assert_ne!(current_generation, stale_generation);
+        let completed = complete_task(&mut controller, initial);
+
+        assert!(completed.model_changed, "{}", completed.status);
+        assert!(controller.clipboard.as_ref().is_some_and(|clipboard| {
+            !clipboard.cut
+                && clipboard.generation == current_generation
+                && clipboard.entries == vec![copied_later]
+        }));
+    }
+
+    #[test]
+    fn invalid_destination_does_not_fallback_to_project_root() {
+        let (_temporary, mut controller) = controller_fixture("StaleDestination");
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let ui = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui.clone());
+        let asset =
+            create_asset_for_test(&mut controller, Some(&ui), ProjectAssetTemplate::Blueprint);
+        let asset = browser_entry(PROJECT_BROWSER_SOURCE_ID, asset);
+        controller.copy_entries(vec![asset.clone()], true);
+        let stale = browser_entry(PROJECT_BROWSER_SOURCE_ID, "folder:Missing");
+
+        let result = controller.paste_entries(Some(&stale));
+
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::StaleDestination)
+        );
+        assert!(!controller.has_pending_operation());
+        assert!(controller.can_paste());
+        assert_eq!(
+            controller
+                .model
+                .items
+                .iter()
+                .find(|item| item.key == asset.entry_key)
+                .and_then(|item| item.parent_key.as_deref()),
+            Some(ui.entry_key.as_str())
+        );
+    }
+
+    #[test]
+    fn asset_destination_is_rejected_before_dispatch() {
+        let (_temporary, mut controller) = controller_fixture("AssetDestination");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+        let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root);
+        let asset = create_asset_for_test(
+            &mut controller,
+            Some(&root),
+            ProjectAssetTemplate::Blueprint,
+        );
+        let asset = browser_entry(PROJECT_BROWSER_SOURCE_ID, asset);
+        controller.copy_entries(vec![asset.clone()], false);
+
+        let result = controller.paste_entries(Some(&asset));
+
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::InvalidDestination)
+        );
+        assert!(!controller.has_pending_operation());
+    }
+
+    #[test]
+    fn none_destination_uses_project_root() {
+        let (_temporary, mut controller) = controller_fixture("ImplicitRoot");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint);
+
+        assert_eq!(
+            controller
+                .model
+                .items
+                .iter()
+                .find(|item| item.key == asset)
+                .and_then(|item| item.parent_key.as_deref()),
+            Some(root.as_str())
+        );
+    }
+
+    #[test]
+    fn foreign_source_does_not_resolve_as_project_entry() {
+        let (_temporary, mut controller) = controller_fixture("ForeignSource");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+
+        let result = controller.handle(
+            "library:system",
+            ProjectExplorerAction::CreateFolder { parent_key: root },
+        );
+
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::StaleSource)
+        );
+        assert!(!controller.has_pending_operation());
+    }
+
+    #[test]
+    fn duplicate_with_stale_model_parent_does_not_fallback_to_root() {
+        let (_temporary, mut controller) = controller_fixture("DuplicateParent");
+        let ui = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let ui_ref = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui.clone());
+        let asset = create_asset_for_test(
+            &mut controller,
+            Some(&ui_ref),
+            ProjectAssetTemplate::Blueprint,
+        );
+        controller
+            .model
+            .items
+            .iter_mut()
+            .find(|item| item.key == asset)
+            .unwrap()
+            .parent_key = Some("folder:Missing".into());
+
+        let initial = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::Duplicate { key: asset },
+        );
+        let completed = complete_task(&mut controller, initial);
+
+        assert!(completed.model_changed, "{}", completed.status);
+        let duplicated = controller
+            .model
+            .items
+            .iter()
+            .filter(|item| item.kind == ProjectExplorerItemKind::Blueprint)
+            .collect::<Vec<_>>();
+        assert_eq!(duplicated.len(), 2);
+        assert!(
+            duplicated
+                .iter()
+                .all(|item| item.parent_key.as_deref() == Some(ui.as_str()))
+        );
     }
 
     #[test]

@@ -277,16 +277,8 @@ impl CellEditor {
                         entry_key,
                     });
                 }
-                if source_id != "project" {
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left =
-                            format!("只读来源 {source_id} 尚未挂载");
-                    });
-                    self.refresh_inspector_binding();
-                    return;
-                }
-                self.handle_explorer_action(action);
-                if begin_rename {
+                self.handle_explorer_action(&source_id, action);
+                if begin_rename && source_id == "project" {
                     self.request_project_browser_rename_focus();
                 }
             }
@@ -312,8 +304,8 @@ impl CellEditor {
         }
     }
 
-    fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
-        let outcome = self.project_controller.handle(action);
+    fn handle_explorer_action(&mut self, source_id: &str, action: ProjectExplorerAction) {
+        let outcome = self.project_controller.handle(source_id, action);
         self.apply_project_outcome(outcome);
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.wait_for_project_task_for_test();
@@ -568,22 +560,32 @@ impl CellEditor {
                     .as_any()
                     .downcast_ref::<ProjectBrowser>()
                     .expect("project-browser id must reference ProjectBrowser");
-                let project_source = browser
+                let source_id = browser
                     .selected_entry()
-                    .map(|entry| entry.source_id.as_str())
+                    .map(|entry| entry.source_id.clone())
                     .or_else(|| {
                         browser
                             .current_location()
-                            .map(|location| location.source_id.as_str())
-                    })
-                    == Some("project");
-                project_source.then(|| CellEditorCommandContext {
-                    selected_entries: browser.selected_keys(),
-                    destination_key: browser.selected_creation_parent_key(),
+                            .map(|location| location.source_id.clone())
+                    });
+                let mut selected_entries = browser.selected_entries().to_vec();
+                if selected_entries.is_empty() {
+                    selected_entries.extend(browser.selected_entry().cloned());
+                }
+                let destination = source_id.and_then(|source_id| {
+                    browser
+                        .selected_creation_parent_key()
+                        .map(|entry_key| ProjectBrowserEntryRef {
+                            source_id,
+                            entry_key,
+                        })
+                });
+                CellEditorCommandContext {
+                    selected_entries,
+                    destination,
                     ..CellEditorCommandContext::default()
-                })
+                }
             })
-            .flatten()
             .unwrap_or_default()
     }
 

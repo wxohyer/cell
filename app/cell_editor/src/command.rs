@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use eui_components::ProjectExplorerAction;
+use eui_components::{ProjectBrowserEntryRef, ProjectExplorerAction};
 use input::{InputConfig, InputFrame};
 
 use crate::project_controller::{
@@ -149,8 +149,8 @@ pub const COMMAND_GROUPS: &[CellEditorCommandGroup] = &[
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CellEditorCommandContext {
-    pub selected_entries: Vec<String>,
-    pub destination_key: Option<String>,
+    pub selected_entries: Vec<ProjectBrowserEntryRef>,
+    pub destination: Option<ProjectBrowserEntryRef>,
     pub new_project: Option<ProjectSelection>,
     pub open_project: Option<ProjectSelection>,
 }
@@ -335,21 +335,20 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::NewBlueprint => project.create_asset(
-                context.destination_key.as_deref(),
+                context.destination.as_ref(),
                 ProjectAssetTemplate::Blueprint,
             ),
             CellEditorCommand::NewUi => {
-                project.create_asset(context.destination_key.as_deref(), ProjectAssetTemplate::Ui)
+                project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Ui)
             }
-            CellEditorCommand::NewScene => project.create_asset(
-                context.destination_key.as_deref(),
-                ProjectAssetTemplate::Scene,
-            ),
-            CellEditorCommand::Undo => project.handle(ProjectExplorerAction::Undo),
-            CellEditorCommand::Redo => project.handle(ProjectExplorerAction::Redo),
+            CellEditorCommand::NewScene => {
+                project.create_asset(context.destination.as_ref(), ProjectAssetTemplate::Scene)
+            }
+            CellEditorCommand::Undo => project.handle("project", ProjectExplorerAction::Undo),
+            CellEditorCommand::Redo => project.handle("project", ProjectExplorerAction::Redo),
             CellEditorCommand::Cut => project.copy_entries(context.selected_entries, true),
             CellEditorCommand::Copy => project.copy_entries(context.selected_entries, false),
-            CellEditorCommand::Paste => project.paste_entries(context.destination_key.as_deref()),
+            CellEditorCommand::Paste => project.paste_entries(context.destination.as_ref()),
             CellEditorCommand::Documentation => status("Cell 文档：docs/README.md"),
             CellEditorCommand::About => {
                 status("Cell Editor · Blueprint / UI / Scene Unified Workbench")

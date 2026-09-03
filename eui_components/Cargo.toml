@@ -20,3 +20,7 @@ serde_json = { workspace = true }
 [[bench]]
 name = "log_view"
 harness = false
+
+[[bench]]
+name = "project_browser"
+harness = false

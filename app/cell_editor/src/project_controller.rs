@@ -469,7 +469,7 @@ impl ProjectController {
             encode_browser_state(state),
         ) {
             let project = session.manifest().project_id;
-            self.tasks.dispatch_detached(move || async move {
+            let _ = self.tasks.dispatch_detached(move || async move {
                 let _ = provider
                     .write_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY, bytes)
                     .await;
@@ -805,9 +805,9 @@ impl ProjectController {
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
         match self.tasks.dispatch(factory) {
-            ProjectTaskDispatch::Ready(event) => self.apply_task_event(event),
-            ProjectTaskDispatch::Pending => outcome(pending_status),
-            ProjectTaskDispatch::Busy => outcome("项目操作正在进行，请稍候"),
+            Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
+            Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
+            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
         }
     }
 
@@ -822,9 +822,9 @@ impl ProjectController {
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
         match self.tasks.dispatch(factory) {
-            ProjectTaskDispatch::Ready(event) => self.apply_task_event(event),
-            ProjectTaskDispatch::Pending => outcome(pending_status),
-            ProjectTaskDispatch::Busy => outcome("项目操作正在进行，请稍候"),
+            Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
+            Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
+            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
         }
     }
 
@@ -949,7 +949,10 @@ impl ProjectController {
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
-        self.tasks.poll().map(|event| self.apply_task_event(event))
+        self.tasks.poll().map(|event| match event {
+            Ok(event) => self.apply_task_event(event),
+            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
+        })
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1387,5 +1390,46 @@ mod tests {
                 ProjectStoreErrorCode::InvalidRequest
             ))
         );
+    }
+
+    #[test]
+    fn panicking_task_reaches_ui_and_releases_busy_gate() {
+        let mut controller = ProjectController::new();
+        let initial = controller.dispatch_task(
+            || async {
+                panic!("injected controller task panic");
+                #[allow(unreachable_code)]
+                ProjectTaskEvent::ExternalReloaded { changed_paths: 0 }
+            },
+            "正在执行测试任务…".into(),
+        );
+        let result = complete_task(&mut controller, initial);
+
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::Internal)
+        );
+        assert!(result.status.contains("injected controller task panic"));
+        assert!(!controller.has_pending_operation());
+    }
+
+    #[test]
+    fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
+        let spawner: crate::project_task_host::NativeProjectTaskSpawner =
+            Arc::new(|_, _| Err(std::io::Error::other("injected controller spawn failure")));
+        let mut controller = ProjectController::new();
+        controller.tasks = ProjectTaskHost::with_spawner(spawner);
+
+        let result = controller.dispatch_task(
+            || async { ProjectTaskEvent::ExternalReloaded { changed_paths: 0 } },
+            "正在执行测试任务…".into(),
+        );
+
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::Internal)
+        );
+        assert!(result.status.contains("injected controller spawn failure"));
+        assert!(!controller.has_pending_operation());
     }
 }

@@ -1,149 +1,483 @@
 # 系统架构概览
 
-Cell 将统一基础服务、数学与领域语义、交互与渲染、编辑器状态和最终应用分层组织。
-`cell_core` 是运行时与领域项目共享的基础层；`cell_id`、`cell_permission` 和
-`cell_storage` 是更低或并列的独立基础节点。应用是组合根，正式 crate 不依赖应用或
-实验目录。
+> 更新日期：2026-09-03  
+> 当前基线：`wx` 分支。本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
+> 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
+> `Cargo.toml`、各 crate 源码及测试为最终事实来源。
+
+Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web 端提供统一的
+项目管理、节点编辑、UI 编辑、Scene/Prefab 编辑、执行、调试、输入和渲染体验。
+当前统一产品组合根是 `app/cell_editor`；Blueprint、UI 和 Scene 三个 Arena Workbench 继续承担
+独立试炼、视觉验证和回归入口。
+
+## 架构原则
+
+Cell 当前遵循以下不变量：
+
+1. **应用只做组合。** `app/*` 负责平台生命周期、依赖装配和产品工作流；正式 crate 不依赖
+   `app/*`、`arena/*` 或 `examples/*`。
+2. **每类状态只有一个权威来源。** ProjectSession、领域文档、EUI retained state 和 GPU 资源
+   分别拥有自己的状态；视图、Shape、语义快照和 Inspector 都是投影，不复制第二份业务真相。
+3. **项目修改经过统一事务入口。** Project Browser 与各领域编辑器不能直接扫描并修改磁盘，
+   所有持久修改都提交到同一个 `ProjectSession`，并经过权限、Revision、事务和项目级历史。
+4. **身份与路径分离。** 持久对象使用类型化 ID；路径和显示名用于组织与展示，重命名、移动和
+   撤销不改变 `AssetId`、节点 ID、Widget ID 或 Entity ID。
+5. **核心逻辑保持平台无关。** Desktop、Web 和远程系统共享领域模型和高层端口；线程、文件系统、
+   IndexedDB、OPFS、Web Locks、窗口和 HTTP 只存在于窄平台适配器中。
+6. **当前事实与目标演进分开。** 已实现能力写入权威架构文档；尚未完成的能力进入 Issue、里程碑、
+   实施计划或明确标记的目标章节，不能被调用方当作现有 API。
+
+## 当前编译期结构
+
+下图展示主要正式 crate 的依赖方向。箭头表示主要编译期依赖，省略了第三方依赖、部分可选 feature
+以及各应用的完整装配边；精确事实见[依赖规则](dependencies.md)。
 
 ```mermaid
 flowchart TD
-    Apps["app/* 组合根"]
-    Arena["arena/* 实验与验证"]
-    Animation["animation"]
-    Render["render"]
-    Editor["editor"]
+    Apps["app/*\n产品组合根"]
+    Arena["arena/* / examples/*\n试炼与验证"]
+
+    BlueprintEditor["editor\nBlueprint 可视编辑"]
+    UiEditor["ui_editor"]
+    SceneEditor["scene_editor"]
+
+    Project["cell_project\n项目会话与事务编排"]
+    DB["db\n资源目录、版本与历史"]
+    Blueprint["blueprint\n运行时图与执行"]
+    Console["cell_console"]
+
+    EuiComponents["eui_components"]
+    EuiControl["eui_control"]
+    EuiWinit["eui_winit"]
+    EUI["eui\n保留式 UI"]
+    Render["render\nwgpu 渲染"]
     Input["input"]
-    EUI["eui"]
-    EUIComponents["eui_components"]
-    Blueprint["blueprint"]
-    Document["db"]
-    Project["cell_project"]
-    Semantics["cell_semantics"]
+    Animation["animation"]
+
     Math["math"]
-    Id["cell_id"]
-    Permission["cell_permission"]
+    Perf["cell_perf"]
+    Core["cell_core\nECS + Runtime Control"]
+    Semantics["cell_semantics"]
     Storage["cell_storage"]
-    Core["cell_core<br/>ECS + Runtime Control"]
+    Permission["cell_permission"]
+    Id["cell_id"]
 
-    Apps --> Editor
-    Apps --> Blueprint
-    Apps --> Animation
-    Apps --> Render
-    Apps --> Input
-    Apps --> EUI
-    Apps --> EUIComponents
-    Apps --> Core
+    Apps --> BlueprintEditor
+    Apps --> UiEditor
+    Apps --> SceneEditor
     Apps --> Project
-    Apps --> Semantics
-    Arena --> Render
-    Arena --> EUI
-    Arena --> EUIComponents
-    Arena --> Core
+    Apps --> EuiComponents
+    Apps --> EuiWinit
+    Apps --> Render
+    Apps --> Blueprint
+    Apps --> Console
 
-    Editor --> Blueprint
-    Editor --> Math
-    Editor --> Core
-    Animation --> Math
-    Animation --> Core
-    Render --> Input
-    Render --> EUI
-    Render --> Math
-    Render --> Core
-    Input --> Math
-    Input --> Core
-    EUI --> Animation
-    EUI --> Math
-    EUI --> Core
-    EUIComponents --> EUI
-    EUIComponents --> Math
-    Blueprint --> Core
-    Document --> Core
+    Arena --> EuiComponents
+    Arena --> EuiWinit
+    Arena --> Render
+    Arena --> Blueprint
+
+    BlueprintEditor --> Project
+    BlueprintEditor --> Semantics
+    BlueprintEditor --> DB
+    BlueprintEditor --> Blueprint
+    BlueprintEditor --> Math
+    BlueprintEditor --> Core
+
+    UiEditor --> Project
+    UiEditor --> Semantics
+    UiEditor --> DB
+    UiEditor --> EUI
+    UiEditor --> Math
+
+    SceneEditor --> Project
+    SceneEditor --> Semantics
+    SceneEditor --> DB
+
     Project --> Id
     Project --> Permission
-    Project --> Storage
-    Project --> Document
     Project --> Semantics
-    Semantics --> Id
-    Math --> Core
-    Permission --> Id
-    Core --> Id
-    Core --> Permission
-```
+    Project --> Storage
+    Project --> DB
 
-箭头表示主要的编译期依赖方向，省略了第三方依赖和部分可选 feature。`db` 当前是
-独立领域 crate，尚未接入应用组合根。完整的当前
-依赖事实见[依赖规则](dependencies.md)。
-
-## 主要分层
-
-1. **身份基础层**：`cell_id`。
-2. **权限基础层**：`cell_permission`，只依赖 `cell_id`。
-3. **存储基础层**：`cell_storage`，不依赖其它 Cell crate。
-4. **统一基础层**：`cell_core`，依赖 ID 与权限基础层。
-5. **数学基础层**：`math`，依赖 `cell_core`。
-6. **领域层**：`blueprint`、`db`。
-7. **项目会话编排层**：`cell_project`；M1 当前只提供协议和内存状态机。
-8. **框架层**：`input`、`eui`、`render`、`animation`。
-9. **UI 组合层**：`eui_components`。
-10. **编辑层**：`editor`。
-11. **组合层**：`app/*`。
-12. **实验层**：`arena/*`。
-
-分层描述用于解释职责，不代表所有同层 crate 可以任意互相依赖。允许的边由 Cargo
-manifest 和依赖策略共同决定。
-
-## 已接受的目标演进
-
-ID、权限以及 Storage 的桌面/内存/包/IndexedDB 基础层已经实现；Core 设置/命令已经
-具有稳定 ID、受控来源层和版本化快照交接。`db` 已落地资源目录、内容版本、迁移、操作
-历史和受控资源门面，正式 `cell_console` 会话模型也已建立；领域资源适配、EUI Console
-和远程控制仍属于已接受的目标演进：
-
-```mermaid
-flowchart TD
-    Id["cell_id<br/>统一类型化 ID"]
-    Permission["cell_permission<br/>通用权限基础"]
-    Storage["cell_storage<br/>跨平台字节存储"]
-    Core["cell_core<br/>ECS + Runtime Control"]
-    DB["db<br/>文档与资源管理"]
-    Domain["Blueprint / Scene / Presentation"]
-    Console["cell_console / remote"]
-    Apps["app/*"]
-
-    Permission --> Id
-    Core --> Id
-    Core --> Permission
+    DB --> Core
     DB --> Id
     DB --> Permission
     DB --> Storage
-    Domain --> Permission
-    Domain --> DB
+
+    EuiComponents --> EUI
+    EuiComponents --> Math
+    EuiControl --> Core
+    EuiControl --> Render
+    EuiWinit --> Core
+    EuiWinit --> EUI
+    EuiWinit --> Input
+    EuiWinit --> Math
+    EuiWinit --> Render
+    Render --> Core
+    Render --> EUI
+    Render --> Input
+    Render --> Math
+    EUI --> Animation
+    EUI --> Input
+    EUI --> Math
+    Animation --> Math
+    Input --> Core
+    Input --> Math
+
+    Blueprint --> Core
+    Math --> Core
+    Perf --> Core
     Console --> Core
-    Apps --> Core
-    Apps --> DB
-    Apps --> Domain
-    Apps --> Console
+    Core --> Id
+    Core --> Permission
+    Semantics --> Id
+    Permission --> Id
 ```
 
-- `cell_id` 统一持久身份格式、生成和类型安全；
-- `cell_permission` 统一身份上下文、能力、作用域、策略和判定器；
-- `cell_storage` 统一虚拟路径和平台字节存储，`db` 在其上实现资源语义；
-- `db` 统一资源身份、对象存储、事务、撤销、版本、依赖和按需加载；
-- 领域模块提供资源编解码和业务操作，`db` 不反向依赖领域实现；
-- `cell_console` 和远程适配器只消费 Control 结构化 API；
-- 应用组合根负责认证、存储后端、领域适配器和 UI 的装配。
+## 分层与职责
 
-详见[统一 ID 系统](id-system.md)、[统一权限系统](permission-system.md)、
-[跨平台存储系统](storage-system.md)、[文档与资源管理系统](document-resource-system.md)、
-[Cell Console 系统](console-system.md)、[Cell 语义系统](semantic-system.md)、
-[ADR-0005](../adr/0005-shared-permission-foundation.md)和
-[ADR-0006](../adr/0006-document-resource-storage.md)。
+| 层级 | 正式模块 | 当前职责 |
+| --- | --- | --- |
+| 身份基础 | `cell_id` | 类型化持久 ID、解析、序列化、确定性与系统生成器 |
+| 权限基础 | `cell_permission` | Principal、能力、作用域、策略、角色关系、判定与审计格式 |
+| 存储基础 | `cell_storage` | 虚拟路径、同步/异步字节存储、范围读取、原子替换及 Desktop、Memory、Package、Web 后端 |
+| 语义协议 | `cell_semantics` | 跨领域 SemanticRef、Snapshot、Action、Diff、Diagnostic 与 Provider 契约 |
+| 通用运行时 | `cell_core` | ECS、运行时设置、观测量、注册命令、来源层、Control 请求/响应和权限交接 |
+| 基础算法 | `math`、`cell_perf` | 数学、几何、网格、算法，以及与应用无关的性能样本和报告格式 |
+| 持久化资源内核 | `db` | Project/Asset 目录、内容寻址 Blob、不可变 Revision、依赖、ChangeSet、History、Checkpoint 和迁移基础 |
+| 项目会话编排 | `cell_project` | ProjectStoreProvider、ProjectSession 端口、单写者、项目命令、领域 Adapter、统一历史、Explorer 投影、外部变化和远程 Gateway 客户端 |
+| 领域运行时 | `blueprint`、`animation` | Blueprint 运行图、执行与调试；平台无关的曲线、补间、序列和调度 |
+| 输入与表现框架 | `input`、`eui`、`render` | 平台输入归一化、保留式 UI、布局与事件、wgpu 场景和绘制能力 |
+| UI 组合与宿主 | `eui_components`、`eui_control`、`eui_winit` | 可复用工作区组件、Control 到宿主策略适配、winit 窗口/Input/GPU 提交与多窗口装配 |
+| 领域编辑器 | `editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab 文档及对应 Project Adapter |
+| Console | `cell_console` | 平台无关的 Console 会话、脱敏历史、补全、搜索、过滤、输出和展示模型 |
+| 产品组合 | `app/*` | 选择平台后端、注册领域 Adapter、装配窗口、命令、项目会话、UI、渲染和产品工作流 |
+| 试炼与示例 | `arena/*`、`examples/*` | 实验、独立交互验证、性能验证、回归和使用向导；不作为正式依赖来源 |
 
-## 已接受的项目会话演进
+详细职责及反向依赖禁令见[模块边界](module-boundaries.md)。
 
-Blueprint、UI 与 Scene 当前仍以独立应用开发。关于后续统一为一个项目工作台、每项目只保留
-一个 ProjectSession、一个 Explorer 和一套项目级事务/撤销历史的详细提案，见
-[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该架构已经批准，但
-`cell_project` 的 M1 契约和 M2 Desktop MetadataOnly 打开、进程内唯一 Session、单写者租约、
-Explorer 投影已经建立；资源写事务、Web 跨 Tab 租约、统一 Explorer 和统一应用仍未实现，当前
-状态以源码和 Cargo 为准。
+## 项目工作台的权威数据流
+
+统一编辑器围绕一个项目级写入边界工作。在一个 `cell_editor` 运行态中，一个打开项目只创建一个
+`ProjectSessionHandle`、一个 Project Browser、一个项目级 OperationHistory 和一个
+EditorRegistry。切换 Blueprint、UI 或 Scene 编辑器不会重新打开项目，也不会复制资源树或撤销栈。
+
+```mermaid
+flowchart LR
+    User["用户输入"]
+    Agent["自动化 / Agent"]
+    Browser["Project Browser\nSource Tree + Asset View"]
+    Editors["Blueprint / UI / Scene Editors"]
+    App["app/cell_editor\n命令与组合"]
+    Store["ProjectStoreProvider\n发现 / 创建 / 打开 / 用户状态"]
+    Session["ProjectSessionHandle\nQuery / Command / Adapter / External"]
+    Policy["Revision + Permission + Validation"]
+    Adapter["领域 Adapter\nSemantic Action"]
+    ChangeSet["ProjectChangeSet"]
+    History["项目级 Undo / Redo / Checkpoint"]
+    DB["db Resource State"]
+    Storage["cell_storage 后端"]
+    Projection["Explorer / Catalog / Semantic Diff"]
+
+    User --> Browser
+    User --> Editors
+    Agent --> App
+    Browser -->|ProjectBrowserAction| App
+    Editors -->|ProjectCommand / SemanticAction| App
+    App --> Store
+    Store --> Session
+    App --> Session
+    Session --> Policy
+    Policy --> Adapter
+    Policy --> ChangeSet
+    Adapter --> ChangeSet
+    ChangeSet --> DB
+    ChangeSet --> History
+    DB --> Storage
+    DB --> Projection
+    History --> Projection
+    Projection --> Browser
+    Projection --> Editors
+    Projection --> Agent
+```
+
+### ProjectStoreProvider
+
+`ProjectStoreProvider` 隔离项目位置和平台差异，负责：
+
+- 列举、创建、打开和删除能力声明；
+- `ProjectLocator::DesktopPath`、`BrowserProject` 和 `RemoteProject` 的类型化路由；
+- 创建或返回统一的 `ProjectSessionHandle`；
+- 保存 Project Browser 等项目级用户状态，但不把这些视图状态写入项目 Undo 历史。
+
+应用不得把原生路径、IndexedDB 数据库名或远程对象键当作一个伪统一文件系统。
+
+### ProjectSession
+
+`ProjectSessionPort` 由四组高层端口组成：
+
+- **Query**：Manifest、Explorer Snapshot、Catalog 和 History 状态；
+- **Command**：带 Revision、权限和事务语义的 `ProjectCommand`；
+- **Adapter**：注册 Blueprint、UI、Scene 等领域适配器；
+- **External**：轮询及重新加载外部变化。
+
+Desktop、Web 和远程 Session 可以采用不同存储、租约和同步策略，但编辑器 Controller 只依赖上述
+端口，不按具体 Session 类型分支执行业务逻辑。
+
+### 命令、事务与历史
+
+Project Browser 的创建、重命名、移动、复制、删除、导入、撤销和重做，以及领域编辑器的结构化
+修改，都应形成 `ProjectCommand` 或受 ProjectSession 约束的 `SemanticAction`。Session 在提交前：
+
+1. 校验目标、名称、路径、依赖和命令参数；
+2. 校验调用 Principal 的能力和作用域；
+3. 校验 expected Revision，拒绝陈旧写入；
+4. 通过领域 Adapter 应用业务规则；
+5. 生成原子、可逆的 `ProjectChangeSet`；
+6. 更新 Resource State、OperationHistory 和投影；
+7. 返回稳定状态码、Diagnostic、Diff 和新 Revision。
+
+撤销/重做属于项目，不属于某个 Widget、Panel、Tab 或编辑器实例。Browser 的导航历史、显隐、滚动、
+Tiles/List 和最大化按钮状态属于用户表现状态，不进入项目事务历史。
+
+## 工程容器与资源模型
+
+Desktop 可编辑工程使用 `.cell/` 目录容器：
+
+```text
+MyProject.cell/
+├── project.json
+├── Content/
+│   ├── UI/
+│   ├── Blueprints/
+│   ├── Documents/
+│   ├── Scenes/
+│   └── Assets/
+└── .cell/
+    ├── catalog.json
+    ├── objects/
+    ├── refs/
+    ├── journal/
+    └── migrations/
+```
+
+核心身份和生命周期如下：
+
+| 对象 | 含义 |
+| --- | --- |
+| `ProjectId` | 工程稳定身份 |
+| `AssetId` | 资源稳定身份；重命名和移动后不变 |
+| `AssetRevisionId` | 一次不可变资源版本 |
+| `BlobId` | 按 SHA-256 内容寻址的二进制对象 |
+| `ProjectRevision` | 当前项目会话的乐观并发版本 |
+| `ProjectChangeSet` | 一次原子、可撤销的项目修改 |
+| `ProjectCheckpointId` | 一组一致资源状态的持久检查点 |
+| `WorkingCopy` | 尚未形成永久资源版本的领域编辑状态 |
+| `Tombstone` | 可由历史恢复的已删除资源或目录信息 |
+
+`Content/` 是作者可识别的源文件外壳，`.cell/` 保存资源目录、对象和恢复数据；可重建缓存进入
+`cache://`，不作为权威项目数据。`.cellarchive` 和 `.cellpack` 的容器种类及扩展名已经定义，
+但完整归档、发布、签名、版本解析和挂载协议仍属于后续工作。
+
+资源内核、工程布局和加载目标分别见[文档与资源管理系统](document-resource-system.md)与
+[工程容器格式](project-container-format.md)。
+
+## 统一编辑器与 Project Browser
+
+`app/cell_editor` 是当前 Blueprint、UI 和 Scene 的统一正式组合根：
+
+- Bottom Panel 中只有一个 `ProjectBrowser`；
+- Primary Side Bar 显示当前领域的 Blueprint Members/Palette、UI Hierarchy 或 Scene Hierarchy；
+- Secondary Side Bar 用作 Inspector；
+- EditorRegistry 按 `AssetKind` 将资源路由到 Blueprint、UI、Scene/Prefab 或通用 Inspector；
+- 所有编辑器共享同一 ProjectSession、Catalog、Revision 和 History；
+- Native 项目 Future 在线程执行器中完成，Web 使用 `spawn_local`，Controller 通过统一队列轮询结果。
+
+Project Browser v2 当前已经提供：
+
+- 可分别显隐的 Source Tree 与 Asset View；
+- 两列同显时，Tree 只显示 source 与目录，Asset View 显示 CurrentLocation 的直接子项；
+- 面包屑、前进、后退和向上导航；
+- Tiles/List 视图和共享多选；
+- 单击只选择，双击或 Enter 才进入目录或打开资源；
+- 内联重命名、两阶段删除、右键菜单和程序化 Duplicate/Drop/Import Action；
+- 同一 Browser 实例在 Bottom Panel 与 Workbench 最大化几何之间切换；
+- 多 source、Library/Package origin 和只读 capability 数据模型。
+
+当前尚未闭环：
+
+- 真实指针拖放、全局 DragPreview 和外部文件接收；
+- 搜索、真实缩略图、用户可调缩略图尺寸和可见项虚拟化；
+- Library/Package 的实际后端、发布、版本解析和挂载；
+- 大目录分页、增量子树查询和跨启动完整 Workbench/Panel 几何持久化。
+
+详细行为见[项目会话、单一 Project Browser 与统一事务系统](project-session-explorer.md)和
+[Project Browser 产品规范](../product/ui/project-explorer.md)。
+
+## EUI、输入与渲染边界
+
+EUI 使用 retained state。Widget 拥有交互与表现状态，`UiScene` 负责焦点、命中、Overlay、事件路由、
+布局、脏标记和 Mesh 生成；应用消费与 Widget 解耦的 `UiAction`，不从绘制几何反推业务操作。
+
+```mermaid
+flowchart LR
+    Platform["winit / Browser Events"]
+    Input["input::UiInputFrame"]
+    Runtime["eui::UiRuntime / UiScene"]
+    Actions["UiAction"]
+    App["应用命令与领域状态"]
+    Mesh["UiMesh"]
+    Render["render / UiMeshRenderer"]
+    GPU["wgpu Device + Surface"]
+
+    Platform --> Input
+    Input --> Runtime
+    Runtime --> Actions
+    Actions --> App
+    App --> Runtime
+    Runtime --> Mesh
+    Mesh --> Render
+    Render --> GPU
+```
+
+职责边界：
+
+- `input` 把平台输入归一化为帧快照，不拥有业务命令；
+- `eui` 不拥有 ProjectSession、领域文档或平台窗口；
+- `eui_components` 只消费 ViewModel 和输出 Action，不直接依赖领域服务；
+- `eui_winit` 拥有窗口、IME、剪贴板、帧调度、Surface 和 GPU 提交装配；
+- `render` 拥有 GPU 上下文、场景和绘制资源，不拥有项目持久化和编辑器业务规则；
+- `editor`、`ui_editor` 和 `scene_editor` 保持平台无关，不创建窗口或 wgpu Surface。
+
+## 语义层与 Agent 边界
+
+`cell_semantics` 是人类 UI、测试、自动化和大模型共享的跨领域协议。领域模型仍然拥有业务规则，
+语义层只提供稳定引用、快照、Affordance、类型化 Action、Diff 和 Diagnostic。
+
+推荐调用链为：
+
+```text
+observe
+  -> affordances
+  -> validate / dry-run
+  -> apply(expected_revision)
+  -> diff / undo / trace
+```
+
+Blueprint、UI 和 Scene 通过领域 Adapter 接入 ProjectSession。Agent 不应通过屏幕坐标、显示文字、
+私有字段或直接文件写入修改系统；它必须使用权限过滤后的语义快照和受约束 Action，并接受与人工操作
+相同的权限、Revision、事务和审计边界。
+
+当前已建立公共语义协议和领域接入基础；独立的生产 Agent 编排、长期记忆、任务 Graph、评测和远程
+工具治理尚未形成正式 Workspace crate，应由应用层在语义与权限边界之上逐步装配。
+
+详见[Cell 语义系统](semantic-system.md)。
+
+## Runtime Control 与 Console
+
+`cell_core::control` 是运行时设置、只读观测量和注册命令的唯一控制语义来源。设置按来源层合成：
+
+```text
+Default < Project < Platform < User < CommandLine < Session < CodeOverride
+```
+
+Core 负责稳定 Setting/Command ID、约束、权限、结构化请求/响应、事件和设置快照交接，但不执行文件
+I/O、网络传输、任意 Shell 或 UI。
+
+`cell_console` 是平台无关的交互前端，负责脱敏历史、补全、输出、搜索、过滤和会话目标；
+`eui_components::ConsoleDrawer` 提供服务无关的 EUI 表现，`arena/console` 和
+`arena/cell_eui_console` 提供验证入口。`eui_control` 当前提供 Control 到宿主帧策略的正式适配。
+
+远程 Control 协议、认证、限流和 WebSocket 传输仍处于目标设计阶段；不得绕过 Core 权限，也不得提供
+任意系统 Shell。详见[运行时控制系统](runtime-control.md)和[Cell Console 系统](console-system.md)。
+
+## 平台实现
+
+| 平台 | 项目与存储 | UI/窗口 | 当前边界 |
+| --- | --- | --- | --- |
+| macOS | 原生 `.cell/` Workspace、DesktopFsStorage、进程级单写者租约 | winit + wgpu；原生全局菜单；原生辅助窗口 | 首要 Desktop 交互基准，重点验证触控板、IME、窗口与菜单 |
+| Windows | 与 macOS 共用 Desktop 项目、Widget、命令和多窗口协议 | EUI Title Bar Menu、系统标题栏、原生辅助窗口 | 不从“非 Web”推断 macOS 专属菜单能力 |
+| Web | IndexedDB 逻辑 ProjectId、WebStorage、OPFS 镜像/回退、Web Locks 与 generation channel | 单 Canvas；EUI Title Bar Menu；`spawn_local` | 不拥有可复用的原生目录路径；Floating View 请求保留在原 Group |
+| Remote Project | `RemoteProjectStoreProvider`、HTTP REST v1、统一 Session 缓存 | 复用当前应用 UI | 客户端协议和 HTTP 实现已完成；生产服务、账户和部署地址尚未接入 |
+
+Desktop 与 Web 共享领域文档、项目命令、EUI 组件和编辑器逻辑；平台差异必须留在 Provider、Session、
+Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-model.md)，远程项目协议见
+[远程项目 Gateway 与会话协议](remote-project-gateway.md)。
+
+## 当前成熟度
+
+| 范围 | 状态 | 当前结论 |
+| --- | --- | --- |
+| 类型化 ID、权限、虚拟存储 | 已实现 | 已形成低层基础 crate 和明确反向依赖禁令 |
+| Resource Catalog、Blob、Revision、ChangeSet、History、Checkpoint | 已实现基础 | 高级迁移、派生产物、发布包和大文件分块仍需继续完善 |
+| Desktop ProjectSession | 已实现 | 支持可写会话、Registry、单写者租约、事务、历史和外部变化检测 |
+| Web ProjectSession | 已实现基础 | IndexedDB/WebStorage、Web Locks、generation channel 与统一异步调用已接入 |
+| 远程 Project 客户端 | 已实现客户端 | REST v1、错误映射和 Session 缓存已建立；生产服务未部署 |
+| Blueprint/UI/Scene Project Adapter | 已实现基础 | 已接统一 Session；各领域完整编辑体验仍持续演进 |
+| `app/cell_editor` 统一组合根 | 已实现基础 | 一个 Session、Browser、History 和 EditorRegistry 已接通 |
+| Project Browser v2 | 已实现核心 | 导航、多选、重命名、删除、上下文菜单和状态恢复已接入；真实 DnD、搜索、缩略图和虚拟化未完成 |
+| EUI retained runtime 与 wgpu 宿主 | 已实现基础 | 布局、事件、Overlay、焦点、Mesh 缓存和平台宿主持续优化 |
+| Runtime Control 与本地 Console | 已实现基础 | Core、ConsoleSession、终端和 EUI Drawer 已有；远程控制未实现 |
+| 语义协议与 Agent 接口基础 | 已实现协议 | 领域 Action 与 Diff 基础已建立；生产 Agent 编排和评测体系未完成 |
+| `.cellarchive` / `.cellpack`、Library 挂载 | 规划中 | 类型和目标边界已定义，完整发布与挂载协议尚未落地 |
+| 多用户实时协作 | 规划中 | 当前采用单写者和 Revision 冲突模型，不宣称实时协作能力 |
+
+## 不可破坏的模块边界
+
+- `cell_id` 不依赖其它 Cell crate。
+- `cell_permission` 只依赖 `cell_id`；不包含登录、网络、存储或领域词汇。
+- `cell_storage` 不拥有 Asset、Revision、权限或领域格式。
+- `cell_semantics` 不执行领域操作，不依赖 UI、存储、权限或应用。
+- `cell_core` 只依赖 ID 与权限基础，不反向依赖数学、UI、渲染、Blueprint 或平台 API。
+- `db` 可以持久化权限策略，但不拥有 ProjectSession、活动编辑器、Widget、网络或领域执行。
+- `cell_project` 不依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现；领域能力通过 Adapter 注入。
+- `blueprint` 不依赖 `editor`；运行时图不引用画布表现类型。
+- `eui_components` 不依赖 `eui_winit`、领域服务、`app/*` 或 `arena/*`。
+- `editor`、`ui_editor` 和 `scene_editor` 不拥有窗口、Surface 或平台事件循环。
+- `app/*` 是依赖装配和平台生命周期的唯一组合层。
+- 正式 crate 不依赖 `arena/*` 或 `examples/*`；试验成熟后先提升到正式 crate，再由应用组合。
+- 共享代码默认保持 Desktop 与 `wasm32-unknown-unknown` 兼容；平台专属能力必须使用窄 `cfg` 隔离。
+
+新增跨 crate 依赖前，必须同时更新[依赖规则](dependencies.md)，说明责任归属、替代方案和
+Desktop/Web 影响。
+
+## 验证边界
+
+基础验证命令：
+
+```bash
+python3 scripts/check_docs.py
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --no-deps -- -D warnings
+cargo test --workspace --all-targets
+cargo check -p cell_editor --target wasm32-unknown-unknown
+git diff --check
+```
+
+验证声明必须区分：
+
+- Native/Wasm 编译是否通过；
+- 自动化测试是否通过；
+- Desktop 窗口或浏览器页面是否真实启动；
+- GUI 视觉和交互是否实际检查；
+- 生成物、持久化文件和恢复路径是否验证。
+
+原生编译不证明 Web 可用，wasm 编译不证明浏览器页面完成加载，进程启动也不证明 GUI 交互正确。
+构建与测试要求见[构建与测试](../development/build-and-test.md)。
+
+## 详细文档
+
+- [模块边界](module-boundaries.md)
+- [依赖规则](dependencies.md)
+- [平台模型](platform-model.md)
+- [统一 ID 系统](id-system.md)
+- [统一权限系统](permission-system.md)
+- [跨平台存储系统](storage-system.md)
+- [文档与资源管理系统](document-resource-system.md)
+- [项目会话、单一 Project Browser 与统一事务系统](project-session-explorer.md)
+- [远程项目 Gateway 与会话协议](remote-project-gateway.md)
+- [Cell 语义系统](semantic-system.md)
+- [运行时控制系统](runtime-control.md)
+- [Cell Console 系统](console-system.md)
+- [架构决策记录](../adr/README.md)

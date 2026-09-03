@@ -10,6 +10,7 @@ mod console_drawer;
 mod declarative;
 mod editor_workspace;
 mod log_view;
+mod project_browser;
 mod project_explorer;
 mod side_bar_host;
 mod stat_overlay;
@@ -20,7 +21,7 @@ mod workbench_bar;
 
 pub use activity_bar::{
     ActivityBadge, ActivityBar, ActivityBarState, ActivityBarStyle, ActivityBarStylePatch,
-    ActivityGroup, ActivityIcon, ActivityItem,
+    ActivityGroup, ActivityIcon, ActivityItem, ActivityTarget,
 };
 pub use command_input::{CommandInput, CommandSuggestion};
 pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
@@ -29,6 +30,12 @@ pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
+pub use project_browser::{
+    ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation,
+    ProjectBrowserModelError, ProjectBrowserSource, ProjectBrowserSourceCapabilities,
+    ProjectBrowserSourceModel, ProjectBrowserSourceOrigin, ProjectBrowserState,
+    ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
+};
 pub use project_explorer::{
     ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerImportFile,
     ProjectExplorerItem, ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel,

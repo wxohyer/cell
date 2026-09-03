@@ -1,14 +1,13 @@
-use eui::TreeViewState;
 use eui_components::{
-    ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
+    ProjectBrowserState, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerItem,
     ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::DesktopProjectStoreProvider;
 use cell_project::{
-    EXPLORER_VIEW_STATE_KEY, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
-    ProjectCreateRequest, ProjectEntryKind, ProjectEntryRef, ProjectEntryState, ProjectErrorCode,
+    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
+    ProjectEntryKind, ProjectEntryRef, ProjectEntryState, ProjectErrorCode,
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile, ProjectLocator,
     ProjectSessionErrorCode, ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort,
     ProjectSessionPortError, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle,
@@ -24,12 +23,15 @@ use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
 use crate::project_task_host::{ProjectTaskDispatch, ProjectTaskHost};
 
+const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
+const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
+
 pub struct ProjectController {
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
-    restored_tree_state: Option<TreeViewState>,
+    restored_browser_state: Option<ProjectBrowserState>,
     #[cfg(target_arch = "wasm32")]
     web: WebProjectRuntime,
     editor_registry: EditorRegistry,
@@ -56,6 +58,7 @@ pub struct ProjectControllerOutcome {
     pub model_changed: bool,
     pub finish_rename: bool,
     pub project_list_changed: bool,
+    pub restore_browser_state: bool,
     pub error_code: Option<ProjectControllerErrorCode>,
 }
 
@@ -82,7 +85,7 @@ enum ProjectTaskEvent {
         session: ProjectSessionHandle,
         projects: Vec<ProjectStoreRecord>,
         label: String,
-        tree_state: Option<TreeViewState>,
+        browser_state: Option<ProjectBrowserState>,
     },
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
@@ -111,7 +114,7 @@ impl ProjectController {
                 session: None,
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
-                restored_tree_state: None,
+                restored_browser_state: None,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
@@ -128,7 +131,7 @@ impl ProjectController {
                 session: None,
                 provider: None,
                 tasks: ProjectTaskHost::new(),
-                restored_tree_state: None,
+                restored_browser_state: None,
                 web: WebProjectRuntime::new(),
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
@@ -231,7 +234,7 @@ impl ProjectController {
                             label: format!("创建项目 · {}", session.manifest().name),
                             session,
                             projects: Vec::new(),
-                            tree_state: None,
+                            browser_state: None,
                         },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
@@ -285,17 +288,17 @@ impl ProjectController {
                 {
                     Ok(session) => {
                         let project = session.manifest().project_id;
-                        let tree_state = provider
-                            .read_user_state(project, EXPLORER_VIEW_STATE_KEY)
+                        let browser_state = provider
+                            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
                             .await
                             .ok()
                             .flatten()
-                            .and_then(|bytes| decode_tree_state(&bytes));
+                            .and_then(|bytes| decode_browser_state(&bytes));
                         ProjectTaskEvent::ProjectOpened {
                             label: format!("{label} · {}", session.manifest().name),
                             session,
                             projects: Vec::new(),
-                            tree_state,
+                            browser_state,
                         }
                     }
                     Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
@@ -455,20 +458,20 @@ impl ProjectController {
         }
     }
 
-    pub fn restored_tree_state(&self) -> Option<TreeViewState> {
-        self.restored_tree_state.clone()
+    pub fn restored_browser_state(&self) -> Option<ProjectBrowserState> {
+        self.restored_browser_state.clone()
     }
 
-    pub fn save_tree_state(&self, state: &TreeViewState) {
+    pub fn save_browser_state(&self, state: &ProjectBrowserState) {
         if let (Some(provider), Some(session), Ok(bytes)) = (
             self.provider.clone(),
             self.session.as_ref(),
-            encode_tree_state(state),
+            encode_browser_state(state),
         ) {
             let project = session.manifest().project_id;
             self.tasks.dispatch_detached(move || async move {
                 let _ = provider
-                    .write_user_state(project, EXPLORER_VIEW_STATE_KEY, bytes)
+                    .write_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY, bytes)
                     .await;
             });
         }
@@ -845,7 +848,7 @@ impl ProjectController {
                 session,
                 projects,
                 label,
-                tree_state,
+                browser_state,
             } => {
                 let already_open = self.session.as_ref().is_some_and(|current| {
                     current.manifest().project_id == session.manifest().project_id
@@ -862,7 +865,7 @@ impl ProjectController {
                 {
                     let _ = projects;
                 }
-                self.restored_tree_state = tree_state;
+                self.restored_browser_state = browser_state;
                 self.clipboard = None;
                 self.refresh();
                 ProjectControllerOutcome {
@@ -873,6 +876,7 @@ impl ProjectController {
                     },
                     model_changed: true,
                     project_list_changed: cfg!(target_arch = "wasm32"),
+                    restore_browser_state: true,
                     ..ProjectControllerOutcome::default()
                 }
             }
@@ -1006,7 +1010,7 @@ impl ProjectController {
                             let label = format!("创建项目 · {}", session.manifest().name);
                             ProjectTaskEvent::ProjectOpened {
                                 label,
-                                tree_state: None,
+                                browser_state: None,
                                 session,
                                 projects,
                             }
@@ -1037,18 +1041,18 @@ impl ProjectController {
                 {
                     Ok(session) => match provider.list_projects().await {
                         Ok(projects) => {
-                            let tree_state = provider
-                                .read_user_state(project, EXPLORER_VIEW_STATE_KEY)
+                            let browser_state = provider
+                                .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
                                 .await
                                 .ok()
                                 .flatten()
-                                .and_then(|bytes| decode_tree_state(&bytes));
+                                .and_then(|bytes| decode_browser_state(&bytes));
                             let label = format!("打开项目 · {}", session.manifest().name);
                             ProjectTaskEvent::ProjectOpened {
                                 label,
                                 session,
                                 projects,
-                                tree_state,
+                                browser_state,
                             }
                         }
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
@@ -1226,24 +1230,21 @@ fn item_state(state: ProjectEntryState) -> ProjectExplorerItemState {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoredExplorerViewState {
-    selected_key: Option<String>,
-    expanded_keys: Vec<String>,
+struct StoredProjectBrowserViewState {
+    schema_version: u32,
+    state: ProjectBrowserState,
 }
 
-fn encode_tree_state(state: &TreeViewState) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(&StoredExplorerViewState {
-        selected_key: state.selected_key.clone(),
-        expanded_keys: state.expanded_keys.clone(),
+fn encode_browser_state(state: &ProjectBrowserState) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec(&StoredProjectBrowserViewState {
+        schema_version: PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION,
+        state: state.clone(),
     })
 }
 
-fn decode_tree_state(bytes: &[u8]) -> Option<TreeViewState> {
-    let state = serde_json::from_slice::<StoredExplorerViewState>(bytes).ok()?;
-    Some(TreeViewState {
-        selected_key: state.selected_key,
-        expanded_keys: state.expanded_keys,
-    })
+fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
+    let stored = serde_json::from_slice::<StoredProjectBrowserViewState>(bytes).ok()?;
+    (stored.schema_version == PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION).then_some(stored.state)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1296,7 +1297,7 @@ mod tests {
             session: Some(session),
             provider: Some(provider),
             tasks: ProjectTaskHost::new(),
-            restored_tree_state: None,
+            restored_browser_state: None,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,

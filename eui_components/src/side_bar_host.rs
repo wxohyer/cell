@@ -13,13 +13,15 @@ pub struct SideBarPageInfo {
     pub key: String,
     pub title: String,
     pub icon: Option<ActivityIcon>,
+    pub movable: bool,
 }
 
-/// A movable Side Bar page with its retained widget content.
+/// A Side Bar page with its retained widget content.
 pub struct SideBarPage {
     pub key: String,
     pub title: String,
     pub icon: Option<ActivityIcon>,
+    pub movable: bool,
     views: Vec<SideBarView>,
 }
 
@@ -96,6 +98,7 @@ impl SideBarPage {
             key: key.clone(),
             title: title.clone(),
             icon: None,
+            movable: true,
             views: vec![SideBarView::new(key, title, content)],
         }
     }
@@ -115,11 +118,17 @@ impl SideBarPage {
         self
     }
 
+    pub fn with_movable(mut self, movable: bool) -> Self {
+        self.movable = movable;
+        self
+    }
+
     pub fn from_view(view: SideBarView) -> Self {
         Self {
             key: view.key.clone(),
             title: view.title.clone(),
             icon: view.icon.clone(),
+            movable: true,
             views: vec![view],
         }
     }
@@ -926,6 +935,7 @@ impl SideBarHost {
             key,
             title,
             icon,
+            movable,
             mut views,
         } = page;
         if let Some(view) = views.first_mut()
@@ -950,6 +960,7 @@ impl SideBarHost {
                 key,
                 title: presentation_title,
                 icon: presentation_icon,
+                movable,
             },
         );
         self.layout_dirty = true;
@@ -959,6 +970,9 @@ impl SideBarHost {
 
     pub fn take_page(&mut self, key: &str) -> Option<SideBarPage> {
         let index = self.pages.iter().position(|page| page.key == key)?;
+        if !self.pages[index].movable {
+            return None;
+        }
         let tab = self
             .tabs
             .pages()
@@ -978,11 +992,15 @@ impl SideBarHost {
             key: info.key,
             title,
             icon: info.icon,
+            movable: info.movable,
             views,
         })
     }
 
     pub fn can_merge_into(&self, key: &str) -> bool {
+        if !self.page_is_movable(key) {
+            return false;
+        }
         self.tabs
             .pages()
             .iter()
@@ -995,6 +1013,9 @@ impl SideBarHost {
         page: SideBarPage,
         placement: SideBarViewPlacement,
     ) -> bool {
+        if !page.movable || !self.page_is_movable(key) {
+            return false;
+        }
         let Some(target) = self
             .tabs
             .pages_mut()
@@ -1133,6 +1154,7 @@ impl SideBarHost {
             .iter()
             .find(|page| page.content().id() == target)?;
         let container_key = page.key()?;
+        self.page_is_movable(container_key).then_some(())?;
         let stack = page.content().as_any().downcast_ref::<SideBarViewStack>()?;
         let (_, view) = stack.view_header_at(position)?;
         Some((container_key, view.key.as_str(), view.title.as_str()))
@@ -1152,6 +1174,7 @@ impl SideBarHost {
     }
 
     pub(crate) fn take_view(&mut self, container_key: &str, view_key: &str) -> Option<SideBarView> {
+        self.page_is_movable(container_key).then_some(())?;
         let view = self
             .tabs
             .pages_mut()
@@ -1175,6 +1198,9 @@ impl SideBarHost {
         index: usize,
         view: SideBarView,
     ) -> bool {
+        if !self.page_is_movable(container_key) {
+            return false;
+        }
         let inserted = self
             .tabs
             .pages_mut()
@@ -1196,6 +1222,13 @@ impl SideBarHost {
 
     pub fn pages(&self) -> &[SideBarPageInfo] {
         &self.pages
+    }
+
+    pub fn page_is_movable(&self, key: &str) -> bool {
+        self.pages
+            .iter()
+            .find(|page| page.key == key)
+            .is_some_and(|page| page.movable)
     }
 
     pub fn active_key(&self) -> Option<&str> {
@@ -1285,6 +1318,7 @@ impl SideBarHost {
             .iter()
             .find(|page| page.id() == id)
             .and_then(TabPage::key)
+            .filter(|key| self.page_is_movable(key))
             .map(|key| (index, key))
     }
 
@@ -1576,6 +1610,36 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["outline", "explorer"]
         );
+    }
+
+    #[test]
+    fn non_movable_page_rejects_take_merge_and_nested_view_moves() {
+        let mut host = SideBarHost::new();
+        assert!(
+            host.insert_page(
+                0,
+                SideBarPage::new("project", "PROJECT", Box::new(Label::new("assets")))
+                    .with_movable(false),
+            )
+        );
+        assert!(host.insert_page(
+            1,
+            SideBarPage::new("output", "OUTPUT", Box::new(Label::new("logs"))),
+        ));
+
+        assert!(!host.page_is_movable("project"));
+        assert!(host.take_page("project").is_none());
+        assert!(!host.can_merge_into("project"));
+        assert!(host.take_view("project", "project").is_none());
+
+        let output = host.take_page("output").unwrap();
+        assert!(!host.merge_page_into("project", output, SideBarViewPlacement::Bottom));
+        assert_eq!(host.pages().len(), 1);
+
+        let locked = SideBarPage::new("locked", "LOCKED", Box::new(Label::new("locked")))
+            .with_movable(false);
+        assert!(!host.merge_page_into("project", locked, SideBarViewPlacement::Bottom));
+        assert_eq!(host.view_count("project"), Some(1));
     }
 
     #[test]

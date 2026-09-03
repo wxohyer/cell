@@ -1,28 +1,32 @@
-# Cell Project Explorer 产品规范
+# Cell Project Browser 产品规范
 
 ## 元数据
 
-- 状态：`implemented`
-- 最后更新：2026-08-31
+- 状态：`implemented-core`（核心浏览、重命名、两阶段删除和右键菜单已实现；DnD 与性能能力见后续计划）
+- 最后更新：2026-09-03
 - 目标平台：macOS / Windows / Linux / Web
-- 目标区域：Workbench Primary Side Bar
-- 默认宽度：260 px
-- 关联架构：[项目会话、单一 Explorer 与统一事务系统](../../architecture/project-session-explorer.md)
+- 默认区域：Workbench Bottom Panel
+- 默认高度：280 logical px；同一运行态最大化还原原几何，跨启动 Panel 高度/完整布局尚未持久化
+- 关联架构：[项目会话、单一 Project Browser 与统一事务系统](../../architecture/project-session-explorer.md)
 - 关联设计系统：[UI 设计系统](design-system.md)
 - 关联 ADR：[ADR-0017](../../adr/0017-project-session-single-explorer.md)
-- 参考：VS Code Explorer 的空间组织和文件操作逻辑
+- 主要参考：[Unity Project 窗口两列模式](https://docs.unity3d.com/cn/current/Manual/ProjectView.html)
 
-本文是已批准的 UI 行为规范。M3/M4 已实现 `ProjectExplorer`、TreeView 扩展、资源事务和三个
-Arena 独立应用接入；领域编辑器与统一应用仍以 crate README、Cargo 和实际源码为准。
+本文取代旧版“Primary Side Bar 中的全文件 Project Explorer”表现规则。当前
+`ProjectBrowser` 已实现两列浏览、分别显隐、目录导航、Tiles/List、选择/打开分离以及同实例
+最大化，并已接入 `cell_editor`。`ProjectExplorer` v1、项目事务和 `ProjectSession` 仍是迁移
+基线；搜索、用户可调缩略图、可见项虚拟化、真实指针拖放和外部文件接收尚未完成，不能从已有
+底层命令或辅助方法推断为可用 GUI 能力。
 
 ## 目标
 
-- 一个项目工作台只显示一个 Explorer；
-- 在 Blueprint、UI、Scene Arena 试炼应用和统一 `cell_editor` 中提供一致的项目资源浏览和操作；
+- 一个项目工作台只有一个 `ProjectBrowser`、一个 `ProjectSession` 和一条项目级 History；
+- 采用 Unity 风格的两列结构：左侧 `Source Tree` 负责来源与目录，右侧 `Asset View` 负责当前目录内容；
+- 默认停靠 Bottom Panel，把 Primary Side Bar 留给 Scene、UI、Blueprint 等当前编辑器的业务结构；
+- Source Tree 与 Asset View 可以分别显示或隐藏，不因布局切换复制 Browser 或业务状态；
 - 使用项目快照与稳定资源 ID，不把 Widget Tree 当作权威数据；
-- 所有修改输出语义 Action，并由项目事务系统执行；
-- 保留 VS Code Explorer 的熟悉性，同时表达 Cell 的类型化资源；
-- 在大项目中支持 MetadataOnly、延迟子树和增量更新。
+- 所有资源修改输出语义 Action，并由 `ProjectSession` 事务执行；
+- 为未来只读 Library / Package source 保留统一的浏览和使用入口。
 
 ## 非目标
 
@@ -30,57 +34,88 @@ Arena 独立应用接入；领域编辑器与统一应用仍以 crate README、C
 - 不保存项目正文、Undo 历史或权限策略；
 - 不决定资源使用哪个具体编辑器打开；
 - 不显示 `.cell/objects`、journal 和缓存等内部实现；
-- 不与三个应用共享完整 Workbench 页面布局文件。
+- 不与三个应用共享完整 Workbench 页面布局文件；
+- 本规范不宣称 Library 后端、包发布格式、版本解析或挂载协议已经实现。
 
-## 空间结构
+## Workbench 位置与空间结构
 
 ```text
-┌────────────────────────────────────┐
-│ EXPLORER  F+ A+ R D X ← → C ↻    │ 35 px
-├────────────────────────────────────┤
-│ ▼ MyProject.cell                   │
-│   ▼ UI                             │
-│       MainMenu.eui                 │
-│       LoginPanel.eui        ●      │
-│   ▼ Blueprints                     │
-│       PlayerController.blueprint   │
-│   ▼ Scenes                         │
-│       Main.scene                   │
-│   ▼ Assets                         │
-│     ▸ Models                       │
-│     ▸ Materials                    │
-│     ▸ Images                       │
-│                                    │
-└────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────┐
+│ PROJECT  ←  →  ↑  Project / Assets / Materials       T A  ▦ ≡ ⛶ ↻ │
+├───────────────────┬────────────────────────────────────────────────┤
+│ Source Tree       │ Asset View                                     │
+│ ▼ Project         │ [Folder] Shared   [Mat] Metal   [Tex] Normal  │
+│   ▸ Scenes        │ [Mat] Glass       [Model] Robot                │
+│   ▸ Blueprints    │                                                │
+│   ▸ UI            │                                                │
+│   ▼ Assets        │                                                │
+│     ▸ Models      │                                                │
+│     ▸ Materials   │                                                │
+│     ▸ Textures    │                                                │
+└───────────────────┴────────────────────────────────────────────────┘
 ```
 
-顶部工具栏：
+Project Browser 默认是 Bottom Panel 中的 `Project` View。Activity Bar 的 Project 入口负责打开、
+聚焦或折叠该 Panel；它不在 Primary Side Bar 创建第二份项目树。当前 Browser 工具栏提供：
 
-1. 新建文件夹、新建通用资源；
-2. 重命名、复制、二次确认删除；
-3. 项目级 Undo/Redo；
-4. Collapse All 与刷新。
+- 前进、后退、向上和面包屑；
+- Source Tree 显隐；
+- Asset View 显隐；
+- Tiles / List 切换；
+- 最大化/还原；
+- 刷新当前项目投影。
 
-首版以紧凑文字符号保证字体可用性；类型菜单、过滤、显示系统文件和 Reveal Native 仍属于后续
-More 菜单。
+当前没有搜索/过滤输入，也没有面向用户的缩略图尺寸滑杆。Tile 尺寸只能由声明式样式配置，运行时
+缩放属于后续计划。
 
-第一版不显示 VS Code 的 Open Editors 分组；打开资源由 Workbench Editor Tab 表达，避免同一信息
-重复出现。后续如需要最近打开资源，单独评审。
+最大化只改变 Workbench 几何：Project Browser 占满整个 Workbench bounds；Title Bar、Status Bar、
+Activity Bar、两侧 Side Bar 和 Editor Area 都变为零几何。还原后恢复此前 Panel 高度和各区域显隐。
+整个过程保留同一个 Browser Widget、ViewModel、CurrentLocation、Selection、NavigationHistory、
+Session 和 History；“最大化”不是操作系统窗口全屏，也不创建另一份资源视图。
 
-## 树投影
+## 两层表现与显隐组合
 
-默认视觉树将物理 `Content/` 扁平到项目根：
+### 两列模式
+
+Source Tree 与 Asset View 同时显示时：
+
+- Source Tree 只显示 source root 和文件夹，不显示具体资源文件；
+- 单击 Tree 文件夹更新 `CurrentLocation`、面包屑和 Asset View；
+- Asset View 显示 `CurrentLocation` 的直接子文件夹和直接资源，不递归混入后代；
+- 同一资源不会同时出现在 Tree 和 Asset View。
+
+### Asset View 单列模式
+
+隐藏 Source Tree 后，面包屑、前进、后退和 Asset View 中的文件夹承担完整目录导航。Tree 的展开与
+滚动状态保留，重新显示时不重建 Browser。
+
+### Source Tree 单列模式
+
+隐藏 Asset View 后，Source Tree 退化为紧凑的一列浏览：展开目录时可以显示其中资源叶子，以保证
+仍能选择和打开资源。资源叶子只在 Asset View 隐藏时出现，不制造双列重复信息。
+
+Source Tree 与 Asset View 的显隐是 Browser 内部表现状态；Project Panel 的显隐属于 Workbench。
+两列都隐藏时保留 Browser 工具栏和恢复入口，推荐直接折叠 Project Panel。
+
+## Source 与目录投影
+
+项目 source 默认将物理 `Content/` 扁平到项目根：
 
 ```text
-MyProject.cell/
-├── UI/
-├── Blueprints/
-├── Documents/
+Project/
 ├── Scenes/
+├── Blueprints/
+├── UI/
+├── Documents/
 └── Assets/
+    ├── Models/
+    ├── Materials/
+    ├── Textures/
+    ├── Prefabs/
+    └── Animations/
 ```
 
-默认隐藏：
+Browser 只显示项目实际存在的目录，不为缺失分类生成虚假节点。默认隐藏：
 
 - `project.json`；
 - `.cell/`；
@@ -88,347 +123,219 @@ MyProject.cell/
 - `cache://`、`temp://` 和派生产物；
 - 应用私有恢复和平台元数据。
 
-“显示系统文件”只提供高级只读检查，不允许用户绕过项目命令直接编辑内部数据。
+“显示系统文件”是后续可能提供的高级只读检查能力，当前没有对应开关；未来实现时也不得允许用户
+绕过项目命令直接编辑内部数据。
 
-## 节点模型
+## 展示模型与身份
+
+Browser 的概念模型分为 source、目录和资源三层：
 
 ```text
-ProjectExplorerItem
+ProjectBrowserSource
+├── source_key
+├── display_name
+├── origin
+├── capabilities
+└── root_location
+
+ProjectBrowserEntry
 ├── stable_key
-├── parent_key
+├── source_key
+├── parent_location
 ├── display_name
 ├── relative_path
 ├── kind
 ├── status
-├── capabilities
-├── children_state
-└── secondary_text
+└── capabilities
 ```
 
-节点类型：
+- 项目根使用 `ProjectId`；
+- 受管资源使用 `AssetId`；
+- 文件夹第一阶段使用 `source_key + 规范化相对路径`；
+- Loading、Error、Importing 等临时项使用 Session key；
+- 不同 source 的 ID 不能仅靠相对路径比较，以免未来库资源与项目资源冲突。
 
-- Project Root；
-- Folder；
-- Blueprint；
-- UI Document；
-- Scene；
-- Code；
-- Model；
-- Material；
-- Texture / Image；
-- Font；
-- Audio；
-- Presentation / Document；
-- Generic Binary；
-- Loading / Error / Conflict 占位。
+资源类型包括 Blueprint、UI Document、Scene、Prefab、Code、Model、Material、Texture/Image、
+Animation、Font、Audio、Document 和 Generic Binary。资源类型由 `AssetKind` 决定，扩展名只作为
+导入提示。
 
-受管资源的 stable key 使用 `AssetId`。文件夹第一阶段使用规范化相对路径，重命名事务必须迁移
-Explorer 视图状态；只有出现文件夹引用、独立 ACL 或跨会话稳定身份需求后才引入持久
-`DirectoryId`。
+## 视觉与排序
 
-## 行视觉
+Source Tree 沿用 EUI 既有 TreeView、Theme、间距和 Focus 规则，不引入独立视觉语言：
 
-| 属性 | 建议值 |
-| --- | ---: |
-| 行高 | 24 px |
-| 左右 Padding | 6 px |
-| 每层缩进 | 8 px |
-| 展开箭头 | 12 px |
-| 类型图标 | 16 px |
-| 图标与文字外部间距 | 3 px |
-| 状态 Badge | 6–8 px 或紧凑文字 |
-| 焦点框 | Theme Focus，1 px |
+- 行高 24 logical px，类型图标 16 logical px；
+- 文件夹使用 Chevron 表达折叠，Hover、Selected 和 Focus 采用现有 Workbench token；
+- Source Tree 可显示来自现有条目状态的简洁 Badge；Asset View 的完整状态标记尚未补齐；
+- Browser 专用的完整路径/类型 Tooltip 尚未实现；
+- 资源 Drop Target 与全局 DragPreview 尚未接入当前 Browser 的指针交互。
 
-规则：
-
-- 项目根使用 `project-identity-thumbnail.svg`；
-- 文件夹使用向右/向下 Chevron 表达折叠/展开；叶子资源不预留空 Chevron，只显示层级引导线、类型图标和名称；
-- 项目根直属的第一级不显示竖线；从第二级开始，同级节点的竖向层级线跨行连续，嵌套节点同时保留祖先层级线；
-- 同一级的 Chevron 与资源图标使用同一个 16 px 指示槽，文字起点也对齐；下一级指示槽左边缘与上一级中心对齐，竖线到下一级图标中心保持 8 px；
-- Hover 和 Selected 行保持整行反馈，但使用 4 px 小圆角软化边缘；
-- 文件夹区分 closed/open，但不使用固定业务颜色；
-- 资源图标由 `AssetKind` 决定，扩展名只作为导入提示；
-- 文件夹优先，其余按名称自然排序；
-- 选中行使用 Field/Selected Surface，当前键盘焦点额外显示 Focus；
-- Hover 不覆盖 Dirty、Error、ReadOnly 等状态；
-- 长名称单行省略，Tooltip 显示完整路径和资源类型；
-- Dirty 使用小圆点，Error 使用错误 Badge，ReadOnly 使用锁，不靠文字颜色单独表达；
-- Drop Target 使用 Accent 边框或行背景，禁止把整个 Side Bar 永久高亮。
+Asset View 默认使用固定的中等 Tiles，也可切换 List。两种模式使用同一份 Selection，默认文件夹
+优先、其余按自然名称排序。当前 Tile 使用资源类型字形占位；真实缩略图加载与用户缩放尚未实现。
 
 ## 状态覆盖
 
 ### 未打开项目
 
-```text
-尚未打开项目
-[打开项目] [新建项目]
-```
+Browser 显示“尚未打开项目”，不显示假资源树；打开/新建项目当前从应用菜单进入，Browser 内嵌
+按钮尚未实现。
 
-不显示空的假资源树。
+### Loading（目标状态）
 
-### Loading
+- 保留已经提交的稳定内容；
+- 正在加载的目录或 source 显示局部 Loading；
+- 过期 generation 不覆盖新结果。
 
-- 显示项目根与 Loading 行；
-- 子树异步加载期间只锁定该子树；
-- Refresh 不清除当前已显示的稳定内容，直到新 generation 提交。
+当前 Browser 仍一次接收每个 source 的完整 `ProjectExplorerModel`，尚未实现目录级异步查询和
+generation 丢弃；以上是后续数据投影要求。
 
-### 空项目
+### 空目录与空项目
 
-- 显示项目根和已存在的空分类目录；
-- 在内容区提供“新建资源”提示；
-- 不自动生成虚假资源。
+- Tree 只显示实际存在的 source 和目录；
+- Asset View 当前可以显示“当前目录为空”；内嵌的新建/导入入口尚未实现；
+- 不自动生成虚假分类或资源。
 
-### Error
+### Error / Read-only / Conflict
 
-- 错误发生在哪个子树就显示在哪个子树；
-- 提供 Retry 和 Diagnostic；
-- Catalog 或 Manifest 致命错误使用项目级错误状态，不展示可能过期的可写树。
+- 当前可显示 source 级状态消息；条目级 Retry / Diagnostic 仍是后续计划；
+- Read-only source 的能力模型会阻止 Browser 辅助方法生成修改/导入 Action；完整菜单禁用态尚未实现；
+- 冲突期间禁止静默覆盖；尚无结构化解决能力时，目标项目会话退化为只读并给出原因。
 
-### Read-only
-
-- 项目根显示锁；
-- 新建、重命名、移动、删除、导入和粘贴禁用；
-- 打开、复制路径、复制 Asset ID 和查看属性仍可用；
-- `.cellpack` 默认进入只读状态。
-
-### Conflict / External Change
-
-- 条目显示冲突 Badge；
-- 禁止静默覆盖；
-- 提供 Compare、Reload、Keep Local 等显式命令；
-- 第一阶段未实现冲突解决时，整个会话退化为只读并给出稳定原因。
-
-## 选择和打开
-
-建议采用与 VS Code 接近的行为：
+## 导航、选择与打开
 
 | 输入 | 行为 |
 | --- | --- |
-| 单击资源 | 选择并在 Preview Tab 打开 |
-| 双击资源 | 固定当前 Tab |
-| Enter | 固定打开当前资源 |
-| Space | 可选快速预览，第一版可以不实现 |
-| 单击文件夹 | 选择，不强制展开 |
-| 单击箭头 | 展开/折叠，不改变选择 |
-| 双击文件夹 | 展开/折叠 |
-| Alt/Option + 打开 | Open to Side，交给应用路由 |
+| 单击 Source Tree 文件夹 | 更新 CurrentLocation、面包屑和 Asset View；不打开编辑器 |
+| 单击 Tree Chevron | 展开/折叠，不改变 CurrentLocation |
+| 单击 Asset View 文件夹 | 只选择 |
+| 双击 Asset View 文件夹 / Enter | 进入文件夹并写入 NavigationHistory |
+| 单击资源 | 只更新 AssetSelection，并由显式焦点更新 Inspector |
+| 双击资源 / Enter | 输出 `OpenAsset`，由应用按 AssetKind 路由编辑器 |
+| 前进 / 后退 | 在 BrowserNavigationHistory 中切换位置，不进入项目 Undo |
+| 单击面包屑段 | 进入对应祖先位置 |
 
-不支持当前应用的资源类型时，输出 `OpenAsset` Action，由应用显示“在对应编辑器打开”或通用
-只读预览；Explorer 不自行启动其它进程。
+不支持当前应用的资源类型时，应用显示明确的“不支持”或通用只读查看器。Project Browser 不自行
+启动进程，也不在单击时隐式打开 Preview Tab。
+
+Inspector 使用焦点优先规则：只有用户在 Browser 中显式选择或操作资源时，Browser 才成为
+Inspector owner；后台刷新或项目 Diff 不得抢走 Inspector。未来加入缩略图异步加载后同样遵守
+这一规则。
 
 ## 键盘
 
-| 快捷键 | 行为 |
-| --- | --- |
-| Up / Down | 上下移动选择 |
-| Left | 折叠；已折叠时选择父节点 |
-| Right | 展开；已展开时选择第一个子节点 |
-| Enter | 固定打开 |
-| F2 | 内联重命名 |
-| Delete / Backspace | 请求删除并确认 |
-| Cmd/Ctrl+C | 复制资源引用/文件 |
-| Cmd/Ctrl+V | 粘贴到当前目录 |
-| Cmd/Ctrl+D | Duplicate |
-| Cmd/Ctrl+Z | 项目级 Undo |
-| Shift+Cmd/Ctrl+Z | 项目级 Redo |
-| Escape | 取消重命名、菜单或拖放 |
+- Up / Down / Left / Right 和 Enter 已接入当前 Tree/Asset View 的焦点移动与激活；
+- F2 会打开 Browser 内重命名输入并聚焦；Enter 提交，Escape 或失焦取消，成功后输入区收起；
+- Delete / Backspace 使用两阶段确认：第一次展示影响提示，第二次对同一目标提交删除；
+- 右键菜单当前提供按 capabilities 启用的“重命名 / 删除”，并使用同一组 Action；
+- 复制、粘贴、Undo/Redo 继续由应用命令系统处理，不应表述为 Asset View 自身已经完整实现的交互；
+- Escape 同时可以取消重命名和 Browser 的程序化拖动状态。
 
-快捷键只产生 Action。Undo/Redo 由 ProjectSession 执行，不由 TreeView 保存历史。
+快捷键只产生 Action。导航、选择、展开、滚动和表现模式不进入项目 History。
 
-## 内联重命名
+## 资源操作
 
-- F2、慢速二次点击或菜单进入；
-- 输入框只替换名称部分，扩展名是否可编辑由资源类型决定；
-- Enter 提交，Escape 或失焦取消；
-- 提交前做字符、保留名、同名冲突、路径长度和权限校验；
-- 异步提交期间显示 Pending，不提前改变 stable key；
-- 失败恢复原显示名并展示原因；
-- 成功后由 ProjectDiff 更新树，不直接修改本地 TreeNode。
+当前 v2 Browser 已实现重命名输入、F2/菜单聚焦与取消、成功后收起、两阶段删除确认和实际右键菜单；
+Duplicate、程序化拖放和导入也有受 capabilities 约束的 Action 辅助方法。真实指针拖放、全局
+DragPreview 和外部文件接收尚未实现。当前和后续资源操作都必须遵守：
 
-## 右键菜单
+- 创建流程为“选择类型 → 合法默认名 → 内联重命名 → 一个 Create ChangeSet → Diff 选中新资源”；
+- 重命名成功后由 ProjectDiff 更新 Tree、Asset View 和面包屑，不直接改本地 Widget 节点；
+- 文件夹和多选删除显示影响数量；普通删除可 Undo，永久清理不进入常规菜单；
+- Tree 与 Asset View 内部拖动默认 Move，按住 Option/Ctrl 请求 Copy；
+- 外部文件拖入产生 Import Action；多项导入形成一个 ChangeSet；
+- Drop 到 Scene、UI 或 Blueprint 时，由目标编辑器把资源引用转换为领域 Action，再经同一个
+  `ProjectSession` 提交；Browser 不直接修改领域文档。
 
-### 项目根
+当前右键菜单按 source 与条目 capabilities 启用重命名和删除；其它菜单项后续扩展。UI 中的禁用状态
+只是 affordance；权限、Revision、引用影响与路径安全仍由 ProjectSession 在提交时重新检查。
 
-- 新建文件夹；
-- 新建 Blueprint / UI / Scene / Document；
-- 导入资源；
-- 刷新；
-- Collapse All；
-- Reveal in Finder/Explorer（Desktop）；
-- 项目属性。
+## 状态所有权
 
-### 文件夹
+Browser 状态明确分为：
 
-- 新建资源；
-- 新建文件夹；
-- 粘贴；
-- 重命名；
-- 复制相对路径；
-- Reveal Native；
-- 删除。
+- `CurrentLocation`：当前 source 与文件夹；
+- `AssetSelection`：Asset View 或一列 Tree 中的单选/多选资源；
+- `BrowserNavigationHistory`：前进、后退和面包屑位置历史；
+- `AssetQueryState`：未来的过滤文本、排序和异步 generation；当前未实现；
+- `PresentationState`：当前已保存两列显隐、Tiles/List、Tree 展开与两侧滚动位置；面向用户的缩略图
+  尺寸状态尚未实现。
 
-### 资源
+Panel 高度、Panel 显隐和最大化的权威状态由 Workbench 持有；Browser state 中的 `maximized` 只镜像
+按钮表现。应用当前按 `ProjectId + view key` 将 Browser 的导航与表现状态保存到 `user://`，但尚未
+持久化完整 `WorkbenchLayoutState` 或跨启动 Panel 高度。所有 UI 状态都不得进入 Project ChangeSet；
+切换表现、最大化或编辑器不能创建第二个 Browser、Session、Selection 或 History。
 
-- 打开；
-- Open to Side；
-- 在对应编辑器打开；
-- Duplicate；
-- 重命名；
-- 复制相对路径；
-- 复制 Asset ID；
-- Reveal Native；
-- 删除；
-- 属性。
+## 多源模型与未来 Library / Package 后端
 
-菜单项根据 `capabilities` 显示禁用和原因，但权限仍在项目会话中重新判定。
+当前 `ProjectBrowserSourceModel` 已支持一次传入多个 source，并定义 Project、Library、Package、
+Custom origin 及 browse/mutate/import/instantiate capabilities。组件可以浏览和打开只读 Library source，
+并阻止其生成修改或导入 Action。`cell_editor` 目前只提供项目 source，尚未连接真实类库。
 
-## 创建
+未来打开或导入类库、内容包时，后端应把它们作为额外的只读 source 挂载到同一个 Project Browser：
 
-“新建资源”使用类型菜单，不让用户先创建无类型空文件再猜测：
+- Source Tree 显示项目根与已挂载 Library / Package 根；
+- 目录与资源仍遵循相同的两列、面包屑、Tiles/List 和选择规则；
+- Library source 默认不可重命名、移动、删除或写回；
+- 将库资源拖入 Scene、UI 或 Blueprint，只提交目标项目的实例化、引用、依赖声明或受控导入事务；
+- Library source 本身不进入目标项目的 Undo/Redo，也不因使用资源而被修改；
+- 卸载 source 前需要检查目标项目依赖，并给出明确诊断。
 
-- Blueprint；
-- UI Document；
-- Scene；
-- Code；
-- Material；
-- Generic Document；
-- 由注册 Adapter 提供的其它类型。
-
-创建流程：选择类型 → 生成合法默认名 → 进入内联重命名 → 提交一个 Create ChangeSet →
-成功 Diff 选择新资源 → 以 Preview 或 Pinned 方式打开。
-
-## 删除
-
-- 删除始终是事务请求；
-- 单资源默认确认，可为安全低风险资源提供设置项；
-- 文件夹和多选必须显示影响数量；
-- 有引用时展示依赖影响和可选修复；
-- 普通删除可 Undo，永久清理不出现在常规菜单；
-- 提交前不从树中永久移除，允许显示 Pending 状态；
-- 成功后 Diff 移除，Undo 恢复同一 AssetId 和原位置。
-
-## 拖放
-
-M8 已实现平台无关的多选、drag payload、Drop Move/Copy 和外部 Import Action：
-
-- 树内拖动默认 Move；
-- 按住 Option/Ctrl 复制；
-- 超过拖动阈值后，资源类型图标、名称、多选数量和 Copy 标记进入全局 `DragPreview` 并跟随指针；
-- 文件夹 Drop Target 显示整行强调色反馈；
-- 同级排序不改变按名称排序策略，除非未来引入手动排序；
-- 外部文件拖入执行 Import，不直接复制到最终目录；
-- 大文件导入支持进度和取消；
-- 多项拖放只形成一个 ChangeSet；
-- 不能放入自身后代、只读目录或无权限目标。
-
-Desktop/Web 宿主的原生文件选择器和进度浮层继续作为平台 UI 适配，不改变 Explorer Action 或
-ProjectSession 契约；树内拖动预览由共享 `ProjectExplorer` 保持跨平台一致。
-
-## 过滤与搜索
-
-MVP 保留 Refresh 和 Collapse All，不立即加入完整搜索框。第二阶段可以提供：
-
-- 输入即过滤当前已加载树；
-- `type:scene`、`type:blueprint` 等类型过滤；
-- 按 Asset ID 或标签过滤；
-- 搜索结果保留祖先路径；
-- 清除搜索恢复此前展开状态；
-- 全项目内容搜索属于独立 Search View，不塞入 Explorer 文件过滤。
-
-## 视图状态
-
-以下属于 UI 会话状态，不进入 Project ChangeSet：
-
-- 展开节点；
-- 当前选择；
-- 滚动位置；
-- 过滤文本；
-- Panel 宽度；
-- 是否显示系统文件。
-
-状态按 `ProjectId + app/view key` 保存到 `user://`。统一 `cell_editor` 使用统一 key；三个 Arena
-应用可以保留不同视图状态，但共享权威项目数据和事务历史。
-
-## 无障碍与语义
-
-- 根节点使用 Tree role，每行使用 TreeItem；
-- 暴露 level、expanded、selected、disabled 和 busy；
-- 图标不作为唯一名称；
-- Dirty、Error、ReadOnly 同时提供文字语义；
-- Action 使用稳定 key/AssetId，不使用坐标；
-- 键盘可以完成选择、展开、打开、重命名和删除；
-- Tooltip 和菜单支持屏幕阅读器；
-- 拖放必须有键盘等价操作。
+这一方向类似 Blender Asset Browser 的资源库与 Catalog 使用方式，但 Cell 不在本阶段承诺具体
+Catalog、依赖锁定、授权、远程下载或包格式。`cell_storage::Package` 等存储基础能力不等于已经实现
+Library 发布、发现和挂载；相关后端、发布管线与版本协议均尚未实现，必须另行设计和验收。
 
 ## 组件边界
 
-建议公开：
+建议的共享 UI 边界为：
 
 ```rust
-pub struct ProjectExplorerModel { /* pure presentation snapshot */ }
-pub struct ProjectExplorerItem { /* stable key, label, kind, state */ }
-pub enum ExplorerAction { /* select/open/create/rename/... */ }
-pub struct ProjectExplorerStylePatch { /* explicit visual overrides */ }
-pub struct ProjectExplorer { /* EUI composite widget */ }
+pub struct ProjectBrowser { /* two-pane EUI composite widget */ }
+pub struct ProjectBrowserState { /* navigation + presentation only */ }
+pub struct ProjectBrowserSourceModel { /* source and directory projection */ }
+pub enum ProjectBrowserAction {
+    Explorer { /* source id + existing ProjectExplorerAction */ },
+    MaximizeRequested { /* requested Workbench state */ },
+    StateChanged,
+}
 ```
 
-组件不公开 `ResourceRepository`、`ProjectSession`、路径写 API 或领域模型引用。
-
-三个应用分别在自己的 XML 中组合：
+`ProjectBrowser` 可以复用现有 `ProjectExplorer` / TreeView 能力，但不得依赖 `cell_project`、`db`、
+`cell_storage` 或领域模型。应用把项目查询结果转换为 ViewModel，并将 Action 路由到
+`ProjectSession` 或 EditorRegistry。
 
 ```xml
-<SideBarPage key="project" title="EXPLORER">
-  <ProjectExplorer id="project-explorer" class="..."/>
+<SideBarPage key="project" title="PROJECT">
+  <ProjectBrowser id="project-browser" class="project-browser"/>
 </SideBarPage>
 ```
 
-XML/CSS 仍属于各应用；ProjectExplorer 的内部交互和 ViewModel 契约共享。
+该页面默认放入 Workbench `PanelRegion`。Primary Side Bar 由各编辑器自行组合 Scene Hierarchy、
+UI Hierarchy 或 Blueprint Members/Palette。
 
-## 性能要求
+## 性能与无障碍（后续计划）
 
-- 选择和 Hover 不重建完整树；
-- add/remove/展开变化才使 preferred size 和行布局失效；
-- 1,000 个已加载节点保持流畅选择；
-- 10,000 个 Catalog 条目通过延迟子树避免首帧全部 materialize；
-- 只为可见行生成图形和字形；
-- 图标解析和 Mesh 缓存复用；
-- Snapshot generation 过期结果不应用；
-- 使用固定 Fixture 分别记录 open metadata、first tree visible、expand subtree 和 selection。
+当前 Asset View 会为当前目录的所有直接子项建立布局边界并逐项绘制，不是可见项虚拟化；Source Tree
+也由传入的完整模型重建。现阶段不得宣称 10k/100k 目录性能已经解决。后续需要：
 
-绝对毫秒阈值由同机基线确定，不在评审稿中虚构。
+- 目录级查询或分页，并只为可见 Tiles/Rows 生成图形；
+- 选择、Hover、缩略图完成和 Inspector owner 切换不重建完整 Browser；
+- generation 过期结果不应用；
+- 为 Tiles/List 补齐可命名 item、状态与 source/AssetKind 语义；
+- 为拖放提供键盘或命令菜单等价操作，并用固定 Fixture 建立容量基线。
 
-## 分阶段状态覆盖
+绝对毫秒阈值由固定设备与 Fixture 的同机基线确定，不在规范中虚构。
 
-| 里程碑 | 覆盖 |
-| --- | --- |
-| 只读组件 | 未打开、Loading、空、正常、Error、ReadOnly |
-| 基础事务 | Pending、Rename Error、Delete Impact、Undo/Redo |
-| 拖放与导入 | Drop Target、Import Progress、Cancel、Partial Failure |
-| 外部变化 | Stale、Conflict、Reload、Recovery Required |
+## 验收规则
 
-## 已批准的产品结论
-
-1. 默认将 `Content/` 扁平显示到项目根；
-2. 单击 Preview，双击或 Enter 固定 Tab；
-3. 内联重命名只有 Enter 明确提交，Escape 或失焦取消，避免误改名；
-4. 第一阶段不增加 `DirectoryId`，使用规范化相对路径并在重命名时迁移视图状态；
-5. 单文件删除默认确认，未来可以增加用户设置，但文件夹和多选始终确认；
-6. Open Editors 不进入 MVP，后续如有明确需求再单独评审；
-7. “显示系统文件”不进入 MVP，后续作为高级只读能力；
-8. 三个 Arena 应用分别保存 Explorer 视图状态，`cell_editor` 使用统一 key；
-9. ProjectExplorer 开发前单独完成资源类型图标设计评审；
-10. 多选、树内拖放和外部导入进入 M8，不进入基础只读组件或 M4 基础事务。
-
-## 验收
-
-- [x] 架构提案已批准并记录 ADR；
-- [x] 当前能力与目标能力边界明确；
-- [x] 三个应用共享组件而不共享布局文件；
-- [x] 所有已实现修改 Action 路由到 ProjectSession；
-- [x] 资源 ID、路径和目录投影规则明确；
-- [x] 空、加载、错误、只读和冲突状态已覆盖；
-- [x] 键盘、无障碍和上下文菜单已定义；
-- [x] 1k/10k 节点性能 Fixture 已建立；
-- [ ] Desktop/Web 构建通过；
-- [ ] 三个独立应用完成视觉检查；
-- [ ] 统一 `cell_editor` 验证只有一个 Explorer。
+- [x] Project 默认位于 Bottom Panel，Primary Side Bar 不再重复项目资源树；
+- [x] Source Tree 与 Asset View 可分别显隐，两列同显时 Tree 只含目录；
+- [x] Asset View 只显示当前目录直接子项，并支持面包屑、前进和后退；
+- [x] Tiles / List 共用选择，默认固定中等 Tiles；
+- [x] 单击资源只选择，双击或 Enter 才打开；
+- [x] 最大化/还原复用同一个 Browser Widget，并保持 Browser 视图状态；
+- [x] F2/右键菜单重命名、取消与成功收起，以及两阶段删除确认；
+- [ ] 搜索、用户可调缩略图和真实缩略图加载；
+- [ ] 可见项虚拟化以及 10k/100k 固定 Fixture 性能验收；
+- [ ] 真实指针 Move/Copy、全局 DragPreview 和外部文件接收；
+- [ ] Desktop 实际交互与 Web 构建分别验证；
+- [x] 组件具备多 source、Library/Package origin 与只读 capabilities 模型；
+- [ ] Library / Package 的发布、发现、版本解析、下载与实际挂载后端。

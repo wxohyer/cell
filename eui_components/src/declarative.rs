@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use crate::{
     ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
-    ActivityIcon, ActivityItem, CommandInput, CommandSuggestion, ConsoleDrawer,
-    EditorWorkspaceShell, LogView, ProjectExplorer, ProjectExplorerModel, ProjectExplorerState,
+    ActivityIcon, ActivityItem, ActivityTarget, CommandInput, CommandSuggestion, ConsoleDrawer,
+    EditorWorkspaceShell, LogView, ProjectBrowser, ProjectBrowserStylePatch,
+    ProjectBrowserViewMode, ProjectExplorer, ProjectExplorerModel, ProjectExplorerState,
     ProjectExplorerStylePatch, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection, Workbench,
     WorkbenchBottomBar, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide,
     WorkbenchStylePatch, WorkbenchTitleBar, WorkbenchView, WorkbenchViewGrid, WorkspacePane,
@@ -17,6 +18,89 @@ use crate::{
 pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
+    let mut browser_descriptor = WidgetDescriptor::custom("ProjectBrowser");
+    browser_descriptor.properties = [
+        "state",
+        "title",
+        "message",
+        "source-tree-visible",
+        "asset-view-visible",
+        "view-mode",
+        "maximized",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    browser_descriptor.style_properties = ["header-height", "source-width", "tile-width"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    browser_descriptor.actions = [
+        UiActionKind::Activated,
+        UiActionKind::ContextRequested,
+        UiActionKind::SelectionChanged,
+        UiActionKind::Expanded,
+        UiActionKind::Collapsed,
+        UiActionKind::ViewChanged,
+    ]
+    .to_vec();
+    browser_descriptor.child_policy = WidgetChildPolicy::None;
+    registry.register_composite_descriptor(browser_descriptor, |_context, element, style| {
+        let mut browser = ProjectBrowser::new();
+        let mut patch = ProjectBrowserStylePatch::default();
+        if let Some(value) = property(element, style, "header-height") {
+            patch.header_height = Some(number(value, element, "header-height")?);
+        }
+        if let Some(value) = property(element, style, "source-width") {
+            patch.source_width = Some(number(value, element, "source-width")?);
+        }
+        if let Some(value) = property(element, style, "tile-width") {
+            patch.tile_width = Some(number(value, element, "tile-width")?);
+        }
+        browser.apply_style_patch(patch);
+        browser.set_source_tree_visible(boolean(
+            element.attribute("source-tree-visible"),
+            true,
+            element,
+            "source-tree-visible",
+        )?);
+        browser.set_asset_view_visible(boolean(
+            element.attribute("asset-view-visible"),
+            true,
+            element,
+            "asset-view-visible",
+        )?);
+        browser.set_view_mode(match element.attribute("view-mode").unwrap_or("tiles") {
+            "tiles" => ProjectBrowserViewMode::Tiles,
+            "list" => ProjectBrowserViewMode::List,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("ProjectBrowser view-mode must be tiles or list, got '{value}'"),
+                ));
+            }
+        });
+        browser.set_maximized(boolean(
+            element.attribute("maximized"),
+            false,
+            element,
+            "maximized",
+        )?);
+        let state = explorer_state(element)?;
+        browser
+            .set_model(ProjectExplorerModel {
+                state,
+                title: element.attribute("title").unwrap_or("PROJECT").into(),
+                message: element
+                    .attribute("message")
+                    .unwrap_or("尚未打开项目")
+                    .into(),
+                ..ProjectExplorerModel::default()
+            })
+            .map_err(|error| build_error(element, error.to_string()))?;
+        Ok(Box::new(browser))
+    })?;
+
     let mut explorer_descriptor = WidgetDescriptor::custom("ProjectExplorer");
     explorer_descriptor.properties = ["state", "title", "message"]
         .into_iter()
@@ -45,20 +129,7 @@ pub fn register_declarative_factories(
             patch.header_height = Some(number(value, element, "header-height")?);
         }
         explorer.apply_style_patch(patch);
-        let state = match element.attribute("state").unwrap_or("no-project") {
-            "no-project" => ProjectExplorerState::NoProject,
-            "loading" => ProjectExplorerState::Loading,
-            "ready" => ProjectExplorerState::Ready,
-            "read-only" => ProjectExplorerState::ReadOnly,
-            "error" => ProjectExplorerState::Error,
-            "conflict" => ProjectExplorerState::Conflict,
-            value => {
-                return Err(build_error(
-                    element,
-                    format!("ProjectExplorer state is invalid: '{value}'"),
-                ));
-            }
-        };
+        let state = explorer_state(element)?;
         explorer
             .set_model(ProjectExplorerModel {
                 state,
@@ -123,6 +194,16 @@ pub fn register_declarative_factories(
                     return Err(build_error(
                         child,
                         format!("ActivityItem group must be primary or global, got '{value}'"),
+                    ));
+                }
+            };
+            item.target = match child.attribute("target").unwrap_or("primary") {
+                "primary" => ActivityTarget::PrimarySideBar,
+                "panel" => ActivityTarget::Panel,
+                value => {
+                    return Err(build_error(
+                        child,
+                        format!("ActivityItem target must be primary or panel, got '{value}'"),
                     ));
                 }
             };
@@ -195,7 +276,12 @@ pub fn register_declarative_factories(
                 ));
             }
             let content = context.build_widget(&child.children[0])?;
-            let mut page = SideBarPage::new(key, title, content);
+            let mut page = SideBarPage::new(key, title, content).with_movable(boolean(
+                child.attribute("movable"),
+                true,
+                child,
+                "movable",
+            )?);
             if let Some(icon) = optional_svg_activity_icon(child)? {
                 page = page.with_icon(icon);
             }
@@ -965,6 +1051,21 @@ fn required<'a>(element: &'a UiElement, name: &str) -> Result<&'a str, Declarati
         .ok_or_else(|| build_error(element, format!("missing required '{name}'")))
 }
 
+fn explorer_state(element: &UiElement) -> Result<ProjectExplorerState, DeclarativeError> {
+    match element.attribute("state").unwrap_or("no-project") {
+        "no-project" => Ok(ProjectExplorerState::NoProject),
+        "loading" => Ok(ProjectExplorerState::Loading),
+        "ready" => Ok(ProjectExplorerState::Ready),
+        "read-only" => Ok(ProjectExplorerState::ReadOnly),
+        "error" => Ok(ProjectExplorerState::Error),
+        "conflict" => Ok(ProjectExplorerState::Conflict),
+        value => Err(build_error(
+            element,
+            format!("project browser state is invalid: '{value}'"),
+        )),
+    }
+}
+
 fn number(value: &str, element: &UiElement, name: &str) -> Result<f32, DeclarativeError> {
     value
         .parse::<f32>()
@@ -1067,13 +1168,34 @@ mod tests {
     }
 
     #[test]
+    fn project_browser_factory_builds_two_view_presentation_state() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"<ProjectBrowser state="read-only" title="PROJECT" message="library"
+                 source-tree-visible="false" asset-view-visible="true"
+                 view-mode="list" maximized="true"
+                 source-width="240" tile-width="96"/>"#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let root = output.take_root();
+        let browser = root.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+        let state = browser.snapshot();
+        assert!(!state.source_tree_visible);
+        assert!(state.asset_view_visible);
+        assert_eq!(state.view_mode, ProjectBrowserViewMode::List);
+        assert!(state.maximized);
+    }
+
+    #[test]
     fn activity_items_and_side_bar_pages_share_svg_icon_metadata() {
         let mut registry = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut registry).unwrap();
         let activity = UiDocument::parse(
             r#"<ActivityBar selected-key="explorer">
                  <ActivityItem key="explorer" label="Explorer"
-                   icon-path="M3 5 H10 L12 7 H21 V19 H3 Z" icon-stroke-width="1.7"/>
+                   target="panel" icon-path="M3 5 H10 L12 7 H21 V19 H3 Z" icon-stroke-width="1.7"/>
                </ActivityBar>"#,
         )
         .unwrap();
@@ -1087,10 +1209,11 @@ mod tests {
             activity.items()[0].icon,
             ActivityIcon::SvgStroke { .. }
         ));
+        assert_eq!(activity.items()[0].target, ActivityTarget::Panel);
 
         let sidebar = UiDocument::parse(
             r#"<SideBarHost selected-key="explorer">
-                 <SideBarPage key="explorer" title="EXPLORER"
+                 <SideBarPage key="explorer" title="EXPLORER" movable="false"
                    icon-path="M3 5 H10 L12 7 H21 V19 H3 Z" icon-stroke-width="1.7">
                    <Label text="Files"/>
                  </SideBarPage>
@@ -1104,6 +1227,7 @@ mod tests {
             sidebar.pages()[0].icon,
             Some(ActivityIcon::SvgStroke { .. })
         ));
+        assert!(!sidebar.pages()[0].movable);
     }
 
     #[test]

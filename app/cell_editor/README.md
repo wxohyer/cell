@@ -1,12 +1,13 @@
 # Cell Editor
 
 `cell_editor` 是 Blueprint、UI、Scene 的统一正式组合根。它拥有独立 XML/CSS，不复用三个 Arena 试炼应用的
-页面布局；系统层只创建一个平台 ProjectSession、一个 ProjectExplorer、一个全局 History 和
-一个 EditorRegistry。
+页面布局；系统层只创建一个平台 ProjectSession、一个 ProjectBrowser、一个全局 History 和
+一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
+第二份项目视图或状态所有者。
 
 业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
-平台项目发现、创建/打开和 Explorer 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
+平台项目发现、创建/打开和 Browser 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
 依赖 `DesktopFsStorage`、`WebStorage`、`ProjectWorkspace` 或 `ResourceRepository`。
 项目 Future 统一交给 `ProjectTaskHost`：Native 在后台线程执行，Web 使用 `spawn_local`，两端通过
 同一 pending/queue/poll 契约返回；Controller 不再直接选择执行器。失败通过
@@ -19,13 +20,26 @@ EditorRegistry 按 AssetKind 路由：
 - Scene / Prefab → `SceneProjectAdapter`；
 - 其它资源 → 通用 Asset Inspector。
 
-切换编辑器不会重新打开项目、复制 Explorer 树或重建 Undo 历史。三个独立 Workbench 位于
+切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于
 `arena/cell_blueprint_workbench`、`arena/cell_ui_workbench` 和 `arena/cell_scene_workbench`，作为
 领域开发、视觉试炼和回归入口。
 
-Primary Side Bar、Secondary Side Bar 和 Bottom Panel 使用三个 `SideBarHost` 组成统一的 Tool
-View 拖放域，View 可以在三者之间双向移动；Bottom Panel 初始为空但仍保留落点。Editor Area 的
-文档/View Group 属于独立拖放域，不能移动到这三个 Tool View Host。
+Project Browser 默认作为 Bottom Panel 的 `Project` View，初始高度约 280 logical px。左侧
+Source Tree 与右侧 Asset View 可分别显隐；两者同显时 Tree 只显示目录，Asset View 显示当前目录
+直接子项。面包屑和前进/后退维护目录导航，Tiles/List 共用选择。最大化由 Workbench 扩展同一个
+Panel 内容实例到整个 Workbench bounds，其它区域变为零几何；还原后继续使用原 Browser、Session、
+Selection、NavigationHistory 和 History。它不是操作系统窗口全屏。
+
+最大化与 Panel 几何以 Workbench 状态为权威，Browser state 中的 `maximized` 只是按钮镜像；当前
+应用只保证同一运行态还原原几何，尚未持久化跨启动的完整 `WorkbenchLayoutState` 或 Panel 高度。
+
+当前 Asset View 使用由 CSS 固定的中等 Tile，也可切换 List；尚无搜索、面向用户的缩略图尺寸调节、
+真实资源缩略图或可见项虚拟化。当前 source 数据仍来自完整 `ProjectExplorerModel`，不是目录级分页
+查询。
+
+Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blueprint Members/Palette，
+Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
+的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
 ## Arena 能力提升规则
 
@@ -36,7 +50,9 @@ View 拖放域，View 可以在三者之间双向移动；Bottom Panel 初始为
 - 能力至少通过领域事务/Undo 回归、Desktop 实际交互和 wasm32 编译后，才进入统一编辑器。
 
 M8 增加 stale lease 恢复、checkpoint、Desktop 外部变化检测、Web generation channel，以及
-Explorer 多选/批量 Move/Copy/Import 语义。dirty 会话遇到外部变化时进入 Conflict，不静默覆盖。
+会话层和 ProjectExplorer v1 的项目资源多选/批量 Move/Copy/Import 语义。v2 Browser 已有多选与
+程序化资源 Action 辅助方法，但完整指针拖放和外部导入 UI 尚未闭环。dirty 会话遇到外部变化时进入
+Conflict，不静默覆盖。
 
 ## 应用菜单
 
@@ -57,8 +73,8 @@ Web Locks API 持有 `ProjectId` 级跨 Tab 写租约，并用 BroadcastChannel 
 stamp 不一致时自动回退 IndexedDB，不向编辑器业务暴露后端差异。
 “保存项目”创建持久
 Checkpoint；“创建蓝图 / UI / 场景”
-在 Explorer 当前目录创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作当前
-Explorer 项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
+在 Browser CurrentLocation 创建对应类型资源；撤销/恢复进入项目级 History；剪切/复制/粘贴操作
+当前 Browser 选择的项目资源。帮助菜单提供 Cell 文档位置和 Cell Editor 版本说明。
 
 ## Web Splash
 
@@ -74,11 +90,17 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 `Cmd/Ctrl+X/C/V`。Blueprint、UI、Scene 使用 `Cmd/Ctrl+Alt+B/U/S`。命令没有有效上下文时菜单项
 显示为禁用；History 为空时撤销/恢复默认置灰，并在事务后实时刷新。
 
-Project Explorer 使用无外框 TreeView 填满侧栏内容区，溢出后出现纵向滚动条。节点右键菜单提供
-重命名和两阶段确认删除；主键拖动到项目根或文件夹会提交 Move，按住 Alt/Control 拖动会提交
-Copy。拖动资源时，全局浮层会让资源图标与名称跟随指针，可接收的文件夹以整行强调色显示落点。
-单击 Blueprint/UI/Scene 资源会把中央工作区路由到对应编辑器状态；当前阶段只验证选择与路由响应，
-不实现完整编辑画布。
+Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 或通用资源
+只更新选择并驱动 Inspector，双击或 Enter 才交给 EditorRegistry 打开对应编辑器。`cell_editor` 已
+接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单；Duplicate
+以及程序化 Drop/Import Action 也可路由到 Controller。真实指针拖放、全局 DragPreview 和外部文件
+接收尚未实现。所有修改仍转换为 ProjectSession 命令。
+
+`ProjectBrowser` 组件已有多 source、Library/Package origin 和只读 capabilities 模型；当前
+`cell_editor` 仍只提供项目 source。未来 Library / Package 后端会把只读 source 挂载到同一个
+Browser。将库资源拖入 Scene、UI 或 Blueprint 时只能提交目标项目的实例化、资源引用、依赖声明或
+受控导入事务，不能修改库本身。Library 后端、包发布、版本解析和挂载协议目前尚未实现，
+`cell_editor` 不把存储层已有的 Package 能力呈现为可用类库系统。
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor

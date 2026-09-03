@@ -7,7 +7,8 @@ use eui::{
 #[cfg(target_arch = "wasm32")]
 use eui::{ListItem, ListItemId, ListView, Modal, TextInput};
 use eui_components::{
-    ActivityBar, ProjectExplorer, ProjectExplorerAction, Workbench, WorkbenchStylePatch,
+    ActivityBar, ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef,
+    ProjectExplorerAction, Workbench, WorkbenchRegion, WorkbenchStylePatch,
     register_declarative_factories,
 };
 use eui_winit::{
@@ -18,10 +19,10 @@ use input::{InputConfig, InputFrame};
 use math::Vec2;
 
 #[cfg(target_arch = "wasm32")]
-use crate::command::{CellEditorCommand, ProjectSelection};
+use crate::command::ProjectSelection;
 use crate::command::{
-    CellEditorCommandContext, CellEditorCommandExecution, CellEditorCommandRegistry,
-    ProjectSelectionPurpose,
+    CellEditorCommand, CellEditorCommandContext, CellEditorCommandExecution,
+    CellEditorCommandRegistry, ProjectSelectionPurpose,
 };
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,7 +41,8 @@ struct CellEditorIds {
     primary_side_bar: WidgetId,
     secondary_side_bar: WidgetId,
     panel: WidgetId,
-    project_explorer: WidgetId,
+    project_browser: WidgetId,
+    editor_focus_target: WidgetId,
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_name_input: WidgetId,
@@ -49,11 +51,26 @@ struct CellEditorIds {
     project_dialog_confirm: WidgetId,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum InspectorOwner {
+    Editor,
+    ProjectBrowser,
+    Project(ProjectBrowserEntryRef),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProjectBrowserShortcut {
+    Rename,
+    Duplicate,
+    Delete,
+}
+
 pub struct CellEditor {
     declarative: DeclarativeUi,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
+    inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
@@ -107,6 +124,10 @@ impl CellEditor {
                     UiValue::Text("请选择一个对象".into()),
                 ),
                 (
+                    "editor.primary-structure".into(),
+                    UiValue::Text("Scene Hierarchy · Entity / Component / Prefab".into()),
+                ),
+                (
                     "editor.active-status".into(),
                     UiValue::Text(
                         "Scene Editor · Hierarchy、Component、Prefab 与 Transform".into(),
@@ -133,22 +154,20 @@ impl CellEditor {
             UiValue::Text(project_controller.active_editor_status()),
         );
         declarative.apply_bindings();
+        let restored_browser_state = project_controller.restored_browser_state();
         declarative
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut(ids.project_explorer, |widget| {
-                widget
+            .with_widget_mut(ids.project_browser, |widget| {
+                let browser = widget
                     .as_any_mut()
-                    .downcast_mut::<ProjectExplorer>()
-                    .expect("project-explorer id must reference ProjectExplorer")
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                browser
                     .set_model(project_controller.model().clone())
-                    .expect("project session projection must form a valid explorer model");
-                if let Some(state) = project_controller.restored_tree_state() {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer")
-                        .restore_tree_state(&state);
+                    .expect("project session projection must form a valid browser model");
+                if let Some(state) = &restored_browser_state {
+                    browser.restore(state);
                 }
             });
         let mut app = Self {
@@ -156,6 +175,7 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
+            inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
@@ -176,7 +196,12 @@ impl CellEditor {
                 title_bar_leading_inset: Some(platform.title_bar_leading_inset()),
                 ..WorkbenchStylePatch::default()
             });
+            if let Some(state) = &restored_browser_state {
+                workbench.set_panel_maximized(state.maximized);
+            }
         });
+        app.sync_primary_structure();
+        app.refresh_inspector_binding();
         app.sync_command_states();
         app
     }
@@ -203,7 +228,7 @@ impl CellEditor {
                 widget
                     .as_any_mut()
                     .downcast_mut::<ActivityBar>()
-                    .is_some_and(|activity| activity.set_active_key(Some("project")))
+                    .is_some_and(|activity| activity.set_active_key(Some("editor-structure")))
             })
             .unwrap_or(false)
     }
@@ -221,18 +246,70 @@ impl CellEditor {
             .unwrap_or(false)
     }
 
-    fn explorer_actions(&mut self, action: &eui::UiAction) -> Vec<ProjectExplorerAction> {
+    fn browser_actions(&mut self, action: &eui::UiAction) -> Vec<ProjectBrowserAction> {
         self.declarative
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut(self.ids.project_explorer, |widget| {
+            .with_widget_mut(self.ids.project_browser, |widget| {
                 widget
                     .as_any_mut()
-                    .downcast_mut::<ProjectExplorer>()
-                    .expect("project-explorer id must reference ProjectExplorer")
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser")
                     .actions_from_ui(action)
             })
             .unwrap_or_default()
+    }
+
+    fn handle_browser_action(&mut self, action: ProjectBrowserAction) {
+        match action {
+            ProjectBrowserAction::Explorer { source_id, action } => {
+                let begin_rename = matches!(&action, ProjectExplorerAction::BeginRename { .. });
+                let inspected_key = match &action {
+                    ProjectExplorerAction::Select { key }
+                    | ProjectExplorerAction::OpenPreview { key }
+                    | ProjectExplorerAction::OpenPinned { key }
+                    | ProjectExplorerAction::ContextRequested { key } => Some(key.clone()),
+                    _ => None,
+                };
+                if let Some(entry_key) = inspected_key {
+                    self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
+                        source_id: source_id.clone(),
+                        entry_key,
+                    });
+                }
+                if source_id != "project" {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left =
+                            format!("只读来源 {source_id} 尚未挂载");
+                    });
+                    self.refresh_inspector_binding();
+                    return;
+                }
+                self.handle_explorer_action(action);
+                if begin_rename {
+                    self.request_project_browser_rename_focus();
+                }
+            }
+            ProjectBrowserAction::MaximizeRequested { maximized } => {
+                let mut applied = maximized;
+                self.with_workbench_mut(|workbench| {
+                    workbench.set_panel_maximized(maximized);
+                    applied = workbench.layout_state().panel_maximized;
+                });
+                self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                    self.ids.project_browser,
+                    |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<ProjectBrowser>()
+                            .expect("project-browser id must reference ProjectBrowser")
+                            .set_maximized(applied);
+                    },
+                );
+                self.persist_browser_state();
+            }
+            ProjectBrowserAction::StateChanged => self.persist_browser_state(),
+        }
     }
 
     fn handle_explorer_action(&mut self, action: ProjectExplorerAction) {
@@ -247,65 +324,266 @@ impl CellEditor {
         if outcome.project_list_changed {
             self.sync_web_project_list();
         }
-        if outcome.model_changed || outcome.finish_rename {
+        if outcome.model_changed || outcome.restore_browser_state || outcome.finish_rename {
             let model = self.project_controller.model().clone();
-            #[cfg(target_arch = "wasm32")]
-            let restored_tree_state = outcome
-                .project_list_changed
-                .then(|| self.project_controller.restored_tree_state())
+            let restored_browser_state = outcome
+                .restore_browser_state
+                .then(|| self.project_controller.restored_browser_state())
                 .flatten();
             self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.project_explorer,
+                self.ids.project_browser,
                 |widget| {
-                    let explorer = widget
+                    let browser = widget
                         .as_any_mut()
-                        .downcast_mut::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer");
+                        .downcast_mut::<ProjectBrowser>()
+                        .expect("project-browser id must reference ProjectBrowser");
                     if outcome.model_changed {
-                        explorer
+                        browser
                             .set_model(model)
-                            .expect("project diff must form a valid explorer model");
+                            .expect("project diff must form a valid browser model");
+                    }
+                    if let Some(state) = &restored_browser_state {
+                        browser.restore(state);
                     }
                     if outcome.finish_rename {
-                        explorer.finish_rename();
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    if let Some(state) = &restored_tree_state {
-                        explorer.restore_tree_state(state);
+                        browser.finish_rename();
                     }
                 },
             );
+            if let Some(state) = &restored_browser_state {
+                self.with_workbench_mut(|workbench| {
+                    workbench.set_panel_maximized(state.maximized);
+                });
+            }
         }
         self.with_workbench_mut(|workbench| {
             workbench.chrome_mut().status_left = outcome.status;
         });
         let active_status = self.project_controller.active_editor_status();
-        self.declarative.view_model_mut().insert(
-            "editor.active-status".into(),
-            UiValue::Text(active_status.clone()),
-        );
-        self.declarative.view_model_mut().insert(
-            "editor.properties-empty".into(),
-            UiValue::Text(active_status),
-        );
+        self.declarative
+            .view_model_mut()
+            .insert("editor.active-status".into(), UiValue::Text(active_status));
+        self.sync_primary_structure();
+        self.refresh_inspector_binding();
         self.sync_command_states();
+    }
+
+    fn sync_primary_structure(&mut self) {
+        self.declarative.view_model_mut().insert(
+            "editor.primary-structure".into(),
+            UiValue::Text(self.project_controller.active_editor_status()),
+        );
+    }
+
+    fn refresh_inspector_binding(&mut self) {
+        let text = match &self.inspector_owner {
+            InspectorOwner::Editor => self.project_controller.active_editor_status(),
+            InspectorOwner::ProjectBrowser => "请选择一个项目资源".into(),
+            InspectorOwner::Project(entry) if entry.source_id == "project" => self
+                .project_controller
+                .model()
+                .items
+                .iter()
+                .find(|item| item.key == entry.entry_key)
+                .map(|item| {
+                    let kind = item.secondary.as_deref().unwrap_or("Folder");
+                    item.tooltip.as_ref().map_or_else(
+                        || format!("{} · {kind}", item.label),
+                        |path| format!("{} · {kind}\n{path}", item.label),
+                    )
+                })
+                .unwrap_or_else(|| "请选择一个项目资源".into()),
+            InspectorOwner::Project(entry) => {
+                format!("只读来源 {} · {}", entry.source_id, entry.entry_key)
+            }
+        };
+        self.declarative
+            .view_model_mut()
+            .insert("editor.properties-empty".into(), UiValue::Text(text));
+    }
+
+    fn focus_project_browser_inspector(&mut self) {
+        let entry = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                browser.selected_entry().cloned().or_else(|| {
+                    browser
+                        .current_location()
+                        .map(|location| ProjectBrowserEntryRef {
+                            source_id: location.source_id.clone(),
+                            entry_key: location.entry_key.clone(),
+                        })
+                })
+            })
+            .flatten();
+        self.inspector_owner =
+            entry.map_or(InspectorOwner::ProjectBrowser, InspectorOwner::Project);
+        self.refresh_inspector_binding();
+    }
+
+    fn request_project_browser_focus(&mut self) {
+        let target = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                let state = browser.snapshot();
+                if state.asset_view_visible {
+                    Some(browser.asset_view_id())
+                } else if state.source_tree_visible {
+                    Some(browser.source_tree_id())
+                } else {
+                    None
+                }
+            })
+            .flatten();
+        if let Some(target) = target {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_focus(target);
+        }
+    }
+
+    fn request_project_browser_rename_focus(&mut self) {
+        let target =
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.project_browser, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectBrowser>()
+                        .expect("project-browser id must reference ProjectBrowser")
+                        .rename_input_id()
+                });
+        if let Some(target) = target {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_focus(target);
+        }
+    }
+
+    fn handle_project_activity_action(&mut self, kind: UiActionKind) -> bool {
+        match kind {
+            UiActionKind::SelectionChanged | UiActionKind::Expanded => {
+                self.focus_project_browser_inspector();
+                self.request_project_browser_focus();
+                true
+            }
+            UiActionKind::Collapsed if self.inspector_owner == InspectorOwner::Editor => {
+                self.with_workbench_mut(|workbench| {
+                    workbench.set_region_visible(WorkbenchRegion::Panel, true);
+                });
+                self.focus_project_browser_inspector();
+                self.request_project_browser_focus();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn project_browser_project_owner_visible(&self) -> bool {
+        let scene = self.declarative.runtime().scene();
+        let panel_visible = scene
+            .with_widget(self.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .is_some_and(|workbench| workbench.layout_state().panel_visible)
+            })
+            .unwrap_or(false);
+        panel_visible
+            && matches!(
+                &self.inspector_owner,
+                InspectorOwner::Project(entry) if entry.source_id == "project"
+            )
+    }
+
+    fn project_browser_write_context_active(&self) -> bool {
+        if !self.project_browser_project_owner_visible() {
+            return false;
+        }
+        let scene = self.declarative.runtime().scene();
+        let focused = scene.focused_widget();
+        let browser_focused = scene
+            .with_widget(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                [
+                    browser.asset_view_id(),
+                    browser.source_tree_id(),
+                    browser.rename_input_id(),
+                ]
+                .into_iter()
+                .any(|id| focused == Some(id))
+            })
+            .unwrap_or(false);
+        browser_focused
+    }
+
+    fn project_browser_shortcut_action(
+        &mut self,
+        shortcut: ProjectBrowserShortcut,
+    ) -> Option<ProjectBrowserAction> {
+        if !self.project_browser_write_context_active() {
+            return None;
+        }
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                match shortcut {
+                    ProjectBrowserShortcut::Rename => browser.begin_selected_rename_action(),
+                    ProjectBrowserShortcut::Duplicate => browser.selected_duplicate_action(),
+                    ProjectBrowserShortcut::Delete => browser.request_selected_delete_action(),
+                }
+            })
+            .flatten()
     }
 
     fn command_context(&self) -> CellEditorCommandContext {
         self.declarative
             .runtime()
             .scene()
-            .with_widget(self.ids.project_explorer, |widget| {
-                let explorer = widget
+            .with_widget(self.ids.project_browser, |widget| {
+                let browser = widget
                     .as_any()
-                    .downcast_ref::<ProjectExplorer>()
-                    .expect("project-explorer id must reference ProjectExplorer");
-                CellEditorCommandContext {
-                    selected_entries: explorer.selected_keys(),
-                    destination_key: explorer.selected_creation_parent_key(),
+                    .downcast_ref::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                let project_source = browser
+                    .selected_entry()
+                    .map(|entry| entry.source_id.as_str())
+                    .or_else(|| {
+                        browser
+                            .current_location()
+                            .map(|location| location.source_id.as_str())
+                    })
+                    == Some("project");
+                project_source.then(|| CellEditorCommandContext {
+                    selected_entries: browser.selected_keys(),
+                    destination_key: browser.selected_creation_parent_key(),
                     ..CellEditorCommandContext::default()
-                }
+                })
             })
+            .flatten()
             .unwrap_or_default()
     }
 
@@ -315,10 +593,7 @@ impl CellEditor {
         };
         #[allow(unused_mut)]
         let mut context = self.command_context();
-        if !self
-            .commands
-            .is_enabled(command, &context, &self.project_controller)
-        {
+        if !self.command_enabled(command, &context) {
             return false;
         }
         #[allow(unused_mut)]
@@ -370,6 +645,19 @@ impl CellEditor {
         true
     }
 
+    fn command_enabled(
+        &self,
+        command: CellEditorCommand,
+        context: &CellEditorCommandContext,
+    ) -> bool {
+        self.commands
+            .is_enabled(command, context, &self.project_controller)
+            && (!matches!(
+                command,
+                CellEditorCommand::Cut | CellEditorCommand::Copy | CellEditorCommand::Paste
+            ) || self.project_browser_project_owner_visible())
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     fn wait_for_project_task_for_test(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -393,13 +681,7 @@ impl CellEditor {
             .groups()
             .iter()
             .flat_map(|group| group.commands.iter().copied())
-            .map(|command| {
-                (
-                    command,
-                    self.commands
-                        .is_enabled(command, &context, &self.project_controller),
-                )
-            })
+            .map(|command| (command, self.command_enabled(command, &context)))
             .collect::<Vec<_>>();
         self.declarative
             .runtime_mut()
@@ -418,25 +700,20 @@ impl CellEditor {
     fn text_editor_focused(&self) -> bool {
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
-        scene
-            .with_widget(self.ids.project_explorer, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<ProjectExplorer>()
-                    .is_some_and(|explorer| focused == Some(explorer.rename_input_id()))
-            })
-            .unwrap_or(false)
+        focused == Some(self.ids.project_name_input)
+            || scene
+                .with_widget(self.ids.project_browser, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<ProjectBrowser>()
+                        .is_some_and(|browser| focused == Some(browser.rename_input_id()))
+                })
+                .unwrap_or(false)
     }
 
     fn handle_editor_command(&mut self, command: &str) {
         let outcome = self.project_controller.activate_editor(command);
-        let status = self.project_controller.active_editor_status();
-        self.declarative
-            .view_model_mut()
-            .insert("editor.active-status".into(), UiValue::Text(status.clone()));
-        self.declarative
-            .view_model_mut()
-            .insert("editor.properties-empty".into(), UiValue::Text(status));
+        self.inspector_owner = InspectorOwner::Editor;
         self.apply_project_outcome(outcome);
     }
 
@@ -624,20 +901,20 @@ impl CellEditor {
         );
     }
 
-    fn persist_explorer_state(&self) {
+    fn persist_browser_state(&self) {
         if let Some(state) =
             self.declarative
                 .runtime()
                 .scene()
-                .with_widget(self.ids.project_explorer, |widget| {
+                .with_widget(self.ids.project_browser, |widget| {
                     widget
                         .as_any()
-                        .downcast_ref::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer")
-                        .tree_state()
+                        .downcast_ref::<ProjectBrowser>()
+                        .expect("project-browser id must reference ProjectBrowser")
+                        .snapshot()
                 })
         {
-            self.project_controller.save_tree_state(&state);
+            self.project_controller.save_browser_state(&state);
         }
     }
 }
@@ -681,6 +958,13 @@ impl EuiApplication for CellEditor {
         {
             return;
         }
+        if matches!(
+            command,
+            CellEditorCommand::Cut | CellEditorCommand::Copy | CellEditorCommand::Paste
+        ) && !self.project_browser_write_context_active()
+        {
+            return;
+        }
         self.execute_command_id(command.id());
     }
 
@@ -699,11 +983,7 @@ impl EuiApplication for CellEditor {
                         group.title,
                         group.commands.iter().map(|command| {
                             let mut item = NativeMenuItem::new(command.id(), command.title())
-                                .with_enabled(self.commands.is_enabled(
-                                    *command,
-                                    &context,
-                                    &self.project_controller,
-                                ));
+                                .with_enabled(self.command_enabled(*command, &context));
                             if let Some(accelerator) = command.accelerator() {
                                 item = item.with_accelerator(accelerator);
                             }
@@ -725,59 +1005,41 @@ impl EuiApplication for CellEditor {
         if let Some(outcome) = self.project_controller.poll_async() {
             self.apply_project_outcome(outcome);
         }
-        let shortcut_action = if input.rename_requested() {
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.project_explorer,
-                |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer")
-                        .begin_selected_rename_action()
-                },
-            )
+        let browser_shortcut = if input.rename_requested() {
+            Some(ProjectBrowserShortcut::Rename)
         } else if input.duplicate_requested() {
-            self.declarative
-                .runtime()
-                .scene()
-                .with_widget(self.ids.project_explorer, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer")
-                        .selected_duplicate_action()
-                })
+            Some(ProjectBrowserShortcut::Duplicate)
         } else if input.delete_count() > 0 {
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.project_explorer,
-                |widget| {
-                    let explorer = widget
-                        .as_any_mut()
-                        .downcast_mut::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer");
-                    (explorer.rename_target().is_none())
-                        .then(|| explorer.request_selected_delete_action())
-                        .flatten()
-                },
-            )
+            Some(ProjectBrowserShortcut::Delete)
         } else {
             None
-        }
-        .flatten();
+        };
+        let shortcut_action =
+            browser_shortcut.and_then(|shortcut| self.project_browser_shortcut_action(shortcut));
         if let Some(action) = shortcut_action {
-            self.handle_explorer_action(action);
+            self.handle_browser_action(action);
         }
         if input.cancel_requested() {
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.project_explorer,
-                |widget| {
-                    widget
+            let cancelled_rename = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.ids.project_browser, |widget| {
+                    let browser = widget
                         .as_any_mut()
-                        .downcast_mut::<ProjectExplorer>()
-                        .expect("project-explorer id must reference ProjectExplorer")
-                        .cancel_rename();
-                },
-            );
+                        .downcast_mut::<ProjectBrowser>()
+                        .expect("project-browser id must reference ProjectBrowser");
+                    let cancelled_rename = browser.rename_target().is_some();
+                    browser.cancel_rename();
+                    browser.cancel_drag();
+                    cancelled_rename
+                })
+                .unwrap_or(false);
+            if cancelled_rename {
+                self.with_workbench_mut(|workbench| {
+                    workbench.chrome_mut().status_left = "已取消重命名".into();
+                });
+            }
         }
         self.declarative
             .runtime_mut()
@@ -826,31 +1088,32 @@ impl EuiApplication for CellEditor {
                 self.handle_editor_command(&command);
                 changed = true;
             }
-            for explorer_action in self.explorer_actions(action) {
-                let persist_state = matches!(
-                    explorer_action,
-                    ProjectExplorerAction::Select { .. }
-                        | ProjectExplorerAction::Expanded { .. }
-                        | ProjectExplorerAction::Collapsed { .. }
-                        | ProjectExplorerAction::CollapseAll
-                );
-                self.handle_explorer_action(explorer_action);
-                if persist_state {
-                    self.persist_explorer_state();
-                }
+            for browser_action in self.browser_actions(action) {
+                self.handle_browser_action(browser_action);
                 changed = true;
             }
             if action.source == self.ids.activity_bar
-                && action.kind == UiActionKind::SelectionChanged
-                && matches!(
-                    &action.value,
-                    UiActionValue::Selection {
-                        key: Some(UiSelectionKey::Text(value)),
-                        ..
-                    } if value == "user" || value == "settings"
-                )
+                && let UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                } = &action.value
             {
-                changed |= self.reset_global_activity();
+                if value == "project"
+                    && matches!(
+                        action.kind,
+                        UiActionKind::SelectionChanged
+                            | UiActionKind::Expanded
+                            | UiActionKind::Collapsed
+                    )
+                {
+                    self.handle_project_activity_action(action.kind);
+                    self.sync_command_states();
+                    changed = true;
+                } else if action.kind == UiActionKind::SelectionChanged
+                    && (value == "user" || value == "settings")
+                {
+                    changed |= self.reset_global_activity();
+                }
             }
         }
         let mesh_changed = changed || frame.mesh_changed;
@@ -887,7 +1150,8 @@ impl CellEditorIds {
             primary_side_bar: id("primary-side-bar")?,
             secondary_side_bar: id("secondary-side-bar")?,
             panel: id("panel-host")?,
-            project_explorer: id("project-explorer")?,
+            project_browser: id("project-browser")?,
+            editor_focus_target: id("editor-scene-button")?,
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_name_input: id("project-name-input")?,
@@ -903,12 +1167,71 @@ mod tests {
     use super::*;
     use crate::command::ProjectSelection;
     use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
-    use eui::{ApplicationLayerHost, ListView, Menu, Modal, TextInput};
-    use eui_components::{ActivityGroup, SideBarHost};
+    use eui::{ApplicationLayerHost, ListView, Menu, Modal, TextInput, UiAction};
+    use eui_components::{ActivityGroup, ActivityTarget, SideBarHost, WorkbenchPanelPosition};
     use eui_winit::PlatformKind;
 
+    fn install_selected_project_asset(app: &mut CellEditor) {
+        let actions = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(app.ids.project_browser, |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .unwrap();
+                let mutable = eui_components::ProjectExplorerCapabilities {
+                    rename: true,
+                    duplicate: true,
+                    delete: true,
+                    ..eui_components::ProjectExplorerCapabilities::default()
+                };
+                browser
+                    .set_model(eui_components::ProjectExplorerModel {
+                        state: eui_components::ProjectExplorerState::Ready,
+                        title: "PROJECT".into(),
+                        items: vec![
+                            eui_components::ProjectExplorerItem {
+                                key: "root".into(),
+                                parent_key: None,
+                                label: "Demo.cell".into(),
+                                secondary: None,
+                                tooltip: None,
+                                kind: eui_components::ProjectExplorerItemKind::ProjectRoot,
+                                state: eui_components::ProjectExplorerItemState::Clean,
+                                capabilities: mutable,
+                            },
+                            eui_components::ProjectExplorerItem {
+                                key: "asset".into(),
+                                parent_key: Some("root".into()),
+                                label: "Demo.cellscene".into(),
+                                secondary: Some("Scene".into()),
+                                tooltip: None,
+                                kind: eui_components::ProjectExplorerItemKind::Scene,
+                                state: eui_components::ProjectExplorerItemState::Clean,
+                                capabilities: mutable,
+                            },
+                        ],
+                        ..eui_components::ProjectExplorerModel::default()
+                    })
+                    .unwrap();
+                let selection =
+                    UiAction::new(browser.asset_view_id(), UiActionKind::SelectionChanged)
+                        .with_value(UiActionValue::Selection {
+                            index: 0,
+                            key: Some(UiSelectionKey::Text("asset".into())),
+                        });
+                browser.actions_from_ui(&selection)
+            })
+            .unwrap();
+        for action in actions {
+            app.handle_browser_action(action);
+        }
+    }
+
     #[test]
-    fn unified_layout_owns_one_explorer_and_independent_page_structure() {
+    fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         let app = CellEditor::new();
         let scene = app.declarative.runtime().scene();
         let mut root_children = Vec::new();
@@ -935,16 +1258,33 @@ mod tests {
                     .unwrap()
                     .items()
                     .iter()
-                    .map(|item| (item.key.clone(), item.group))
+                    .map(|item| (item.key.clone(), item.group, item.target))
                     .collect::<Vec<_>>()
             })
             .unwrap();
         assert_eq!(
             activity,
             vec![
-                ("project".into(), ActivityGroup::Primary),
-                ("user".into(), ActivityGroup::Global),
-                ("settings".into(), ActivityGroup::Global),
+                (
+                    "editor-structure".into(),
+                    ActivityGroup::Primary,
+                    ActivityTarget::PrimarySideBar,
+                ),
+                (
+                    "project".into(),
+                    ActivityGroup::Primary,
+                    ActivityTarget::Panel,
+                ),
+                (
+                    "user".into(),
+                    ActivityGroup::Global,
+                    ActivityTarget::PrimarySideBar,
+                ),
+                (
+                    "settings".into(),
+                    ActivityGroup::Global,
+                    ActivityTarget::PrimarySideBar,
+                ),
             ]
         );
         let primary = scene
@@ -971,12 +1311,12 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .unwrap();
-        assert_eq!(primary, vec!["project".to_owned()]);
+        assert_eq!(primary, vec!["editor-structure".to_owned()]);
         assert_eq!(secondary, vec!["properties".to_owned()]);
         assert!(
             scene
-                .with_widget(app.ids.project_explorer, |widget| {
-                    widget.as_any().downcast_ref::<ProjectExplorer>().is_some()
+                .with_widget(app.ids.project_browser, |widget| {
+                    widget.as_any().downcast_ref::<ProjectBrowser>().is_some()
                 })
                 .unwrap()
         );
@@ -986,10 +1326,26 @@ mod tests {
                     widget
                         .as_any()
                         .downcast_ref::<SideBarHost>()
-                        .is_some_and(|host| host.pages().is_empty())
+                        .is_some_and(|host| {
+                            host.pages()
+                                .iter()
+                                .map(|page| page.key.as_str())
+                                .eq(["project"])
+                                && !host.page_is_movable("project")
+                        })
                 })
                 .unwrap()
         );
+        scene
+            .with_widget(app.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                assert_eq!(
+                    workbench.layout_state().panel_position,
+                    WorkbenchPanelPosition::Bottom
+                );
+                assert_eq!(workbench.layout_state().panel_size, 280.0);
+            })
+            .unwrap();
     }
 
     #[test]
@@ -1048,9 +1404,9 @@ mod tests {
     }
 
     #[test]
-    fn editor_switches_use_one_registry_without_rebuilding_explorer() {
+    fn editor_switches_use_one_registry_without_rebuilding_browser() {
         let mut app = CellEditor::new();
-        let explorer_id = app.ids.project_explorer;
+        let browser_id = app.ids.project_browser;
         app.handle_editor_command("editor-blueprint");
         assert!(
             app.project_controller
@@ -1069,7 +1425,166 @@ mod tests {
                 .active_editor_status()
                 .contains("Scene Editor")
         );
-        assert_eq!(app.ids.project_explorer, explorer_id);
+        assert_eq!(app.ids.project_browser, browser_id);
+    }
+
+    #[test]
+    fn browser_maximize_preserves_identity_and_inspector_owner() {
+        let mut app = CellEditor::new();
+        let browser_id = app.ids.project_browser;
+        assert_eq!(app.inspector_owner, InspectorOwner::Editor);
+
+        app.handle_browser_action(ProjectBrowserAction::MaximizeRequested { maximized: true });
+        let maximized = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .layout_state()
+                    .panel_maximized
+            })
+            .unwrap();
+        assert!(maximized);
+        assert_eq!(app.ids.project_browser, browser_id);
+        assert_eq!(app.inspector_owner, InspectorOwner::Editor);
+
+        app.handle_browser_action(ProjectBrowserAction::MaximizeRequested { maximized: false });
+        let maximized = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .layout_state()
+                    .panel_maximized
+            })
+            .unwrap();
+        assert!(!maximized);
+        assert_eq!(app.ids.project_browser, browser_id);
+        assert_eq!(app.inspector_owner, InspectorOwner::Editor);
+    }
+
+    #[test]
+    fn browser_write_shortcuts_require_project_owner_and_visible_panel() {
+        let mut app = CellEditor::new();
+        install_selected_project_asset(&mut app);
+        app.request_project_browser_focus();
+        app.update(&eui::UiInputFrame::default(), Vec2::new(1200.0, 800.0));
+        assert!(app.project_browser_write_context_active());
+
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        });
+        assert!(!app.project_browser_write_context_active());
+
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::Panel, true);
+        });
+        app.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
+            source_id: "library:system".into(),
+            entry_key: "asset".into(),
+        });
+        assert!(!app.project_browser_write_context_active());
+
+        app.inspector_owner = InspectorOwner::Editor;
+        assert!(!app.project_browser_write_context_active());
+    }
+
+    #[test]
+    fn editor_area_focus_blocks_resource_rename_duplicate_and_delete_shortcuts() {
+        let mut app = CellEditor::new();
+        let size = Vec2::new(1200.0, 800.0);
+        install_selected_project_asset(&mut app);
+        app.request_project_browser_focus();
+        app.update(&eui::UiInputFrame::default(), size);
+
+        let rename = app
+            .project_browser_shortcut_action(ProjectBrowserShortcut::Rename)
+            .expect("focused Project Browser selection should start rename");
+        app.handle_browser_action(rename);
+        app.update(&eui::UiInputFrame::default(), size);
+        let rename_input = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.project_browser, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .unwrap()
+                    .rename_input_id()
+            })
+            .unwrap();
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(rename_input)
+        );
+
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.project_browser,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .unwrap()
+                    .cancel_rename();
+            },
+        );
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(app.ids.editor_focus_target);
+        app.update(&eui::UiInputFrame::default(), size);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(app.ids.editor_focus_target)
+        );
+        assert!(matches!(app.inspector_owner, InspectorOwner::Project(_)));
+        assert!(
+            app.project_browser_shortcut_action(ProjectBrowserShortcut::Rename)
+                .is_none()
+        );
+        assert!(
+            app.project_browser_shortcut_action(ProjectBrowserShortcut::Duplicate)
+                .is_none()
+        );
+        assert!(
+            app.project_browser_shortcut_action(ProjectBrowserShortcut::Delete)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn first_project_activity_click_from_editor_focuses_instead_of_collapsing() {
+        let mut app = CellEditor::new();
+        let size = Vec2::new(1200.0, 800.0);
+        install_selected_project_asset(&mut app);
+        app.inspector_owner = InspectorOwner::Editor;
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        });
+
+        assert!(app.handle_project_activity_action(UiActionKind::Collapsed));
+        app.update(&eui::UiInputFrame::default(), size);
+        assert!(app.project_browser_write_context_active());
+        assert!(matches!(
+            &app.inspector_owner,
+            InspectorOwner::Project(entry)
+                if entry.source_id == "project" && entry.entry_key == "asset"
+        ));
+
+        app.with_workbench_mut(|workbench| {
+            workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        });
+        assert!(!app.handle_project_activity_action(UiActionKind::Collapsed));
+        assert!(!app.project_browser_write_context_active());
     }
 
     #[test]
@@ -1219,19 +1734,19 @@ mod tests {
         assert!(app.execute_command_id("file.new-project"));
         assert!(root.join("project.json").is_file());
         assert!(root.join(".cell/catalog.json").is_file());
-        let explorer_count = app
+        let browser_count = app
             .declarative
             .runtime()
             .scene()
-            .with_widget(app.ids.project_explorer, |widget| {
+            .with_widget(app.ids.project_browser, |widget| {
                 widget
                     .as_any()
-                    .downcast_ref::<ProjectExplorer>()
+                    .downcast_ref::<ProjectBrowser>()
                     .unwrap()
                     .visible_item_count()
             })
             .unwrap();
-        assert!(explorer_count >= 1);
+        assert!(browser_count >= 1);
 
         assert!(app.execute_command_id("file.new-blueprint"));
         assert!(app.execute_command_id("file.new-ui"));
@@ -1282,7 +1797,10 @@ mod tests {
             .unwrap()
             .key
             .clone();
-        app.handle_explorer_action(ProjectExplorerAction::OpenPreview { key: ui_key });
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPinned { key: ui_key },
+        });
         assert!(
             matches!(
                 app.declarative
@@ -1290,7 +1808,7 @@ mod tests {
                     .get("editor.active-status"),
                 Some(UiValue::Text(status)) if status.contains("UI Editor")
             ),
-            "clicking a UI resource should route the center workspace to UI"
+            "activating a UI resource should route the center workspace to UI"
         );
         let blueprint_key = app
             .project_controller
@@ -1301,8 +1819,11 @@ mod tests {
             .unwrap()
             .key
             .clone();
-        app.handle_explorer_action(ProjectExplorerAction::OpenPreview {
-            key: blueprint_key.clone(),
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPinned {
+                key: blueprint_key.clone(),
+            },
         });
         assert!(matches!(
             app.declarative
@@ -1321,10 +1842,13 @@ mod tests {
             .unwrap()
             .key
             .clone();
-        app.handle_explorer_action(ProjectExplorerAction::DropEntries {
-            keys: vec![blueprint_key.clone()],
-            destination_key: ui_folder.clone(),
-            copy: false,
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::DropEntries {
+                keys: vec![blueprint_key.clone()],
+                destination_key: ui_folder.clone(),
+                copy: false,
+            },
         });
         assert_eq!(
             app.project_controller

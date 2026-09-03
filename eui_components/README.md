@@ -21,9 +21,11 @@
   跨组移动、拖到四边创建 Group、Drop Zone、Group sash、锁定和布局快照恢复。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
-- `ProjectExplorer`：共享的项目树展示与交互组件；消费纯 ViewModel，提供项目/文件夹/类型节点、
-  状态 Badge、Preview/Pinned、刷新、Collapse All、滚动、重命名/删除右键菜单和鼠标拖放 Action，
-  不依赖项目服务或存储；
+- `ProjectBrowser`：Unity 风格的两列表现组件；组合可独立显隐的 Source Tree 与 Asset View，提供
+  CurrentLocation、面包屑、前进/后退/向上、Tiles/List、选择和纯语义 Action，不依赖项目服务或
+  存储；当前 Tile 尺寸由样式配置，没有搜索、运行时缩放或可见项虚拟化；
+- `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
+  与 Project Browser 并列成为第二份项目状态所有者；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
   `Workbench` 会显式启用紧凑单行页签。
 
@@ -84,11 +86,11 @@ use eui_components::{ActivityBar, ActivityIcon, ActivityItem};
 
 let mut activity = ActivityBar::new();
 activity.add_item(ActivityItem::new(
-    "explorer",
-    "Explorer",
-    ActivityIcon::glyph("E"),
+    "project",
+    "Project",
+    ActivityIcon::glyph("P"),
 ));
-activity.set_active_key(Some("explorer"));
+activity.set_active_key(Some("project"));
 
 let state = activity.state();       // 由 app/* 序列化和保存
 activity.restore_state(&state);     // 恢复顺序、固定、隐藏和 active 状态
@@ -126,15 +128,34 @@ side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选
 所有 Activity、Side Bar 和 Editor View 拖拽预览统一进入 EUI `DragPreview` 全局层，位于
 splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目标区域继续计算落点。
 
-`ProjectExplorer` 的 TreeView 位于无边框 `ScrollView` 中：视口始终填满宿主，内容高度超过视口
-时显示编辑器风格滚动条。右键菜单只输出 Rename/Delete 语义，主键拖放输出包含稳定资源 key、目标
-文件夹和 Copy/Move 意图的 `DropEntries`。拖动越过阈值后，资源类型图标、名称、数量与 Copy 标记
-会进入全局 `DragPreview` 层并跟随指针；可接收的项目根/文件夹以整行强调色反馈落点。真正的事务、
-权限、引用检查和 Undo 仍由应用交给 `ProjectSession`。
+`ProjectBrowser` 的 Source Tree 和 Asset View 共用一份纯展示状态。两列同时显示时，Tree 只渲染
+source root 与文件夹，Asset View 只渲染 CurrentLocation 的直接子项；隐藏 Tree 后由面包屑和
+Asset View 导航，隐藏 Asset View 后 Tree 可以退化为包含资源叶子的一列模式。Tiles/List 共用
+Selection；单击资源只输出选择，双击或 Enter 才输出打开请求。两列显隐、位置历史、视图模式与
+滚动不进入项目 Undo。
+
+Project Browser 默认由应用放入 Bottom Panel。最大化属于 `WorkbenchLayoutState`：同一个 Panel
+内容实例占满整个 Workbench bounds，TitleBar、StatusBar、ActivityBar、Side Bars 和 Editor 都变为
+零几何；还原时恢复同一运行态此前区域几何。它不是操作系统窗口全屏。Browser 只镜像最大化按钮
+状态，不拥有 Panel 高度或权威布局，也不能复制 ProjectSession、Selection 或 History。
+
+Asset View 当前会输出选择、激活和上下文请求；Browser 已实现受 capabilities 约束的重命名输入、
+F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单，也提供复制、程序化
+`begin_drag/drop_on` 和导入 Action 辅助方法。真实指针拖放、全局 `DragPreview` 和外部文件接收尚未
+接入。资源操作只输出稳定 source/entry key 和意图，真正的事务、权限、引用检查、领域 Drop 和 Undo
+由应用交给 `ProjectSession`。
+
+Asset View 当前为当前目录所有直接子项建立布局并逐项绘制；搜索、真实缩略图、用户缩放与可见项
+虚拟化属于后续能力。Source Tree 可复用现有条目状态 Badge，但 Browser 专用的完整路径/类型 Tooltip
+与 Asset View 状态表现尚未完成。
+
+组件模型已经支持多个 source、Library/Package origin 和只读 capabilities；测试模型可以浏览和打开
+只读 source，并阻止修改与导入 Action。`eui_components` 不负责类库发现、发布、下载、版本解析或
+挂载；存储层存在 Package backend 不代表这些产品能力已经实现。
 
 声明式应用先调用 `register_declarative_factories`，即可使用 `ActivityBar`、`SideBarHost`、
 `CommandInput`、`ConsoleDrawer`、`LogView`、`StatOverlay`、`EditorWorkspaceShell` 和
-`Workbench`。业务页面
+`Workbench`、`ProjectBrowser`。业务页面
 仍通过共享 `WidgetBuildContext` 构建，因此页面内部的 ID、绑定和命令会进入同一份声明式索引。
 
 ## Workbench

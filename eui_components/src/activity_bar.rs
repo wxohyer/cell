@@ -16,6 +16,13 @@ pub enum ActivityGroup {
     Global,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ActivityTarget {
+    #[default]
+    PrimarySideBar,
+    Panel,
+}
+
 #[derive(Clone, Debug)]
 pub enum ActivityIcon {
     Glyph(String),
@@ -94,6 +101,7 @@ pub struct ActivityItem {
     pub icon: ActivityIcon,
     pub badge: Option<ActivityBadge>,
     pub group: ActivityGroup,
+    pub target: ActivityTarget,
     pub enabled: bool,
     pub visible: bool,
     pub pinned: bool,
@@ -109,6 +117,7 @@ impl ActivityItem {
             icon,
             badge: None,
             group: ActivityGroup::Primary,
+            target: ActivityTarget::PrimarySideBar,
             enabled: true,
             visible: true,
             pinned: true,
@@ -118,6 +127,11 @@ impl ActivityItem {
 
     pub fn with_group(mut self, group: ActivityGroup) -> Self {
         self.group = group;
+        self
+    }
+
+    pub fn with_target(mut self, target: ActivityTarget) -> Self {
+        self.target = target;
         self
     }
 
@@ -397,6 +411,14 @@ impl ActivityBar {
 
     pub fn active_key(&self) -> Option<&str> {
         self.active_key.as_deref()
+    }
+
+    pub fn active_target(&self) -> Option<ActivityTarget> {
+        let key = self.active_key.as_deref()?;
+        self.items
+            .iter()
+            .find(|item| item.key == key && item.visible)
+            .map(|item| item.target)
     }
 
     pub fn set_active_key(&mut self, key: Option<&str>) -> bool {
@@ -1687,11 +1709,19 @@ mod tests {
     #[test]
     fn item_presentation_updates_without_changing_its_stable_key() {
         let mut bar = ActivityBar::new();
-        bar.add_item(ActivityItem::new("container", "OLD", ActivityIcon::glyph("O")));
+        bar.add_item(ActivityItem::new(
+            "container",
+            "OLD",
+            ActivityIcon::glyph("O"),
+        ));
 
         assert!(bar.set_item_presentation("container", "NEW", ActivityIcon::glyph("N")));
 
-        let item = bar.items().iter().find(|item| item.key == "container").unwrap();
+        let item = bar
+            .items()
+            .iter()
+            .find(|item| item.key == "container")
+            .unwrap();
         assert_eq!(item.key, "container");
         assert_eq!(item.label, "NEW");
         assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "N"));

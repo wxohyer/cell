@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::SideBarPage;
+use crate::activity_bar::ActivityTarget;
 use crate::workbench_bar::{
     WorkbenchBarEdge, WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar,
     WorkbenchTitleBarControl, WorkbenchTitleBarStyle,
@@ -713,7 +714,10 @@ impl Workbench {
                 | WorkbenchRegion::TitleBar
                 | WorkbenchRegion::StatusBar => {}
             }
-            if region == WorkbenchRegion::PrimarySideBar {
+            if matches!(
+                region,
+                WorkbenchRegion::PrimarySideBar | WorkbenchRegion::Panel
+            ) {
                 self.sync_activity_from_layout();
             }
             self.dirty = true;
@@ -736,11 +740,21 @@ impl Workbench {
     }
 
     pub fn set_panel_maximized(&mut self, maximized: bool) {
-        if self.layout_state.panel_maximized != maximized {
+        let mut changed = self.layout_state.panel_maximized != maximized;
+        if changed {
             self.layout_state.panel_maximized = maximized;
-            if maximized {
-                self.layout_state.panel_visible = true;
-            }
+        }
+        if maximized && !self.layout_state.panel_visible {
+            self.layout_state.panel_visible = true;
+            changed = true;
+        }
+        self.sync_hosts_from_layout();
+        if maximized {
+            self.sync_panel_activity_from_layout();
+        } else {
+            self.sync_activity_from_layout();
+        }
+        if changed {
             self.dirty = true;
         }
     }
@@ -842,7 +856,39 @@ impl Workbench {
             .as_mut()
             .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
         {
-            activity.set_sidebar_visible(self.layout_state.primary_side_bar_visible);
+            let visible = match activity.active_target() {
+                Some(ActivityTarget::Panel) => self.layout_state.panel_visible,
+                Some(ActivityTarget::PrimarySideBar) | None => {
+                    self.layout_state.primary_side_bar_visible
+                }
+            };
+            activity.set_sidebar_visible(visible);
+        }
+    }
+
+    fn sync_panel_activity_from_layout(&mut self) {
+        let panel_key = self
+            .panel
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .and_then(SideBarHost::active_key)
+            .map(str::to_owned);
+        let mut matched_panel_activity = false;
+        if let Some(activity) = self
+            .activity_bar
+            .as_mut()
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+            && let Some(panel_key) = panel_key
+            && activity.items().iter().any(|item| {
+                item.key == panel_key && item.target == ActivityTarget::Panel && item.visible
+            })
+        {
+            activity.set_active_key(Some(&panel_key));
+            activity.set_sidebar_visible(self.layout_state.panel_visible);
+            matched_panel_activity = true;
+        }
+        if !matched_panel_activity {
+            self.sync_activity_from_layout();
         }
     }
 
@@ -944,21 +990,40 @@ impl Workbench {
             return false;
         };
         let active_key = activity.active_key().map(str::to_owned);
+        let active_target = activity.active_target().unwrap_or_default();
         let visible = activity.sidebar_visible();
-        let mut changed = self.layout_state.primary_side_bar_visible != visible;
-        self.layout_state.primary_side_bar_visible = visible;
-        if let Some(sidebar) = self
-            .primary_side_bar
-            .as_any_mut()
-            .downcast_mut::<SideBarHost>()
-        {
-            changed |= sidebar.is_visible() != visible;
-            sidebar.set_visible(visible);
-            if let Some(key) = active_key {
-                changed |= sidebar.active_key() != Some(key.as_str());
-                sidebar.set_active_key(&key);
+        let changed = match active_target {
+            ActivityTarget::PrimarySideBar => {
+                let mut changed = self.layout_state.primary_side_bar_visible != visible;
+                self.layout_state.primary_side_bar_visible = visible;
+                if let Some(sidebar) = self
+                    .primary_side_bar
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                {
+                    changed |= sidebar.is_visible() != visible;
+                    sidebar.set_visible(visible);
+                    if let Some(key) = active_key {
+                        changed |= sidebar.active_key() != Some(key.as_str());
+                        sidebar.set_active_key(&key);
+                    }
+                }
+                changed
             }
-        }
+            ActivityTarget::Panel => {
+                let mut changed = self.layout_state.panel_visible != visible;
+                self.layout_state.panel_visible = visible;
+                if let Some(panel) = self.panel.as_any_mut().downcast_mut::<SideBarHost>() {
+                    changed |= panel.is_visible() != visible;
+                    panel.set_visible(visible);
+                    if let Some(key) = active_key {
+                        changed |= panel.active_key() != Some(key.as_str());
+                        panel.set_active_key(&key);
+                    }
+                }
+                changed
+            }
+        };
         if changed {
             self.dirty = true;
         }
@@ -1160,6 +1225,7 @@ impl Workbench {
             let content = host.content_bounds();
             if rect_contains(content, position)
                 && let Some(target_key) = host.active_key()
+                && host.can_merge_into(target_key)
             {
                 let horizontal = target == SideBarSlot::Panel
                     && self.layout_state.panel_position == WorkbenchPanelPosition::Bottom;
@@ -1361,6 +1427,9 @@ impl Workbench {
             .and_then(|host| host.pages().get(source_index))
             .cloned()
             .expect("source page index was resolved from this host");
+        if !page_identity.movable {
+            return false;
+        }
         if source != target
             && self
                 .side_bar_host(target)
@@ -1458,6 +1527,9 @@ impl Workbench {
         placement: SideBarViewPlacement,
     ) -> bool {
         if key == target_key
+            || !self
+                .side_bar_host(source)
+                .is_some_and(|host| host.page_is_movable(key))
             || !self
                 .side_bar_host(target)
                 .is_some_and(|host| host.can_merge_into(target_key))
@@ -1698,7 +1770,7 @@ impl Workbench {
 
     fn arrange_content(&mut self, content: Rect) {
         self.splitters.clear();
-        if self.layout_state.panel_maximized {
+        if self.layout_state.panel_maximized && self.layout_state.panel_visible {
             let hidden = zero_at(content.min);
             self.geometry.activity_bar = hidden;
             self.geometry.primary_side_bar = hidden;
@@ -2290,25 +2362,35 @@ impl Widget for Workbench {
             self.dirty = true;
         }
         self.normalize_layout_state();
-        let title_height = if self.layout_state.title_bar_visible {
+        let panel_fills_workbench =
+            self.layout_state.panel_maximized && self.layout_state.panel_visible;
+        let title_height = if self.layout_state.title_bar_visible && !panel_fills_workbench {
             self.style.title_bar_height.min(max_size.y)
         } else {
             0.0
         };
-        let status_height = if self.layout_state.status_bar_visible {
+        let status_height = if self.layout_state.status_bar_visible && !panel_fills_workbench {
             self.style
                 .status_bar_height
                 .min((max_size.y - title_height).max(0.0))
         } else {
             0.0
         };
-        self.geometry.title_bar = rect_xywh(origin.x, origin.y, max_size.x, title_height);
-        self.geometry.status_bar = rect_xywh(
-            origin.x,
-            origin.y + max_size.y - status_height,
-            max_size.x,
-            status_height,
-        );
+        self.geometry.title_bar = if panel_fills_workbench {
+            zero_at(origin)
+        } else {
+            rect_xywh(origin.x, origin.y, max_size.x, title_height)
+        };
+        self.geometry.status_bar = if panel_fills_workbench {
+            zero_at(origin)
+        } else {
+            rect_xywh(
+                origin.x,
+                origin.y + max_size.y - status_height,
+                max_size.x,
+                status_height,
+            )
+        };
         self.sync_bars_from_layout();
         let content = Rect::from_min_max(
             Vec2::new(origin.x, origin.y + title_height),
@@ -2920,6 +3002,56 @@ mod tests {
             vec!["outline", "explorer"]
         );
         assert_eq!(secondary.active_key(), Some("explorer"));
+    }
+
+    #[test]
+    fn non_movable_panel_page_rejects_move_merge_and_tab_drag_start() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+        let mut panel = SideBarHost::new();
+        panel.insert_page(
+            0,
+            SideBarPage::new("project", "PROJECT", Box::new(Label::new("assets")))
+                .with_movable(false),
+        );
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(panel),
+        );
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+        assert!(!workbench.move_side_bar_page(
+            SideBarSlot::Panel,
+            SideBarSlot::Primary,
+            "project",
+            0,
+        ));
+        assert!(!workbench.merge_side_bar_page(
+            SideBarSlot::Panel,
+            SideBarSlot::Primary,
+            "project",
+            "search",
+            SideBarViewPlacement::Bottom,
+        ));
+        assert!(!workbench.merge_side_bar_page(
+            SideBarSlot::Primary,
+            SideBarSlot::Panel,
+            "search",
+            "project",
+            SideBarViewPlacement::Bottom,
+        ));
+
+        let panel = workbench
+            .panel()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        assert_eq!(panel.pages().len(), 1);
+        assert_eq!(panel.pages()[0].key, "project");
+        let tab = panel.page_tab_bounds("project").unwrap();
+        assert!(panel.page_tab_at((tab.min + tab.max) * 0.5).is_none());
     }
 
     #[test]
@@ -4500,6 +4632,8 @@ mod tests {
 
         let panel_id = workbench.panel().id();
         let layout_before_maximize = workbench.snapshot();
+        let mut expected_maximized_layout = layout_before_maximize.clone();
+        expected_maximized_layout.panel_maximized = true;
         let regions_before_maximize = [
             workbench.region_bounds(WorkbenchRegion::ActivityBar),
             workbench.region_bounds(WorkbenchRegion::PrimarySideBar),
@@ -4507,13 +4641,7 @@ mod tests {
             workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
             workbench.region_bounds(WorkbenchRegion::Panel),
         ];
-        let expected_content = Rect::from_min_max(
-            Vec2::new(origin.x, origin.y + workbench.style().title_bar_height),
-            Vec2::new(
-                origin.x + size.x,
-                origin.y + size.y - workbench.style().status_bar_height,
-            ),
-        );
+        let expected_content = Rect::from_min_max(origin, origin + size);
 
         workbench.set_panel_maximized(true);
         workbench.layout(origin, size);
@@ -4527,22 +4655,29 @@ mod tests {
             WorkbenchRegion::PrimarySideBar,
             WorkbenchRegion::Editor,
             WorkbenchRegion::SecondarySideBar,
+            WorkbenchRegion::TitleBar,
+            WorkbenchRegion::StatusBar,
         ] {
             assert_eq!(workbench.region_bounds(region).size(), Vec2::ZERO);
         }
         assert!(workbench.splitters.is_empty());
         assert_eq!(workbench.panel().id(), panel_id);
+        assert_eq!(workbench.layout_state(), &expected_maximized_layout);
+
+        workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        workbench.layout(origin, size);
         assert_eq!(
-            workbench.layout_state().activity_bar_visible,
-            layout_before_maximize.activity_bar_visible
+            workbench.region_bounds(WorkbenchRegion::Panel).size(),
+            Vec2::ZERO
         );
+        assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() > 0.0);
+        assert!(workbench.layout_state().panel_maximized);
+
+        workbench.set_region_visible(WorkbenchRegion::Panel, true);
+        workbench.layout(origin, size);
         assert_eq!(
-            workbench.layout_state().primary_side_bar_visible,
-            layout_before_maximize.primary_side_bar_visible
-        );
-        assert_eq!(
-            workbench.layout_state().secondary_side_bar_visible,
-            layout_before_maximize.secondary_side_bar_visible
+            workbench.region_bounds(WorkbenchRegion::Panel),
+            expected_content
         );
 
         workbench.set_panel_maximized(false);
@@ -4667,6 +4802,109 @@ mod tests {
             .downcast_ref::<SideBarHost>()
             .unwrap();
         assert_eq!(sidebar.active_key(), Some("search"));
+    }
+
+    #[test]
+    fn panel_target_activity_controls_panel_without_changing_primary_sidebar() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("structure", "STRUCTURE", Box::new(Label::new("structure")));
+        let mut panel = SideBarHost::new();
+        panel.add_page("project", "PROJECT", Box::new(Label::new("assets")));
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new(
+            "structure",
+            "Structure",
+            ActivityIcon::glyph("S"),
+        ));
+        activity.add_item(
+            ActivityItem::new("project", "Project", ActivityIcon::glyph("P"))
+                .with_target(ActivityTarget::Panel),
+        );
+        activity.set_active_key(Some("project"));
+        activity.set_sidebar_visible(false);
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(panel),
+        );
+        workbench.set_activity_bar(Some(Box::new(activity)));
+        workbench
+            .activity_bar_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<ActivityBar>()
+            .unwrap()
+            .set_sidebar_visible(false);
+
+        assert!(workbench.sync_layout_from_activity());
+        assert!(!workbench.layout_state.panel_visible);
+        assert!(workbench.layout_state.primary_side_bar_visible);
+        let panel = workbench
+            .panel()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap();
+        assert_eq!(panel.active_key(), Some("project"));
+
+        workbench
+            .activity_bar_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<ActivityBar>()
+            .unwrap()
+            .set_sidebar_visible(true);
+        assert!(workbench.sync_layout_from_activity());
+        assert!(workbench.layout_state.panel_visible);
+        assert!(workbench.layout_state.primary_side_bar_visible);
+    }
+
+    #[test]
+    fn maximizing_panel_reveals_its_host_and_selects_its_activity_item() {
+        let mut primary = SideBarHost::new();
+        primary.add_page("structure", "STRUCTURE", Box::new(Label::new("structure")));
+        let mut panel = SideBarHost::new();
+        panel.add_page("project", "PROJECT", Box::new(Label::new("assets")));
+        let mut activity = ActivityBar::new();
+        activity.add_item(ActivityItem::new(
+            "structure",
+            "Structure",
+            ActivityIcon::glyph("S"),
+        ));
+        activity.add_item(
+            ActivityItem::new("project", "Project", ActivityIcon::glyph("P"))
+                .with_target(ActivityTarget::Panel),
+        );
+        activity.set_active_key(Some("structure"));
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(Label::new("secondary")),
+            Box::new(panel),
+        );
+        workbench.set_activity_bar(Some(Box::new(activity)));
+        workbench.set_region_visible(WorkbenchRegion::Panel, false);
+
+        workbench.set_panel_maximized(true);
+
+        assert!(workbench.layout_state().panel_visible);
+        assert!(workbench.layout_state().panel_maximized);
+        assert!(
+            workbench
+                .panel()
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap()
+                .is_visible()
+        );
+        let activity = workbench
+            .activity_bar()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ActivityBar>()
+            .unwrap();
+        assert_eq!(activity.active_key(), Some("project"));
+        assert!(activity.sidebar_visible());
     }
 
     #[test]

@@ -624,7 +624,9 @@ mod web {
     };
 
     use super::*;
-    use crate::{WebProjectError, WebProjectLeaseError, WebProjectSessionRegistry};
+    use crate::{
+        ProjectBrowserQueryError, WebProjectError, WebProjectLeaseError, WebProjectSessionRegistry,
+    };
 
     const USER_STATE_DATABASE: &str = "cell-editor-user-state-v1";
 
@@ -804,6 +806,12 @@ mod web {
             | WebProjectError::UnsupportedIndexSchema { .. } => ProjectStoreErrorCode::Unsupported,
             WebProjectError::ProjectNotIndexed(_) => ProjectStoreErrorCode::NotFound,
             WebProjectError::InvalidProjectName => ProjectStoreErrorCode::InvalidRequest,
+            WebProjectError::BrowserQuery(ProjectBrowserQueryError::LocationNotFound {
+                ..
+            }) => ProjectStoreErrorCode::NotFound,
+            WebProjectError::BrowserQuery(ProjectBrowserQueryError::InvalidLocation { .. }) => {
+                ProjectStoreErrorCode::InvalidRequest
+            }
             WebProjectError::ProjectIdentityMismatch { .. }
             | WebProjectError::ExistingSessionReadOnly
             | WebProjectError::ExternalGeneration { .. } => ProjectStoreErrorCode::Conflict,

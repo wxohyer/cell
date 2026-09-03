@@ -13,15 +13,16 @@ use db::{ProjectId, ProjectManifest, ResourceCatalog};
 use serde::{Deserialize, Serialize};
 
 use crate::host::{bootstrap_local_permissions, local_principal};
+use crate::session_port::project_browser_query_port_error;
 use crate::{
-    ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
-    ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef,
-    ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
+    ProjectAccessMode, ProjectBrowserQueryError, ProjectCommand, ProjectCommandId,
+    ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter,
+    ProjectEntryRef, ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceSession,
     ProjectResourceSessionError, ProjectResourceState, ProjectRevision, ProjectSessionAdapterPort,
     ProjectSessionCommandPort, ProjectSessionErrorCode, ProjectSessionExternalPort,
     ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
     WebProjectGenerationChannel, WebProjectLeaseError, WebProjectWriteLease,
-    project_explorer_snapshot_from_resource_state,
+    project_browser_snapshot_from_resource_state, project_explorer_snapshot_from_resource_state,
 };
 
 const INDEX_DATABASE: &str = "cell-editor-project-index-v1";
@@ -47,6 +48,19 @@ impl ProjectSessionQueryPort for WebProjectSession {
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
         WebProjectSession::current_explorer_snapshot(self)
             .map_err(|error| web_port_error("read explorer snapshot", error))
+    }
+
+    fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        match WebProjectSession::current_browser_snapshot(self, location) {
+            Ok(snapshot) => Ok(snapshot),
+            Err(WebProjectError::BrowserQuery(error)) => {
+                Err(project_browser_query_port_error(error))
+            }
+            Err(error) => Err(web_port_error("read browser snapshot", error)),
+        }
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
@@ -134,6 +148,12 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
             );
         }
         WebProjectError::InvalidProjectName => ProjectSessionErrorCode::InvalidRequest,
+        WebProjectError::BrowserQuery(error) => match error {
+            ProjectBrowserQueryError::LocationNotFound { .. } => ProjectSessionErrorCode::NotFound,
+            ProjectBrowserQueryError::InvalidLocation { .. } => {
+                ProjectSessionErrorCode::InvalidRequest
+            }
+        },
         WebProjectError::UnsupportedIndexSchema { .. } => ProjectSessionErrorCode::Unsupported,
         WebProjectError::ProjectNotIndexed(_) => ProjectSessionErrorCode::NotFound,
         WebProjectError::ProjectIdentityMismatch { .. }
@@ -367,6 +387,23 @@ impl WebProjectSession {
         ))
     }
 
+    pub fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, WebProjectError> {
+        let resource = self
+            .resource
+            .try_borrow()
+            .map_err(|_| WebProjectError::SessionBusy)?;
+        Ok(project_browser_snapshot_from_resource_state(
+            &self.manifest,
+            resource.state(),
+            resource.revision(),
+            resource.access_mode() == ProjectAccessMode::ReadOnly,
+            location,
+        )?)
+    }
+
     pub fn history_state(&self) -> Result<ProjectHistoryState, WebProjectError> {
         Ok(self
             .resource
@@ -576,6 +613,8 @@ pub enum WebProjectError {
     Lease(#[from] crate::WebProjectLeaseError),
     #[error(transparent)]
     Command(#[from] crate::ProjectCommandError),
+    #[error(transparent)]
+    BrowserQuery(#[from] ProjectBrowserQueryError),
     #[error("browser project service failed: {0}")]
     Browser(String),
     #[error("project name cannot be empty")]

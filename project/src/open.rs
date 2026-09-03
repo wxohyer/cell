@@ -7,15 +7,17 @@ use cell_storage::{DesktopFsStorage, StorageError, StorageScheme};
 use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
 
 use crate::host::{bootstrap_local_permissions, local_principal};
+use crate::session_port::project_browser_query_port_error;
 use crate::{
-    DesktopProjectWatcher, ProjectAccessMode, ProjectCommand, ProjectCommandId,
-    ProjectCommandRequest, ProjectCommandResult, ProjectExplorerSnapshot,
-    ProjectExternalChangeError, ProjectExternalChangeState, ProjectHistoryState,
-    ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState, ProjectRevision,
-    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
+    DesktopProjectWatcher, ProjectAccessMode, ProjectBrowserQueryError, ProjectCommand,
+    ProjectCommandId, ProjectCommandRequest, ProjectCommandResult, ProjectEntryRef,
+    ProjectExplorerSnapshot, ProjectExternalChangeError, ProjectExternalChangeState,
+    ProjectHistoryState, ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState,
+    ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
     ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
     ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort, ProjectSnapshot,
-    ProjectWriteLease, project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
+    ProjectWriteLease, project_browser_snapshot, project_browser_snapshot_from_resource_state,
+    project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
 };
 
 pub struct DesktopProjectSession {
@@ -41,6 +43,14 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
         Ok(DesktopProjectSession::current_explorer_snapshot(self))
+    }
+
+    fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        DesktopProjectSession::current_browser_snapshot(self, location)
+            .map_err(project_browser_query_port_error)
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
@@ -309,6 +319,33 @@ impl DesktopProjectSession {
                     resource.state(),
                     resource.revision(),
                     false,
+                )
+            },
+        )
+    }
+
+    pub fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, ProjectBrowserQueryError> {
+        self.resource.as_ref().map_or_else(
+            || {
+                project_browser_snapshot(
+                    &self.manifest,
+                    &self.catalog,
+                    ProjectRevision::INITIAL,
+                    true,
+                    location,
+                )
+            },
+            |resource| {
+                let resource = resource.lock().expect("project resource session poisoned");
+                project_browser_snapshot_from_resource_state(
+                    &self.manifest,
+                    resource.state(),
+                    resource.revision(),
+                    false,
+                    location,
                 )
             },
         )

@@ -49,8 +49,9 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
-    ProjectExplorerSnapshot, project_explorer_snapshot,
-    project_explorer_snapshot_from_resource_state,
+    ProjectBrowserQueryError, ProjectExplorerSnapshot, project_browser_snapshot,
+    project_browser_snapshot_from_explorer_snapshot, project_browser_snapshot_from_resource_state,
+    project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};

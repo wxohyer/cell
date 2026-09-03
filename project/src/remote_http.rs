@@ -10,14 +10,16 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::session_port::project_browser_query_port_error;
 use crate::{
     ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandResult,
-    ProjectCreateRequest, ProjectDomainAdapter, ProjectExplorerSnapshot, ProjectHistoryState,
-    ProjectLocator, ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,
-    ProjectSessionExternalPort, ProjectSessionExternalState, ProjectSessionFuture,
-    ProjectSessionHandle, ProjectSessionPortError, ProjectSessionQueryPort,
+    ProjectCreateRequest, ProjectDomainAdapter, ProjectEntryRef, ProjectExplorerSnapshot,
+    ProjectHistoryState, ProjectLocator, ProjectSessionAdapterPort, ProjectSessionCommandPort,
+    ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
+    ProjectSessionFuture, ProjectSessionHandle, ProjectSessionPortError, ProjectSessionQueryPort,
     ProjectStoreCapabilities, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture,
     ProjectStoreRecord, RemoteProjectGateway, RemoteProjectGatewayHandle,
+    project_browser_snapshot_from_explorer_snapshot,
 };
 
 pub const REMOTE_PROJECT_API_VERSION: u32 = 1;
@@ -317,6 +319,15 @@ impl ProjectSessionQueryPort for HttpRemoteProjectSession {
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
         Ok(self.read_state("read explorer snapshot")?.explorer.clone())
+    }
+
+    fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        let state = self.read_state("read browser snapshot")?;
+        project_browser_snapshot_from_explorer_snapshot(&state.explorer, location)
+            .map_err(project_browser_query_port_error)
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {

@@ -6,8 +6,9 @@ use db::{ProjectManifest, ResourceCatalog};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ProjectCommand, ProjectCommandResult, ProjectDomainAdapter, ProjectErrorCode,
-    ProjectExplorerSnapshot, ProjectHistoryState,
+    ProjectBrowserQueryError, ProjectCommand, ProjectCommandResult, ProjectDomainAdapter,
+    ProjectEntryRef, ProjectErrorCode, ProjectExplorerSnapshot, ProjectHistoryState,
+    project_browser_snapshot_from_explorer_snapshot,
 };
 
 /// A local future that works for both native thread-safe sessions and browser-local sessions.
@@ -100,6 +101,15 @@ pub trait ProjectSessionQueryPort {
     fn current_explorer_snapshot(&self)
     -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
 
+    fn current_browser_snapshot(
+        &self,
+        location: Option<&ProjectEntryRef>,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        let snapshot = self.current_explorer_snapshot()?;
+        project_browser_snapshot_from_explorer_snapshot(&snapshot, location)
+            .map_err(project_browser_query_port_error)
+    }
+
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError>;
@@ -156,6 +166,16 @@ impl<T> ProjectSessionPort for T where
 {
 }
 
+pub(crate) fn project_browser_query_port_error(
+    error: ProjectBrowserQueryError,
+) -> ProjectSessionPortError {
+    let code = match &error {
+        ProjectBrowserQueryError::LocationNotFound { .. } => ProjectSessionErrorCode::NotFound,
+        ProjectBrowserQueryError::InvalidLocation { .. } => ProjectSessionErrorCode::InvalidRequest,
+    };
+    ProjectSessionPortError::new(code, "read browser snapshot", error.to_string())
+}
+
 fn project_error_code(code: ProjectErrorCode) -> ProjectSessionErrorCode {
     match code {
         ProjectErrorCode::InvalidRequest => ProjectSessionErrorCode::InvalidRequest,
@@ -205,5 +225,24 @@ mod tests {
             "denied",
         );
         assert_eq!(error.code(), ProjectSessionErrorCode::PermissionDenied);
+    }
+
+    #[test]
+    fn browser_query_errors_map_to_stable_session_codes() {
+        let location = ProjectEntryRef::Folder {
+            path: db::AssetPath::new("Missing").unwrap(),
+        };
+        let not_found =
+            project_browser_query_port_error(ProjectBrowserQueryError::LocationNotFound {
+                location: location.clone(),
+            });
+        let invalid = project_browser_query_port_error(ProjectBrowserQueryError::InvalidLocation {
+            location,
+        });
+
+        assert_eq!(not_found.code(), ProjectSessionErrorCode::NotFound);
+        assert_eq!(not_found.operation(), "read browser snapshot");
+        assert_eq!(invalid.code(), ProjectSessionErrorCode::InvalidRequest);
+        assert_eq!(invalid.operation(), "read browser snapshot");
     }
 }

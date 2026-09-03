@@ -16,6 +16,9 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一持有的高层会话边界；内部拆分
   Query、Command、Adapter Registry、External Change 四个子接口，具体 Desktop/Web/Remote
   Session 的存储、租约和并发机制不暴露给调用方；
+- `ProjectSessionQueryPort::current_browser_snapshot`：按当前目录返回项目根、完整目录骨架和直属
+  资源；完整 `current_explorer_snapshot` 保留为兼容查询，Desktop/Web 直接从 Catalog/Resource
+  State 投影，Remote 从会话缓存快照裁剪；
 - `ProjectSessionErrorCode` / `ProjectStoreErrorCode`：稳定区分 ReadOnly、Busy、LeaseBusy、
   PermissionDenied、AuthenticationRequired、Offline、Conflict、Unsupported 等失败；
 - `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与

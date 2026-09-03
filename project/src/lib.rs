@@ -29,6 +29,7 @@ mod snapshot;
 mod staging;
 mod store;
 mod transaction;
+mod user_state_writer;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
 #[cfg(target_arch = "wasm32")]
@@ -104,6 +105,9 @@ pub use store::{
 pub use store::{WebProjectStoreProvider, web_provider_handle};
 pub(crate) use transaction::{
     prepare_commit_working_copy, prepare_domain_change_set, prepare_resource_change_set,
+};
+pub use user_state_writer::{
+    ProjectUserStateKey, ProjectUserStateWriteCompletion, ProjectUserStateWriter,
 };
 #[cfg(target_arch = "wasm32")]
 pub use web_external::WebProjectGenerationChannel;

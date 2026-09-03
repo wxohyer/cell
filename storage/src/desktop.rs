@@ -2,12 +2,19 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 use crate::{
     ByteRange, OperationContext, Storage, StorageCapabilities, StorageError, StorageLimits,
     StorageMetadata, StorageScheme, VirtualPath,
 };
+
+const TEMPORARY_CREATE_ATTEMPTS: usize = 16;
+static PROCESS_NONCE: OnceLock<Result<u64, String>> = OnceLock::new();
+static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 struct Mount {
@@ -55,7 +62,7 @@ impl DesktopFsStorageBuilder {
         Ok(DesktopFsStorage {
             mounts,
             limits: self.limits,
-            next_temporary: AtomicU64::new(1),
+            process_nonce: process_nonce()?,
             fail_next_replace: AtomicBool::new(false),
         })
     }
@@ -64,7 +71,7 @@ impl DesktopFsStorageBuilder {
 pub struct DesktopFsStorage {
     mounts: BTreeMap<StorageScheme, Mount>,
     limits: StorageLimits,
-    next_temporary: AtomicU64,
+    process_nonce: u64,
     fail_next_replace: AtomicBool,
 }
 
@@ -149,6 +156,38 @@ impl DesktopFsStorage {
             })
             .collect::<Result<Vec<_>, _>>()?;
         VirtualPath::new(scheme, components.join("/"))
+    }
+
+    fn next_temporary_path(&self, parent: &Path) -> PathBuf {
+        let sequence = NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed);
+        parent.join(format!(
+            ".cell-tmp-{}-{:016x}-{sequence}",
+            std::process::id(),
+            self.process_nonce
+        ))
+    }
+
+    fn create_temporary_file(&self, parent: &Path) -> Result<(PathBuf, File), StorageError> {
+        for _ in 0..TEMPORARY_CREATE_ATTEMPTS {
+            let temporary = self.next_temporary_path(parent);
+            match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temporary)
+            {
+                Ok(file) => return Ok((temporary, file)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(StorageError::io("create temporary file", error));
+                }
+            }
+        }
+        Err(StorageError::Io {
+            operation: "create temporary file",
+            message: format!(
+                "could not allocate a unique name after {TEMPORARY_CREATE_ATTEMPTS} attempts"
+            ),
+        })
     }
 }
 
@@ -241,14 +280,8 @@ impl Storage for DesktopFsStorage {
         let parent = destination
             .parent()
             .expect("validated storage destination has a parent");
-        let sequence = self.next_temporary.fetch_add(1, Ordering::Relaxed);
-        let temporary = parent.join(format!(".cell-tmp-{}-{sequence}", std::process::id()));
+        let (temporary, mut file) = self.create_temporary_file(parent)?;
         let result = (|| {
-            let mut file = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temporary)
-                .map_err(|error| StorageError::io("create temporary file", error))?;
             for chunk in bytes.chunks(64 * 1024) {
                 context.check(bytes.len() as u64)?;
                 file.write_all(chunk)
@@ -347,6 +380,16 @@ impl Storage for DesktopFsStorage {
         File::open(&mount.root)
             .and_then(|directory| directory.sync_all())
             .map_err(|error| StorageError::io("flush mount", error))
+    }
+}
+
+fn process_nonce() -> Result<u64, StorageError> {
+    match PROCESS_NONCE.get_or_init(|| getrandom::u64().map_err(|error| error.to_string())) {
+        Ok(nonce) => Ok(*nonce),
+        Err(message) => Err(StorageError::Io {
+            operation: "generate temporary file nonce",
+            message: message.clone(),
+        }),
     }
 }
 
@@ -449,6 +492,94 @@ mod tests {
 
         assert!(storage.write_atomic(&path, b"new", &context).is_err());
         assert_eq!(storage.read(&path, &context).unwrap(), b"old");
+    }
+
+    #[test]
+    fn failed_atomic_write_cleans_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        storage.inject_next_replace_failure();
+
+        assert!(
+            storage
+                .write_atomic(
+                    &path("project://manifest.bin"),
+                    b"new",
+                    &OperationContext::default(),
+                )
+                .is_err()
+        );
+        assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".cell-tmp-")
+        }));
+    }
+
+    #[test]
+    fn fresh_storage_instances_do_not_collide_on_temp_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let second = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+
+        assert_ne!(
+            first.next_temporary_path(directory.path()),
+            second.next_temporary_path(directory.path())
+        );
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_from_multiple_instances_do_not_share_temp_path() {
+        use std::sync::{Arc, Barrier};
+
+        const WRITERS: usize = 8;
+        let directory = tempfile::tempdir().unwrap();
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let writers = (0..WRITERS)
+            .map(|index| {
+                let storage = DesktopFsStorage::builder()
+                    .mount(StorageScheme::Project, directory.path())
+                    .build()
+                    .unwrap();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let bytes = vec![index as u8; 512 * 1024];
+                    let target = path(&format!("project://concurrent/{index}.bin"));
+                    storage
+                        .write_atomic(&target, &bytes, &OperationContext::default())
+                        .unwrap();
+                    assert_eq!(
+                        storage.read(&target, &OperationContext::default()).unwrap(),
+                        bytes
+                    );
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        assert!(
+            fs::read_dir(directory.path().join("concurrent"))
+                .unwrap()
+                .all(|entry| !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".cell-tmp-"))
+        );
     }
 
     #[cfg(unix)]

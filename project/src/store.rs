@@ -242,6 +242,8 @@ impl ProjectStoreProvider for RemoteProjectStoreProvider {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
+    use std::sync::{Arc, OnceLock};
+
     use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
     use cell_storage::{
         DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
@@ -256,6 +258,7 @@ mod desktop {
     pub struct DesktopProjectStoreProvider {
         registry: DesktopProjectSessionRegistry,
         user_state_root: Option<PathBuf>,
+        user_state_storage: OnceLock<Arc<DesktopFsStorage>>,
     }
 
     impl DesktopProjectStoreProvider {
@@ -263,6 +266,7 @@ mod desktop {
             Self {
                 registry: DesktopProjectSessionRegistry::new(),
                 user_state_root: platform_data_root(),
+                user_state_storage: OnceLock::new(),
             }
         }
 
@@ -270,6 +274,21 @@ mod desktop {
             Self {
                 registry: DesktopProjectSessionRegistry::new(),
                 user_state_root: Some(root.into()),
+                user_state_storage: OnceLock::new(),
+            }
+        }
+
+        fn user_state_storage(&self) -> Result<Arc<DesktopFsStorage>, ProjectStoreError> {
+            if let Some(storage) = self.user_state_storage.get() {
+                return Ok(Arc::clone(storage));
+            }
+
+            let storage = Arc::new(build_user_state_storage(self.user_state_root.as_deref())?);
+            match self.user_state_storage.set(Arc::clone(&storage)) {
+                Ok(()) => Ok(storage),
+                Err(_) => Ok(Arc::clone(self.user_state_storage.get().expect(
+                    "a failed OnceLock set means another caller initialized storage",
+                ))),
             }
         }
     }
@@ -372,7 +391,7 @@ mod desktop {
         ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
             let key = key.to_owned();
             Box::pin(async move {
-                let storage = user_state_storage(self.user_state_root.as_deref())?;
+                let storage = self.user_state_storage()?;
                 let path = user_state_path(project, &key)?;
                 match storage.read(&path, &OperationContext::default()) {
                     Ok(bytes) => Ok(Some(bytes)),
@@ -394,7 +413,7 @@ mod desktop {
         ) -> ProjectStoreFuture<'_, ()> {
             let key = key.to_owned();
             Box::pin(async move {
-                let storage = user_state_storage(self.user_state_root.as_deref())?;
+                let storage = self.user_state_storage()?;
                 storage
                     .write_atomic(
                         &user_state_path(project, &key)?,
@@ -434,7 +453,7 @@ mod desktop {
         }
     }
 
-    fn user_state_storage(
+    fn build_user_state_storage(
         root: Option<&std::path::Path>,
     ) -> Result<DesktopFsStorage, ProjectStoreError> {
         let root = root.ok_or(ProjectStoreError::Unsupported {
@@ -552,6 +571,43 @@ mod desktop {
                         .map(|path| path.join(".local/share"))
                 })
                 .map(|path| path.join("Cell"))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::{Arc, Barrier};
+
+        use super::*;
+
+        #[test]
+        fn provider_reuses_one_user_state_storage_across_concurrent_callers() {
+            const CALLERS: usize = 8;
+            let temporary = tempfile::tempdir().unwrap();
+            let provider = Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+                temporary.path().join("user-state"),
+            ));
+            let barrier = Arc::new(Barrier::new(CALLERS));
+            let callers = (0..CALLERS)
+                .map(|_| {
+                    let provider = Arc::clone(&provider);
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        provider.user_state_storage().unwrap()
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            let storages = callers
+                .into_iter()
+                .map(|caller| caller.join().unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                storages
+                    .iter()
+                    .all(|storage| Arc::ptr_eq(storage, &storages[0]))
+            );
         }
     }
 }

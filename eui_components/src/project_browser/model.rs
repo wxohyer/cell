@@ -43,6 +43,15 @@ impl ProjectBrowserSourceCapabilities {
             instantiate: true,
         }
     }
+
+    pub const fn read_only_project() -> Self {
+        Self {
+            browse: true,
+            mutate: false,
+            import: false,
+            instantiate: false,
+        }
+    }
 }
 
 impl Default for ProjectBrowserSourceCapabilities {
@@ -66,6 +75,15 @@ impl ProjectBrowserSource {
             label: label.into(),
             origin: ProjectBrowserSourceOrigin::Project,
             capabilities: ProjectBrowserSourceCapabilities::project(),
+        }
+    }
+
+    pub fn read_only_project(label: impl Into<String>) -> Self {
+        Self {
+            id: DEFAULT_SOURCE_ID.into(),
+            label: label.into(),
+            origin: ProjectBrowserSourceOrigin::Project,
+            capabilities: ProjectBrowserSourceCapabilities::read_only_project(),
         }
     }
 }

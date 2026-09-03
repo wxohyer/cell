@@ -161,8 +161,13 @@ impl ProjectBrowser {
             .find(|item| matches!(item.kind, ProjectExplorerItemKind::ProjectRoot))
             .map(|item| item.label.clone())
             .unwrap_or_else(|| model.title.clone());
+        let source = if model.state == ProjectExplorerState::ReadOnly {
+            ProjectBrowserSource::read_only_project(label)
+        } else {
+            ProjectBrowserSource::project(label)
+        };
         self.upsert_source(ProjectBrowserSourceModel {
-            source: ProjectBrowserSource::project(label),
+            source,
             explorer: model,
         })
     }

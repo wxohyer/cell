@@ -439,6 +439,43 @@ fn library_source_can_open_but_cannot_mutate_or_import() {
 }
 
 #[test]
+fn read_only_project_model_disables_source_mutation_and_import() {
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    for item in &mut read_only.items {
+        item.state = ProjectExplorerItemState::ReadOnly;
+        item.capabilities.create = false;
+        item.capabilities.rename = false;
+        item.capabilities.duplicate = false;
+        item.capabilities.delete = false;
+    }
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(read_only).unwrap();
+
+    let source = browser.source(DEFAULT_SOURCE_ID).unwrap();
+    assert!(source.capabilities.browse);
+    assert!(!source.capabilities.mutate);
+    assert!(!source.capabilities.import);
+    browser.navigate_to(ProjectBrowserLocation {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "assets".into(),
+    });
+    browser.state.selected_entry = Some(ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "robot".into(),
+    });
+    assert!(!browser.begin_drag());
+    assert!(
+        browser
+            .import_files(vec![ProjectExplorerImportFile {
+                name: "image.png".into(),
+                bytes: vec![1, 2, 3],
+            }])
+            .is_none()
+    );
+}
+
+#[test]
 fn invalid_cycles_are_rejected_and_non_browsable_sources_cannot_be_entered() {
     let mut cyclic = model();
     cyclic

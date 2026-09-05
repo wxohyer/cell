@@ -3,6 +3,7 @@
 //! 字体模块把字形栅格化到共享灰度图集，并缓存字形在图集中的位置，
 //! 让多个控件可以复用同一套纹理资源。
 
+use crate::texture_state::{TextureState, TextureVersion};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -112,8 +113,7 @@ pub struct FontAtlas {
     text_layout_misses: u64,
     /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
     scale_factor: f32,
-    dirty: bool,
-    dirty_region: Option<TextureDirtyRegion>,
+    texture_state: TextureState,
 }
 
 impl FontAtlas {
@@ -125,9 +125,8 @@ impl FontAtlas {
             FontRole::Ui,
             FontFamilyList::new([FontFamily::named("Application Default")]),
         );
-        let mut atlas = Self::with_manager(manager);
+        let atlas = Self::with_manager(manager);
         debug_assert_eq!(id.0 as usize, atlas.manager.database().len() - 1);
-        atlas.dirty = true;
         Ok(atlas)
     }
 
@@ -159,8 +158,7 @@ impl FontAtlas {
             text_layout_hits: 0,
             text_layout_misses: 0,
             scale_factor: 1.0,
-            dirty: true,
-            dirty_region: Some(TextureDirtyRegion::full(width, height)),
+            texture_state: TextureState::new(width, height),
         }
     }
 
@@ -469,15 +467,25 @@ impl FontAtlas {
 
     /// 判断贴图是否有新增内容（需要重新上传到 GPU），并重置脏标记
     pub fn take_dirty(&mut self) -> bool {
-        let dirty = self.dirty;
-        self.dirty = false;
-        self.dirty_region = None;
-        dirty
+        self.texture_state.take_dirty().is_some()
     }
 
     pub fn take_dirty_region(&mut self) -> Option<TextureDirtyRegion> {
-        self.dirty = false;
-        self.dirty_region.take()
+        self.texture_state.take_dirty()
+    }
+
+    /// Current sampling and pixel version, independent of other consumers.
+    pub fn texture_version(&self) -> TextureVersion {
+        self.texture_state.version()
+    }
+
+    /// Upload region for this consumer's last successful upload. Save the
+    /// current version after uploading; a lagging consumer gets a full region.
+    pub fn take_dirty_region_since(
+        &mut self,
+        uploaded: Option<TextureVersion>,
+    ) -> Option<TextureDirtyRegion> {
+        self.texture_state.take_since(uploaded)
     }
 
     /// 获取或栅格化字形，保持缓存一致性
@@ -561,16 +569,12 @@ impl FontAtlas {
 
         self.cursor_x += width + 1;
         self.row_height = self.row_height.max(height + 1);
-        self.dirty = true;
-        self.dirty_region = Some(self.dirty_region.map_or(
-            TextureDirtyRegion {
-                x: glyph_x,
-                y: glyph_y,
-                width,
-                height,
-            },
-            |dirty| dirty.include(glyph_x, glyph_y, width, height),
-        ));
+        self.texture_state.write(TextureDirtyRegion {
+            x: glyph_x,
+            y: glyph_y,
+            width,
+            height,
+        });
     }
 
     /// 扩展贴图高度（宽度保持不变），并拷贝已有数据
@@ -593,8 +597,8 @@ impl FontAtlas {
             glyph.uv_max.y *= uv_scale;
         }
         self.text_layouts.clear();
-        self.dirty = true;
-        self.dirty_region = Some(TextureDirtyRegion::full(self.width, self.height));
+        self.texture_state
+            .invalidate_coordinates(self.width, self.height, false);
     }
 
     fn clear_glyph_cache(&mut self) {
@@ -604,8 +608,8 @@ impl FontAtlas {
         self.row_height = 0;
         self.glyphs.clear();
         self.text_layouts.clear();
-        self.dirty = true;
-        self.dirty_region = Some(TextureDirtyRegion::full(self.width, self.height));
+        self.texture_state
+            .invalidate_coordinates(self.width, self.height, true);
     }
 }
 

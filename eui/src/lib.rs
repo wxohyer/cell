@@ -22,6 +22,8 @@ pub mod font;
 pub mod frame;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
+mod texture_state;
+pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。
 pub mod layout;
 /// 控件交互状态使用的统一缓动参数和进度通道。

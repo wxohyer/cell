@@ -28,6 +28,16 @@ fallback；`FontAtlas` 只负责布局结果的字形栅格化和纹理缓存。
 使用 `git lfs checkout 'eui/assets/fonts/**'` 展开本地已有字体资源；用户动态字体注册仍返回
 可恢复的 `FontLoadError`。构建校验不代替字体解析，内置字体解析由字体测试验证。
 
+## 图集版本与上传进度
+
+`FontAtlas` 与 `UiTextureAtlas` 提供 `texture_version()`：`identity` 区分资源实例，
+`generation` 标记归一化采样坐标失效，`content_epoch` 标记重置或重排，`revision`
+标记像素修改。追加内容只增加 revision；扩容增加 generation，重置还增加 content_epoch。
+
+共享图集的消费者分别保存成功上传时的版本，调用 `take_dirty_region_since(uploaded)`。
+首个消费者可获取局部脏矩形；落后且已失去局部记录的消费者获得全量区域。
+`take_dirty` / `take_dirty_region` 保留为单消费者兼容入口，不可用于判定其它消费者是否同步。
+
 ## 默认优先级
 
 默认 UI 文本按以下顺序逐字符解析：

@@ -613,6 +613,45 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !self.enabled {
+            return None;
+        }
+        match action {
+            crate::SemanticsAction::SetValue(text) if !self.read_only => {
+                if self.text == *text {
+                    return Some(WidgetUpdate::default());
+                }
+                Some(self.apply_event_state(
+                    EventState {
+                        focus: true,
+                        text_edit: Some(TextEditState {
+                            select_all: true,
+                            insert: Some(text.clone()),
+                            backspace: usize::from(text.is_empty()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    0.0,
+                    MotionTheme::default(),
+                ))
+            }
+            crate::SemanticsAction::SetTextSelection { anchor, focus } => {
+                self.selection_anchor = Some(clamp_byte_index(&self.text, *anchor));
+                self.set_cursor_internal(*focus);
+                self.edit_revision = self.edit_revision.wrapping_add(1);
+                self.dirty = true;
+                Some(WidgetUpdate::default())
+            }
+            _ => None,
+        }
+    }
+
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         Some(crate::ClipboardSnapshot {
             edit_revision: self.edit_revision,
@@ -679,6 +718,15 @@ impl Widget for TextInput {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::TextInput,
+            actions: if self.read_only {
+                vec![crate::SemanticsActionKind::SetTextSelection]
+            } else {
+                vec![
+                    crate::SemanticsActionKind::SetValue,
+                    crate::SemanticsActionKind::SetTextSelection,
+                ]
+            },
+            text_selection: Some((self.selection_anchor.unwrap_or(self.cursor), self.cursor)),
             label: self.placeholder.clone(),
             description: self.error.clone(),
             value: Some(self.text.clone()),

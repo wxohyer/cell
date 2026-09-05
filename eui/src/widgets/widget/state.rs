@@ -110,12 +110,18 @@ pub struct WidgetSemantics {
     pub expanded: Option<bool>,
     pub read_only: bool,
     pub required: bool,
+    pub actions: Vec<crate::SemanticsActionKind>,
+    /// UTF-8 byte offsets for editable text.
+    pub text_selection: Option<(usize, usize)>,
 }
 
 /// Platform-neutral accessibility tree node produced by [`crate::UiScene`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticsNode {
     pub id: WidgetId,
+    /// Retained widget that executes actions for this node, including virtual children.
+    pub owner: WidgetId,
+    pub clips_children: bool,
     pub bounds: Rect,
     pub enabled: bool,
     pub focused: bool,

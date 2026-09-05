@@ -135,12 +135,32 @@ impl Modal {
 }
 
 impl Widget for Modal {
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target == self.id && *action == crate::SemanticsAction::Dismiss {
+            self.dismiss_overlay(super::overlay::OverlayDismissReason::Escape)
+        } else {
+            None
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Dialog)
+        WidgetSemantics {
+            role: SemanticsRole::Dialog,
+            actions: if self.style.dismiss_on_escape {
+                vec![crate::SemanticsActionKind::Dismiss]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

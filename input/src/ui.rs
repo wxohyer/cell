@@ -336,6 +336,11 @@ pub struct UiInputCollector {
 }
 
 impl UiInputCollector {
+    /// Position for host-side events interleaved with the next UI frame.
+    pub fn pending_event_count(&self) -> usize {
+        self.events.len()
+    }
+
     fn emit(&mut self, kind: UiInputEventKind) {
         self.events.push(UiInputEvent {
             kind,

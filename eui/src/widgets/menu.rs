@@ -741,6 +741,97 @@ impl Default for Menu {
 }
 
 impl Widget for Menu {
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        let flat = self
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let key = row.key.as_deref()?;
+                let submenu = row.kind == RowKind::SubMenu;
+                let mut actions = vec![
+                    crate::SemanticsActionKind::Focus,
+                    crate::SemanticsActionKind::Activate,
+                ];
+                if submenu {
+                    actions.push(if row.open {
+                        crate::SemanticsActionKind::Collapse
+                    } else {
+                        crate::SemanticsActionKind::Expand
+                    });
+                }
+                Some((
+                    row.depth,
+                    crate::SemanticsNode {
+                        id: crate::virtual_semantics_id(self.id, key),
+                        owner: self.id,
+                        clips_children: false,
+                        bounds: row.bounds,
+                        enabled: row.enabled,
+                        focused: self.hovered_key.as_deref().or(self.selected_key.as_deref())
+                            == Some(key),
+                        semantics: WidgetSemantics {
+                            role: SemanticsRole::MenuItem,
+                            label: Some(row.label.clone()),
+                            selected: Some(self.selected_key.as_deref() == Some(key)),
+                            expanded: submenu.then_some(row.open),
+                            actions,
+                            ..Default::default()
+                        },
+                        children: Vec::new(),
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        fn nest(
+            rows: &mut std::iter::Peekable<std::vec::IntoIter<(usize, crate::SemanticsNode)>>,
+            depth: usize,
+        ) -> Vec<crate::SemanticsNode> {
+            let mut nodes = Vec::new();
+            while rows.peek().is_some_and(|(level, _)| *level >= depth) {
+                let (level, mut node) = rows.next().unwrap();
+                node.children = nest(rows, level + 1);
+                nodes.push(node);
+            }
+            nodes
+        }
+        nest(&mut flat.into_iter().peekable(), 0)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let row = self
+            .rows
+            .iter()
+            .find(|row| {
+                row.enabled
+                    && row
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| crate::virtual_semantics_id(self.id, key) == target)
+            })?
+            .clone();
+        let key = row.key?;
+        let mut event = MenuEvent::default();
+        match action {
+            crate::SemanticsAction::Focus => {
+                self.hovered_key = Some(key);
+                self.dirty = true;
+            }
+            crate::SemanticsAction::Activate => self.activate_key(&key, &mut event),
+            crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
+                if row.kind == RowKind::SubMenu =>
+            {
+                if row.open != (*action == crate::SemanticsAction::Expand) {
+                    self.activate_key(&key, &mut event);
+                }
+            }
+            _ => return None,
+        }
+        Some(self.event_update(event))
+    }
+
     fn invalidation(&self) -> crate::WidgetInvalidation {
         if self.layout_dirty {
             crate::WidgetInvalidation::Layout
@@ -770,38 +861,7 @@ impl Widget for Menu {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = Menu::update_interaction(self, interaction);
-        let mut output = WidgetUpdate {
-            layout_requested: event.open_changed.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if let Some(key) = event.clicked {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if event.selection_changed
-            && let Some(key) = event.selected
-        {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if let Some((key, open)) = event.open_changed {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if open {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Text(key)),
-            );
-        }
-        output
+        self.event_update(event)
     }
 
     fn is_focusable(&self) -> bool {
@@ -1704,5 +1764,42 @@ mod tests {
                 && action.kind == UiActionKind::Activated
                 && action.value == UiActionValue::Text("file.open".into())
         }));
+    }
+}
+
+impl Menu {
+    fn event_update(&self, event: MenuEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            layout_requested: event.open_changed.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some(key) = event.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.selection_changed
+            && let Some(key) = event.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
     }
 }

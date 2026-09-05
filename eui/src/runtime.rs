@@ -22,6 +22,7 @@ pub struct UiRuntime {
     pointer_down: bool,
     events: Vec<UiInputTransaction>,
     delta_seconds: f32,
+    platform_actions: Vec<(usize, crate::SemanticsActionRequest)>,
 }
 
 impl UiRuntime {
@@ -33,7 +34,26 @@ impl UiRuntime {
             pointer_down: false,
             events: Vec::new(),
             delta_seconds: 0.0,
+            platform_actions: Vec::new(),
         }
+    }
+
+    /// Queues an assistive-technology action in the same ordered transaction stream.
+    pub fn perform_semantics_action(&mut self, request: crate::SemanticsActionRequest) {
+        let mut transaction = self.idle_transaction();
+        transaction.accessibility = Some(request);
+        self.events.push(transaction);
+    }
+
+    /// Inserts a host action after `event_count` events of the next canonical
+    /// input frame. Hosts sample this count when receiving the action, before
+    /// collecting later window events. Equal positions retain arrival order.
+    pub fn perform_semantics_action_after_input(
+        &mut self,
+        request: crate::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.platform_actions.push((event_count, request));
     }
 
     /// 访问场景以读取布局或层级信息。
@@ -211,7 +231,27 @@ impl UiRuntime {
         // Application focus requests queued before this call settle before the
         // platform stream. The stream itself is consumed exactly once, in order.
         let mut transactions = std::mem::take(&mut self.events);
-        transactions.extend(input.events().iter().filter_map(transaction_from_event));
+        let mut actions = std::mem::take(&mut self.platform_actions);
+        actions.sort_by_key(|(position, _)| *position);
+        let mut actions = actions.into_iter().peekable();
+        for position in 0..=input.events().len() {
+            while actions
+                .peek()
+                .is_some_and(|(at, _)| (*at).min(input.events().len()) <= position)
+            {
+                let (_, request) = actions.next().unwrap();
+                let mut transaction = self.idle_transaction();
+                transaction.accessibility = Some(request);
+                transactions.push(transaction);
+            }
+            if let Some(event) = input
+                .events()
+                .get(position)
+                .and_then(transaction_from_event)
+            {
+                transactions.push(event);
+            }
+        }
         self.pointer_position = input.pointer_position();
         self.pointer_down = input.pointer_down();
         if transactions.is_empty() {
@@ -224,6 +264,9 @@ impl UiRuntime {
 
     /// Consumes imperative events in call order, then advances and renders once.
     pub fn update(&mut self, size: Vec2) -> UiFrame {
+        for (_, request) in std::mem::take(&mut self.platform_actions) {
+            self.perform_semantics_action(request);
+        }
         let mut transactions = std::mem::take(&mut self.events);
         if transactions.is_empty() {
             transactions.push(self.idle_transaction());
@@ -244,6 +287,7 @@ impl UiRuntime {
                 ..UiInput::default()
             },
             focus: None,
+            accessibility: None,
             semantic: Some(Vec::new()),
         }
     }
@@ -369,6 +413,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         UiInputEventKind::Key { pressed: false, .. } | UiInputEventKind::Modifiers => return None,
     }
     Some(UiInputTransaction {
+        accessibility: None,
         input,
         focus,
         semantic: Some(semantic),

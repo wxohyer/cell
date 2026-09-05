@@ -597,6 +597,64 @@ impl Default for TabView {
 }
 
 impl Widget for TabView {
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden {
+            return Vec::new();
+        }
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, page)| {
+                let bounds = self.tab_bounds(page.id())?;
+                Some(crate::SemanticsNode {
+                    id: page.id().as_uuid(),
+                    owner: self.id,
+                    clips_children: false,
+                    bounds,
+                    enabled: true,
+                    focused: self.active == Some(index),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::Tab,
+                        label: Some(page.title.clone()),
+                        selected: Some(self.active == Some(index)),
+                        actions: vec![
+                            crate::SemanticsActionKind::Focus,
+                            crate::SemanticsActionKind::Activate,
+                        ],
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                })
+            })
+            .collect()
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden
+            || !matches!(
+                action,
+                crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
+            )
+        {
+            return None;
+        }
+        let id = self
+            .pages
+            .iter()
+            .find(|page| page.id().as_uuid() == target)?
+            .id();
+        let previous = self.active;
+        self.set_active(id);
+        Some(self.event_update(if previous == self.active {
+            TabEvent::None
+        } else {
+            TabEvent::Selected(id)
+        }))
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -616,28 +674,7 @@ impl Widget for TabView {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = TabView::update_interaction(self, interaction);
-        let (kind, id) = match event {
-            TabEvent::None => return WidgetUpdate::default(),
-            TabEvent::Selected(id) => (UiActionKind::SelectionChanged, id),
-            TabEvent::CloseRequested(id) => (UiActionKind::CloseRequested, id),
-        };
-        let Some(index) = self.pages.iter().position(|page| page.id() == id) else {
-            return WidgetUpdate::default();
-        };
-        let key = self.pages[index]
-            .key()
-            .map(|key| UiSelectionKey::Text(key.to_owned()))
-            .unwrap_or_else(|| UiSelectionKey::StableId(id.as_uuid()));
-        WidgetUpdate {
-            actions: vec![
-                UiAction::new(self.id, kind).with_value(UiActionValue::Selection {
-                    index,
-                    key: Some(key),
-                }),
-            ],
-            layout_requested: kind == UiActionKind::SelectionChanged,
-            ..WidgetUpdate::default()
-        }
+        self.event_update(event)
     }
 
     fn is_focusable(&self) -> bool {
@@ -1231,5 +1268,32 @@ mod tests {
             tabs.style().close_hover_background,
             tabs.style().bar_background
         );
+    }
+}
+
+impl TabView {
+    fn event_update(&self, event: TabEvent) -> WidgetUpdate {
+        let (kind, id) = match event {
+            TabEvent::None => return WidgetUpdate::default(),
+            TabEvent::Selected(id) => (UiActionKind::SelectionChanged, id),
+            TabEvent::CloseRequested(id) => (UiActionKind::CloseRequested, id),
+        };
+        let Some(index) = self.pages.iter().position(|page| page.id() == id) else {
+            return WidgetUpdate::default();
+        };
+        let key = self.pages[index]
+            .key()
+            .map(|key| UiSelectionKey::Text(key.to_owned()))
+            .unwrap_or_else(|| UiSelectionKey::StableId(id.as_uuid()));
+        WidgetUpdate {
+            actions: vec![
+                UiAction::new(self.id, kind).with_value(UiActionValue::Selection {
+                    index,
+                    key: Some(key),
+                }),
+            ],
+            layout_requested: kind == UiActionKind::SelectionChanged,
+            ..WidgetUpdate::default()
+        }
     }
 }

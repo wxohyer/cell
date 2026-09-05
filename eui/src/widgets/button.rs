@@ -199,7 +199,12 @@ impl Widget for Button {
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Button).with_label(self.label.clone())
+        WidgetSemantics {
+            role: SemanticsRole::Button,
+            label: Some(self.label.clone()),
+            actions: vec![crate::SemanticsActionKind::Activate],
+            ..Default::default()
+        }
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

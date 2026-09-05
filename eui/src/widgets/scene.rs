@@ -33,6 +33,7 @@ use crate::renderer::Renderer;
 use crate::style::{Theme, ThemeValidationError};
 
 mod clipboard;
+mod semantics;
 
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
@@ -188,6 +189,7 @@ pub(crate) struct UiInputTransaction {
     pub input: UiInput,
     pub focus: Option<UiFocusRequest>,
     pub semantic: Option<Vec<UiEventKind>>,
+    pub accessibility: Option<crate::SemanticsActionRequest>,
 }
 
 pub(crate) enum UiFocusRequest {
@@ -423,10 +425,7 @@ impl UiScene {
     /// Hidden and collapsed widgets are omitted. The snapshot uses the same
     /// visibility, enabled and focus state as hit testing and keyboard routing.
     pub fn semantics_tree(&self) -> Option<SemanticsNode> {
-        build_semantics_tree(
-            self.root(),
-            self.window_focused.then(|| self.focus.current()).flatten(),
-        )
+        self.build_semantics_tree()
     }
 
     pub fn font_atlas(&self) -> SharedFontAtlas {
@@ -663,6 +662,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                accessibility: None,
                 input,
                 focus: None,
                 semantic: None,
@@ -683,7 +683,8 @@ impl UiScene {
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
         let idle_input = inputs.iter().all(|transaction| {
-            transaction.focus.is_none()
+            transaction.accessibility.is_none()
+                && transaction.focus.is_none()
                 && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
                 && input_is_idle(
                     &transaction.input,
@@ -1213,6 +1214,9 @@ impl UiScene {
                 &mut frame,
             );
 
+            if let Some(request) = &transaction.accessibility {
+                self.dispatch_accessibility(request, &mut frame, &mut announced_focus);
+            }
             self.resolve_clipboard_intents(&mut frame);
 
             // Commit interaction geometry and scope before the next event, without
@@ -1616,36 +1620,6 @@ fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
 fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
     widget.apply_theme(theme);
     widget.visit_all_children_mut(&mut |child| apply_theme_to_tree(child, theme));
-}
-
-fn build_semantics_tree(widget: &dyn Widget, focused: Option<WidgetId>) -> Option<SemanticsNode> {
-    build_effective_semantics_tree(widget, focused, true)
-}
-
-fn build_effective_semantics_tree(
-    widget: &dyn Widget,
-    focused: Option<WidgetId>,
-    ancestors_enabled: bool,
-) -> Option<SemanticsNode> {
-    let mut state = widget.widget_state();
-    if !state.visibility.is_visible() {
-        return None;
-    }
-    state.enabled &= ancestors_enabled;
-    let mut children = Vec::new();
-    widget.visit_children(&mut |child| {
-        if let Some(child) = build_effective_semantics_tree(child, focused, state.enabled) {
-            children.push(child);
-        }
-    });
-    Some(SemanticsNode {
-        id: state.id,
-        bounds: state.bounds,
-        enabled: state.enabled,
-        focused: state.enabled && focused == Some(state.id),
-        semantics: state.semantics,
-        children,
-    })
 }
 
 #[cfg(test)]

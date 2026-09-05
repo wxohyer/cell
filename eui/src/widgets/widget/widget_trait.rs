@@ -133,6 +133,10 @@ pub trait Widget: Any {
     fn descendant_clipboard_edited(&mut self, _source: WidgetId) -> WidgetUpdate {
         WidgetUpdate::default()
     }
+    /// Synchronizes a composite after an accessibility text edit of a child.
+    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        self.descendant_clipboard_edited(source)
+    }
     /// Called only after the host confirms copying this captured text.
     fn clipboard_copy_completed(&mut self, _text: &str) -> WidgetUpdate {
         WidgetUpdate::default()
@@ -241,6 +245,20 @@ pub trait Widget: Any {
     /// Returns platform-neutral accessibility information for this widget.
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()
+    }
+    /// Stable virtual rows/tabs/items owned by this widget. Retained children are
+    /// added by the scene separately; do not duplicate them in this list.
+    fn semantics_children(&self) -> Vec<super::state::SemanticsNode> {
+        Vec::new()
+    }
+    /// Handles an advertised semantic command using the widget's normal action
+    /// helpers. None allows the scene's shared focus/activation routing fallback.
+    fn perform_semantics_action(
+        &mut self,
+        _target: WidgetId,
+        _action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        None
     }
     /// Returns the common state consumed by scene services without downcasting.
     fn widget_state(&self) -> WidgetState {

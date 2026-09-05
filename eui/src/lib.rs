@@ -14,10 +14,14 @@
 
 /// Platform clipboard transactions and editor completion leases.
 pub mod clipboard;
+pub mod semantics;
 pub use clipboard::{
     ClipboardCompletion, ClipboardEdit, ClipboardFailure, ClipboardIntent, ClipboardOperation,
     ClipboardRejection, ClipboardReport, ClipboardRequest, ClipboardRequestId, ClipboardSessionId,
     ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
+};
+pub use semantics::{
+    SemanticsAction, SemanticsActionKind, SemanticsActionRequest, virtual_semantics_id,
 };
 
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。

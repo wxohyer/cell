@@ -242,22 +242,24 @@ impl Widget for CommandInput {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.auto_complete);
+        self.auto_complete.visit_children(visitor);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.auto_complete);
+        self.auto_complete.visit_children_mut(visitor);
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        visitor(&self.auto_complete);
+        self.auto_complete.visit_all_children(visitor);
     }
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        visitor(&mut self.auto_complete);
+        self.auto_complete.visit_all_children_mut(visitor);
     }
 
-    fn apply_theme(&mut self, _theme: &Theme) {}
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.auto_complete.apply_theme(theme);
+    }
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -318,6 +320,46 @@ impl Widget for CommandInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_sees_one_wrapper_identity_and_routes_one_submission() {
+        let mut input = CommandInput::new();
+        input.set_text("render.fov");
+        let id = input.id();
+        let editor_id = input.auto_complete().input_id();
+        let mut runtime = eui::UiRuntime::new(eui::UiScene::new(input));
+        assert_eq!(runtime.scene().duplicate_widget_ids().count(), 0);
+        assert!(
+            runtime
+                .scene()
+                .with_widget(id, |w| w.as_any().is::<CommandInput>())
+                .unwrap()
+        );
+        runtime.focus_widget(editor_id);
+        runtime.update(Vec2::new(500.0, 200.0));
+        runtime.submit_text();
+        let frame = runtime.update(Vec2::new(500.0, 200.0));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.source == id && action.kind == eui::UiActionKind::Submitted)
+                .count(),
+            1
+        );
+        assert_eq!(
+            runtime
+                .scene()
+                .with_widget(id, |w| w
+                    .as_any()
+                    .downcast_ref::<CommandInput>()
+                    .unwrap()
+                    .history()
+                    .to_vec())
+                .unwrap(),
+            vec!["render.fov"]
+        );
+    }
 
     #[test]
     fn tab_style_accept_completion_keeps_input_focused_contract() {

@@ -8,7 +8,8 @@
 
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
 - `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
-  有界本地历史导航；不拥有命令注册表或执行服务；
+  有界本地历史导航；不拥有命令注册表或执行服务。它作为 AutoComplete 的透明包装，
+  对 Scene 只注册一个外层 ID，子节点从内部文本编辑器开始，避免重复路由；
 - `StatOverlay`：FPS、CPU 帧耗时和 EUI Draw Call/Mesh 快照展示；
 - `ConsoleDrawer`：从状态栏向上展开的 Console portal，包含日志搜索、虚拟化输出和命令
   输入；只接收展示模型，不执行命令；

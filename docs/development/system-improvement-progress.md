@@ -202,3 +202,8 @@
 
 - A3 验证收尾：四包 159 项测试、全 workspace 严格 Clippy 与 project/三领域/cell_editor
   wasm32 检查通过；查询保存正文不物化草稿，超预算请求在准备阶段拒绝。
+
+## I1 Prefab 路由止损（E5a）
+
+- Prefab 先路由到明确标注只读的 Inspector，不再声称 Scene Adapter 能编辑 Definition。
+  路由回归同时检查实际 Adapter 拒绝 Prefab 类型。独立 Definition 能力在 E5b 接入后再开放。

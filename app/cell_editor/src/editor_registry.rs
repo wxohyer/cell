@@ -51,10 +51,17 @@ impl EditorRegistry {
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn route(&self, kind: &AssetKind) -> EditorDescriptor {
+        if *kind == AssetKind::Prefab {
+            return EditorDescriptor {
+                kind: EditorKind::Asset,
+                title: "Prefab Inspector（只读）",
+                summary: "资源元数据；Prefab Definition 编辑尚未接入",
+            };
+        }
         let editor = match kind {
             AssetKind::Blueprint => EditorKind::Blueprint,
             AssetKind::Custom(value) if value == "ui" => EditorKind::Ui,
-            AssetKind::Scene | AssetKind::Prefab => EditorKind::Scene,
+            AssetKind::Scene => EditorKind::Scene,
             _ => EditorKind::Asset,
         };
         self.descriptor(editor)
@@ -77,7 +84,10 @@ mod tests {
             EditorKind::Ui
         );
         assert_eq!(registry.route(&AssetKind::Scene).kind, EditorKind::Scene);
-        assert_eq!(registry.route(&AssetKind::Prefab).kind, EditorKind::Scene);
+        assert_eq!(registry.route(&AssetKind::Prefab).kind, EditorKind::Asset);
+        assert!(registry.route(&AssetKind::Prefab).title.contains("只读"));
+        use cell_project::ProjectDomainAdapter;
+        assert!(!scene_editor::SceneProjectAdapter::new().supports(&AssetKind::Prefab));
         assert_eq!(registry.route(&AssetKind::Texture).kind, EditorKind::Asset);
     }
 }

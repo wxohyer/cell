@@ -179,6 +179,19 @@ pub struct UiInput {
     pub window_focused: Option<bool>,
 }
 
+/// One transaction in the ordered input stream. Legacy snapshots use the same router.
+pub(crate) struct UiInputTransaction {
+    pub input: UiInput,
+    pub focus: Option<UiFocusRequest>,
+    pub semantic: Option<Vec<UiEventKind>>,
+}
+
+pub(crate) enum UiFocusRequest {
+    Next,
+    Previous,
+    Widget(WidgetId),
+}
+
 /// 输出结果：封装渲染所需的 Mesh 以及各类控件事件
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
@@ -633,11 +646,37 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        self.update_transactions(
+            size,
+            vec![UiInputTransaction {
+                input,
+                focus: None,
+                semantic: None,
+            }],
+            delta_seconds,
+        )
+    }
+
+    pub(crate) fn update_transactions(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+    ) -> UiFrame {
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let idle_input = input_is_idle(&input, self.last_pointer_position, self.window_focused);
+        let idle_input = inputs.iter().all(|transaction| {
+            transaction.focus.is_none()
+                && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
+                && input_is_idle(
+                    &transaction.input,
+                    self.last_pointer_position,
+                    self.window_focused,
+                )
+        });
         if !size_changed
             && !self.dirty
             && !self.animations_active
@@ -675,14 +714,6 @@ impl UiScene {
                 .iter()
                 .any(|entry| self.active_widgets.contains(&entry.owner));
 
-        let mut window_focus_changed = None;
-        if let Some(window_focused) = input.window_focused
-            && self.window_focused != window_focused
-        {
-            self.window_focused = window_focused;
-            window_focus_changed = Some(window_focused);
-            self.dirty = true;
-        }
         let layout_started = Instant::now();
         // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
         let initial_tree = if animation_only {
@@ -716,296 +747,134 @@ impl UiScene {
         let mut layout_elapsed = layout_started.elapsed();
         let interaction_started = Instant::now();
 
-        let mut announced_focus = self.focus.current();
-        let visible_modals = self
-            .overlays
-            .focus_scopes()
-            .filter(|id| {
-                self.widget_index
-                    .active_state(*id)
-                    .is_some_and(|state| state.enabled && state.visibility.is_visible())
-            })
-            .collect::<Vec<_>>();
-        if self.focus.sync_modal_scopes(&visible_modals) {
-            self.dirty = true;
-        }
-        if settle_focus(&mut self.focus, &self.widget_index) {
-            self.dirty = true;
-        }
-
-        let blocking_overlay_path = input
-            .pointer
-            .and_then(|pointer| {
-                blocking_overlay_path_from_manager(
-                    self.root(),
-                    &self.widget_index,
-                    &self.overlays,
-                    pointer.position,
-                )
-            })
-            .unwrap_or_default();
-
-        if input.pointer_pressed {
-            if !blocking_overlay_path.is_empty() {
-                let candidate = blocking_overlay_path.iter().rev().copied().find(|id| {
-                    self.widget_index
-                        .active_state(*id)
-                        .is_some_and(WidgetState::accepts_pointer_focus)
-                });
-                if self.focus.accepts_path(&blocking_overlay_path)
-                    && (candidate.is_some() || self.focus.active_scope().is_none())
-                    && self.focus.set_pointer_focus(candidate)
-                {
-                    self.dirty = true;
-                }
-            } else {
-                let hit_path = input
-                    .pointer
-                    .and_then(|pointer| hit_test_path(self.root(), pointer.position))
-                    .unwrap_or_default();
-                let candidate = hit_path.iter().rev().copied().find(|id| {
-                    self.widget_index
-                        .active_state(*id)
-                        .is_some_and(WidgetState::accepts_pointer_focus)
-                });
-                if self.focus.accepts_path(&hit_path)
-                    && (candidate.is_some() || self.focus.active_scope().is_none())
-                    && self.focus.set_pointer_focus(candidate)
-                {
-                    self.dirty = true;
-                }
-            }
-        }
-
-        let pending_focus_traversal = self.focus.take_traversal();
-        if pending_focus_traversal != 0 {
-            let direction = pending_focus_traversal.signum();
-            for _ in 0..pending_focus_traversal.unsigned_abs() {
-                let next = navigate_focus(
-                    &self.widget_index,
-                    self.focus.current(),
-                    direction,
-                    self.focus.active_scope(),
-                );
-                self.focus.set_keyboard_focus(next);
-            }
-            self.dirty = true;
-        }
-
-        if let Some(requested) = self.focus.take_request()
-            && self
-                .widget_index
-                .active_state(requested)
-                .is_some_and(WidgetState::accepts_programmatic_focus)
-            && self
-                .widget_index
-                .active_path(requested)
-                .is_some_and(|path| self.focus.accepts_path(path))
-        {
-            self.dirty |= self.focus.set_programmatic_focus(Some(requested));
-        }
-
         let mut frame = UiFrame {
-            blocking_overlay_path,
-            motion_delta_seconds: input.delta_seconds,
+            motion_delta_seconds: delta_seconds,
             motion_theme: self.theme.motion,
-            focused_widget: self.focus.current(),
-            focus_visible: self.is_focus_visible(),
             ..UiFrame::default()
         };
-        if self.pointer_capture.as_ref().is_some_and(|path| {
-            !self.window_focused
-                || path.last().is_none_or(|id| {
+        let mut transaction_layout_passes = 0;
+        let mut announced_focus = self.focus.current();
+        for transaction in &inputs {
+            let input = &transaction.input;
+            match transaction.focus {
+                Some(UiFocusRequest::Next) => self.request_focus_next(),
+                Some(UiFocusRequest::Previous) => self.request_focus_previous(),
+                Some(UiFocusRequest::Widget(id)) => self.request_focus(id),
+                None => {}
+            }
+            let mut window_focus_changed = None;
+            if let Some(window_focused) = input.window_focused
+                && self.window_focused != window_focused
+            {
+                self.window_focused = window_focused;
+                window_focus_changed = Some(window_focused);
+                self.dirty = true;
+            }
+            let visible_modals = self
+                .overlays
+                .focus_scopes()
+                .filter(|id| {
                     self.widget_index
                         .active_state(*id)
-                        .is_none_or(|state| !state.accepts_pointer())
-                        || self.widget_index.active_path(*id) != Some(path.as_slice())
+                        .is_some_and(|state| state.enabled && state.visibility.is_visible())
                 })
-        }) {
-            let path = self.pointer_capture.take().expect("capture was checked");
-            dispatch_pointer_event_on_path(
-                self.root.as_mut(),
-                PointerState {
-                    position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
-                    pressed: false,
-                    released: false,
-                },
-                PointerButton::Primary,
-                PointerEventKind::Cancel,
-                &path,
-                input.modifiers,
-                &mut frame,
-            );
-            frame.pointer_capture_request = None;
-        }
-        if let Some(window_focused) = window_focus_changed {
-            let logical_focus = self.focus.current();
-            let (previous, current) = if window_focused {
-                (None, logical_focus)
-            } else {
-                (logical_focus, None)
-            };
-            dispatch_focus_transition(
-                self.root.as_mut(),
-                &self.widget_index,
-                previous,
-                current,
-                self.focus.origin(),
-                &mut frame,
-            );
-        }
-        if input.pointer_pressed
-            && let Some(position) = input.pointer.map(|pointer| pointer.position)
-            && let Some(entry) = self
-                .overlays
-                .topmost_outside_pointer_dismissible(position)
-                .cloned()
-        {
-            self.dirty |= dismiss_overlay_entry(
-                self.root.as_mut(),
-                &self.widget_index,
-                &entry,
-                OverlayDismissReason::OutsidePointer,
-                &mut frame,
-            );
-        }
-        let current_focus = self.focus.current();
-        let focus_origin = self.focus.origin();
-        dispatch_focus_transition(
-            self.root.as_mut(),
-            &self.widget_index,
-            announced_focus,
-            current_focus,
-            focus_origin,
-            &mut frame,
-        );
-        announced_focus = current_focus;
-
-        if let Some(pointer) = input.pointer {
-            let hover_path = if frame.blocking_overlay_path.is_empty() {
-                pointer_event_path(self.root(), pointer.position)
-            } else {
-                frame.blocking_overlay_path.clone()
-            };
-            let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
-            let moved = self
-                .last_pointer_position
-                .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
-                .unwrap_or(true);
-            // `None` means "keep the current platform cursor". Only a real
-            // pointer transaction starts from Default; the routed widget may
-            // then replace it. This avoids alternating resize/default cursors
-            // on animation or statistics frames while the pointer is still.
-            if moved
-                || input.pointer_pressed
-                || input.secondary_pointer_pressed
-                || input.secondary_pointer_released
-                || pointer.released
-                || previous_hover_path != hover_path
-            {
-                frame.cursor_icon = Some(CursorIcon::Default);
+                .collect::<Vec<_>>();
+            if self.focus.sync_modal_scopes(&visible_modals) {
+                self.dirty = true;
             }
-            dispatch_pointer_boundary_events(
-                self.root_mut(),
-                &previous_hover_path,
-                &hover_path,
-                pointer,
-                input.modifiers,
-                &mut frame,
-            );
-            self.pointer_hover_path = hover_path.clone();
+            if settle_focus(&mut self.focus, &self.widget_index) {
+                self.dirty = true;
+            }
+
+            let blocking_overlay_path = input
+                .pointer
+                .and_then(|pointer| {
+                    blocking_overlay_path_from_manager(
+                        self.root(),
+                        &self.widget_index,
+                        &self.overlays,
+                        pointer.position,
+                    )
+                })
+                .unwrap_or_default();
 
             if input.pointer_pressed {
-                // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
-                let path = hover_path.clone();
-                dispatch_pointer_event_on_path(
-                    self.root_mut(),
-                    pointer,
-                    PointerButton::Primary,
-                    PointerEventKind::Down,
-                    &path,
-                    input.modifiers,
-                    &mut frame,
-                );
-                self.pointer_capture = match frame.pointer_capture_request.take() {
-                    Some(request) => pointer_capture_path(&path, request),
-                    None => None,
-                };
-            }
-            if pointer.released {
-                let path = self
-                    .pointer_capture
-                    .take()
-                    .unwrap_or_else(|| hover_path.clone());
-                dispatch_pointer_event_on_path(
-                    self.root_mut(),
-                    pointer,
-                    PointerButton::Primary,
-                    PointerEventKind::Up,
-                    &path,
-                    input.modifiers,
-                    &mut frame,
-                );
-                // Pointer capture never survives the matching pointer-up.
-                frame.pointer_capture_request = None;
-                self.pointer_capture = None;
-            }
-
-            // Down/Up already carry the current pointer position. Do not synthesize
-            // a redundant Move in the same input transaction.
-            if moved && !input.pointer_pressed && !pointer.released {
-                let path = self
-                    .pointer_capture
-                    .clone()
-                    .unwrap_or_else(|| hover_path.clone());
-                dispatch_pointer_event_on_path(
-                    self.root_mut(),
-                    pointer,
-                    PointerButton::Primary,
-                    PointerEventKind::Move,
-                    &path,
-                    input.modifiers,
-                    &mut frame,
-                );
-                if let Some(request) = frame.pointer_capture_request.take() {
-                    self.pointer_capture = pointer_capture_path(&path, request);
+                if !blocking_overlay_path.is_empty() {
+                    let candidate = blocking_overlay_path.iter().rev().copied().find(|id| {
+                        self.widget_index
+                            .active_state(*id)
+                            .is_some_and(WidgetState::accepts_pointer_focus)
+                    });
+                    if self.focus.accepts_path(&blocking_overlay_path)
+                        && (candidate.is_some() || self.focus.active_scope().is_none())
+                        && self.focus.set_pointer_focus(candidate)
+                    {
+                        self.dirty = true;
+                    }
+                } else {
+                    let hit_path = input
+                        .pointer
+                        .and_then(|pointer| hit_test_path(self.root(), pointer.position))
+                        .unwrap_or_default();
+                    let candidate = hit_path.iter().rev().copied().find(|id| {
+                        self.widget_index
+                            .active_state(*id)
+                            .is_some_and(WidgetState::accepts_pointer_focus)
+                    });
+                    if self.focus.accepts_path(&hit_path)
+                        && (candidate.is_some() || self.focus.active_scope().is_none())
+                        && self.focus.set_pointer_focus(candidate)
+                    {
+                        self.dirty = true;
+                    }
                 }
             }
-            if input.secondary_pointer_pressed {
-                dispatch_pointer_event_on_path(
-                    self.root_mut(),
-                    pointer,
-                    PointerButton::Secondary,
-                    PointerEventKind::Down,
-                    &hover_path,
-                    input.modifiers,
-                    &mut frame,
-                );
+
+            let pending_focus_traversal = self.focus.take_traversal();
+            if pending_focus_traversal != 0 {
+                let direction = pending_focus_traversal.signum();
+                for _ in 0..pending_focus_traversal.unsigned_abs() {
+                    let next = navigate_focus(
+                        &self.widget_index,
+                        self.focus.current(),
+                        direction,
+                        self.focus.active_scope(),
+                    );
+                    self.focus.set_keyboard_focus(next);
+                }
+                self.dirty = true;
             }
-            if input.secondary_pointer_released {
-                dispatch_pointer_event_on_path(
-                    self.root_mut(),
-                    pointer,
-                    PointerButton::Secondary,
-                    PointerEventKind::Up,
-                    &hover_path,
-                    input.modifiers,
-                    &mut frame,
-                );
-            }
-            self.last_pointer_position = Some(pointer.position);
-        } else {
-            if self.last_pointer_position.is_some() {
-                frame.cursor_icon = Some(CursorIcon::Default);
-            }
-            if !input.pointer_pressed
-                && let Some(path) = self.pointer_capture.take()
+
+            if let Some(requested) = self.focus.take_request()
+                && self
+                    .widget_index
+                    .active_state(requested)
+                    .is_some_and(WidgetState::accepts_programmatic_focus)
+                && self
+                    .widget_index
+                    .active_path(requested)
+                    .is_some_and(|path| self.focus.accepts_path(path))
             {
-                let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
+                self.dirty |= self.focus.set_programmatic_focus(Some(requested));
+            }
+
+            frame.blocking_overlay_path = blocking_overlay_path;
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.is_focus_visible();
+            if self.pointer_capture.as_ref().is_some_and(|path| {
+                !self.window_focused
+                    || path.last().is_none_or(|id| {
+                        self.widget_index
+                            .active_state(*id)
+                            .is_none_or(|state| !state.accepts_pointer())
+                            || self.widget_index.active_path(*id) != Some(path.as_slice())
+                    })
+            }) {
+                let path = self.pointer_capture.take().expect("capture was checked");
                 dispatch_pointer_event_on_path(
-                    self.root_mut(),
+                    self.root.as_mut(),
                     PointerState {
-                        position,
+                        position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
                         pressed: false,
                         released: false,
                     },
@@ -1017,96 +886,354 @@ impl UiScene {
                 );
                 frame.pointer_capture_request = None;
             }
-            let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
-            if !previous_hover_path.is_empty() {
-                let pointer = PointerState {
-                    position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
-                    pressed: false,
-                    released: false,
+            if let Some(window_focused) = window_focus_changed {
+                let logical_focus = self.focus.current();
+                let (previous, current) = if window_focused {
+                    (None, logical_focus)
+                } else {
+                    (logical_focus, None)
                 };
+                dispatch_focus_transition(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    previous,
+                    current,
+                    self.focus.origin(),
+                    &mut frame,
+                );
+            }
+            if input.pointer_pressed
+                && let Some(position) = input.pointer.map(|pointer| pointer.position)
+                && let Some(entry) = self
+                    .overlays
+                    .topmost_outside_pointer_dismissible(position)
+                    .cloned()
+            {
+                self.dirty |= dismiss_overlay_entry(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    &entry,
+                    OverlayDismissReason::OutsidePointer,
+                    &mut frame,
+                );
+            }
+            let current_focus = self.focus.current();
+            let focus_origin = self.focus.origin();
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                announced_focus,
+                current_focus,
+                focus_origin,
+                &mut frame,
+            );
+            announced_focus = current_focus;
+
+            if let Some(pointer) = input.pointer {
+                let hover_path = if frame.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), pointer.position)
+                } else {
+                    frame.blocking_overlay_path.clone()
+                };
+                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                let moved = self
+                    .last_pointer_position
+                    .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
+                    .unwrap_or(true);
+                // `None` means "keep the current platform cursor". Only a real
+                // pointer transaction starts from Default; the routed widget may
+                // then replace it. This avoids alternating resize/default cursors
+                // on animation or statistics frames while the pointer is still.
+                if moved
+                    || input.pointer_pressed
+                    || input.secondary_pointer_pressed
+                    || input.secondary_pointer_released
+                    || pointer.released
+                    || previous_hover_path != hover_path
+                {
+                    frame.cursor_icon = Some(CursorIcon::Default);
+                }
                 dispatch_pointer_boundary_events(
                     self.root_mut(),
                     &previous_hover_path,
-                    &[],
+                    &hover_path,
                     pointer,
                     input.modifiers,
                     &mut frame,
                 );
-            }
-            self.last_pointer_position = None;
-        }
+                self.pointer_hover_path = hover_path.clone();
 
-        if input.scroll_delta.length_squared() > f32::EPSILON {
-            let position = input
-                .pointer
-                .map(|pointer| pointer.position)
-                .or(self.last_pointer_position);
-            if let Some(position) = position {
-                let path = if frame.blocking_overlay_path.is_empty() {
-                    pointer_event_path(self.root(), position)
-                } else {
-                    frame.blocking_overlay_path.clone()
-                };
-                let target = *path.last().expect("wheel path always contains the root");
-                let event = UiEvent {
-                    kind: UiEventKind::Wheel(UiWheelEvent {
-                        position,
-                        delta: input.scroll_delta,
-                    }),
-                    target,
-                };
-                let stopped = dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
-                if !stopped {
-                    scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                if input.pointer_pressed {
+                    // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
+                    let path = hover_path.clone();
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        pointer,
+                        PointerButton::Primary,
+                        PointerEventKind::Down,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                        Some(request) => pointer_capture_path(&path, request),
+                        None => None,
+                    };
+                }
+                if pointer.released {
+                    let path = self
+                        .pointer_capture
+                        .take()
+                        .unwrap_or_else(|| hover_path.clone());
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        pointer,
+                        PointerButton::Primary,
+                        PointerEventKind::Up,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    // Pointer capture never survives the matching pointer-up.
+                    frame.pointer_capture_request = None;
+                    self.pointer_capture = None;
+                }
+
+                // Down/Up already carry the current pointer position. Do not synthesize
+                // a redundant Move in the same input transaction.
+                if moved && !input.pointer_pressed && !pointer.released {
+                    let path = self
+                        .pointer_capture
+                        .clone()
+                        .unwrap_or_else(|| hover_path.clone());
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        pointer,
+                        PointerButton::Primary,
+                        PointerEventKind::Move,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    if let Some(request) = frame.pointer_capture_request.take() {
+                        self.pointer_capture = pointer_capture_path(&path, request);
+                    }
+                }
+                if input.secondary_pointer_pressed {
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        pointer,
+                        PointerButton::Secondary,
+                        PointerEventKind::Down,
+                        &hover_path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                }
+                if input.secondary_pointer_released {
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        pointer,
+                        PointerButton::Secondary,
+                        PointerEventKind::Up,
+                        &hover_path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                }
+                self.last_pointer_position = Some(pointer.position);
+            } else {
+                if self.last_pointer_position.is_some() {
+                    frame.cursor_icon = Some(CursorIcon::Default);
+                }
+                if !input.pointer_pressed
+                    && let Some(path) = self.pointer_capture.take()
+                {
+                    let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
+                    dispatch_pointer_event_on_path(
+                        self.root_mut(),
+                        PointerState {
+                            position,
+                            pressed: false,
+                            released: false,
+                        },
+                        PointerButton::Primary,
+                        PointerEventKind::Cancel,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    frame.pointer_capture_request = None;
+                }
+                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                if !previous_hover_path.is_empty() {
+                    let pointer = PointerState {
+                        position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                        pressed: false,
+                        released: false,
+                    };
+                    dispatch_pointer_boundary_events(
+                        self.root_mut(),
+                        &previous_hover_path,
+                        &[],
+                        pointer,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                }
+                self.last_pointer_position = None;
+            }
+
+            if input.scroll_delta.length_squared() > f32::EPSILON {
+                let position = input
+                    .pointer
+                    .map(|pointer| pointer.position)
+                    .or(self.last_pointer_position);
+                if let Some(position) = position {
+                    let path = if frame.blocking_overlay_path.is_empty() {
+                        pointer_event_path(self.root(), position)
+                    } else {
+                        frame.blocking_overlay_path.clone()
+                    };
+                    let target = *path.last().expect("wheel path always contains the root");
+                    let event = UiEvent {
+                        kind: UiEventKind::Wheel(UiWheelEvent {
+                            position,
+                            delta: input.scroll_delta,
+                        }),
+                        target,
+                    };
+                    let stopped =
+                        dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
+                    if !stopped {
+                        scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                    }
                 }
             }
-        }
 
-        self.dirty |= commit_event_focus_request(
-            self.root.as_mut(),
-            &self.widget_index,
-            &mut self.focus,
-            self.window_focused,
-            &mut announced_focus,
-            &mut frame,
-        );
+            self.dirty |= commit_event_focus_request(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.focus,
+                self.window_focused,
+                &mut announced_focus,
+                &mut frame,
+            );
 
-        let cancel_consumed = if input.cancel {
-            self.overlays
-                .topmost_escape_dismissible()
-                .cloned()
-                .is_some_and(|entry| {
-                    dismiss_overlay_entry(
+            let cancel_consumed = if input.cancel {
+                self.overlays
+                    .topmost_escape_dismissible()
+                    .cloned()
+                    .is_some_and(|entry| {
+                        dismiss_overlay_entry(
+                            self.root.as_mut(),
+                            &self.widget_index,
+                            &entry,
+                            OverlayDismissReason::Escape,
+                            &mut frame,
+                        )
+                    })
+            } else {
+                false
+            };
+            self.dirty |= cancel_consumed;
+
+            let focused_id = self.focus.current();
+            if let Some(events) = &transaction.semantic {
+                for kind in events {
+                    if cancel_consumed
+                        && matches!(
+                            kind,
+                            UiEventKind::Key(UiKeyEvent {
+                                key: UiKey::Escape,
+                                ..
+                            })
+                        )
+                    {
+                        continue;
+                    }
+                    let target = self.focus.current().unwrap_or_else(|| self.root.id());
+                    let path = self
+                        .widget_index
+                        .active_path(target)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_else(|| vec![self.root.id()]);
+                    dispatch_event_along_path(
                         self.root.as_mut(),
-                        &self.widget_index,
-                        &entry,
-                        OverlayDismissReason::Escape,
+                        &path,
+                        &UiEvent {
+                            target,
+                            kind: kind.clone(),
+                        },
                         &mut frame,
-                    )
+                    );
+                }
+            } else {
+                dispatch_semantic_input_events(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    focused_id,
+                    input,
+                    input.cancel && !cancel_consumed,
+                    &mut frame,
+                );
+            }
+
+            self.dirty |= commit_event_focus_request(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.focus,
+                self.window_focused,
+                &mut announced_focus,
+                &mut frame,
+            );
+
+            // Commit interaction geometry and scope before the next event, without
+            // advancing animation clocks or generating intermediate meshes.
+            let transaction_layout_started = Instant::now();
+            if frame.post_interaction_layout {
+                let font = self.font.clone();
+                super::widget::with_font_measurement_context(&font, || {
+                    self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                });
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+                transaction_layout_passes += 1;
+                self.dirty = true;
+            }
+            if frame.post_interaction_layout
+                || self.widget_index_dirty
+                || frame.event_paint_requested
+            {
+                self.rebuild_widget_index();
+                self.overlays = collect_overlay_manager(self.root.as_ref());
+            }
+            let scopes = self
+                .overlays
+                .focus_scopes()
+                .filter(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_some_and(|state| state.enabled && state.visibility.is_visible())
                 })
-        } else {
-            false
-        };
-        self.dirty |= cancel_consumed;
-
-        let focused_id = self.focus.current();
-        dispatch_semantic_input_events(
-            self.root.as_mut(),
-            &self.widget_index,
-            focused_id,
-            &input,
-            input.cancel && !cancel_consumed,
-            &mut frame,
-        );
-
-        self.dirty |= commit_event_focus_request(
-            self.root.as_mut(),
-            &self.widget_index,
-            &mut self.focus,
-            self.window_focused,
-            &mut announced_focus,
-            &mut frame,
-        );
+                .collect::<Vec<_>>();
+            self.dirty |= self.focus.sync_modal_scopes(&scopes);
+            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            let settled = self.focus.current();
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                announced_focus,
+                settled,
+                self.focus.origin(),
+                &mut frame,
+            );
+            announced_focus = settled;
+            frame.focused_widget = settled;
+            frame.focus_visible = self.is_focus_visible();
+            frame.post_interaction_layout = false;
+            layout_elapsed += transaction_layout_started.elapsed();
+        }
 
         let advanced_tree = if animation_only {
             advance_active_widget_frames(
@@ -1189,8 +1316,9 @@ impl UiScene {
         frame.focus_visible = self.is_focus_visible();
         self.dirty |= advanced_tree.invalidation.needs_paint();
         frame.mesh_changed = self.dirty;
-        frame.timings.layout_passes =
-            u32::from(needs_layout) + u32::from(frame.post_interaction_layout);
+        frame.timings.layout_passes = u32::from(needs_layout)
+            + transaction_layout_passes
+            + u32::from(frame.post_interaction_layout);
         frame.timings.mesh_rebuilt = frame.mesh_changed;
         frame.timings.layout = layout_elapsed;
         frame.timings.interaction = interaction_started.elapsed();

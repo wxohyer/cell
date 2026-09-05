@@ -540,6 +540,46 @@ impl UiInputCollector {
         }
     }
 
+    /// Injects a UI key without platform event types; text is supplied separately.
+    pub fn key_input(&mut self, key: UiInputKey, pressed: bool, repeat: bool) {
+        if !pressed {
+            self.emit(UiInputEventKind::Key {
+                key,
+                pressed,
+                repeat,
+            });
+            return;
+        }
+        let named = match key {
+            UiInputKey::Enter => NamedKey::Enter,
+            UiInputKey::Space => NamedKey::Space,
+            UiInputKey::Escape => NamedKey::Escape,
+            UiInputKey::Tab => NamedKey::Tab,
+            UiInputKey::Backspace => NamedKey::Backspace,
+            UiInputKey::Delete => NamedKey::Delete,
+            UiInputKey::F2 => NamedKey::F2,
+            UiInputKey::ArrowLeft => NamedKey::ArrowLeft,
+            UiInputKey::ArrowRight => NamedKey::ArrowRight,
+            UiInputKey::ArrowUp => NamedKey::ArrowUp,
+            UiInputKey::ArrowDown => NamedKey::ArrowDown,
+            UiInputKey::Home => NamedKey::Home,
+            UiInputKey::End => NamedKey::End,
+            UiInputKey::Character(_) => {
+                self.emit(UiInputEventKind::Key {
+                    key,
+                    pressed,
+                    repeat,
+                });
+                return;
+            }
+        };
+        self.named_key_event(named, repeat);
+    }
+
+    pub fn insert_text(&mut self, text: &str) {
+        self.push_text(text);
+    }
+
     pub fn command(&mut self, command: UiInputCommand) {
         match command {
             UiInputCommand::Redo => self.redo = true,

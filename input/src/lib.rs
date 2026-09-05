@@ -26,6 +26,6 @@ pub use manager::{InputFrame, InputManager};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;
 pub use ui::{
-    UiFocusNavigation, UiImePreedit, UiInputCommand, UiInputEvent, UiInputEventKind, UiInputFrame,
-    UiInputKey, UiModifiers, UiPointerButton,
+    UiFocusNavigation, UiImePreedit, UiInputCollector, UiInputCommand, UiInputEvent,
+    UiInputEventKind, UiInputFrame, UiInputKey, UiModifiers, UiPointerButton,
 };

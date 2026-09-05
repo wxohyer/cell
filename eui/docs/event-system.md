@@ -98,3 +98,17 @@ TextInput 在 Cancel 和失焦时终止拖选，下一次 Down 重新建立选�
 ContextMenu、Dock splitter、Tab bar、Panel/Canvas/ScrollView 裁剪都由控件实现协议，
 `UiScene` 不枚举具体控件类型。浮层 owner 通过 `prepare_overlay` 接收场景 viewport，文本
 编辑器通过 `ime_cursor_rect` 提供候选窗口位置；自定义控件可使用相同能力，无需修改 Scene。
+
+## 有序宿主输入
+
+`UiRuntime::update_with_input` 按 `UiInputFrame::events()` 的顺序路由输入，计数和布尔
+getter 只供宿主查询，不再生成第二份事件。imperative Runtime 方法按调用顺序进入同一
+路由内核。应用在调用前排队的程序化焦点请求先于传入的平台事件流生效。
+
+每次交互后先提交焦点、捕获、浮层和必要布局，下一事件使用更新后的目标。动画时钟、
+Widget 帧更新和 Mesh 生成仍每帧执行一次。Paste 的 payload 在命令原位置插入一次；
+IME 清空组合状态后提交文本。应用 Undo/Redo 等命令继续由 InputFrame 查询处理，不会
+额外作为控件编辑命令派发。
+
+`UiScene::update(size, UiInput)` 保留旧聚合格式的兼容入口，使用同一路由内核。
+该格式本身没有到达顺序；需要保序的生产输入应使用 Runtime 的事件流入口。

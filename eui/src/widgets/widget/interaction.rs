@@ -139,6 +139,7 @@ impl EventState {
                         ..TextEditState::default()
                     },
                     UiCommand::Paste => TextEditState {
+                        insert: command.text.clone(),
                         paste: command.text.clone(),
                         ..TextEditState::default()
                     },

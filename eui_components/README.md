@@ -335,3 +335,14 @@ cargo test -p cell_eui_console
 
 编译和单元测试不等于视觉验收。修改工作区布局、日志选择或浮层后，还需要运行使用它的
 桌面应用检查实际绘制、拖动、滚动和焦点行为。
+
+## ViewGrid 快照恢复
+
+`WorkbenchViewGrid::try_restore(&state)` 返回 `Result<(), ViewGridRestoreError>`。
+恢复前验证布局叶子、分组、View 唯一归属、活动项、固定/预览项、Split in Group 与比例。
+快照必须包含当前全部 View 且各出现一次；应用应先准备缺失资源的占位 View。
+缺失分组按快照创建，已有 TabPage 和内容 Widget 原地移动，保留 ID 与未提交编辑状态。
+所有失败发生在移动内容之前，原布局不变。空快照可用于没有 View 的宿主。
+
+旧 `restore` 是同一实现的 bool 适配器。分割比例必须为有限的 0.1—0.9，恢复不会
+静默修正非法值；展开前布局同样验证。已有分组容器尽量复用，已删除分组会获得新的容器 ID。

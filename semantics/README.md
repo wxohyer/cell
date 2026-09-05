@@ -13,6 +13,7 @@
 - `SemanticActionDescriptor`：当前允许操作的参数和约束；
 - `SemanticActionRequest` / `SemanticActionResult`：验证与应用交接；
 - `SemanticDiff` / `SemanticDiagnostic`：变化和稳定原因；
+- `diff_complete_snapshots`：完整投影的通用比较器，拒绝分页/局部快照与重复身份；
 - `SemanticProvider`：领域适配器需要实现的查询与 Action 契约。
 
 ## 边界
@@ -22,6 +23,9 @@
 - 不把领域对象转换为一棵权威通用树；
 - 不在协议层绕过领域 API 修改状态；
 - 权限、事务、Undo、审计和多个 Provider 的装配属于更高层。
+
+当前交换 schema 为 2，新增保留元数据与属性描述的 `NodeUpdated`。
+兼容边界与验证原则见 [ADR-0021](../docs/adr/0021-complete-semantic-diffs.md)。
 
 完整架构见 [Cell 语义系统](../docs/architecture/semantic-system.md)和
 [ADR-0015](../docs/adr/0015-cell-semantic-system.md)。

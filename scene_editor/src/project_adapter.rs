@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cell_id::SystemIdGenerator;
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionRequest, SemanticChange, SemanticDiff, SemanticIdentity, SemanticName,
-    SemanticNode, SemanticOrigin, SemanticPath, SemanticProperty, SemanticRef, SemanticRelation,
-    SemanticSnapshot, SemanticState, SemanticValue,
+    SemanticActionRequest, SemanticIdentity, SemanticName, SemanticNode, SemanticOrigin,
+    SemanticPath, SemanticProperty, SemanticRef, SemanticRelation, SemanticSnapshot, SemanticState,
+    SemanticValue,
 };
 use db::{AssetId, AssetKind};
 
@@ -35,17 +35,40 @@ impl SceneProjectAdapter {
         Ok(scene)
     }
 
-    fn snapshot(&self, asset: AssetId, revision: u64, scene: &SceneDocument) -> SemanticSnapshot {
+    fn snapshot(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        scene: &SceneDocument,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let mut snapshot = SemanticSnapshot::new(name("cell.scene"), revision);
         snapshot.nodes.push(scene_root_node(asset, scene));
         for entity in scene.entities.values() {
-            snapshot.nodes.push(entity_node(asset, entity));
+            let mut node = entity_node(asset, entity);
+            node.properties.insert(
+                name("scene.record"),
+                SemanticProperty {
+                    value: author_value(entity)?,
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            snapshot.nodes.push(node);
         }
         for component in scene.components.values() {
-            snapshot.nodes.push(component_node(asset, component));
+            let mut node = component_node(asset, component);
+            node.properties.insert(
+                name("scene.record"),
+                SemanticProperty {
+                    value: author_value(component)?,
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            snapshot.nodes.push(node);
         }
         snapshot.canonicalize();
-        snapshot
+        Ok(snapshot)
     }
 }
 
@@ -87,14 +110,28 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
             ));
         }
         let mut scene = self.decode(bytes)?;
-        let before = self.snapshot(asset, revision, &scene);
+        validate_reference(asset, &scene, &request.target)?;
+        let mut values: Vec<_> = request.arguments.values().collect();
+        while let Some(value) = values.pop() {
+            match value {
+                SemanticValue::Reference(reference) => {
+                    validate_reference(asset, &scene, reference)?
+                }
+                SemanticValue::List(items) => values.extend(items),
+                SemanticValue::Object(items) => values.extend(items.values()),
+                _ => {}
+            }
+        }
+        let before = self.snapshot(asset, revision, &scene)?;
         apply_request(&mut scene, request)?;
         scene.validate().map_err(adapter_error)?;
-        let after = self.snapshot(asset, revision + 1, &scene);
+        let after = self.snapshot(asset, revision + 1, &scene)?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&scene)?,
-            diff: snapshot_diff(&before, &after),
-            reverse_diff: snapshot_diff(&after, &before),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
         })
     }
 
@@ -351,6 +388,16 @@ fn scene_root_node(asset: AssetId, scene: &SceneDocument) -> SemanticNode {
         },
         properties: BTreeMap::from([
             property(
+                "scene.roots",
+                SemanticValue::List(
+                    scene
+                        .roots
+                        .iter()
+                        .map(|id| SemanticValue::Reference(Box::new(entity_ref(asset, *id))))
+                        .collect(),
+                ),
+            ),
+            property(
                 "scene.entity_count",
                 SemanticValue::Integer(scene.entities.len() as i64),
             ),
@@ -363,6 +410,40 @@ fn scene_root_node(asset: AssetId, scene: &SceneDocument) -> SemanticNode {
         affordances: Vec::new(),
         origin: scene_origin(asset, "scene/root"),
     }
+}
+
+// Keep the full persisted author record as typed values, including ordered lists
+// and original map keys. This is not a JSON byte/string comparison.
+fn author_value(value: &impl serde::Serialize) -> Result<SemanticValue, ProjectCommandError> {
+    fn convert(value: serde_json::Value) -> SemanticValue {
+        match value {
+            serde_json::Value::Null => SemanticValue::Null,
+            serde_json::Value::Bool(value) => SemanticValue::Bool(value),
+            serde_json::Value::String(value) => SemanticValue::Text(value),
+            serde_json::Value::Number(value) => match value.as_i64() {
+                Some(value) => SemanticValue::Integer(value),
+                None if value.is_u64() => SemanticValue::Object(BTreeMap::from([(
+                    name("semantic.unsigned"),
+                    SemanticValue::Text(value.to_string()),
+                )])),
+                None => SemanticValue::Number(value.as_f64().expect("JSON finite number")),
+            },
+            serde_json::Value::Array(values) => {
+                SemanticValue::List(values.into_iter().map(convert).collect())
+            }
+            serde_json::Value::Object(values) => SemanticValue::List(
+                values
+                    .into_iter()
+                    .map(|(key, value)| {
+                        SemanticValue::List(vec![SemanticValue::Text(key), convert(value)])
+                    })
+                    .collect(),
+            ),
+        }
+    }
+    serde_json::to_value(value)
+        .map(convert)
+        .map_err(adapter_error)
 }
 
 fn entity_node(asset: AssetId, entity: &SceneEntity) -> SemanticNode {
@@ -533,93 +614,25 @@ fn component_properties(
             properties,
         } => (
             name("scene.component.custom"),
-            properties
-                .iter()
-                .map(|(key, value)| {
-                    (
-                        name(&format!("scene.custom_{}", normalize(key))),
-                        SemanticProperty {
-                            value: semantic_value(value),
-                            mutable: true,
-                            sensitive: false,
-                        },
-                    )
-                })
-                .chain(std::iter::once(property(
-                    "scene.custom_type",
-                    SemanticValue::Text(type_name.clone()),
-                )))
-                .collect(),
+            BTreeMap::from([
+                property("scene.custom_type", SemanticValue::Text(type_name.clone())),
+                property(
+                    "scene.custom_properties",
+                    SemanticValue::List(
+                        properties
+                            .iter()
+                            .map(|(key, value)| {
+                                SemanticValue::List(vec![
+                                    SemanticValue::Text(key.clone()),
+                                    semantic_value(value),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]),
         ),
     }
-}
-
-fn snapshot_diff(before: &SemanticSnapshot, after: &SemanticSnapshot) -> SemanticDiff {
-    let before_nodes = before
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let after_nodes = after
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut changes = Vec::new();
-    for (reference, node) in &after_nodes {
-        let Some(old) = before_nodes.get(reference) else {
-            changes.push(SemanticChange::NodeAdded {
-                node: Box::new((*node).clone()),
-            });
-            continue;
-        };
-        for property_name in old
-            .properties
-            .keys()
-            .chain(node.properties.keys())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-        {
-            let before = old
-                .properties
-                .get(&property_name)
-                .map(|property| property.value.clone());
-            let after = node
-                .properties
-                .get(&property_name)
-                .map(|property| property.value.clone());
-            if before != after {
-                changes.push(SemanticChange::PropertyChanged {
-                    target: reference.clone(),
-                    property: property_name,
-                    before,
-                    after,
-                });
-            }
-        }
-        for relation in &node.relations {
-            if !old.relations.contains(relation) {
-                changes.push(SemanticChange::RelationAdded {
-                    relation: relation.clone(),
-                });
-            }
-        }
-        for relation in &old.relations {
-            if !node.relations.contains(relation) {
-                changes.push(SemanticChange::RelationRemoved {
-                    relation: relation.clone(),
-                });
-            }
-        }
-    }
-    for reference in before_nodes.keys() {
-        if !after_nodes.contains_key(reference) {
-            changes.push(SemanticChange::NodeRemoved {
-                target: reference.clone(),
-            });
-        }
-    }
-    SemanticDiff { changes }
 }
 
 fn target_parent(reference: &SemanticRef) -> Result<Option<SceneEntityId>, ProjectCommandError> {
@@ -628,6 +641,38 @@ fn target_parent(reference: &SemanticRef) -> Result<Option<SceneEntityId>, Proje
     } else {
         target_entity(reference).map(Some)
     }
+}
+
+fn validate_reference(
+    asset: AssetId,
+    scene: &SceneDocument,
+    reference: &SemanticRef,
+) -> Result<(), ProjectCommandError> {
+    let canonical = match reference.kind.as_str() {
+        "scene.document" => scene_root_ref(asset),
+        "scene.entity" => {
+            let id = target_entity(reference)?;
+            if !scene.entities.contains_key(&id) {
+                return Err(invalid("Scene entity does not exist"));
+            }
+            entity_ref(asset, id)
+        }
+        "scene.component" => {
+            let id = target_component(reference)?;
+            let component = scene
+                .components
+                .get(&id)
+                .ok_or_else(|| invalid("Scene component does not exist"))?;
+            component_ref(asset, component.entity, id)
+        }
+        _ => return Err(invalid("invalid Scene reference kind")),
+    };
+    if *reference != canonical {
+        return Err(invalid(
+            "Scene reference document, kind or owner path does not match",
+        ));
+    }
+    Ok(())
 }
 
 fn target_entity(reference: &SemanticRef) -> Result<SceneEntityId, ProjectCommandError> {
@@ -826,19 +871,6 @@ fn property(key: &str, value: SemanticValue) -> (SemanticName, SemanticProperty)
     )
 }
 
-fn normalize(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' {
-                character.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 fn name(value: &str) -> SemanticName {
     SemanticName::new(value).expect("built-in Scene semantic name is valid")
 }
@@ -853,4 +885,171 @@ fn adapter_failure(message: impl Into<String>) -> ProjectCommandError {
 
 fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
     adapter_failure(error.to_string())
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn request(
+        ids: &mut SequenceIdGenerator,
+        target: SemanticRef,
+        operation: &str,
+        arguments: Vec<(&str, SemanticValue)>,
+    ) -> SemanticActionRequest {
+        SemanticActionRequest {
+            request_id: ids.generate(),
+            target,
+            operation: name(operation),
+            arguments: arguments.into_iter().map(|(k, v)| (name(k), v)).collect(),
+            expected_revision: Some(0),
+            dry_run: false,
+        }
+    }
+    #[test]
+    fn targets_bind_document_and_full_component_owner_path() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let foreign = ids.generate();
+        let adapter = SceneProjectAdapter::new();
+        let mut scene = SceneDocument::new("test");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        let b = scene.create_entity(&mut ids, None, "B").unwrap();
+        let component = scene
+            .add_component(
+                &mut ids,
+                a,
+                SceneComponentKind::Custom {
+                    type_name: "test".into(),
+                    properties: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+        let bytes = adapter.encode(&scene).unwrap();
+        for target in [
+            component_ref(foreign, a, component),
+            component_ref(asset, b, component),
+        ] {
+            let action = request(
+                &mut ids,
+                target,
+                "scene.component_property_set",
+                vec![
+                    ("scene.property", SemanticValue::Text("value".into())),
+                    ("scene.value", SemanticValue::Integer(1)),
+                ],
+            );
+            assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        }
+        let mut action = request(
+            &mut ids,
+            entity_ref(asset, a),
+            "scene.entity_reorder",
+            vec![("scene.index", SemanticValue::Integer(1))],
+        );
+        action.target.kind = name("scene.component");
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+    }
+    #[test]
+    fn order_material_and_colliding_custom_names_are_observable() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let adapter = SceneProjectAdapter::new();
+        let mut scene = SceneDocument::new("test");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        scene.create_entity(&mut ids, None, "B").unwrap();
+        let model = ids.generate();
+        let old_material = ids.generate();
+        let material: AssetId = ids.generate();
+        let component = scene
+            .add_component(
+                &mut ids,
+                a,
+                SceneComponentKind::MeshRenderer {
+                    model,
+                    materials: vec![old_material],
+                    cast_shadows: true,
+                    receive_shadows: true,
+                },
+            )
+            .unwrap();
+        let bytes = adapter.encode(&scene).unwrap();
+        let order = request(
+            &mut ids,
+            entity_ref(asset, a),
+            "scene.entity_reorder",
+            vec![("scene.index", SemanticValue::Integer(1))],
+        );
+        let material = request(
+            &mut ids,
+            component_ref(asset, a, component),
+            "scene.asset_reference_set",
+            vec![
+                ("scene.asset_slot", SemanticValue::Text("material".into())),
+                ("scene.asset", SemanticValue::Text(material.to_string())),
+            ],
+        );
+        for action in [order, material] {
+            let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+            assert_ne!(applied.bytes, bytes);
+            assert!(!applied.diff.changes.is_empty());
+            assert!(!applied.reverse_diff.changes.is_empty());
+        }
+        let custom = scene
+            .add_component(
+                &mut ids,
+                a,
+                SceneComponentKind::Custom {
+                    type_name: "test".into(),
+                    properties: BTreeMap::from([
+                        ("x-y".into(), SceneValue::Integer(1)),
+                        ("x_y".into(), SceneValue::Integer(2)),
+                    ]),
+                },
+            )
+            .unwrap();
+        let before = adapter.snapshot(asset, 0, &scene).unwrap();
+        if let SceneComponentKind::Custom { properties, .. } =
+            &mut scene.components.get_mut(&custom).unwrap().kind
+        {
+            properties.insert("x-y".into(), SceneValue::Integer(3));
+        }
+        assert!(
+            !cell_semantics::diff_complete_snapshots(
+                &before,
+                &adapter.snapshot(asset, 1, &scene).unwrap()
+            )
+            .unwrap()
+            .changes
+            .is_empty()
+        );
+    }
+    #[test]
+    fn inconsistent_parent_and_component_links_fail_without_mutation() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let mut scene = SceneDocument::new("test");
+        let a = scene.create_entity(&mut ids, None, "A").unwrap();
+        scene.entities.get_mut(&a).unwrap().parent = Some(ids.generate());
+        let invalid = scene.clone();
+        assert!(scene.validate().is_err());
+        assert!(scene.reorder(a, 0).is_err());
+        assert_eq!(scene, invalid);
+        assert!(
+            SceneProjectAdapter::new()
+                .decode(&serde_json::to_vec(&scene).unwrap())
+                .is_err()
+        );
+        scene.entities.get_mut(&a).unwrap().parent = None;
+        let component = scene.entities[&a].components[0];
+        scene
+            .entities
+            .get_mut(&a)
+            .unwrap()
+            .components
+            .push(component);
+        assert!(scene.validate().is_err());
+        scene.entities.get_mut(&a).unwrap().components.pop();
+        scene.components.get_mut(&component).unwrap().id = ids.generate();
+        assert!(scene.validate().is_err());
+    }
 }

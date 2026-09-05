@@ -407,7 +407,8 @@ impl EditorDocument {
         if target == index {
             return false;
         }
-        siblings.swap(index, target);
+        let moved = siblings.remove(index);
+        siblings.insert(target, moved);
         true
     }
 

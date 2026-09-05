@@ -4,9 +4,9 @@ use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionRequest, SemanticChange, SemanticDiff, SemanticIdentity, SemanticName,
-    SemanticNode, SemanticOrigin, SemanticPath, SemanticProperty, SemanticRef, SemanticRelation,
-    SemanticSnapshot, SemanticState, SemanticValue,
+    SemanticActionRequest, SemanticIdentity, SemanticName, SemanticNode, SemanticOrigin,
+    SemanticPath, SemanticProperty, SemanticRef, SemanticRelation, SemanticSnapshot, SemanticState,
+    SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;
@@ -147,14 +147,28 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             ));
         }
         let mut document = self.decode(bytes)?;
+        validate_reference(asset, &document, &request.target)?;
+        let mut values: Vec<_> = request.arguments.values().collect();
+        while let Some(value) = values.pop() {
+            match value {
+                SemanticValue::Reference(reference) => {
+                    validate_reference(asset, &document, reference)?
+                }
+                SemanticValue::List(items) => values.extend(items),
+                SemanticValue::Object(items) => values.extend(items.values()),
+                _ => {}
+            }
+        }
         let before = self.snapshot(asset, revision, &document);
         apply_request(&mut document, request)?;
         validate_hierarchy(&document)?;
         let after = self.snapshot(asset, revision + 1, &document);
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&document)?,
-            diff: snapshot_diff(&before, &after),
-            reverse_diff: snapshot_diff(&after, &before),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
         })
     }
 
@@ -280,16 +294,41 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
         property("ui.y", SemanticValue::Number(f64::from(node.position.y))),
         property("ui.width", SemanticValue::Number(f64::from(node.size.x))),
         property("ui.height", SemanticValue::Number(f64::from(node.size.y))),
+        property(
+            "ui.children",
+            SemanticValue::List(
+                node.children
+                    .iter()
+                    .map(|id| SemanticValue::Reference(Box::new(widget_ref(asset, *id))))
+                    .collect(),
+            ),
+        ),
+        property(
+            "ui.attributes",
+            SemanticValue::List(
+                node.attributes
+                    .iter()
+                    .map(|(key, value)| {
+                        SemanticValue::List(vec![
+                            SemanticValue::Text(key.clone()),
+                            SemanticValue::Text(value.clone()),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
-    for (key, value) in &node.attributes {
-        properties.insert(
-            name(&format!("ui.attribute_{}", normalize_name(key))),
-            SemanticProperty {
-                value: SemanticValue::Text(value.clone()),
-                mutable: true,
-                sensitive: false,
-            },
-        );
+    if node.id == document.root {
+        properties.extend([
+            property(
+                "ui.document_title",
+                SemanticValue::Text(document.title.clone()),
+            ),
+            property(
+                "ui.stylesheet",
+                SemanticValue::Text(document.stylesheet.clone()),
+            ),
+        ]);
     }
     SemanticNode {
         reference,
@@ -310,74 +349,6 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
             span: None,
         }),
     }
-}
-
-fn snapshot_diff(before: &SemanticSnapshot, after: &SemanticSnapshot) -> SemanticDiff {
-    let before_nodes = before
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let after_nodes = after
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut changes = Vec::new();
-    for (reference, node) in &after_nodes {
-        let Some(old) = before_nodes.get(reference) else {
-            changes.push(SemanticChange::NodeAdded {
-                node: Box::new((*node).clone()),
-            });
-            continue;
-        };
-        let property_names = old
-            .properties
-            .keys()
-            .chain(node.properties.keys())
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        for property in property_names {
-            let before = old
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            let after = node
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            if before != after {
-                changes.push(SemanticChange::PropertyChanged {
-                    target: reference.clone(),
-                    property,
-                    before,
-                    after,
-                });
-            }
-        }
-        for relation in &node.relations {
-            if !old.relations.contains(relation) {
-                changes.push(SemanticChange::RelationAdded {
-                    relation: relation.clone(),
-                });
-            }
-        }
-        for relation in &old.relations {
-            if !node.relations.contains(relation) {
-                changes.push(SemanticChange::RelationRemoved {
-                    relation: relation.clone(),
-                });
-            }
-        }
-    }
-    for reference in before_nodes.keys() {
-        if !after_nodes.contains_key(reference) {
-            changes.push(SemanticChange::NodeRemoved {
-                target: reference.clone(),
-            });
-        }
-    }
-    SemanticDiff { changes }
 }
 
 fn validate_hierarchy(document: &EditorDocument) -> Result<(), ProjectCommandError> {
@@ -402,6 +373,20 @@ fn validate_hierarchy(document: &EditorDocument) -> Result<(), ProjectCommandErr
 
 fn target_widget(request: &SemanticActionRequest) -> Result<NodeId, ProjectCommandError> {
     reference_widget(&request.target)
+}
+
+fn validate_reference(
+    asset: AssetId,
+    document: &EditorDocument,
+    reference: &SemanticRef,
+) -> Result<(), ProjectCommandError> {
+    let id = reference_widget(reference)?;
+    if *reference != widget_ref(asset, id) || document.node(id).is_none() {
+        return Err(invalid(
+            "UI reference must identify an existing widget in the current document",
+        ));
+    }
+    Ok(())
 }
 
 fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandError> {
@@ -510,19 +495,6 @@ fn kind_name(kind: WidgetKind) -> &'static str {
     }
 }
 
-fn normalize_name(value: &str) -> String {
-    value
-        .chars()
-        .map(|value| {
-            if value.is_ascii_alphanumeric() || value == '_' {
-                value.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 fn property(name_value: &str, value: SemanticValue) -> (SemanticName, SemanticProperty) {
     (
         name(name_value),
@@ -570,4 +542,113 @@ struct StoredUiNode {
     visible: bool,
     children: Vec<u64>,
     attributes: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn request(
+        ids: &mut SequenceIdGenerator,
+        target: SemanticRef,
+        operation: &str,
+        arguments: Vec<(&str, SemanticValue)>,
+    ) -> SemanticActionRequest {
+        SemanticActionRequest {
+            request_id: ids.generate(),
+            target,
+            operation: name(operation),
+            arguments: arguments.into_iter().map(|(k, v)| (name(k), v)).collect(),
+            expected_revision: Some(0),
+            dry_run: false,
+        }
+    }
+    #[test]
+    fn actions_reject_foreign_documents_and_wrong_kinds() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let foreign = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let document = EditorDocument::empty("test");
+        let bytes = adapter.encode(&document).unwrap();
+        let mut action = request(
+            &mut ids,
+            widget_ref(foreign, document.root),
+            "ui.property_set",
+            vec![
+                ("ui.property_name", SemanticValue::Text("text".into())),
+                ("ui.property_value", SemanticValue::Text("changed".into())),
+            ],
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        action.target = widget_ref(asset, document.root);
+        action.target.kind = name("scene.entity");
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.encode(&document).unwrap(), bytes);
+    }
+    #[test]
+    fn absolute_reorder_and_arbitrary_attribute_keys_have_diffs() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let mut document = EditorDocument::empty("test");
+        let a = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let b = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let c = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        document
+            .node_mut(a)
+            .unwrap()
+            .attributes
+            .insert("x-y".into(), "one".into());
+        document
+            .node_mut(a)
+            .unwrap()
+            .attributes
+            .insert("x_y".into(), "two".into());
+        let bytes = adapter.encode(&document).unwrap();
+        let action = request(
+            &mut ids,
+            widget_ref(asset, a),
+            "ui.widget_reorder",
+            vec![("ui.index", SemanticValue::Integer(2))],
+        );
+        let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        assert_eq!(
+            adapter
+                .decode(&applied.bytes)
+                .unwrap()
+                .node(document.root)
+                .unwrap()
+                .children,
+            vec![b, c, a]
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+        let action = request(
+            &mut ids,
+            widget_ref(asset, a),
+            "ui.property_set",
+            vec![
+                (
+                    "ui.property_name",
+                    SemanticValue::Text("attribute.x-y".into()),
+                ),
+                ("ui.property_value", SemanticValue::Text("changed".into())),
+            ],
+        );
+        assert!(
+            !adapter
+                .apply_action(asset, &bytes, 0, &action)
+                .unwrap()
+                .diff
+                .changes
+                .is_empty()
+        );
+    }
 }

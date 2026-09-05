@@ -13,3 +13,22 @@
 - 开始时仅有上一轮计划和文档索引改动；保留并纳入已批准计划。
 - `git lfs checkout` 已实体化本地缓存的 100 个资源；没有修改全局 Git 配置。
 - 后续自动化、运行与视觉验收分别记录；尚不宣称全部平台通过。
+
+## 第一批回归与修复
+
+- B1/B2 基线提交 `b31bb54`：固定 Rust 1.90.0/Cargo.lock，100 个 LFS 对象摘要检查通过；
+  ChromeDriver、cargo-audit 尚未安装，GPU/GUI 未由环境脚本推断为通过。完整 CI 整理仍待完成。
+- S1 / C04 提交 `61ab12d`：相同路径移动回归在旧 Desktop 实现上报 NotFound；修复后
+  `cargo test --locked -p cell_storage` 15 项通过，含真实临时 Desktop 文件与 Memory 契约。
+- S2a：失败 Checkpoint 回归在旧实现上因 recovery_required=false 失败；共享持久入口修复后通过。
+  候选校验、错误分类与可信宿主策略更新均走同一发布边界。
+- S3a/S4a：复制/删除产生非法 Catalog 时拒绝发布；外部 Content 不再被元数据 reload 假接受。
+  临时 Desktop 项目验证原文件、Revision 和重开仍成立；完整生命周期/接收仍待 I2。
+- R1：Blueprint/editor 定向测试共 41 项通过，含数据环、200 节点深链、超大 Duration、
+  不存在的 Pin、Vector/Object 恒等连接。真实应用错误展示仍待运行验收。
+- 共享基础检查：storage/db/project/blueprint/editor 的 wasm32 检查通过；不等同于真实浏览器测试。
+
+- E1/E2：完整快照公共 Diff、UI 位置移动、Scene 层级/组件校验和完整语义投影已实现；
+  semantics/editor/ui_editor/scene_editor 共 45 项测试通过，相关 wasm32 检查通过。
+  包含超过 4,096 个语义节点、错误文档/Owner 引用、材质替换、属性名碰撞及双向 Diff 回归。
+  协议升级为 schema 2，新增 NodeUpdated，见 ADR 0021；远端协议协商仍待 A3。

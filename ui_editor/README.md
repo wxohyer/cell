@@ -7,6 +7,8 @@ Workbench 布局和 GPU 预览仍属于应用层。
 ## 项目事务边界
 
 - `UiProjectAdapter` 支持 widget create/delete/reparent/reorder、property set 和 binding set；
+- Action 校验当前资产、引用类型和完整路径；绝对排序使用移动插入，保留其余兄弟顺序；
+- 完整语义投影包含有序 children、原始属性键、文档标题和样式，Diff 使用公共比较器；
 - 编码工作副本由 `ProjectResourceSession` 保存，所有操作与 Explorer 共用一个 HistoryState；
 - 提交同时验证 EUI XML/CSS，并发布 Content、Blob 与 AssetRevision；
 - `EditorModel` 不再拥有快照 Undo/Redo，旧方法固定返回 `false`；

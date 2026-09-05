@@ -133,19 +133,19 @@ impl SemanticProvider for BlueprintEditSession {
         if validation.status != ActionStatus::Validated || request.dry_run {
             return Ok(validation);
         }
-        let before = self.snapshot(&SemanticQuery::default())?;
+        let before = self.adapter().complete_snapshot();
         crate::project_adapter::apply_semantic_request(&mut self.editor, &self.registry, request)
             .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
         self.revision = self
             .revision
             .checked_add(1)
             .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
-        let after = self.snapshot(&SemanticQuery::default())?;
+        let after = self.adapter().complete_snapshot();
         Ok(SemanticActionResult {
             request_id: request.request_id,
             status: ActionStatus::Applied,
             revision: Some(self.revision),
-            diff: crate::project_adapter::snapshot_diff(&before, &after),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)?,
             diagnostics: Vec::new(),
         })
     }
@@ -332,6 +332,14 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             }
         }
         nodes
+    }
+
+    /// Internal transaction projection: never route authoritative diffs through query pagination.
+    pub(crate) fn complete_snapshot(&self) -> SemanticSnapshot {
+        let mut snapshot = SemanticSnapshot::new(self.domain(), self.revision);
+        snapshot.nodes = self.all_nodes();
+        snapshot.canonicalize();
+        snapshot
     }
 
     fn graph_node(&self, reference: SemanticRef) -> SemanticNode {

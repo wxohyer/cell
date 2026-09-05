@@ -4,6 +4,10 @@
 `SceneEntityId`、`SceneComponentId`、层级、内建/自定义组件、Transform、Prefab 实例和 AssetId
 引用，并通过 `SceneProjectAdapter` 接入 ProjectSession。
 
+加载/操作验证父子双向关系、根归属、ID 与 map key、组件唯一所有权及唯一 Transform。
+Action 引用绑定当前文档及完整组件 owner 路径。语义投影保留根/兄弟顺序和完整作者组件记录，
+材质、动画与任意自定义属性名的变化均可观察。
+
 本 crate 不依赖 `render`、`wgpu`、`winit` 或运行时 ECS。渲染场景、GPU Handle、空间索引、选择与
 Gizmo 都是可重建投影，不进入持久文档或 Undo。
 

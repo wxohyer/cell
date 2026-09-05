@@ -31,6 +31,7 @@
 和删除 Action 并推进文档 Revision，但故意不保存独立 Undo 历史。应用写入通过
 `BlueprintProjectAdapter` 编码工作副本，再由 `cell_project` 的同一 ChangeSet/History 发布、
 撤销和保存。提交会校验运行图、写 Content 源文件、不可变 Blob 和 AssetRevision。
+权威 Diff 使用完整内部快照；公开 Query 的 256 默认页和 4096 上限不影响事务比较。
 
 ## 验证
 

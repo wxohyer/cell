@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    ActionStatus, SemanticActionRequest, SemanticChange, SemanticDiff, SemanticIdentity,
-    SemanticName, SemanticProvider, SemanticQuery, SemanticRef, SemanticSnapshot, SemanticValue,
+    ActionStatus, SemanticActionRequest, SemanticIdentity, SemanticName, SemanticProvider,
+    SemanticRef, SemanticSnapshot, SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;
@@ -123,14 +121,13 @@ impl BlueprintProjectAdapter {
         revision: u64,
         editor: &BlueprintEditor,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        BlueprintSemanticAdapter::new(
+        Ok(BlueprintSemanticAdapter::new(
             asset.into_raw(),
             revision,
             editor,
             &BlueprintNodeRegistry::new(),
         )
-        .snapshot(&SemanticQuery::default())
-        .map_err(adapter_error)
+        .complete_snapshot())
     }
 }
 
@@ -182,8 +179,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         let after = self.snapshot(asset, revision + 1, &editor)?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&editor)?,
-            diff: snapshot_diff(&before, &after),
-            reverse_diff: snapshot_diff(&after, &before),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
         })
     }
 
@@ -270,75 +269,7 @@ pub(crate) fn apply_semantic_request(
     Ok(())
 }
 
-pub(crate) fn snapshot_diff(before: &SemanticSnapshot, after: &SemanticSnapshot) -> SemanticDiff {
-    let before_nodes = before
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let after_nodes = after
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut changes = Vec::new();
-    for (reference, node) in &after_nodes {
-        let Some(old) = before_nodes.get(reference) else {
-            changes.push(SemanticChange::NodeAdded {
-                node: Box::new((*node).clone()),
-            });
-            continue;
-        };
-        for property in old
-            .properties
-            .keys()
-            .chain(node.properties.keys())
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            let before = old
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            let after = node
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            if before != after {
-                changes.push(SemanticChange::PropertyChanged {
-                    target: reference.clone(),
-                    property,
-                    before,
-                    after,
-                });
-            }
-        }
-        for relation in &node.relations {
-            if !old.relations.contains(relation) {
-                changes.push(SemanticChange::RelationAdded {
-                    relation: relation.clone(),
-                });
-            }
-        }
-        for relation in &old.relations {
-            if !node.relations.contains(relation) {
-                changes.push(SemanticChange::RelationRemoved {
-                    relation: relation.clone(),
-                });
-            }
-        }
-    }
-    for reference in before_nodes.keys() {
-        if !after_nodes.contains_key(reference) {
-            changes.push(SemanticChange::NodeRemoved {
-                target: reference.clone(),
-            });
-        }
-    }
-    SemanticDiff { changes }
-}
-
-fn argument<'a>(
+pub(crate) fn argument<'a>(
     request: &'a SemanticActionRequest,
     name: &str,
 ) -> Result<&'a SemanticValue, ProjectCommandError> {
@@ -501,4 +432,61 @@ struct StoredBlueprintConnection {
     from_pin: usize,
     to_node: NodeId,
     to_pin: usize,
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn authoritative_diff_is_not_limited_by_public_query_pages() {
+        for count in [300, 2200] {
+            let mut ids = SequenceIdGenerator::new(100);
+            let asset: AssetId = ids.generate();
+            let adapter = BlueprintProjectAdapter::new();
+            let mut editor = BlueprintEditor::new();
+            for _ in 0..count {
+                editor.add_node(NodeTemplate::Float, Vec2::ZERO);
+            }
+            let full = adapter.snapshot(asset, 0, &editor).unwrap();
+            assert!(full.nodes.len() > count * 2);
+            let registry = BlueprintNodeRegistry::new();
+            let page = BlueprintSemanticAdapter::new(asset.into_raw(), 0, &editor, &registry)
+                .snapshot(&cell_semantics::SemanticQuery::default())
+                .unwrap();
+            assert_eq!(page.nodes.len(), 256);
+            let target = full
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| {
+                    node.reference.kind.as_str() == "blueprint.node"
+                        && !page.nodes.iter().any(|p| p.reference == node.reference)
+                })
+                .unwrap();
+            let request = SemanticActionRequest {
+                request_id: ids.generate(),
+                target: target.reference.clone(),
+                operation: semantic_name("blueprint.node_move"),
+                arguments: [
+                    (
+                        semantic_name("blueprint.position_x"),
+                        SemanticValue::Number(400.0),
+                    ),
+                    (
+                        semantic_name("blueprint.position_y"),
+                        SemanticValue::Number(500.0),
+                    ),
+                ]
+                .into(),
+                expected_revision: Some(0),
+                dry_run: false,
+            };
+            let before = adapter.encode(&editor).unwrap();
+            let applied = adapter.apply_action(asset, &before, 0, &request).unwrap();
+            assert_ne!(applied.bytes, before);
+            assert!(!applied.diff.changes.is_empty());
+            assert!(!applied.reverse_diff.changes.is_empty());
+        }
+    }
 }

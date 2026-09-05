@@ -41,6 +41,7 @@ pub struct RadioButton {
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -72,6 +73,7 @@ impl RadioButton {
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -123,6 +125,7 @@ impl RadioButton {
 
     pub fn style_mut(&mut self) -> &mut RadioButtonStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -365,9 +368,7 @@ impl Widget for RadioButton {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = RadioButtonStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(RadioButtonStyle::from_theme(theme));
         }
     }
 
@@ -381,7 +382,7 @@ impl Widget for RadioButton {
 }
 
 /// 单选按钮不同状态下的视觉风格
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 /// 单选按钮在不同状态下的视觉参数集合。
 pub struct RadioVisual {
     pub background: Color32,
@@ -417,7 +418,7 @@ impl RadioVisual {
 
 /// 单选按钮样式配置
 /// 单选按钮的外观配置，包括不同状态的颜色与尺寸。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RadioButtonStyle {
     pub normal: RadioVisual,
     pub hover: RadioVisual,
@@ -472,6 +473,40 @@ impl RadioButtonStyle {
 impl Default for RadioButtonStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
+    }
+}
+
+impl RadioButton {
+    fn apply_resolved_style(&mut self, style: RadioButtonStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: RadioButtonStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl RadioButtonStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.padding == other.padding
+            && self.spacing == other.spacing
+            && self.font_size == other.font_size
+            && self.circle_radius == other.circle_radius
+            && self.dot_inset == other.dot_inset
+            && self.min_size == other.min_size
+    }
+}
+
+impl RadioButton {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

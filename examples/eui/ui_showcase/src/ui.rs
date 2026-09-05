@@ -283,16 +283,19 @@ impl UiShowcase {
         if self.theme_mode == mode && self.density == density {
             return false;
         }
-        // The platform host injects the window's Retina/device scale only at
-        // startup and on actual scale-factor changes. Appearance rebuilding
-        // replaces the FontAtlas, so carry that host-owned value into the new
-        // runtime before any glyphs are rasterized.
-        let font_atlas = self.declarative.runtime().font_atlas();
-        let scale_factor = font_atlas.borrow().scale_factor();
-        *self = Self::build_with_appearance(mode, density);
+        let theme = match mode {
+            ThemeMode::Dark => ThemeDefinition::dark(),
+            ThemeMode::Light => ThemeDefinition::light(),
+        }
+        .with_density(density)
+        .resolve()
+        .expect("valid showcase theme");
         self.declarative
-            .runtime_mut()
-            .set_scale_factor(scale_factor);
+            .set_theme(theme)
+            .expect("validated showcase style tokens");
+        self.theme_mode = mode;
+        self.density = density;
+        self.sync_appearance_controls();
         self.set_status(format!("Theme::Changed · {}", self.appearance_label()));
         true
     }
@@ -1871,7 +1874,7 @@ mod tests {
     }
 
     #[test]
-    fn showcase_rebuilds_semantic_css_for_light_comfortable_appearance() {
+    fn showcase_updates_semantic_css_in_place_for_light_comfortable_appearance() {
         let mut showcase = UiShowcase::build();
         assert!(showcase.set_appearance(ThemeMode::Light, ThemeDensity::Comfortable));
 
@@ -1895,12 +1898,31 @@ mod tests {
     }
 
     #[test]
-    fn appearance_rebuild_preserves_retina_font_scale() {
+    fn appearance_change_preserves_retina_font_scale_and_widget_identity() {
         let mut showcase = UiShowcase::build();
         assert!(showcase.declarative.runtime_mut().set_scale_factor(2.0));
+        let root_id = showcase.declarative.runtime().scene().root().id();
+        let font_identity = showcase
+            .declarative
+            .runtime()
+            .font_atlas()
+            .borrow()
+            .texture_version()
+            .identity;
 
         for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
             assert!(showcase.set_appearance(mode, ThemeDensity::Compact));
+            assert_eq!(showcase.declarative.runtime().scene().root().id(), root_id);
+            assert_eq!(
+                showcase
+                    .declarative
+                    .runtime()
+                    .font_atlas()
+                    .borrow()
+                    .texture_version()
+                    .identity,
+                font_identity
+            );
             assert_eq!(
                 showcase
                     .declarative
@@ -1910,6 +1932,32 @@ mod tests {
                     .scale_factor(),
                 2.0
             );
+        }
+    }
+
+    #[test]
+    fn theme_round_trip_keeps_search_text_and_resolves_its_color() {
+        let mut showcase = UiShowcase::build();
+        let id = showcase.declarative.output().id("global-search").unwrap();
+        showcase.set_model_text("filters.query", "abc");
+        showcase.declarative.apply_bindings();
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            showcase.set_appearance(mode, ThemeDensity::Compact);
+            showcase
+                .declarative
+                .runtime_mut()
+                .update(Vec2::new(1280.0, 720.0));
+            let theme = showcase.declarative.theme();
+            showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                    assert_eq!(input.text(), "abc");
+                    assert_eq!(input.style().text_color, theme.palette.text);
+                })
+                .unwrap();
         }
     }
 

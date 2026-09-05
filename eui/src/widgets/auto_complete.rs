@@ -66,7 +66,7 @@ impl AutoCompleteOption {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutoCompleteStyle {
     pub input: TextInputStyle,
     pub popup_gap: f32,
@@ -141,6 +141,7 @@ pub struct AutoComplete {
     select_on_enter: bool,
     last_text: String,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -179,6 +180,7 @@ impl AutoComplete {
             select_on_enter: true,
             last_text: String::new(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -294,6 +296,7 @@ impl AutoComplete {
 
     pub fn style_mut(&mut self) -> &mut AutoCompleteStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -625,10 +628,8 @@ impl Widget for AutoComplete {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = AutoCompleteStyle::from_theme(theme);
-            *self.input.style_mut() = self.style.input;
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(AutoCompleteStyle::from_theme(theme));
+            self.input.set_declarative_style(self.style.input);
         }
     }
 
@@ -802,6 +803,53 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+impl AutoComplete {
+    fn apply_resolved_style(&mut self, style: AutoCompleteStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: AutoCompleteStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+        self.input.set_declarative_style(self.style.input);
+    }
+}
+
+impl AutoCompleteStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.input.font_size == other.input.font_size
+            && self.input.padding == other.input.padding
+            && self.input.min_size == other.input.min_size
+            && self.input.border_width == other.input.border_width
+            && self.input.corner_radii == other.input.corner_radii
+            && self.input.caret_width == other.input.caret_width
+            && self.input.error_font_size == other.input.error_font_size
+            && self.input.error_gap == other.input.error_gap
+            && self.input.focus_ring_width == other.input.focus_ring_width
+            && self.input.focus_ring_gap == other.input.focus_ring_gap
+            && self.popup_gap == other.popup_gap
+            && self.popup_padding == other.popup_padding
+            && self.option_height == other.option_height
+            && self.option_padding == other.option_padding
+            && self.max_visible_options == other.max_visible_options
+            && self.popup_corner_radii == other.popup_corner_radii
+            && self.option_corner_radii == other.option_corner_radii
+            && self.font_size == other.font_size
+            && self.secondary_font_size == other.secondary_font_size
+    }
+}
+
+impl AutoComplete {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

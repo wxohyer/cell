@@ -111,7 +111,7 @@ impl Default for WorkbenchChrome {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkbenchStyle {
     pub preferred_size: Vec2,
     pub title_bar_height: f32,
@@ -153,6 +153,31 @@ pub struct WorkbenchStyle {
 }
 
 impl WorkbenchStyle {
+    fn same_layout(&self, other: &Self) -> bool {
+        self.preferred_size == other.preferred_size
+            && self.title_bar_height == other.title_bar_height
+            && self.title_bar_leading_inset == other.title_bar_leading_inset
+            && self.activity_bar_width == other.activity_bar_width
+            && self.status_bar_height == other.status_bar_height
+            && self.primary_min_size == other.primary_min_size
+            && self.primary_max_size == other.primary_max_size
+            && self.secondary_min_size == other.secondary_min_size
+            && self.secondary_max_size == other.secondary_max_size
+            && self.panel_min_size == other.panel_min_size
+            && self.panel_max_size == other.panel_max_size
+            && self.editor_min_width == other.editor_min_width
+            && self.editor_min_height == other.editor_min_height
+            && self.splitter_size == other.splitter_size
+            && self.splitter_hit_extend == other.splitter_hit_extend
+            && self.splitter_collapse_threshold == other.splitter_collapse_threshold
+            && self.region_border_width == other.region_border_width
+            && self.region_corner_radius == other.region_corner_radius
+            && self.layout_control_width == other.layout_control_width
+            && self.layout_control_gap == other.layout_control_gap
+            && self.layout_control_inset == other.layout_control_inset
+            && self.layout_control_corner_radius == other.layout_control_corner_radius
+    }
+
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             preferred_size: Vec2::new(1440.0, 900.0),
@@ -474,9 +499,53 @@ pub struct Workbench {
     side_bar_drop_target: Option<SideBarPageDropTarget>,
     theme_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Workbench {
+    pub(crate) fn validate_declarative_patch(
+        &self,
+        patch: &WorkbenchStylePatch,
+        theme: &eui::Theme,
+    ) -> Result<(), String> {
+        let mut style = if self.theme_managed {
+            WorkbenchStyle::from_theme(theme)
+        } else {
+            self.style
+        };
+        style.apply_patch(&self.style_patch);
+        style.apply_patch(patch);
+        for (name, min, max) in [
+            ("primary", style.primary_min_size, style.primary_max_size),
+            (
+                "secondary",
+                style.secondary_min_size,
+                style.secondary_max_size,
+            ),
+            ("panel", style.panel_min_size, style.panel_max_size),
+        ] {
+            if !min.is_finite() || !max.is_finite() || min > max {
+                return Err(format!(
+                    "{name} min-size must be finite and at most max-size"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_resolved_style(&mut self, style: WorkbenchStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (WorkbenchStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
     pub fn new(
         mut primary_side_bar: WidgetRef,
         editor: WidgetRef,
@@ -523,6 +592,7 @@ impl Workbench {
             side_bar_drop_target: None,
             theme_managed: true,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -543,21 +613,25 @@ impl Workbench {
         self.activity_bar = activity_bar;
         self.sync_activity_from_layout();
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_title_action(&mut self, action: Option<WidgetRef>) {
         self.title_bar.set_trailing(action);
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_command_center(&mut self, command_center: Option<WidgetRef>) {
         self.title_bar.set_center(command_center);
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_title_bar_menu(&mut self, menu: Option<WidgetRef>) {
         self.title_bar.set_leading(menu);
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn title_bar_menu(&self) -> Option<&dyn Widget> {
@@ -567,6 +641,7 @@ impl Workbench {
     pub fn set_status_accessory(&mut self, accessory: Option<WidgetRef>) {
         self.bottom_bar.set_right(accessory);
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn title_bar(&self) -> &WorkbenchTitleBar {
@@ -576,10 +651,12 @@ impl Workbench {
     pub fn set_title_bar(&mut self, title_bar: WorkbenchTitleBar) {
         self.title_bar = title_bar;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn title_bar_mut(&mut self) -> &mut WorkbenchTitleBar {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.title_bar
     }
 
@@ -590,21 +667,25 @@ impl Workbench {
     pub fn set_bottom_bar(&mut self, bottom_bar: WorkbenchBottomBar) {
         self.bottom_bar = bottom_bar;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn bottom_bar_mut(&mut self) -> &mut WorkbenchBottomBar {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.bottom_bar
     }
 
     pub fn set_overlay(&mut self, overlay: Option<WidgetRef>) {
         self.overlay = overlay;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn set_modal(&mut self, modal: Option<WidgetRef>) {
         self.modal = modal;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn chrome(&self) -> &WorkbenchChrome {
@@ -613,6 +694,7 @@ impl Workbench {
 
     pub fn chrome_mut(&mut self) -> &mut WorkbenchChrome {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.chrome
     }
 
@@ -623,15 +705,17 @@ impl Workbench {
     pub fn style_mut(&mut self) -> &mut WorkbenchStyle {
         self.theme_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
     /// Applies explicit fields without freezing the remaining Theme-managed style.
     pub fn apply_style_patch(&mut self, patch: WorkbenchStylePatch) {
         self.style_patch.merge(patch);
-        self.style.apply_patch(&patch);
+        let mut style = self.style;
+        style.apply_patch(&patch);
+        self.apply_resolved_style(style);
         self.normalize_layout_state();
-        self.dirty = true;
     }
 
     pub fn style_patch(&self) -> &WorkbenchStylePatch {
@@ -652,6 +736,7 @@ impl Workbench {
         self.sync_hosts_from_layout();
         self.sync_activity_from_layout();
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn reset_layout(&mut self) {
@@ -662,6 +747,7 @@ impl Workbench {
         if self.layout_state.primary_side != side {
             self.layout_state.primary_side = side;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -670,6 +756,7 @@ impl Workbench {
             self.layout_state.panel_position = position;
             self.sync_hosts_from_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -721,6 +808,7 @@ impl Workbench {
                 self.sync_activity_from_layout();
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -756,6 +844,7 @@ impl Workbench {
         }
         if changed {
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -763,6 +852,7 @@ impl Workbench {
         if self.layout_state.centered_layout != centered {
             self.layout_state.centered_layout = centered;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -776,6 +866,7 @@ impl Workbench {
 
     pub fn activity_bar_mut(&mut self) -> Option<&mut dyn Widget> {
         self.dirty = true;
+        self.layout_dirty = true;
         self.activity_bar
             .as_mut()
             .map(|widget| widget.as_mut() as &mut dyn Widget)
@@ -783,6 +874,7 @@ impl Workbench {
 
     pub fn primary_side_bar_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
+        self.layout_dirty = true;
         self.primary_side_bar.as_mut()
     }
 
@@ -792,6 +884,7 @@ impl Workbench {
 
     pub fn editor_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
+        self.layout_dirty = true;
         self.editor.as_mut()
     }
 
@@ -801,6 +894,7 @@ impl Workbench {
 
     pub fn secondary_side_bar_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
+        self.layout_dirty = true;
         self.secondary_side_bar.as_mut()
     }
 
@@ -810,6 +904,7 @@ impl Workbench {
 
     pub fn panel_mut(&mut self) -> &mut dyn Widget {
         self.dirty = true;
+        self.layout_dirty = true;
         self.panel.as_mut()
     }
 
@@ -1026,6 +1121,7 @@ impl Workbench {
         };
         if changed {
             self.dirty = true;
+            self.layout_dirty = true;
         }
         changed
     }
@@ -1035,6 +1131,7 @@ impl Workbench {
         self.dragging_splitter = None;
         self.title_bar.update_controls(&EventState::default());
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn side_bar_host(&self, slot: SideBarSlot) -> Option<&SideBarHost> {
@@ -1133,6 +1230,7 @@ impl Workbench {
             SideBarSlot::Panel => self.layout_state.panel_visible = true,
         }
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn sync_primary_activity_presentations(&mut self) {
@@ -1406,6 +1504,7 @@ impl Workbench {
         }
         self.sync_primary_activity_presentations();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -1515,6 +1614,7 @@ impl Workbench {
         }
         self.sync_primary_activity_presentations();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -1606,6 +1706,7 @@ impl Workbench {
         }
         self.sync_primary_activity_presentations();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -1668,6 +1769,7 @@ impl Workbench {
                     drag.position = position;
                     self.side_bar_drop_target = self.side_bar_drop_target_at(position);
                     self.dirty = true;
+                    self.layout_dirty = true;
                     SideBarPageDragOutcome::Dragging
                 } else {
                     SideBarPageDragOutcome::None
@@ -1692,6 +1794,7 @@ impl Workbench {
                 let drop_target = self.side_bar_drop_target.take();
                 self.side_bar_drag_candidate = None;
                 self.dirty = true;
+                self.layout_dirty = true;
                 match (drag, drop_target) {
                     (Some(drag), Some(target)) => {
                         if self.perform_side_bar_drag_drop(&drag, target) {
@@ -1708,6 +1811,7 @@ impl Workbench {
                 self.side_bar_drag = None;
                 self.side_bar_drop_target = None;
                 self.dirty = true;
+                self.layout_dirty = true;
                 SideBarPageDragOutcome::None
             }
             PointerEventKind::Enter | PointerEventKind::Leave => SideBarPageDragOutcome::None,
@@ -2008,6 +2112,7 @@ impl Workbench {
                 self.hovered_splitter.take().is_some() || self.dragging_splitter.take().is_some();
             if changed {
                 self.dirty = true;
+                self.layout_dirty = true;
             }
             return WidgetUpdate::default();
         };
@@ -2020,6 +2125,7 @@ impl Workbench {
         if self.hovered_splitter != hovered {
             self.hovered_splitter = hovered;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if pointer.pressed
             && self.dragging_splitter.is_none()
@@ -2037,6 +2143,7 @@ impl Workbench {
                 was_collapsed: hovered_splitter.is_some_and(|splitter| splitter.collapsed),
             });
             self.dirty = true;
+            self.layout_dirty = true;
         }
 
         let mut output = WidgetUpdate::default();
@@ -2124,6 +2231,7 @@ impl Workbench {
                 output.layout_requested = true;
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if let Some(splitter) = self.splitters.iter().find(|splitter| {
             Some(splitter.kind) == self.hovered_splitter
@@ -2166,6 +2274,7 @@ impl Workbench {
                     .with_value(UiActionValue::Text(format!("{key}:{visible}"))),
             );
             self.dirty = true;
+            self.layout_dirty = true;
         }
         output
     }
@@ -2220,6 +2329,7 @@ impl Workbench {
         }
         *target = next;
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -2271,6 +2381,7 @@ impl Workbench {
         if size_changed {
             *target = next;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         (visibility_changed, size_changed)
     }
@@ -2360,6 +2471,7 @@ impl Widget for Workbench {
         if self.bounds != next {
             self.bounds = next;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.normalize_layout_state();
         let panel_fills_workbench =
@@ -2801,8 +2913,10 @@ impl Widget for Workbench {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty {
+        if self.layout_dirty {
             WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
         }
@@ -2810,6 +2924,7 @@ impl Widget for Workbench {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.children_mut(&mut |child| child.mark_clean());
     }
 
@@ -2825,8 +2940,7 @@ impl Widget for Workbench {
         if self.theme_managed {
             let mut style = WorkbenchStyle::from_theme(theme);
             style.apply_patch(&self.style_patch);
-            self.style = style;
-            self.dirty = true;
+            self.apply_resolved_style(style);
         }
     }
 

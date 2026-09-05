@@ -19,7 +19,9 @@ pub struct ProgressBar {
     style: ProgressBarStyle,
     bounds: Rect,
     dirty: bool,
+    layout_dirty: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl ProgressBar {
@@ -38,7 +40,9 @@ impl ProgressBar {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            layout_dirty: true,
             theme_managed: false,
+            declarative_managed: false,
         }
     }
 
@@ -51,6 +55,7 @@ impl ProgressBar {
         if (self.value - clamped).abs() > f32::EPSILON {
             self.value = clamped;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -69,6 +74,7 @@ impl ProgressBar {
                 self.value = clamped;
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -78,7 +84,9 @@ impl ProgressBar {
 
     pub fn style_mut(&mut self) -> &mut ProgressBarStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -92,6 +100,16 @@ impl ProgressBar {
 }
 
 impl Widget for ProgressBar {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -118,6 +136,7 @@ impl Widget for ProgressBar {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -173,18 +192,18 @@ impl Widget for ProgressBar {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = ProgressBarStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(ProgressBarStyle::from_theme(theme));
         }
     }
 }
 
 /// 进度条控件的外观配置。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProgressBarStyle {
     pub background: Color32,
     pub fill_color: Color32,
@@ -223,5 +242,36 @@ impl ProgressBarStyle {
             preferred_size: Vec2::new(200.0, 20.0),
             show_value: true,
         }
+    }
+}
+
+impl ProgressBar {
+    fn apply_resolved_style(&mut self, style: ProgressBarStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ProgressBarStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ProgressBarStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.font_size == other.font_size
+            && self.preferred_size == other.preferred_size
+            && self.show_value == other.show_value
+    }
+}
+
+impl ProgressBar {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }

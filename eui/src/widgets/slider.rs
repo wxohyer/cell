@@ -35,6 +35,7 @@ pub struct Slider {
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -63,6 +64,7 @@ impl Slider {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -117,6 +119,7 @@ impl Slider {
 
     pub fn style_mut(&mut self) -> &mut SliderStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -465,15 +468,13 @@ impl Widget for Slider {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = SliderStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(SliderStyle::from_theme(theme));
         }
     }
 }
 
 /// 滑杆的外观配置，包括轨道、填充与滑块效果。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderStyle {
     pub preferred_size: Vec2,
     pub padding: Vec2,
@@ -546,7 +547,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 /// 滑块的形状定义，支持矩形与圆形两种样式。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderHandleShape {
     Rect {
         size: Vec2,
@@ -617,6 +618,43 @@ impl SliderHandleShape {
                 }
             }
         }
+    }
+}
+
+impl Slider {
+    fn apply_resolved_style(&mut self, style: SliderStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: SliderStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl SliderStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.preferred_size == other.preferred_size
+            && self.padding == other.padding
+            && self.track_height == other.track_height
+            && self.track_corner_radii == other.track_corner_radii
+            && self.track_border_width == other.track_border_width
+            && self.fill_corner_radii == other.fill_corner_radii
+            && self.handle_shape == other.handle_shape
+            && self.handle_border_width == other.handle_border_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+    }
+}
+
+impl Slider {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

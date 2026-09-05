@@ -38,6 +38,7 @@ pub struct Switch {
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -69,6 +70,7 @@ impl Switch {
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -108,6 +110,7 @@ impl Switch {
 
     pub fn style_mut(&mut self) -> &mut SwitchStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -346,14 +349,12 @@ impl Widget for Switch {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = SwitchStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(SwitchStyle::from_theme(theme));
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitchStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -403,6 +404,41 @@ impl SwitchStyle {
 impl Default for SwitchStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
+    }
+}
+
+impl Switch {
+    fn apply_resolved_style(&mut self, style: SwitchStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: SwitchStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl SwitchStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.corner_radii == other.corner_radii
+            && self.knob_size == other.knob_size
+            && self.knob_margin == other.knob_margin
+            && self.border_width == other.border_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+    }
+}
+
+impl Switch {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

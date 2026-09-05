@@ -158,7 +158,7 @@ pub enum TabBarVisibility {
 }
 
 /// 选项卡控件的样式配置。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabStyle {
     pub container: ContainerStyle,
     pub outer_padding: Vec2,
@@ -257,10 +257,20 @@ pub struct TabView {
     hovered_close: Option<usize>,
     pressed_close: Option<usize>,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl TabView {
+    /// Replaces the complete style with accurate Paint/Layout invalidation.
+    /// Like `style_mut`, this gives the caller ownership over theme propagation.
+    pub fn set_style(&mut self, style: TabStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = false;
+        self.apply_resolved_style(style);
+    }
+
     pub fn new() -> Self {
         Self::themed(TabStyle::from_theme(&Theme::default()), true)
     }
@@ -285,7 +295,9 @@ impl TabView {
             hovered_close: None,
             pressed_close: None,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -299,7 +311,9 @@ impl TabView {
 
     pub fn style_mut(&mut self) -> &mut TabStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -311,6 +325,7 @@ impl TabView {
         if self.tab_bar_visibility != visibility {
             self.tab_bar_visibility = visibility;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -322,6 +337,7 @@ impl TabView {
         self.pages.push(page);
         self.reset_transient_tab_state();
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -337,6 +353,7 @@ impl TabView {
         self.active = Some(index);
         self.reset_transient_tab_state();
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -358,6 +375,7 @@ impl TabView {
 
     pub fn pages_mut(&mut self) -> &mut [TabPage] {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.pages
     }
 
@@ -383,6 +401,7 @@ impl TabView {
         {
             self.active = Some(index);
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -393,6 +412,7 @@ impl TabView {
         if self.active != Some(index) {
             self.active = Some(index);
             self.dirty = true;
+            self.layout_dirty = true;
         }
         true
     }
@@ -418,6 +438,7 @@ impl TabView {
             self.reset_transient_tab_state();
             self.layouts.truncate(self.pages.len());
             self.dirty = true;
+            self.layout_dirty = true;
             return Some(page);
         }
         None
@@ -463,6 +484,7 @@ impl TabView {
 
     pub fn tab_mut(&mut self, id: TabId) -> Option<&mut TabPage> {
         self.dirty = true;
+        self.layout_dirty = true;
         self.pages.iter_mut().find(|page| page.id() == id)
     }
 
@@ -505,19 +527,23 @@ impl TabView {
             if hovered_close != self.hovered_close {
                 self.hovered_close = hovered_close;
                 self.dirty = true;
+                self.layout_dirty = true;
             }
             if hovered_tab != self.hovered_tab {
                 self.hovered_tab = hovered_tab;
                 self.dirty = true;
+                self.layout_dirty = true;
             }
 
             if pointer.pressed {
                 if let Some(index) = hovered_close {
                     self.pressed_close = Some(index);
                     self.dirty = true;
+                    self.layout_dirty = true;
                 } else if let Some(index) = hovered_tab {
                     self.pressed_tab = Some(index);
                     self.dirty = true;
+                    self.layout_dirty = true;
                 }
             }
 
@@ -527,12 +553,14 @@ impl TabView {
                         event = TabEvent::CloseRequested(self.pages[index].id());
                     }
                     self.dirty = true;
+                    self.layout_dirty = true;
                 } else if let Some(index) = self.pressed_tab.take() {
                     if hovered_tab == Some(index) && self.active != Some(index) {
                         self.active = Some(index);
                         event = TabEvent::Selected(self.pages[index].id());
                     }
                     self.dirty = true;
+                    self.layout_dirty = true;
                 }
             }
         } else {
@@ -540,11 +568,13 @@ impl TabView {
                 self.hovered_tab = None;
                 self.hovered_close = None;
                 self.dirty = true;
+                self.layout_dirty = true;
             }
             if self.pressed_tab.is_some() || self.pressed_close.is_some() {
                 self.pressed_tab = None;
                 self.pressed_close = None;
                 self.dirty = true;
+                self.layout_dirty = true;
             }
         }
 
@@ -664,6 +694,7 @@ impl Widget for TabView {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         } else {
             self.bounds = new_bounds;
         }
@@ -697,6 +728,7 @@ impl Widget for TabView {
         {
             self.tab_bar_bounds = new_bar_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         } else {
             self.tab_bar_bounds = new_bar_bounds;
         }
@@ -794,6 +826,7 @@ impl Widget for TabView {
             });
         if layouts_changed {
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.layouts = layouts;
 
@@ -816,6 +849,7 @@ impl Widget for TabView {
         {
             self.content_bounds = new_content_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         } else {
             self.content_bounds = new_content_bounds;
         }
@@ -965,6 +999,7 @@ impl Widget for TabView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         for page in &mut self.pages {
             page.content_mut().mark_clean();
         }
@@ -1005,8 +1040,7 @@ impl Widget for TabView {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = TabStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(TabStyle::from_theme(theme));
         }
     }
 
@@ -1021,6 +1055,49 @@ impl Widget for TabView {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl TabView {
+    fn apply_resolved_style(&mut self, style: TabStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TabStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TabStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.container.border_width == other.container.border_width
+            && self.container.corner_radii == other.container.corner_radii
+            && self.outer_padding == other.outer_padding
+            && self.tab_padding == other.tab_padding
+            && self.tab_spacing == other.tab_spacing
+            && self.bar_content_gap == other.bar_content_gap
+            && self.font_size == other.font_size
+            && self.tab_min_width == other.tab_min_width
+            && self.tab_bar_height == other.tab_bar_height
+            && self.tab_vertical_inset == other.tab_vertical_inset
+            && self.tab_corner_radii == other.tab_corner_radii
+            && self.close_button_size == other.close_button_size
+            && self.close_button_padding == other.close_button_padding
+            && self.close_icon_thickness == other.close_icon_thickness
+            && self.close_corner_radius == other.close_corner_radius
+            && self.content_padding == other.content_padding
+    }
+}
+
+impl TabView {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

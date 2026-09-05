@@ -108,6 +108,7 @@ pub struct DatePicker {
     hovered: Option<DateValue>,
     pointer_down: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -156,6 +157,7 @@ impl DatePicker {
             hovered: None,
             pointer_down: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -288,6 +290,7 @@ impl DatePicker {
 
     pub fn style_mut(&mut self) -> &mut DatePickerStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -727,9 +730,7 @@ impl Widget for DatePicker {
     }
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = DatePickerStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(DatePickerStyle::from_theme(theme));
         }
     }
 }
@@ -871,7 +872,7 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DatePickerStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -1073,6 +1074,49 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+impl DatePicker {
+    fn apply_resolved_style(&mut self, style: DatePickerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: DatePickerStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl DatePickerStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.header_font_size == other.header_font_size
+            && self.weekday_font_size == other.weekday_font_size
+            && self.footer_font_size == other.footer_font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.popup_corner_radii == other.popup_corner_radii
+            && self.popup_padding == other.popup_padding
+            && self.popup_gap == other.popup_gap
+            && self.popup_width == other.popup_width
+            && self.header_height == other.header_height
+            && self.weekday_height == other.weekday_height
+            && self.cell_height == other.cell_height
+            && self.footer_height == other.footer_height
+    }
+}
+
+impl DatePicker {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,6 +1236,6 @@ mod tests {
 
         picker.apply_theme(&Theme::light());
         assert_eq!(picker.style().background, Theme::light().palette.field);
-        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Layout);
+        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Paint);
     }
 }

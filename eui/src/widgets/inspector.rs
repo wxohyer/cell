@@ -176,6 +176,7 @@ pub struct Inspector {
     applied_style: InspectorStyle,
     theme: Theme,
     theme_managed: bool,
+    declarative_managed: bool,
     header: InspectorHeader,
     scroll: ScrollView,
     empty: Typography,
@@ -225,6 +226,7 @@ impl Inspector {
             applied_style: style,
             theme,
             theme_managed,
+            declarative_managed: false,
             header,
             scroll,
             empty,
@@ -435,6 +437,7 @@ impl Inspector {
 
     pub fn style_mut(&mut self) -> &mut InspectorStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
@@ -1190,6 +1193,52 @@ fn contains(rect: Rect, point: Vec2) -> bool {
 
 fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+
+impl Inspector {
+    fn apply_resolved_style(&mut self, style: InspectorStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: InspectorStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl InspectorStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.min_size == other.min_size
+            && self.padding == other.padding
+            && self.header_height == other.header_height
+            && self.category_height == other.category_height
+            && self.row_height == other.row_height
+            && self.row_spacing == other.row_spacing
+            && self.label_width == other.label_width
+            && self.editor_margin_y == other.editor_margin_y
+            && self.vector_gap == other.vector_gap
+            && self.description_height == other.description_height
+            && self.action_button_size == other.action_button_size
+            && self.control_corner_radius == other.control_corner_radius
+            && self.title_offset == other.title_offset
+            && self.subtitle_offset == other.subtitle_offset
+            && self.title_font_size == other.title_font_size
+            && self.subtitle_font_size == other.subtitle_font_size
+            && self.label_font_size == other.label_font_size
+            && self.value_font_size == other.value_font_size
+            && self.description_font_size == other.description_font_size
+    }
+}
+
+impl Inspector {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

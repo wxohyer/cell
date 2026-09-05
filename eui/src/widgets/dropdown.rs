@@ -105,7 +105,9 @@ pub struct Dropdown {
     auto_adjust_overflow: bool,
     arrow: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Dropdown {
@@ -147,7 +149,9 @@ impl Dropdown {
             auto_adjust_overflow: true,
             arrow: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -160,6 +164,7 @@ impl Dropdown {
         if self.label != label {
             self.label = label;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -178,12 +183,14 @@ impl Dropdown {
 
     pub fn menu_mut(&mut self) -> &mut Menu {
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.menu
     }
 
     pub fn push(&mut self, entry: MenuEntry) -> Result<(), MenuError> {
         self.menu.push(entry)?;
         self.dirty = true;
+        self.layout_dirty = true;
         Ok(())
     }
 
@@ -195,6 +202,7 @@ impl Dropdown {
         if self.trigger != trigger {
             self.trigger = trigger;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -207,6 +215,7 @@ impl Dropdown {
             self.placement = placement;
             self.update_popup_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -235,6 +244,7 @@ impl Dropdown {
                 self.set_open_internal(false);
             }
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -247,6 +257,7 @@ impl Dropdown {
             self.auto_adjust_overflow = adjust;
             self.update_popup_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -255,6 +266,7 @@ impl Dropdown {
             self.arrow = arrow;
             self.update_popup_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -271,6 +283,7 @@ impl Dropdown {
             self.available_bounds = bounds;
             self.update_popup_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -280,7 +293,9 @@ impl Dropdown {
 
     pub fn style_mut(&mut self) -> &mut DropdownStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -322,6 +337,7 @@ impl Dropdown {
         if self.hovered != in_trigger {
             self.hovered = in_trigger;
             self.dirty = true;
+            self.layout_dirty = true;
         }
 
         match self.trigger {
@@ -330,6 +346,7 @@ impl Dropdown {
                     if pointer.pressed && in_trigger && !self.trigger_pressed {
                         self.trigger_pressed = true;
                         self.dirty = true;
+                        self.layout_dirty = true;
                     }
                     if pointer.released {
                         if self.trigger_pressed && in_trigger {
@@ -339,6 +356,7 @@ impl Dropdown {
                         }
                         self.trigger_pressed = false;
                         self.dirty = true;
+                        self.layout_dirty = true;
                     }
                     if self.open && pointer.pressed && !in_trigger && !in_popup {
                         self.set_open_internal(false);
@@ -401,6 +419,7 @@ impl Dropdown {
         }
         self.update_popup_layout();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -470,6 +489,16 @@ impl Dropdown {
 }
 
 impl Widget for Dropdown {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -561,6 +590,7 @@ impl Widget for Dropdown {
             self.trigger_bounds = bounds;
             self.update_popup_layout();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -650,13 +680,13 @@ impl Widget for Dropdown {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.menu.mark_clean();
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = DropdownStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(DropdownStyle::from_theme(theme));
         }
         self.menu.apply_theme(theme);
     }
@@ -671,7 +701,7 @@ impl Widget for Dropdown {
 }
 
 /// Dropdown 触发区域与浮层的样式。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DropdownStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -834,6 +864,43 @@ fn zero_rect() -> Rect {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Dropdown {
+    fn apply_resolved_style(&mut self, style: DropdownStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: DropdownStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl DropdownStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.popup_min_width == other.popup_min_width
+            && self.popup_min_height == other.popup_min_height
+            && self.popup_offset == other.popup_offset
+            && self.arrow_size == other.arrow_size
+            && self.chevron_size == other.chevron_size
+    }
+}
+
+impl Dropdown {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

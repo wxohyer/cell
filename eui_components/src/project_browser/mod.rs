@@ -83,6 +83,10 @@ impl Default for ProjectBrowser {
 }
 
 impl ProjectBrowser {
+    pub(crate) fn declarative_patch_state(&self) -> (ProjectBrowserStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
     pub fn new() -> Self {
         let style = ProjectBrowserStyle::default();
         let mut tree = TreeView::new();

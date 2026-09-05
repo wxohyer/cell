@@ -297,6 +297,10 @@ impl Default for ProjectExplorer {
 }
 
 impl ProjectExplorer {
+    pub(crate) fn declarative_patch_state(&self) -> (ProjectExplorerStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
     pub fn new() -> Self {
         let theme = eui::Theme::default();
         let mut tree = TreeView::new();

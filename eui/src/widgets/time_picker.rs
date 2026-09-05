@@ -159,6 +159,7 @@ pub struct TimePicker {
     hovered: Option<TimeItem>,
     pointer_down: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -204,6 +205,7 @@ impl TimePicker {
             hovered: None,
             pointer_down: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -365,6 +367,7 @@ impl TimePicker {
 
     pub fn style_mut(&mut self) -> &mut TimePickerStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -926,9 +929,7 @@ impl Widget for TimePicker {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = TimePickerStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(TimePickerStyle::from_theme(theme));
         }
     }
 }
@@ -1031,7 +1032,7 @@ pub(crate) fn render_time_picker_popup(picker: &TimePicker, renderer: &mut Rende
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TimePickerStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -1108,6 +1109,47 @@ impl Default for TimePickerStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl TimePicker {
+    fn apply_resolved_style(&mut self, style: TimePickerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TimePickerStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TimePickerStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.popup_corner_radii == other.popup_corner_radii
+            && self.popup_padding == other.popup_padding
+            && self.popup_gap == other.popup_gap
+            && self.column_width == other.column_width
+            && self.row_height == other.row_height
+            && self.visible_rows == other.visible_rows
+            && self.footer_height == other.footer_height
+            && self.confirm_width == other.confirm_width
+            && self.footer_font_size == other.footer_font_size
+    }
+}
+
+impl TimePicker {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]
@@ -1210,6 +1252,6 @@ mod tests {
 
         picker.apply_theme(&Theme::light());
         assert_eq!(picker.style().background, Theme::light().palette.field);
-        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Layout);
+        assert_eq!(picker.invalidation(), crate::WidgetInvalidation::Paint);
     }
 }

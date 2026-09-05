@@ -63,8 +63,15 @@ impl DeclarativeUi {
         self.runtime.theme()
     }
 
-    pub fn set_theme(&mut self, theme: Theme) -> Result<(), crate::style::ThemeValidationError> {
-        self.runtime.set_theme(theme)
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), DeclarativeError> {
+        theme.validate().map_err(theme_error)?;
+        let prepared = self
+            .output
+            .prepare_theme_styles(self.runtime.scene(), &theme)?;
+        self.runtime.set_theme(theme).map_err(theme_error)?;
+        self.output
+            .apply_theme_styles(self.runtime.scene_mut(), prepared);
+        Ok(())
     }
 
     pub fn new(

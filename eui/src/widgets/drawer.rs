@@ -132,6 +132,7 @@ pub struct Drawer {
     mask_pressed: bool,
     motion: OverlayMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -170,6 +171,7 @@ impl Drawer {
             mask_pressed: false,
             motion: OverlayMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -217,6 +219,7 @@ impl Drawer {
 
     pub fn style_mut(&mut self) -> &mut DrawerStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -843,6 +846,42 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+impl Drawer {
+    fn apply_resolved_style(&mut self, style: DrawerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: DrawerStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl DrawerStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.min_size == other.min_size
+            && self.header_height == other.header_height
+            && self.content_padding == other.content_padding
+            && self.border_width == other.border_width
+            && self.title_font_size == other.title_font_size
+            && self.close_size == other.close_size
+            && self.close_icon_size == other.close_icon_size
+            && self.corner_radii == other.corner_radii
+    }
+}
+
+impl Drawer {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

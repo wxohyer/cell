@@ -6,7 +6,9 @@
 mod builder;
 mod document;
 mod runtime;
+mod style_adapter;
 mod style_sheet;
+pub use style_adapter::{PreparedWidgetStyle, WidgetStyleAdapter};
 
 pub use builder::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource, UiBinding, UiValue,
@@ -15,4 +17,4 @@ pub use builder::{
 };
 pub use document::{DeclarativeError, UiDocument, UiElement};
 pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};
-pub use style_sheet::{ResolvedStyle, StyleSheet};
+pub use style_sheet::{ResolvedStyle, StyleSheet, StyleSource};

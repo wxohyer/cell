@@ -850,7 +850,7 @@ impl Widget for SideBarViewStack {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SideBarHostStyle {
     pub preferred_width: f32,
     pub title_height: f32,
@@ -879,6 +879,41 @@ impl Default for SideBarHostStyle {
     }
 }
 
+/// Field overrides layered over the host and its themed internal tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SideBarHostStylePatch {
+    pub preferred_width: Option<f32>,
+    pub title_height: Option<f32>,
+    pub background: Option<Color32>,
+    pub title_background: Option<Color32>,
+    pub border: Option<Color32>,
+    pub title: Option<Color32>,
+}
+impl SideBarHostStylePatch {
+    fn merge(&mut self, patch: Self) {
+        macro_rules! fields { ($($field:ident),+) => { $(if patch.$field.is_some() { self.$field = patch.$field; })+ }; }
+        fields!(
+            preferred_width,
+            title_height,
+            background,
+            title_background,
+            border,
+            title
+        );
+    }
+    fn apply_to(self, style: &mut SideBarHostStyle) {
+        macro_rules! fields { ($($field:ident),+) => { $(if let Some(value) = self.$field { style.$field = value; })+ }; }
+        fields!(
+            preferred_width,
+            title_height,
+            background,
+            title_background,
+            border,
+            title
+        );
+    }
+}
+
 pub struct SideBarHost {
     id: WidgetId,
     pages: Vec<SideBarPageInfo>,
@@ -886,6 +921,7 @@ pub struct SideBarHost {
     toolbar: Option<WidgetRef>,
     view_axis: SideBarViewAxis,
     style: SideBarHostStyle,
+    style_patch: SideBarHostStylePatch,
     bounds: Rect,
     visible: bool,
     theme_managed: bool,
@@ -894,6 +930,25 @@ pub struct SideBarHost {
 }
 
 impl SideBarHost {
+    pub(crate) fn declarative_patch_state(&self) -> (SideBarHostStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+    fn apply_resolved_style(&mut self, style: SideBarHostStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= self.style.preferred_width != style.preferred_width
+            || self.style.title_height != style.title_height;
+        self.style = style;
+        self.dirty = true;
+    }
+    pub fn apply_style_patch(&mut self, patch: SideBarHostStylePatch) {
+        self.style_patch.merge(patch);
+        let mut style = self.style;
+        patch.apply_to(&mut style);
+        self.apply_resolved_style(style);
+    }
+
     pub fn new() -> Self {
         let mut tabs = TabView::with_style(side_bar_tab_style(&eui::Theme::default()));
         tabs.set_tab_bar_visibility(TabBarVisibility::Hidden);
@@ -904,6 +959,7 @@ impl SideBarHost {
             toolbar: None,
             view_axis: SideBarViewAxis::Vertical,
             style: SideBarHostStyle::default(),
+            style_patch: SideBarHostStylePatch::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: true,
             theme_managed: true,
@@ -1520,10 +1576,10 @@ impl Widget for SideBarHost {
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if self.theme_managed {
-            self.style = SideBarHostStyle::from_theme(theme);
-            *self.tabs.style_mut() = side_bar_tab_style(theme);
-            self.layout_dirty = true;
-            self.dirty = true;
+            let mut style = SideBarHostStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut style);
+            self.apply_resolved_style(style);
+            self.tabs.set_style(side_bar_tab_style(theme));
         }
     }
 

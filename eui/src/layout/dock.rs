@@ -49,7 +49,7 @@ impl DockSize {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DockPanelStyle {
     pub container: ContainerStyle,
     pub padding: Vec2,
@@ -243,6 +243,7 @@ pub struct DockPanel {
     layout_dirty: bool,
     in_layout: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl DockPanel {
@@ -272,6 +273,7 @@ impl DockPanel {
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
+            declarative_managed: false,
         }
     }
 
@@ -285,6 +287,7 @@ impl DockPanel {
 
     pub fn style_mut(&mut self) -> &mut DockPanelStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -1142,9 +1145,7 @@ impl Widget for DockPanel {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = DockPanelStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(DockPanelStyle::from_theme(theme));
         }
     }
 
@@ -1209,6 +1210,39 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+impl DockPanel {
+    fn apply_resolved_style(&mut self, style: DockPanelStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: DockPanelStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl DockPanelStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.container.border_width == other.container.border_width
+            && self.container.corner_radii == other.container.corner_radii
+            && self.padding == other.padding
+            && self.splitter_size == other.splitter_size
+            && self.splitter_highlight_size == other.splitter_highlight_size
+            && self.splitter_hit_extend == other.splitter_hit_extend
+    }
+}
+
+impl DockPanel {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

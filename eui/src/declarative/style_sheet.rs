@@ -6,9 +6,42 @@ use crate::style::Theme;
 
 use super::{DeclarativeError, UiElement};
 
+/// Origin of one effective declarative field after CSS cascading.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum StyleSource {
+    #[default]
+    Inherited,
+    Literal(String),
+    ThemeToken(String),
+}
+
+impl StyleSource {
+    pub fn parse(value: &str) -> Self {
+        let value = value.trim();
+        match value
+            .strip_prefix("token(")
+            .and_then(|value| value.strip_suffix(')'))
+        {
+            Some(name) => Self::ThemeToken(name.trim().to_owned()),
+            None => Self::Literal(value.to_owned()),
+        }
+    }
+
+    pub fn resolve(&self, theme: &Theme) -> Result<Option<String>, DeclarativeError> {
+        match self {
+            Self::Inherited => Ok(None),
+            Self::Literal(value) => Ok(Some(value.clone())),
+            Self::ThemeToken(name) => {
+                resolve_theme_token(&format!("token({name})"), theme).map(Some)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedStyle {
     properties: BTreeMap<String, String>,
+    sources: BTreeMap<String, StyleSource>,
 }
 
 impl ResolvedStyle {
@@ -18,6 +51,46 @@ impl ResolvedStyle {
 
     pub fn properties(&self) -> &BTreeMap<String, String> {
         &self.properties
+    }
+
+    pub fn source(&self, name: &str) -> StyleSource {
+        self.sources.get(name).cloned().unwrap_or_default()
+    }
+
+    pub fn sources(&self) -> &BTreeMap<String, StyleSource> {
+        &self.sources
+    }
+
+    pub fn from_sources(
+        sources: BTreeMap<String, StyleSource>,
+        theme: &Theme,
+    ) -> Result<Self, DeclarativeError> {
+        let mut properties = BTreeMap::new();
+        for (name, source) in &sources {
+            if let Some(value) = source.resolve(theme)? {
+                properties.insert(name.clone(), value);
+            }
+        }
+        Ok(Self {
+            properties,
+            sources,
+        })
+    }
+
+    /// XML style attributes have the same precedence over CSS as factory
+    /// property lookups. Resolving preserves their expression for later themes.
+    pub(crate) fn override_attribute(
+        &mut self,
+        name: &str,
+        value: &str,
+        theme: &Theme,
+    ) -> Result<(), DeclarativeError> {
+        let source = StyleSource::parse(value);
+        if let Some(value) = source.resolve(theme)? {
+            self.properties.insert(name.to_owned(), value);
+        }
+        self.sources.insert(name.to_owned(), source);
+        Ok(())
     }
 }
 
@@ -177,10 +250,13 @@ impl StyleSheet {
         if let Some(inline) = element.attribute("style") {
             properties.extend(parse_declarations(inline)?);
         }
-        for value in properties.values_mut() {
-            *value = resolve_theme_token(value, theme)?;
-        }
-        Ok(ResolvedStyle { properties })
+        ResolvedStyle::from_sources(
+            properties
+                .into_iter()
+                .map(|(name, value)| (name, StyleSource::parse(&value)))
+                .collect(),
+            theme,
+        )
     }
 }
 

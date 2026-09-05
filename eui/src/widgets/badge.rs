@@ -53,6 +53,7 @@ pub struct Badge {
     indicator_bounds: Rect,
     text_origin: Vec2,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -89,6 +90,7 @@ impl Badge {
             indicator_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
             theme_managed: true,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -236,6 +238,7 @@ impl Badge {
 
     pub fn style_mut(&mut self) -> &mut BadgeStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -543,9 +546,7 @@ impl Widget for Badge {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = BadgeStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(BadgeStyle::from_theme(theme));
         }
     }
 
@@ -643,6 +644,7 @@ pub struct BadgeRibbon {
     indicator_bounds: Rect,
     text_origin: Vec2,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -660,6 +662,7 @@ impl BadgeRibbon {
             indicator_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
             theme_managed: true,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -721,6 +724,7 @@ impl BadgeRibbon {
 
     pub fn style_mut(&mut self) -> &mut BadgeRibbonStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -858,9 +862,7 @@ impl Widget for BadgeRibbon {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = BadgeRibbonStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(BadgeRibbonStyle::from_theme(theme));
         }
     }
 
@@ -921,6 +923,82 @@ fn darken(color: Color32, factor: f32) -> Color32 {
         (color.b() as f32 * factor).round() as u8,
         color.a(),
     )
+}
+
+impl Badge {
+    fn apply_resolved_style(&mut self, style: BadgeStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: BadgeStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl BadgeStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.indicator_height == other.indicator_height
+            && self.small_indicator_height == other.small_indicator_height
+            && self.horizontal_padding == other.horizontal_padding
+            && self.dot_size == other.dot_size
+            && self.status_size == other.status_size
+            && self.status_text_gap == other.status_text_gap
+            && self.font_size == other.font_size
+            && self.small_font_size == other.small_font_size
+            && self.status_font_size == other.status_font_size
+            && self.processing_ring_width == other.processing_ring_width
+            && self.processing_ring_alpha == other.processing_ring_alpha
+    }
+}
+
+impl BadgeRibbon {
+    fn apply_resolved_style(&mut self, style: BadgeRibbonStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: BadgeRibbonStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = false;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl BadgeRibbonStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.height == other.height
+            && self.min_width == other.min_width
+            && self.horizontal_padding == other.horizontal_padding
+            && self.font_size == other.font_size
+            && self.inset == other.inset
+            && self.overhang == other.overhang
+            && self.fold_size == other.fold_size
+            && self.fold_darkening == other.fold_darkening
+            && self.corner_radius == other.corner_radius
+    }
+}
+
+impl Badge {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
+}
+
+impl BadgeRibbon {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

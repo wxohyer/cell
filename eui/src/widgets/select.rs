@@ -92,6 +92,7 @@ pub struct Select {
     focused: bool,
     focus_visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -143,6 +144,7 @@ impl Select {
             focused: false,
             focus_visible: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -277,6 +279,7 @@ impl Select {
 
     pub fn style_mut(&mut self) -> &mut SelectStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -799,7 +802,7 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SelectStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -898,6 +901,48 @@ fn draw_centered(
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Select {
+    fn apply_resolved_style(&mut self, style: SelectStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: SelectStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl SelectStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.action_width == other.action_width
+            && self.font_size == other.font_size
+            && self.placeholder == other.placeholder
+            && self.empty_text == other.empty_text
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.popup_width == other.popup_width
+            && self.popup_gap == other.popup_gap
+            && self.popup_padding == other.popup_padding
+            && self.popup_corner_radii == other.popup_corner_radii
+            && self.option_height == other.option_height
+            && self.option_padding == other.option_padding
+            && self.option_corner_radii == other.option_corner_radii
+    }
+}
+
+impl Select {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

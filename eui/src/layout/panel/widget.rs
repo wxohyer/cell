@@ -35,6 +35,7 @@ pub struct Panel {
     layout_dirty: bool,
     in_layout: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl Default for Panel {
@@ -69,6 +70,7 @@ impl Panel {
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
+            declarative_managed: false,
         }
     }
 
@@ -188,6 +190,7 @@ impl Panel {
 
     pub fn style_mut(&mut self) -> &mut PanelStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -905,9 +908,7 @@ impl Widget for Panel {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = PanelStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(PanelStyle::from_theme(theme));
         }
     }
 
@@ -943,4 +944,26 @@ impl Widget for Panel {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Panel {
+    fn apply_resolved_style(&mut self, style: PanelStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: PanelStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl Panel {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }

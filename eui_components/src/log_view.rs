@@ -929,6 +929,10 @@ pub struct LogView {
 }
 
 impl LogView {
+    pub(crate) fn declarative_patch_state(&self) -> (LogViewStylePatch, bool) {
+        (self.body().style_patch.clone(), !self.body().theme_managed)
+    }
+
     pub fn new() -> Self {
         Self::themed(LogViewStyle::from_theme(&Theme::default()), true)
     }

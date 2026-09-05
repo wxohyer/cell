@@ -234,7 +234,9 @@ pub struct Menu {
     horizontal_popup: Option<Box<Menu>>,
     available_bounds: Rect,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Menu {
@@ -266,7 +268,9 @@ impl Menu {
                 Vec2::new(f32::INFINITY, f32::INFINITY),
             ),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -320,6 +324,7 @@ impl Menu {
         self.selected_key = None;
         self.hovered_key = None;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     /// 追加节点，同时校验整棵菜单树中的 key 唯一性。
@@ -334,6 +339,7 @@ impl Menu {
         }
         self.entries.push(entry);
         self.dirty = true;
+        self.layout_dirty = true;
         Ok(())
     }
 
@@ -346,6 +352,7 @@ impl Menu {
             self.mode = mode;
             self.close_horizontal_popup();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -357,6 +364,7 @@ impl Menu {
         if self.selectable != selectable {
             self.selectable = selectable;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -371,6 +379,7 @@ impl Menu {
         }
         self.selected_key = valid.map(str::to_owned);
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -384,6 +393,7 @@ impl Menu {
         submenu.open = open;
         self.sync_horizontal_popup();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -398,7 +408,9 @@ impl Menu {
 
     pub fn style_mut(&mut self) -> &mut MenuStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -440,6 +452,7 @@ impl Menu {
                     self.close_horizontal_popup();
                 }
                 self.dirty = true;
+                self.layout_dirty = true;
                 return event;
             }
         }
@@ -454,6 +467,7 @@ impl Menu {
         if self.hovered_key != pointer_key {
             self.hovered_key = pointer_key.clone();
             self.dirty = true;
+            self.layout_dirty = true;
         }
 
         if let Some(pointer) = interaction.pointer {
@@ -532,6 +546,7 @@ impl Menu {
             event.selected = Some(key.to_owned());
             event.selection_changed = true;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -640,6 +655,7 @@ impl Menu {
             );
         }
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn close_horizontal_popup(&mut self) -> Option<String> {
@@ -653,6 +669,7 @@ impl Menu {
         if owner.is_some() {
             self.rebuild_rows();
             self.dirty = true;
+            self.layout_dirty = true;
         }
         owner
     }
@@ -724,6 +741,16 @@ impl Default for Menu {
 }
 
 impl Widget for Menu {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -799,6 +826,7 @@ impl Widget for Menu {
         if self.bounds != bounds {
             self.bounds = bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.rebuild_rows();
         self.sync_horizontal_popup();
@@ -962,6 +990,7 @@ impl Widget for Menu {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         if let Some(popup) = &mut self.horizontal_popup {
             popup.mark_clean();
         }
@@ -972,6 +1001,7 @@ impl Widget for Menu {
             self.style = MenuStyle::from_theme(theme);
             self.sync_horizontal_popup();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -985,7 +1015,7 @@ impl Widget for Menu {
 }
 
 /// 菜单视觉配置。默认值参考现代导航菜单的尺寸与交互层级。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuStyle {
     pub background: Color32,
     pub border_color: Option<Color32>,
@@ -1329,6 +1359,48 @@ fn draw_active_bar(renderer: &mut Renderer, bounds: Rect, mode: MenuMode, style:
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Menu {
+    fn apply_resolved_style(&mut self, style: MenuStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: MenuStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl MenuStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.popup_border_width == other.popup_border_width
+            && self.corner_radii == other.corner_radii
+            && self.item_corner_radii == other.item_corner_radii
+            && self.padding == other.padding
+            && self.item_padding == other.item_padding
+            && self.item_height == other.item_height
+            && self.item_spacing == other.item_spacing
+            && self.inline_indent == other.inline_indent
+            && self.min_width == other.min_width
+            && self.font_size == other.font_size
+            && self.extra_font_size == other.extra_font_size
+            && self.active_bar_size == other.active_bar_size
+            && self.icon_gap == other.icon_gap
+            && self.chevron_size == other.chevron_size
+    }
+}
+
+impl Menu {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

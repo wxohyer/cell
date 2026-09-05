@@ -61,6 +61,7 @@ pub struct InputNumber {
     error: Option<String>,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -108,6 +109,7 @@ impl InputNumber {
             error: None,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         };
@@ -224,6 +226,7 @@ impl InputNumber {
 
     pub fn style_mut(&mut self) -> &mut InputNumberStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -886,9 +889,7 @@ impl Widget for InputNumber {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = InputNumberStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(InputNumberStyle::from_theme(theme));
         }
     }
 }
@@ -976,7 +977,7 @@ fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
     result
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputNumberStyle {
     pub size: Vec2,
     pub corner_radii: CornerRadii,
@@ -1065,6 +1066,46 @@ impl Default for InputNumberStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl InputNumber {
+    fn apply_resolved_style(&mut self, style: InputNumberStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: InputNumberStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl InputNumberStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.corner_radii == other.corner_radii
+            && self.font_size == other.font_size
+            && self.padding == other.padding
+            && self.spinner_width == other.spinner_width
+            && self.border_width == other.border_width
+            && self.separator_width == other.separator_width
+            && self.caret_width == other.caret_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+            && self.error_font_size == other.error_font_size
+            && self.error_gap == other.error_gap
+            && self.drag_sensitivity == other.drag_sensitivity
+    }
+}
+
+impl InputNumber {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

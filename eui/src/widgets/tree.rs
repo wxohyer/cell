@@ -205,6 +205,7 @@ pub struct TreeView {
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     cached_preferred_size: Cell<Option<Vec2>>,
     layout_dirty: bool,
     dirty: bool,
@@ -260,6 +261,7 @@ impl TreeView {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             cached_preferred_size: Cell::new(None),
             layout_dirty: true,
             dirty: true,
@@ -272,6 +274,7 @@ impl TreeView {
 
     pub fn style_mut(&mut self) -> &mut TreeViewStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
@@ -1169,7 +1172,7 @@ impl TreeViewStyle {
 }
 
 /// 树形控件的样式配置，包括缩进、间距与视觉元素。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeViewStyle {
     pub background: Option<Color32>,
     pub border_color: Option<Color32>,
@@ -1296,6 +1299,54 @@ fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {
     }
     output.push('…');
     output
+}
+
+impl TreeView {
+    fn apply_resolved_style(&mut self, style: TreeViewStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TreeViewStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TreeViewStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.padding == other.padding
+            && self.row_height == other.row_height
+            && self.row_spacing == other.row_spacing
+            && self.font_size == other.font_size
+            && self.secondary_font_size == other.secondary_font_size
+            && self.text_padding == other.text_padding
+            && self.indent == other.indent
+            && self.icon_size == other.icon_size
+            && self.icon_gap == other.icon_gap
+            && self.trailing_gap == other.trailing_gap
+            && self.toggle_size == other.toggle_size
+            && self.toggle_stroke_width == other.toggle_stroke_width
+            && self.indent_guide_stroke_width == other.indent_guide_stroke_width
+            && self.row_corner_radius == other.row_corner_radius
+            && self.badge_font_size == other.badge_font_size
+            && self.badge_padding == other.badge_padding
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+            && self.min_width == other.min_width
+    }
+}
+
+impl TreeView {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

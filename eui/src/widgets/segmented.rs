@@ -77,6 +77,7 @@ pub struct SegmentedControl {
     interaction_motion: InteractionMotion,
     selection_motion: SelectionPositionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -120,6 +121,7 @@ impl SegmentedControl {
             interaction_motion: InteractionMotion::default(),
             selection_motion,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -128,6 +130,7 @@ impl SegmentedControl {
     pub fn with_style(mut self, style: SegmentedStyle) -> Self {
         self.style = style;
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         self
@@ -135,6 +138,7 @@ impl SegmentedControl {
 
     pub fn set_style(&mut self, style: SegmentedStyle) {
         self.theme_managed = false;
+        self.declarative_managed = false;
         if self.style != style {
             self.style = style;
             self.dirty = true;
@@ -148,6 +152,7 @@ impl SegmentedControl {
 
     pub fn style_mut(&mut self) -> &mut SegmentedStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -493,7 +498,9 @@ impl Widget for SegmentedControl {
             } else {
                 0.0
             };
-            let visual = if segment_enabled {
+            let visual = if segment_enabled && self.selected == Some(index) {
+                base
+            } else if segment_enabled {
                 SegmentVisual::lerp(
                     SegmentVisual::lerp(base, self.style.visuals.hovered, hover),
                     self.style.visuals.pressed,
@@ -564,9 +571,7 @@ impl Widget for SegmentedControl {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = SegmentedStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(SegmentedStyle::from_theme(theme));
         }
     }
 
@@ -777,10 +782,78 @@ fn lerp_vec2(from: Vec2, to: Vec2, amount: f32) -> Vec2 {
     )
 }
 
+impl SegmentedControl {
+    fn apply_resolved_style(&mut self, style: SegmentedStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: SegmentedStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl SegmentedStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.rounding == other.rounding
+            && self.selection_rounding == other.selection_rounding
+            && self.control_padding == other.control_padding
+            && self.segment_padding == other.segment_padding
+            && self.segment_spacing == other.segment_spacing
+            && self.segment_border_width == other.segment_border_width
+            && self.divider_width == other.divider_width
+            && self.divider_inset == other.divider_inset
+            && self.min_segment_size == other.min_segment_size
+            && self.min_size == other.min_size
+            && self.font_size == other.font_size
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+    }
+}
+
+impl SegmentedControl {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{font::FontAtlas, widgets::widget::PointerState};
+
+    #[test]
+    fn selected_foreground_remains_paired_with_its_surface_during_hover() {
+        let theme = Theme::light();
+        let mut style = SegmentedStyle::from_theme(&theme);
+        style.visuals.selected.fill = theme.palette.accent;
+        style.visuals.selected.text = theme.palette.on_accent;
+        let mut control = SegmentedControl::new(["A", "B"]).with_style(style);
+        control.layout(Vec2::ZERO, Vec2::new(300.0, 40.0));
+        let bounds = control.segment_bounds[0];
+        control.update_interaction(EventState {
+            pointer: Some(PointerState {
+                position: (bounds.min + bounds.max) * 0.5,
+                pressed: false,
+                released: false,
+            }),
+            ..Default::default()
+        });
+        control.advance_motion(1.0, MotionTheme::default());
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        control.render(&mut renderer);
+        assert_eq!(
+            renderer.into_mesh().glyphs[0].color,
+            theme.palette.on_accent
+        );
+    }
 
     #[test]
     fn segmented_control_basic_flow() {

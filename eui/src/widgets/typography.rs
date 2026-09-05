@@ -107,7 +107,7 @@ struct TypographyLayout {
     action_bounds: Vec<(TypographyAction, Rect)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypographyStyle {
     pub color: Color32,
     pub font_size: f32,
@@ -189,6 +189,7 @@ pub struct Typography {
     style: TypographyStyle,
     theme: Theme,
     theme_managed: bool,
+    declarative_managed: bool,
     bounds: Rect,
     content_bounds: Rect,
     dirty: bool,
@@ -235,6 +236,7 @@ impl Typography {
             style: TypographyStyle::from_theme(&theme, variant, TypographyTone::Default),
             theme,
             theme_managed: true,
+            declarative_managed: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
@@ -386,6 +388,7 @@ impl Typography {
 
     pub fn style_mut(&mut self) -> &mut TypographyStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -950,7 +953,9 @@ impl Widget for Typography {
 
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
-        self.refresh_managed_style();
+        if self.theme_managed {
+            self.apply_resolved_style(TypographyStyle::from_theme(theme, self.variant, self.tone));
+        }
     }
 
     fn is_focusable(&self) -> bool {
@@ -1175,6 +1180,41 @@ impl Widget for Typography {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+impl Typography {
+    fn apply_resolved_style(&mut self, style: TypographyStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TypographyStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TypographyStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.font_size == other.font_size
+            && self.line_height == other.line_height
+            && self.font_role == other.font_role
+            && self.font_families == other.font_families
+            && self.margin_top == other.margin_top
+            && self.margin_bottom == other.margin_bottom
+            && self.inline_padding == other.inline_padding
+            && self.corner_radii == other.corner_radii
+    }
+}
+
+impl Typography {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

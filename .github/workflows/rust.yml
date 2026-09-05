@@ -16,6 +16,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+      with:
+        lfs: true
+    - name: Install desktop dependencies
+      run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
     - name: Install WebAssembly target
       run: rustup target add wasm32-unknown-unknown
     - name: Check formatting
@@ -30,3 +34,39 @@ jobs:
       run: |
         cargo check -p cell_app --target wasm32-unknown-unknown
         cargo check -p cell_blueprint --target wasm32-unknown-unknown
+        cargo check -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown
+    - name: Check documentation and architecture
+      run: |
+        python3 scripts/check_docs.py
+        python3 scripts/workspace_dependencies.py --check
+
+  windows-project:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        lfs: true
+    - name: Test storage and project recovery
+      run: cargo test -p cell_storage -p cell_project
+    - name: Test unified editor
+      run: cargo test -p cell_editor --lib
+
+  web-storage-project:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        lfs: true
+    - run: rustup target add wasm32-unknown-unknown
+    - uses: browser-actions/setup-chrome@v1
+      with:
+        install-chromedriver: true
+    - name: Install matching WebAssembly test runner
+      run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+    - name: Test browser storage and sessions
+      env:
+        CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+      run: |
+        cargo test -p cell_storage --target wasm32-unknown-unknown --test web_storage
+        cargo test -p cell_project --target wasm32-unknown-unknown --test web_session
+        cargo test -p cell_project --target wasm32-unknown-unknown --test web_user_state_writer

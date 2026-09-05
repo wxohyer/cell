@@ -63,19 +63,21 @@ Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workb
 
 ## 当前实现基线
 
+Snapshot：2026-09-05。下表描述当前实现；历史实施步骤不作为当前 API 依据。
+
 | 范围 | 当前事实 | 与目标的差距 |
 | --- | --- | --- |
-| 工程容器 | `db::ProjectWorkspace` 已创建和打开 `.cell/` 目录，并校验 `project.json`、`Content/` 与 `.cell/` | 尚无项目会话、单写者租约和统一打开文档注册表 |
-| 项目会话契约 | `cell_project` 已实现 ProjectRevision、Command/Result、Snapshot、Diff、Adapter；M4A/M4B/M4C 已执行资源事务、联合发布和统一 OperationHistory | 尚未接 Blueprint/UI/Scene 领域 Adapter 与工作副本 |
+| 工程容器 | Implemented：Workspace、Catalog 在 staging 内完整初始化后原子发布，失败不留下半初始化最终目录 | 平台目录刷盘保证见 Storage 文档 |
+| 项目会话契约 | Implemented：Revision、Command/Result、Snapshot、Diff、三个领域 Adapter、资源事务、联合发布和统一 OperationHistory | 远程服务部署由 Gateway 提供方负责 |
 | Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 大项目延迟加载与结构化外部变化合并仍未实现 |
 | 资源目录 | `ResourceCatalog`、显式文件夹投影、tombstone、AssetRecord、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | 文件夹仍以规范化路径为身份；延迟子树与增量索引待大项目阶段 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调；Web Session 通过 Web Locks 持有跨 Tab 写租约 | 大文件分块和外部写入结构化合并仍未实现 |
-| 操作历史 | M4C 已把三个 Explorer 的 Create/Rename/Duplicate/Delete/Undo/Redo 接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | Blueprint、UI 与 Scene 领域写操作尚未接入 |
+| 操作历史 | Implemented：资源与 Blueprint/UI/Scene 领域写操作接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | 旧工程历史迁移另立范围 |
 | 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
-| 语义协议 | `cell_semantics` 已定义 Action、expected Revision、Diff 和 Provider；Blueprint、UI 与全新 Scene ProjectAdapter 已接入 | 最终统一 Editor Registry 尚未组合 |
+| 语义协议 | Implemented：Action、expected Revision、Diff、Provider、三个领域 ProjectAdapter 和统一 EditorRegistry 已组合 | 新领域按同一契约注册 |
 | TreeView | M3A/v1 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer v1 组合 TextInput | ProjectBrowser 已组合自己的重命名输入和右键菜单；完整 Tooltip 与指针拖放仍未接入 |
 | ProjectExplorer v1 | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 作为迁移基础保留；旧的全文件树和单击 Preview 不再是现行产品行为 |
-| ProjectBrowser v2 | 已实现 Source Tree + Asset View、分别显隐、目录树规则、面包屑/前进/后退/向上、Tiles/List、多选、选择/打开分离、同实例最大化、多 source 模型、重命名输入、两阶段删除和右键菜单 | 无搜索、用户可调/真实缩略图、可见项虚拟化、真实指针 DnD/DragPreview 和外部文件接收；Library/Package 后端未接入 |
+| ProjectBrowser v2 | Partial：两列导航、多选、最大化、重命名、删除、菜单、目录级查询、可见项绘制、按可见内容判断重建及 10k/100k 基准已实现 | 无搜索、用户可调/真实缩略图、真实指针 DnD/DragPreview 和外部文件接收；Library/Package 后端未接入 |
 | 应用 | 三个领域 Workbench 已迁入 `arena/` 并保留独立布局；`cell_editor` 已组合一个 Session、Bottom Panel 中的一个 ProjectBrowser、History 和 AssetKind EditorRegistry，Primary Side Bar 已用于领域结构；Web GUI 已完成本轮交互验收 | 指针 DnD、外部文件接收、桌面原生视觉验收、大目录性能，以及跨启动完整 Workbench/Panel 高度持久化仍需补齐 |
 | 恢复与发布 | M4B/M8 已实现 generation journal、幂等重放、Checkpoint、stale lease 接管、Desktop 外部变化 Conflict、Web generation channel 和跨 Tab 非抢占写租约 | `.cellarchive`/`.cellpack` 发布挂载与实时协作另立里程碑 |
 
@@ -679,121 +681,9 @@ arena/cell_*_workbench/src/
 
 统一组合根位于 `app/cell_editor`。
 
-## 实施规划
+## 历史实施记录
 
-以下 M0–M8 记录已经完成的 Project Explorer v1、ProjectSession 和统一事务建设过程，是历史实施基线，
-不是 Project Browser v2 的现行交互规范。其中 Preview/Pinned、Primary Side Bar 全文件树等旧表述
-均由产品规范取代；本节不据此宣称 v2 已完成。
-
-每个里程碑都遵循“实现、测试、实际运行、视觉/交互检查、提交”顺序。没有完成当前里程碑的
-验收，不进入下一阶段。
-
-### M0：评审与 ADR
-
-交付：
-
-- 评审本文和 Project Explorer 设计；
-- 确认 `cell_project` crate、单写者、Content 扁平和单一项目历史；
-- 记录 ADR；
-- 固定术语和模块边界；
-- 为后续工作建立 Issue/Milestone，不把待办留在权威文档正文。
-
-验证：文档链接、术语一致性、依赖图评审。无代码变更。
-
-### M1：`cell_project` 契约骨架
-
-交付：
-
-- 新建 `cell_project`；
-- 定义 ProjectRevision、CommandRequest/Result、Snapshot、Diff、Session 状态和 Adapter trait；
-- 建立 mock adapter 与内存测试后端；
-- 不接 UI、不迁移任何现有编辑器。
-
-测试：JSON 往返、Revision 冲突、dry-run、权限拒绝零副作用、Diff 顺序和依赖边界。
-
-### M2：只读 ProjectSession 与单写者
-
-交付：
-
-- 接入 `ProjectWorkspace`、ResourceCatalog 和 MetadataOnly 打开；
-- 建立进程内唯一会话注册表；
-- Desktop 单写者租约第一版；
-- 输出只读 ProjectSnapshot 与 ExplorerSnapshot；
-- 不实现写操作。
-
-测试：重复打开返回同一 Handle、租约拒绝、只读回退、损坏 Manifest、未知版本和 10k Catalog
-按需投影。运行三个应用读取同一 Fixture。
-
-### M3：共享 ProjectExplorer 只读组件
-
-交付：
-
-- 补齐 TreeView 通用图标、激活、右键目标和稳定映射；
-- 新建 `ProjectExplorerModel`、`ProjectExplorer` 和 `ExplorerAction`；
-- 三个应用分别在自己的 XML/CSS 中组合同一组件；
-- 支持展开、选择、Preview/Pinned 打开、刷新和 Collapse All；
-- 不实现重命名、删除和拖放。
-
-测试：三应用结构测试、键盘/语义测试、1k/10k 节点性能、Desktop/Web 构建和三个桌面视觉检查。
-
-### M4：资源事务与项目级 Undo/Redo
-
-交付：
-
-- CreateFolder、CreateAsset、Rename、Move、Duplicate、Delete 和 Restore；
-- ProjectChangeSet 和统一 OperationHistory；
-- source/Catalog staging、恢复 tombstone 和 ProjectDiff；
-- Explorer Action 接入命令；
-- 全局 Undo/Redo 状态栏与菜单命令。
-
-测试：每个操作 apply/revert、跨资源原子性、失败 rollback、权限、路径安全、引用保护、历史预算、
-Undo 后新操作清 Redo。运行并手工检查新建/重命名/删除/撤销。
-
-### M5：Blueprint 接入
-
-交付：
-
-- Blueprint Adapter 实现 validate/apply/revert/encode；
-- Blueprint 编辑行为进入 ProjectSession 历史；
-- Explorer 与 Blueprint Editor 根据同一 Diff 更新；
-- 移除或隔离旧的独立快照历史入口。
-
-测试：节点创建、移动、属性、连线、资源重命名引用、跨 Explorer/Blueprint Undo 顺序、运行图编译
-回归。实际运行 Blueprint Workbench。
-
-### M6：UI 与 Scene 接入
-
-先 UI、后 Scene，分别一个可独立回退的提交：
-
-- UI 层级、属性、绑定和资源引用进入统一事务；
-- Scene 实体、组件、Transform 和资源引用进入统一事务；
-- 每个领域建立固定 Fixture 和 Diff/Undo golden test；
-- 三个独立应用达到相同项目命令契约。
-
-不得一次提交同时迁移 UI 与 Scene，以便定位领域适配问题。
-
-### M7：统一应用组合根
-
-交付：
-
-- 新建统一应用组合根；
-- 一个 ProjectSession、一个 Explorer、一个 EditorRegistry；
-- Blueprint/UI/Scene 作为不同 Editor View；
-- 统一打开、切换、保存、Undo/Redo 和关闭流程；
-- 三个独立应用移入 `arena/`，作为有期限的试炼与诊断入口。
-
-测试：跨三类资源打开、编辑、Undo/Redo、关闭重开、布局恢复、Desktop/Web 和真实视觉交互。
-
-### M8：恢复、外部变化和导入拖放
-
-交付：
-
-- journal/checkpoint 恢复；
-- Desktop watcher 与 Web generation；
-- 外部导入、树内拖放、多选和批量事务；
-- 冲突诊断与显式解决流程。
-
-该阶段不能与 M4 的基本事务混在一起，以免恢复语义掩盖基础原子性问题。
+最初的 [M0–M8 实施规划](../history/project-session-m0-m8.md) 已归档。当前事实以本文基线和源码为准。
 
 ## 迁移映射
 

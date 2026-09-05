@@ -61,6 +61,25 @@ def check_locations(files: list[Path], errors: list[str]) -> None:
             errors.append(f"standalone Markdown under src/: {relative}")
 
 
+def check_mermaid_fences(files: list[Path], errors: list[str]) -> None:
+    """Basic structural check; does not claim to parse Mermaid grammar."""
+    for source in files:
+        active = None
+        body = []
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            if line.strip() == "```mermaid" and active is None:
+                active = number
+                body = []
+            elif active is not None and line.strip() == "```":
+                if not any(value.strip() for value in body):
+                    errors.append(f"empty Mermaid block: {source.relative_to(ROOT)}:{active}")
+                active = None
+            elif active is not None:
+                body.append(line)
+        if active is not None:
+            errors.append(f"unclosed Mermaid block: {source.relative_to(ROOT)}:{active}")
+
+
 def check_generated_design_assets(errors: list[str]) -> None:
     result = subprocess.run(
         [sys.executable, "scripts/sync_design_assets.py", "--check"],
@@ -78,6 +97,7 @@ def main() -> int:
     check_package_readmes(errors)
     check_links(files, errors)
     check_locations(files, errors)
+    check_mermaid_fences(files, errors)
     check_generated_design_assets(errors)
     if errors:
         print("Documentation checks failed:")

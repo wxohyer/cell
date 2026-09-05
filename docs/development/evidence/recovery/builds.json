@@ -1,0 +1,31 @@
+{
+  "v1": {
+    "source_commit": "10f5d5f660eb93b3e5c38ec2871ddfe109b3795b",
+    "lock_tracked": false,
+    "lock_sha256": "ab64b8d588b87e0819f00c2794cfe1fac74e23d3ff031fa777059e464667a156",
+    "probe_source_sha256": "4f378ff732b9631db1a89cbcd557ff90f31b9e1ee4261f3c970d4ffd02f9c963",
+    "binary_sha256": "d1b6f4d22df855c9c12503c33f2bb615dbcb2b3ff7d77b09c8ec805c5f20e092",
+    "tracked_source_changes": []
+  },
+  "head2": {
+    "source_commit": "14b31abfc32ec64a33e2e26e3b8f5ded57699157",
+    "lock_tracked": true,
+    "lock_sha256": "58f92281b328bdfdf9d67845076fb339cc67ab904071bd2af6e33b53434b1121",
+    "probe_source_sha256": "4f378ff732b9631db1a89cbcd557ff90f31b9e1ee4261f3c970d4ffd02f9c963",
+    "binary_sha256": "8c2c4f5bf107751a7f53502dc4b7a22646e261d0020e0d910f91b52360c05b70",
+    "tracked_source_changes": []
+  },
+  "head3": {
+    "source_commit": "18852e015b0bbb3fc321af8f1d8c1a5d13b91945",
+    "lock_tracked": true,
+    "lock_sha256": "58f92281b328bdfdf9d67845076fb339cc67ab904071bd2af6e33b53434b1121",
+    "probe_source_sha256": "4f378ff732b9631db1a89cbcd557ff90f31b9e1ee4261f3c970d4ffd02f9c963",
+    "binary_sha256": "f88beeb8af25df748283cca8410c43a132de9f99894bdbe6ced758595ab92518",
+    "tracked_source_changes": []
+  },
+  "current": {
+    "source_commit": "b06927dca9db3dd5091be688842114f29e38f640",
+    "probe_source_sha256": "278a1725f435c99a2941cd92575aef6f72fe9fc3603cf48f826e91ef85efc13b"
+  },
+  "rustc": "rustc 1.90.0 (1159e78c4 2025-09-14)\nbinary: rustc\ncommit-hash: 1159e78c4747b02ef996e55082b704c09b970588\ncommit-date: 2025-09-14\nhost: aarch64-apple-darwin\nrelease: 1.90.0\nLLVM version: 20.1.8\n"
+}

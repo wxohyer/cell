@@ -198,3 +198,21 @@ fn ime_cursor_uses_the_composition_selection_boundary_and_multiline_click_uses_y
     });
     assert_eq!(editor.cursor(), 6);
 }
+
+#[test]
+fn single_line_scroll_keeps_caret_visible_after_long_trailing_whitespace() {
+    let mut editor = TextInput::new();
+    editor.style_mut().min_size = Vec2::new(100.0, 32.0);
+    editor.set_text(format!("a{}", " ".repeat(100)));
+    editor.layout(Vec2::ZERO, Vec2::new(100.0, 32.0));
+    edit(&mut editor, TextEditState::default());
+    let mut font = FontAtlas::default();
+    editor.render(&mut Renderer::new(&mut font, None));
+    let caret = editor.caret_rect().unwrap();
+    assert!(
+        caret.max.x <= editor.bounds().max.x - editor.style().padding.x + 0.01,
+        "{caret:?}"
+    );
+    let layout = font.layout_text(editor.text(), 14.0, Vec2::ZERO, None);
+    assert!(layout.bounds.max.x >= layout.geometry.caret(editor.text().len()).max.x);
+}

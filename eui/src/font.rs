@@ -468,6 +468,13 @@ impl FontAtlas {
                 logical_width = logical_width.max((width - line.padding / scale_factor).max(0.0));
             }
         }
+        // Logical advances include whitespace and side bearings, even without
+        // wrapping. Editing scroll extents must contain the final caret.
+        for line in &geometry.lines {
+            if let Some(end) = line.boundaries.last() {
+                logical_width = logical_width.max(end.x);
+            }
+        }
         let logical_height = (layout.height() / scale_factor).max(font_size * line_height);
         let cached = TextLayout {
             geometry,

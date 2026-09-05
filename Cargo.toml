@@ -139,11 +139,3 @@ debug = 2
 
 [profile.release.package.cell_app]
 debug = 2
-
-[profile.dev.package.wasm_debug_demo]
-opt-level = 0
-debug = true
-
-[profile.release.package.wasm_debug_demo]
-opt-level = "z"
-debug = true

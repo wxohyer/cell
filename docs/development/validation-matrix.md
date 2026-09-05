@@ -1,0 +1,24 @@
+# 系统改进验证入口
+
+当前工作包和证据见[实施记录](system-improvement-progress.md)。命令从工作区根目录执行。
+
+```bash
+python3 scripts/check_environment.py
+python3 scripts/check_docs.py
+python3 scripts/workspace_dependencies.py --check
+cargo fmt --all -- --check
+git diff --check
+```
+
+环境脚本只读取本机状态，校验每个受跟踪 LFS 资源的大小和 SHA-256，并检查锁定 workspace。
+GPU 和真实浏览器可用性仍需单独运行证明。缺失资源时先检查本地 LFS 缓存，再执行必要的 checkout。
+
+| 工作包 | 回归入口 | 运行验收 |
+| --- | --- | --- |
+| S1 | `cargo test --locked -p cell_storage` | 临时 Desktop 目录同路径移动保留原字节；Memory 同一契约 |
+| S2–S5 | `cargo test --locked -p cell_project -p db` | 保存/重开、故障恢复与外改在临时项目执行；浏览器另验 |
+| E1–E3 | `cargo test --locked -p editor -p ui_editor -p scene_editor -p cell_semantics` | 领域操作、Diff、Undo、重开；实际应用选择与编辑另验 |
+| R1–R5 | `cargo test --locked -p blueprint -p math -p animation -p cell_core -p cell_console` | 有界执行、几何与脱敏；GUI/GPU 单列 |
+
+独立 feature 检查和综合门禁见[实施计划](system-improvement-plan.md)。
+修复前失败用例和修复后结果必须来自同一输入；进程 abort 的旧行为应在有超时的子进程执行。

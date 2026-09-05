@@ -46,6 +46,7 @@
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
 - [性能基准测试](development/performance-benchmarking.md)
+- [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
 - [文档维护规则](development/documentation-guide.md)
 

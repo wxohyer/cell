@@ -21,6 +21,13 @@ Cell Bundled Fonts + Application Fonts + System Fonts + Cell Built-in Fallback
 fallback；`FontAtlas` 只负责布局结果的字形栅格化和纹理缓存。渲染后端仍只读取 atlas
 尺寸、灰度像素和 dirty 状态。
 
+## 必需资源校验
+
+`build_support/font_validation.rs` 的清单同时驱动构建校验和运行时字体嵌入，包含字体子目录。
+必需字体缺失、仍为 Git LFS pointer 或 SFNT/TTC 表目录无效时，构建会报告具体文件并停止。
+使用 `git lfs checkout 'eui/assets/fonts/**'` 展开本地已有字体资源；用户动态字体注册仍返回
+可恢复的 `FontLoadError`。构建校验不代替字体解析，内置字体解析由字体测试验证。
+
 ## 默认优先级
 
 默认 UI 文本按以下顺序逐字符解析：

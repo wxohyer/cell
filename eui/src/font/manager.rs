@@ -10,15 +10,9 @@ use fontdue::{Font, FontSettings};
 use super::{FontId, FontLoadError};
 
 const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
-const BUILTIN_FONT: &[u8] = include_bytes!("../../assets/fonts/simsun.ttf");
 const UI_FAMILY: &str = "Cell Inter";
-const UI_REGULAR_FONT: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf");
-const UI_SEMIBOLD_FONT: &[u8] = include_bytes!("../../assets/fonts/inter/Inter-SemiBold.ttf");
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
-const MONOSPACE_REGULAR_FONT: &[u8] =
-    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
-const MONOSPACE_SEMIBOLD_FONT: &[u8] =
-    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf");
+include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
 
 /// Origin of a registered font face. Resolution uses this order when multiple
 /// faces expose the same family name.

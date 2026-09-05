@@ -61,6 +61,16 @@ impl DesktopProjectWatcher {
         }
     }
 
+    pub(crate) fn initialize_from_publication(
+        &mut self,
+        receipt: &crate::ProjectPublicationReceipt,
+    ) {
+        self.baseline
+            .retain(|path, _| !path.starts_with("Content/"));
+        self.acknowledge(receipt);
+    }
+
+    #[cfg(test)]
     pub fn refresh(&mut self) -> Result<(), ProjectExternalChangeError> {
         self.baseline = scan(&self.root)?;
         Ok(())

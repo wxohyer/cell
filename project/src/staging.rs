@@ -141,6 +141,13 @@ pub struct ProjectPublicationReceipt {
     pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ExternalPublicationInputs {
+    pub expected: std::collections::BTreeMap<String, Option<BlobId>>,
+    pub content: std::collections::BTreeMap<String, Option<Vec<u8>>>,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     storage: &S,
     before_revision: ProjectRevision,
@@ -148,6 +155,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     before_state: &ProjectResourceState,
     after_state: &ProjectResourceState,
     new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
+    external: Option<&ExternalPublicationInputs>,
 ) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
     let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
@@ -245,6 +253,51 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         }
         sources.insert(object_path(*hash)?, Some(bytes.clone()));
     }
+    if let Some(external) = external {
+        for (path, bytes) in &external.content {
+            let target = VirtualPath::new(StorageScheme::Project, path)?;
+            if !target.path().starts_with("Content/") {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "external target outside Content".into(),
+                ));
+            }
+            sources.insert(target, bytes.clone());
+        }
+    }
+    let mut expectations = std::collections::BTreeMap::new();
+    for path in sources
+        .keys()
+        .filter(|path| path.path().starts_with("Content/"))
+    {
+        let expected =
+            if let Some(value) = external.and_then(|inputs| inputs.expected.get(path.path())) {
+                *value
+            } else {
+                let relative = &path.path()["Content/".len()..];
+                before_state
+                    .catalog
+                    .assets
+                    .values()
+                    .find(|asset| asset.path.as_str() == relative)
+                    .and_then(|asset| {
+                        asset
+                            .current_revision
+                            .and_then(|revision| before_state.catalog.revisions.get(&revision))
+                            .and_then(|revision| {
+                                revision.blobs.iter().find(|blob| blob.role == "content")
+                            })
+                            .map(|blob| blob.blob)
+                            .or_else(|| {
+                                before_state
+                                    .working_copies
+                                    .get(&asset.id)
+                                    .filter(|copy| !copy.dirty)
+                                    .map(|copy| BlobId::for_bytes(&copy.bytes))
+                            })
+                    })
+            };
+        expectations.insert(path.clone(), expected);
+    }
     for (path, bytes) in sources {
         plan = match bytes {
             Some(bytes) => plan.write(path, bytes),
@@ -257,8 +310,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         .await?
         .ok_or_else(|| ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
     if head.generation != before_revision.value()
-        || catalog != serde_json::to_vec(&before_state.catalog)?
-        || session != crate::managed::session_bytes(before_state, before_revision)?
+        || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != before_state.catalog
+        || !crate::managed::session_matches(&session, before_state, before_revision)?
     {
         return Err(ProjectCommitError::RecoveryRequired {
             path: crate::publication::PROJECT_HEAD_PATH.into(),
@@ -267,13 +320,14 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     }
     let id = SystemIdGenerator.generate();
     let prepared = publisher
-        .prepare(
+        .prepare_checked(
             id,
             Some(&head),
             after_revision.value(),
             &serde_json::to_vec(&after_state.catalog)?,
             &crate::managed::session_bytes(after_state, after_revision)?,
             &plan.mutations,
+            &expectations,
         )
         .await?;
     let head = publisher.publish(prepared).await?;
@@ -967,6 +1021,8 @@ struct StoredCommitManifest {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectCommitError {
+    #[error("content precondition changed at {path}")]
+    PreconditionConflict { path: String },
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]

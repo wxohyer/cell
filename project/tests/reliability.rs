@@ -339,35 +339,88 @@ mod desktop {
         );
     }
     #[test]
-    fn unsupported_external_reload_preserves_warning_and_author_bytes() {
+    fn external_reload_imports_new_revision_before_rename_and_reopen() {
         let (_tmp, root) = desktop_fixture();
         let (session, asset) = imported(&root);
+        let previous = session.current_catalog().assets[&asset].current_revision;
         drop(session);
+        // Changes made while the project is closed must also be detected on open.
+        std::fs::write(root.join("Content/source.txt"), b"edited outside longer").unwrap();
         let session = pollster::block_on(DesktopProjectSession::open(
             &root,
             ProjectAccessMode::Writable,
         ))
         .unwrap();
-        std::fs::write(root.join("Content/source.txt"), b"edited outside longer").unwrap();
-        assert!(session.reload_external_changes().is_err());
         assert_ne!(
             session.poll_external_changes().unwrap(),
             ProjectExternalChangeState::Unchanged
         );
-        assert!(
-            session
-                .execute_command(
-                    ProjectCommand::RenameEntry {
-                        target: ProjectEntryRef::Asset { id: asset },
-                        name: "renamed.txt".into()
-                    },
-                    "rename"
-                )
-                .is_err()
+        session.reload_external_changes().unwrap();
+        assert_eq!(
+            session.poll_external_changes().unwrap(),
+            ProjectExternalChangeState::Unchanged
+        );
+        assert_ne!(
+            session.current_catalog().assets[&asset].current_revision,
+            previous
+        );
+        let result = session
+            .execute_command(
+                ProjectCommand::RenameEntry {
+                    target: ProjectEntryRef::Asset { id: asset },
+                    name: "renamed.txt".into(),
+                },
+                "rename received content",
+            )
+            .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(
+            std::fs::read(root.join("Content/renamed.txt")).unwrap(),
+            b"edited outside longer"
+        );
+        drop(session);
+        let reopened = pollster::block_on(DesktopProjectSession::open(
+            &root,
+            ProjectAccessMode::Writable,
+        ))
+        .unwrap();
+        assert_eq!(
+            reopened.current_catalog().assets[&asset].path.as_str(),
+            "renamed.txt"
         );
         assert_eq!(
-            std::fs::read(root.join("Content/source.txt")).unwrap(),
-            b"edited outside longer"
+            reopened.poll_external_changes().unwrap(),
+            ProjectExternalChangeState::Unchanged
+        );
+    }
+
+    #[test]
+    fn unknown_external_file_requires_plan_and_metadata_tampering_stays_pending() {
+        let (_tmp, root) = desktop_fixture();
+        let (session, _) = imported(&root);
+        std::fs::write(root.join("Content/new.txt"), b"new external file").unwrap();
+        assert!(session.reload_external_changes().is_err());
+        let plan = session.prepare_external_changes().unwrap();
+        assert_eq!(plan.entries()[0].kind, ExternalChangeKind::Added);
+        let result = session
+            .apply_external_changes(
+                plan,
+                &std::collections::BTreeMap::from([(
+                    "Content/new.txt".into(),
+                    ExternalChangeResolution::AcceptExternal,
+                )]),
+            )
+            .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(
+            session.poll_external_changes().unwrap(),
+            ProjectExternalChangeState::Unchanged
+        );
+        std::fs::write(root.join(".cell/catalog.json"), b"tampered barrier").unwrap();
+        assert!(session.reload_external_changes().is_err());
+        assert_ne!(
+            session.poll_external_changes().unwrap(),
+            ProjectExternalChangeState::Unchanged
         );
     }
 }

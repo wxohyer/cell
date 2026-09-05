@@ -11,6 +11,7 @@ mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod external;
+mod external_plan;
 mod history;
 mod host;
 mod identity;
@@ -134,3 +135,7 @@ mod authorization;
 pub use authorization::AuthorizationRequirement;
 
 pub use staging::ProjectPublicationReceipt;
+
+pub use external_plan::{
+    ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
+};

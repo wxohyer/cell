@@ -208,6 +208,7 @@ project/01/asset/blueprint-42/graph/main/node/branch-7/property/condition
 | 领域编辑、保存 | 对应资产的 domain.edit；保存另需 domain.commit，不额外要求项目根授权 |
 | 复制 | 项目 duplicate/create、每个源资产 asset.view、目标创建权限；读取正文前检查源权限 |
 | Undo/Redo | 按当前资产状态和即将发生的效果重新生成要求；撤销创建需要 delete，重做退休身份需要 restore |
+| 外改接收 | 项目 reconcile，读取源 asset.view，已有正文 domain.edit/commit，新增/删除/副本按实际效果追加能力 |
 | Checkpoint | 项目 checkpoint，以及所有被记录的已保存资产 asset.view |
 | 策略更新 | 仅可信宿主入口，必须持有健康的可写会话，同样通过 Head 发布 |
 

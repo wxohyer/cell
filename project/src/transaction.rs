@@ -14,6 +14,7 @@ use crate::{
     ProjectWorkingCopy,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     state: &ProjectResourceState,
     asset: AssetId,
@@ -21,6 +22,7 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     label: &str,
     merge_key: Option<String>,
     adapter: &dyn ProjectDomainAdapter,
+    baseline: Option<Vec<u8>>,
     ids: &mut G,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
@@ -38,15 +40,22 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             ),
         ));
     }
-    let before_copy = match state.working_copies.get(&asset) {
+    let mut before_copy = match state.working_copies.get(&asset) {
         Some(copy) => copy.clone(),
         None => ProjectWorkingCopy {
             domain: adapter.domain().to_string(),
             revision: 0,
-            bytes: adapter.create_document(asset)?,
+            bytes: match baseline {
+                Some(bytes) => bytes,
+                None => adapter.create_document(asset)?,
+            },
             dirty: false,
         },
     };
+    if before_copy.domain == "cell.import" {
+        adapter.validate_document(&before_copy.bytes)?;
+        before_copy.domain = adapter.domain().to_string();
+    }
     if before_copy.domain != adapter.domain().to_string() {
         return Err(invalid(format!(
             "working copy domain {} does not match {}",
@@ -974,12 +983,13 @@ pub(crate) fn next_copy_path(
     Err(invalid("could not allocate a duplicate asset name"))
 }
 
-fn imported_kind(name: &str) -> db::AssetKind {
+pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
     match name
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .as_deref()
     {
+        Some("blueprint") => db::AssetKind::Blueprint,
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
         Some("material") => db::AssetKind::Material,

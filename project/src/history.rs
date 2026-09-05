@@ -90,7 +90,7 @@ where
         }
         state.validate()?;
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        let session = Self {
+        let mut session = Self {
             storage,
             ids,
             state,
@@ -102,6 +102,7 @@ where
             last_publication: None,
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
+        session.last_publication = Some(session.authoritative_receipt().await?);
         Ok(session)
     }
 
@@ -119,7 +120,7 @@ where
         }
         let stored = crate::managed::load(&storage).await?;
         stored.state.validate()?;
-        Ok(Self {
+        let mut session = Self {
             storage,
             ids,
             state: stored.state,
@@ -129,7 +130,56 @@ where
             recovery_required: false,
             domain_adapters: Vec::new(),
             last_publication: None,
-        })
+        };
+        session.last_publication = Some(session.authoritative_receipt().await?);
+        Ok(session)
+    }
+
+    async fn authoritative_receipt(
+        &self,
+    ) -> Result<crate::ProjectPublicationReceipt, ProjectResourceSessionError> {
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let (head, catalog, session) = publisher
+            .load_state()
+            .await?
+            .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
+        if head.generation != self.revision.value()
+            || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != self.state.catalog
+            || !crate::managed::session_matches(&session, &self.state, self.revision)?
+        {
+            return Err(crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: "Head changed while loading session".into(),
+            }
+            .into());
+        }
+        let mut receipt = crate::ProjectPublicationReceipt::default();
+        receipt.paths.insert(
+            crate::publication::PROJECT_HEAD_PATH.into(),
+            Some(db::BlobId::for_bytes(
+                &serde_json::to_vec(&head).map_err(crate::ProjectCommitError::from)?,
+            )),
+        );
+        for asset in self.state.catalog.assets.values() {
+            let hash = asset
+                .current_revision
+                .and_then(|revision| self.state.catalog.revisions.get(&revision))
+                .and_then(|revision| revision.blobs.iter().find(|blob| blob.role == "content"))
+                .map(|blob| blob.blob)
+                .or_else(|| {
+                    self.state
+                        .working_copies
+                        .get(&asset.id)
+                        .filter(|copy| !copy.dirty)
+                        .map(|copy| db::BlobId::for_bytes(&copy.bytes))
+                });
+            receipt
+                .paths
+                .insert(format!("Content/{}", asset.path.as_str()), hash);
+        }
+        Ok(receipt)
     }
 
     pub fn last_publication(&self) -> Option<&crate::ProjectPublicationReceipt> {
@@ -227,11 +277,120 @@ where
         }
         let stored = crate::managed::load(&self.storage).await?;
         stored.state.validate()?;
+        let before_state = self.state.clone();
+        let before_revision = self.revision;
         self.state = stored.state;
         self.revision = stored.revision;
+        let receipt = match self.authoritative_receipt().await {
+            Ok(mut receipt) => {
+                for asset in before_state.catalog.assets.values() {
+                    receipt
+                        .paths
+                        .entry(format!("Content/{}", asset.path.as_str()))
+                        .or_insert(None);
+                }
+                receipt
+            }
+            Err(error) => {
+                self.state = before_state;
+                self.revision = before_revision;
+                return Err(error);
+            }
+        };
+        self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
         Ok(())
+    }
+
+    pub async fn prepare_external_changes(
+        &self,
+        principal: PrincipalContext,
+        paths: &[String],
+    ) -> Result<crate::ExternalChangePlan, ProjectCommandError> {
+        crate::external_plan::prepare(
+            &self.storage,
+            &self.state,
+            self.revision,
+            principal,
+            paths,
+            &self.domain_adapters,
+        )
+        .await
+    }
+
+    pub async fn apply_external_changes(
+        &mut self,
+        plan: crate::ExternalChangePlan,
+        resolutions: &std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> ProjectCommandResult {
+        let request = ProjectCommandRequest {
+            command_id: plan.command,
+            expected_revision: plan.revision,
+            principal: plan.principal.clone(),
+            label: "Resolve external author content".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::ReloadExternalChanges,
+        };
+        if let Err(error) = self.validate_request(&request) {
+            return self.failure(&request, error);
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        match publisher.head().await {
+            Ok(Some(head)) if head == plan.head => {}
+            _ => {
+                return self.failure(
+                    &request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "external plan Head changed",
+                    ),
+                );
+            }
+        }
+        // Re-read every reviewed source before building the candidate. The publication kernel
+        // also compares these hashes when capturing before-images and again before each write.
+        for entry in plan.entries() {
+            match crate::external_plan::read_optional(&self.storage, &entry.path).await {
+                Ok(bytes)
+                    if bytes.as_ref().map(|bytes| db::BlobId::for_bytes(bytes)) == entry.hash => {}
+                Ok(_) => {
+                    return self.failure(
+                        &request,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "external content changed after planning",
+                        ),
+                    );
+                }
+                Err(error) => return self.failure(&request, error),
+            }
+        }
+        let mut ids = self.ids.clone();
+        let change = match crate::external_plan::build(
+            &self.storage,
+            &self.state,
+            &plan,
+            resolutions,
+            &self.domain_adapters,
+            &mut ids,
+        )
+        .await
+        {
+            Ok(change) => change,
+            Err(error) => return self.failure(&request, error),
+        };
+        if let Err(error) = self.authorize_change_set(&request.principal, &change, false) {
+            return self.failure(&request, error);
+        }
+        let forward = change.forward_changes().to_vec();
+        match self.commit_change_set(change, ids, forward, false).await {
+            Ok((revision, changes, history)) => self.applied(&request, revision, changes, history),
+            Err(error) => self.failure(&request, error),
+        }
     }
 
     pub async fn prepare(
@@ -330,6 +489,45 @@ where
                     ),
                 )?;
                 let adapter = self.adapter_for(*asset)?;
+                let baseline = if !self.state.working_copies.contains_key(asset) {
+                    if let Some(revision) = self.state.catalog.assets[asset].current_revision {
+                        let blob = self.state.catalog.revisions[&revision]
+                            .blobs
+                            .iter()
+                            .find(|blob| blob.role == "content")
+                            .ok_or_else(|| {
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::InvalidRequest,
+                                    "saved document lacks content",
+                                )
+                            })?;
+                        let hex = blob.blob.hex();
+                        let bytes = crate::external_plan::read_optional(
+                            &self.storage,
+                            &format!(".cell/objects/{}/{hex}", &hex[..2]),
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::InvalidRequest,
+                                "saved document object missing",
+                            )
+                        })?;
+                        if db::BlobId::for_bytes(&bytes) != blob.blob
+                            || bytes.len() as u64 != blob.len
+                        {
+                            return Err(ProjectCommandError::new(
+                                ProjectErrorCode::InvalidRequest,
+                                "saved document hash or size mismatch",
+                            ));
+                        }
+                        Some(bytes)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 prepare_domain_change_set(
                     &self.state,
                     *asset,
@@ -337,6 +535,7 @@ where
                     &request.label,
                     request.merge_key.clone(),
                     adapter.as_ref(),
+                    baseline,
                     ids,
                 )
             }
@@ -543,6 +742,7 @@ where
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         let new_objects = change_set.new_objects();
+        let external = change_set.external_inputs.clone();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
         let mut candidate_history = self.history.clone();
@@ -554,9 +754,14 @@ where
             .map_err(operation_error)?;
         candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
-        self.persist_candidate_objects(next_revision, &candidate_state, &new_objects)
-            .await
-            .map_err(persistence_error)?;
+        self.persist_candidate_objects(
+            next_revision,
+            &candidate_state,
+            &new_objects,
+            external.as_deref(),
+        )
+        .await
+        .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.ids = next_ids;
@@ -608,7 +813,7 @@ where
         revision: ProjectRevision,
         candidate: &ProjectResourceState,
     ) -> Result<(), ProjectResourceSessionError> {
-        self.persist_candidate_objects(revision, candidate, &Default::default())
+        self.persist_candidate_objects(revision, candidate, &Default::default(), None)
             .await
     }
 
@@ -617,6 +822,7 @@ where
         next_revision: ProjectRevision,
         candidate: &ProjectResourceState,
         new_objects: &std::collections::BTreeMap<db::BlobId, Vec<u8>>,
+        external: Option<&crate::staging::ExternalPublicationInputs>,
     ) -> Result<(), ProjectResourceSessionError> {
         candidate.validate()?;
         match commit_resource_state(
@@ -626,6 +832,7 @@ where
             &self.state,
             candidate,
             new_objects,
+            external,
         )
         .await
         {
@@ -849,7 +1056,17 @@ fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
 }
 
 fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError {
-    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+    let code = match &error {
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::PreconditionConflict {
+            ..
+        }) => ProjectErrorCode::RevisionConflict,
+        ProjectResourceSessionError::Commit(
+            crate::ProjectCommitError::PublishIncomplete { .. }
+            | crate::ProjectCommitError::RecoveryRequired { .. },
+        ) => ProjectErrorCode::RecoveryRequired,
+        _ => ProjectErrorCode::OperationFailed,
+    };
+    ProjectCommandError::new(code, error.to_string())
 }
 
 #[derive(Debug, thiserror::Error)]

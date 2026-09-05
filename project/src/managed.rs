@@ -19,7 +19,7 @@ const INTENT: &str = ".cell/migrations/v2/intent.json";
 const CATALOG: &str = ".cell/catalog.json";
 const LIMIT: u64 = 256 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 struct SessionRecord {
     schema_version: u32,
     revision: ProjectRevision,
@@ -41,6 +41,16 @@ pub(crate) fn session_bytes(
         working_copies: state.working_copies.clone(),
     })?)
 }
+pub(crate) fn session_matches(
+    bytes: &[u8],
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+) -> Result<bool, ProjectCommitError> {
+    let stored: SessionRecord = serde_json::from_slice(bytes)?;
+    let current: SessionRecord = serde_json::from_slice(&session_bytes(state, revision)?)?;
+    Ok(stored == current)
+}
+
 pub(crate) async fn load<S: AsyncStorage>(
     storage: &S,
 ) -> Result<StoredProjectResourceState, ProjectCommitError> {

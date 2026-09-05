@@ -6,6 +6,7 @@ pub(crate) struct CrashStorage {
     pub(crate) inner: MemoryStorage,
     pub(crate) writes: AtomicUsize,
     pub(crate) fail_at: AtomicUsize,
+    pub(crate) after_write: std::sync::Mutex<Option<(VirtualPath, VirtualPath, Vec<u8>)>>,
 }
 impl CrashStorage {
     fn boundary(&self) -> Result<(), StorageError> {
@@ -43,7 +44,13 @@ impl Storage for CrashStorage {
         c: &OperationContext,
     ) -> Result<(), StorageError> {
         self.boundary()?;
-        self.inner.write_atomic(p, b, c)
+        self.inner.write_atomic(p, b, c)?;
+        let mut hook = self.after_write.lock().unwrap();
+        if hook.as_ref().is_some_and(|(trigger, _, _)| trigger == p) {
+            let (_, target, bytes) = hook.take().unwrap();
+            self.inner.write_atomic(&target, &bytes, c)?;
+        }
+        Ok(())
     }
     fn metadata(&self, p: &VirtualPath) -> Result<StorageMetadata, StorageError> {
         self.inner.metadata(p)

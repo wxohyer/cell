@@ -94,6 +94,29 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         session: &[u8],
         mutations: &[StorageMutation],
     ) -> Result<PreparedPublication, ProjectCommitError> {
+        self.prepare_checked(
+            id,
+            expected,
+            generation,
+            catalog,
+            session,
+            mutations,
+            &std::collections::BTreeMap::new(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_checked(
+        &self,
+        id: ProjectCommitId,
+        expected: Option<&ProjectHead>,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+        expectations: &std::collections::BTreeMap<VirtualPath, Option<BlobId>>,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
         self.ensure_settled(None).await?;
         let current = self.head().await?;
         if current.as_ref() != expected {
@@ -130,6 +153,14 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 Some(bytes) => Some(self.store_object(&bytes).await?),
                 None => None,
             };
+            if expectations
+                .get(target)
+                .is_some_and(|expected| *expected != before)
+            {
+                return Err(ProjectCommitError::PreconditionConflict {
+                    path: target.to_string(),
+                });
+            }
             let after = match mutation {
                 StorageMutation::Write { bytes, .. } => Some(self.store_object(bytes).await?),
                 StorageMutation::Remove { .. } => None,
@@ -345,6 +376,20 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 self.apply(mutation).await?;
             }
             self.storage.flush_async(StorageScheme::Project).await?;
+            // A writer may edit an earlier target while later targets are being installed.
+            // Never publish a Head for images already known to disagree with this transaction.
+            for target in &journal.targets {
+                let current = self
+                    .optional(&target.path)
+                    .await?
+                    .map(|bytes| BlobId::for_bytes(&bytes));
+                if current != target.after {
+                    return Err(conflict(&format!(
+                        "content changed during publication at {}",
+                        target.path
+                    )));
+                }
+            }
             self.apply(&head_write).await?;
             journal.phase = Phase::Applied;
             self.write_journal(&journal).await?;
@@ -579,6 +624,61 @@ mod tests {
             .await
             .unwrap();
         publisher.publish(prepared).await.unwrap()
+    }
+
+    #[test]
+    fn checked_capture_and_post_install_validation_preserve_external_writes() {
+        pollster::block_on(async {
+            let p = ProjectPublisher::new(crate::test_support::CrashStorage::default());
+            let mut ids = SequenceIdGenerator::default();
+            let base = initial(&p, &mut ids).await;
+            let target = path("Content/test.cellui").unwrap();
+            let expectations = std::collections::BTreeMap::from([(
+                target.clone(),
+                Some(BlobId::for_bytes(b"reviewed")),
+            )]);
+            assert!(
+                p.prepare_checked(
+                    ids.generate(),
+                    Some(&base),
+                    1,
+                    b"c1",
+                    b"s1",
+                    &content(b"one"),
+                    &expectations
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(p.head().await.unwrap(), Some(base.clone()));
+            let ready = p
+                .prepare(
+                    ids.generate(),
+                    Some(&base),
+                    1,
+                    b"c1",
+                    b"s1",
+                    &content(b"one"),
+                )
+                .await
+                .unwrap();
+            *p.storage().after_write.lock().unwrap() = Some((
+                target.clone(),
+                target.clone(),
+                b"external after target write".to_vec(),
+            ));
+            assert!(p.publish(ready).await.is_err());
+            assert_eq!(p.head().await.unwrap(), Some(base));
+            assert_eq!(
+                p.optional(&target).await.unwrap().unwrap(),
+                b"external after target write"
+            );
+            assert!(p.recover().await.is_err());
+            assert_eq!(
+                p.optional(&target).await.unwrap().unwrap(),
+                b"external after target write"
+            );
+        });
     }
 
     #[test]

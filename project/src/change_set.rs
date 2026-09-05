@@ -27,6 +27,7 @@ pub struct ProjectChangeSet {
     new_objects: Arc<BTreeMap<db::BlobId, Vec<u8>>>,
     forward_requirements: Vec<crate::AuthorizationRequirement>,
     reverse_requirements: Vec<crate::AuthorizationRequirement>,
+    pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
 }
 
 impl ProjectChangeSet {
@@ -216,6 +217,7 @@ impl ProjectChangeSet {
             forward_requirements,
             reverse_requirements,
             new_objects: Arc::new(BTreeMap::new()),
+            external_inputs: None,
         }
     }
 
@@ -259,6 +261,16 @@ impl ProjectChangeSet {
                 .into_iter()
                 .map(|asset| crate::AuthorizationRequirement::asset(catalog, "asset.view", asset)),
         );
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self
+    }
+
+    pub(crate) fn with_additional_requirements(
+        mut self,
+        requirements: Vec<crate::AuthorizationRequirement>,
+    ) -> Self {
+        self.forward_requirements.extend(requirements);
         self.forward_requirements.sort();
         self.forward_requirements.dedup();
         self
@@ -327,6 +339,14 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
     fn estimated_bytes(&self) -> usize {
         self.operations.estimated_bytes()
             + self.new_objects.values().map(Vec::len).sum::<usize>()
+            + self.external_inputs.as_ref().map_or(0, |inputs| {
+                inputs
+                    .content
+                    .values()
+                    .flatten()
+                    .map(Vec::len)
+                    .sum::<usize>()
+            })
             + self.affected_assets.len() * std::mem::size_of::<AssetId>()
             + self.capability.len()
             + self

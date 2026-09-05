@@ -120,6 +120,23 @@ impl ProjectSessionExternalPort for DesktopProjectSession {
             })
     }
 
+    fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, crate::ExternalChangePlan> {
+        Box::pin(async move {
+            DesktopProjectSession::prepare_external_changes(self)
+                .map_err(|error| desktop_port_error("prepare external changes", error))
+        })
+    }
+    fn apply_external_changes(
+        &self,
+        plan: crate::ExternalChangePlan,
+        resolutions: std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            DesktopProjectSession::apply_external_changes(self, plan, &resolutions)
+                .map_err(|error| desktop_port_error("apply external changes", error))
+        })
+    }
+
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
         Box::pin(async move {
             DesktopProjectSession::reload_external_changes(self)
@@ -281,7 +298,16 @@ impl DesktopProjectSession {
         );
         let snapshot = core.snapshot_with_entries(explorer.entries.clone());
         let canonical_root = workspace.layout().root().canonicalize()?;
-        let external = DesktopProjectWatcher::new(&canonical_root)?;
+        let mut external = DesktopProjectWatcher::new(&canonical_root)?;
+        if let Some(resource) = &resource {
+            external.initialize_from_publication(
+                resource
+                    .lock()
+                    .expect("new resource mutex")
+                    .last_publication()
+                    .expect("opened resource publication"),
+            );
+        }
         Ok(Self {
             root: canonical_root,
             manifest: workspace.manifest().clone(),
@@ -519,6 +545,60 @@ impl DesktopProjectSession {
             .poll(dirty)?)
     }
 
+    pub fn prepare_external_changes(
+        &self,
+    ) -> Result<crate::ExternalChangePlan, DesktopProjectCommandError> {
+        let pending = self.poll_external_changes()?;
+        let paths = match pending {
+            ProjectExternalChangeState::Unchanged => Vec::new(),
+            ProjectExternalChangeState::ReloadAvailable { paths }
+            | ProjectExternalChangeState::Conflict { paths } => paths,
+        };
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or(DesktopProjectCommandError::ReadOnly)?
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        pollster::block_on(resource.prepare_external_changes(self.principal.clone(), &paths))
+            .map_err(DesktopProjectCommandError::Command)
+    }
+
+    pub fn apply_external_changes(
+        &self,
+        plan: crate::ExternalChangePlan,
+        resolutions: &std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        if self.access_mode == ProjectAccessMode::ReadOnly {
+            return Err(DesktopProjectCommandError::ReadOnly);
+        }
+        if let Some(message) = self
+            ._lease
+            .as_ref()
+            .and_then(ProjectWriteLease::health_error)
+        {
+            return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
+        }
+        let mut resource = self
+            .resource
+            .as_ref()
+            .ok_or(DesktopProjectCommandError::ReadOnly)?
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        let result = pollster::block_on(resource.apply_external_changes(plan, resolutions));
+        if result.status == crate::ProjectCommandStatus::Applied {
+            self.external
+                .lock()
+                .map_err(|_| DesktopProjectCommandError::Poisoned)?
+                .acknowledge(
+                    resource
+                        .last_publication()
+                        .expect("external resolution published"),
+                );
+        }
+        Ok(result)
+    }
+
     pub fn reload_external_changes(&self) -> Result<(), DesktopProjectCommandError> {
         let pending = self.poll_external_changes()?;
         let paths = match &pending {
@@ -526,9 +606,40 @@ impl DesktopProjectSession {
             ProjectExternalChangeState::ReloadAvailable { paths }
             | ProjectExternalChangeState::Conflict { paths } => paths.as_slice(),
         };
-        // Reloading session metadata does not import external author bytes.
-        // Keep the watcher/write gate armed until those bytes are reconciled.
         if paths.iter().any(|path| path.starts_with("Content/")) {
+            let plan = self.prepare_external_changes()?;
+            // Reload receives valid clean updates only. Creation, deletion, and dirty conflict
+            // require a reviewed plan and explicit per-path resolutions.
+            if plan.entries().iter().any(|entry| {
+                entry.dirty
+                    || entry.diagnostic.is_some()
+                    || entry.kind != crate::ExternalChangeKind::Updated
+            }) {
+                return Err(DesktopProjectCommandError::ExternalChangesPending(pending));
+            }
+            let resolutions = plan
+                .entries()
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.path.clone(),
+                        crate::ExternalChangeResolution::AcceptExternal,
+                    )
+                })
+                .collect();
+            let result = self.apply_external_changes(plan, &resolutions)?;
+            if result.status != crate::ProjectCommandStatus::Applied {
+                let diagnostic = &result.diagnostics[0];
+                return Err(DesktopProjectCommandError::Command(
+                    crate::ProjectCommandError::new(diagnostic.code, &diagnostic.message),
+                ));
+            }
+            return Ok(());
+        }
+        if paths
+            .iter()
+            .any(|path| path != crate::publication::PROJECT_HEAD_PATH)
+        {
             return Err(DesktopProjectCommandError::ExternalChangesPending(pending));
         }
         let resource = self
@@ -539,10 +650,17 @@ impl DesktopProjectSession {
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         pollster::block_on(resource.reload_from_storage())?;
-        self.external
+        let mut external = self
+            .external
             .lock()
-            .map_err(|_| DesktopProjectCommandError::Poisoned)?
-            .refresh()?;
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?;
+        external.acknowledge(resource.last_publication().expect("reloaded publication"));
+        let remaining = external.poll(resource.has_uncommitted_changes())?;
+        if remaining != ProjectExternalChangeState::Unchanged {
+            return Err(DesktopProjectCommandError::ExternalChangesPending(
+                remaining,
+            ));
+        }
         Ok(())
     }
 }

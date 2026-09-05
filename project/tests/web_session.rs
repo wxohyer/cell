@@ -157,3 +157,102 @@ async fn browser_v1_state_migrates_and_reopens_read_only_with_a_published_head()
             .is_ok()
     );
 }
+
+#[wasm_bindgen_test(async)]
+async fn indexeddb_external_plan_receives_content_and_rejects_changed_images() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+    use cell_project::*;
+    use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath, WebStorage};
+    let name = format!("cell-external-plan-{}", js_sys::Date::now());
+    let mut ids = SequenceIdGenerator::new(9000);
+    let principal = PrincipalContext::new(ids.generate());
+    let mut catalog = db::ResourceCatalog::new(ids.generate(), "External reception");
+    for capability in [
+        "asset.view",
+        "project.resource.reconcile",
+        "project.resource.import",
+        "project.resource.create",
+        "project.domain.edit",
+        "project.domain.commit",
+    ] {
+        catalog
+            .policies
+            .insert(PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(principal.principal()),
+                capability.parse().unwrap(),
+                db::project_scope(&catalog).unwrap(),
+                Effect::Allow,
+            ))
+            .unwrap();
+    }
+    let mut session = ProjectResourceSession::create_with_system_ids(
+        WebStorage::open(&name).await.unwrap(),
+        ProjectResourceState::new(catalog, Default::default()).unwrap(),
+        ProjectAccessMode::Writable,
+    )
+    .await
+    .unwrap();
+    let path = VirtualPath::new(StorageScheme::Project, "Content/imported.txt").unwrap();
+    session
+        .storage()
+        .write_atomic_async(&path, b"first image", &OperationContext::default())
+        .await
+        .unwrap();
+    let plan = session
+        .prepare_external_changes(principal.clone(), &["Content/imported.txt".into()])
+        .await
+        .unwrap();
+    let choices = std::collections::BTreeMap::from([(
+        "Content/imported.txt".into(),
+        ExternalChangeResolution::AcceptExternal,
+    )]);
+    assert_eq!(
+        session.apply_external_changes(plan, &choices).await.status,
+        ProjectCommandStatus::Applied
+    );
+    let asset = session
+        .state()
+        .catalog
+        .asset_by_path(&db::AssetPath::new("imported.txt").unwrap())
+        .unwrap()
+        .id;
+    session
+        .storage()
+        .write_atomic_async(&path, b"second image", &OperationContext::default())
+        .await
+        .unwrap();
+    let plan = session
+        .prepare_external_changes(principal, &["Content/imported.txt".into()])
+        .await
+        .unwrap();
+    session
+        .storage()
+        .write_atomic_async(&path, b"third image", &OperationContext::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        session.apply_external_changes(plan, &choices).await.status,
+        ProjectCommandStatus::Conflict
+    );
+    drop(session);
+    let reopened = ProjectResourceSession::open_with_system_ids(
+        WebStorage::open(&name).await.unwrap(),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.state().working_copies[&asset].bytes,
+        b"first image"
+    );
+    assert_eq!(
+        reopened
+            .storage()
+            .read_async(&path, &OperationContext::default())
+            .await
+            .unwrap(),
+        b"third image"
+    );
+}

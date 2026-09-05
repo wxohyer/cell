@@ -67,19 +67,38 @@ pub(crate) fn requirements(
                         "project.resource.restore"
                     }
                     (false, true) => "project.resource.create",
+                    (true, true) if capability == "project.resource.reconcile" => {
+                        "project.domain.commit"
+                    }
                     _ => effect,
                 };
                 required.insert(AuthorizationRequirement::asset(catalog, effect, *id));
+                if capability == "project.resource.reconcile"
+                    && (before.is_none() || after.is_none())
+                {
+                    required.insert(AuthorizationRequirement::project(catalog, effect));
+                }
             }
             ProjectResourceOperation::SetWorkingCopy { asset, .. }
-                if capability.starts_with("project.domain.") =>
+                if capability.starts_with("project.domain.")
+                    || capability == "project.resource.reconcile" =>
             {
+                if capability == "project.resource.reconcile"
+                    && operations.iter().any(|operation| {
+                        matches!(operation, ProjectResourceOperation::SetAsset { id, before, after }
+                        if id == asset && (before.is_none() || after.is_none()))
+                    })
+                {
+                    continue;
+                }
                 required.insert(AuthorizationRequirement::asset(
                     catalog,
                     "project.domain.edit",
                     *asset,
                 ));
-                if capability == "project.domain.commit" {
+                if capability == "project.domain.commit"
+                    || capability == "project.resource.reconcile"
+                {
                     required.insert(AuthorizationRequirement::asset(
                         catalog,
                         "project.domain.commit",

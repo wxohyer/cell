@@ -141,3 +141,22 @@
 - watcher 改为流式 SHA-256，能发现等长且修改时间未变的正文；遍历限制 100,000 项和
   256 层，拒绝 Content 符号链接。3 项 watcher 回归及项目测试通过，严格 Clippy 通过。
 - 外改接收计划和 dirty 冲突选择仍在继续实现，本次未关闭 C03。
+
+## I2 外改计划与接收（S4b）
+
+- ResourceSession 提供绑定 Head/generation/Principal/路径摘要的 ExternalChangePlan；更新保留
+  AssetId 并创建 Revision，新增走导入，删除复用 tombstone/依赖检查，相同摘要仅提示疑似移动。
+  dirty 的接收外部、保留本地并保存、保留本地副本后接收均为单次可逆 ChangeSet。
+- Desktop 与 ProjectSessionExternalPort 接入计划；现有重载入口只自动接收有效 clean 更新。
+  打开时依据已发布基线观察 Content，关闭期间的已知外改和未登记文件也保持可见。
+  元数据重载仅确认已读到的发布镜像；未知元数据修改不清除告警。
+- 普通资源提交也检查 Content 保存基线；捕获之前的摘要冲突返回 Conflict，允许重新准备。
+  每个目标安装前以及全部安装后/Head 发布前检查摘要；中途被外部修改则保留外部内容并进入恢复门禁。
+  同时修复无 WorkingCopy 时误用空文档的问题，按摘要读取保存基线；导入草稿经 Adapter 校验后转入领域。
+- project/UI/Blueprint/Scene 143 项测试通过；5 项接收入口测试覆盖 Undo/Redo/重开、dirty 三种
+  选择、未知/删除、无效正文、过期计划和无缓存编辑。原生文件测试验证关闭期间外改→打开→
+  重载→rename→重开及未知文件/元数据篡改。故障钩子验证目标安装后再次外改不发布 Head。
+- 四包严格 Clippy 通过；project/三个领域/cell_editor wasm32 检查通过。Chrome 中 IndexedDB
+  外改计划、v1 迁移和普通项目会话 3 项通过；没有将 IndexedDB 测试等同于浏览器本机目录监听。
+- 并发边界见 project-external-changes.md：对不遵守 Cell 租约的外部程序不提供 OS 文件 CAS。
+  本阶段没有新增冲突面板，API 选择与已有重载路径已接通，实际 GUI 验收仍归 I7。

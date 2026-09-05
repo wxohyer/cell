@@ -156,6 +156,30 @@ pub trait ProjectSessionExternalPort {
         Ok(ProjectSessionExternalState::Unchanged)
     }
 
+    fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, crate::ExternalChangePlan> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepare external changes",
+                "this backend does not expose external author files",
+            ))
+        })
+    }
+
+    fn apply_external_changes(
+        &self,
+        _plan: crate::ExternalChangePlan,
+        _resolutions: std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "apply external changes",
+                "this backend does not expose external author files",
+            ))
+        })
+    }
+
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
 }
 

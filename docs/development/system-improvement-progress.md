@@ -5,8 +5,10 @@
 
 ## 当前状态
 
-- I0/B1–B2：实施中；固定现有 Rust 1.90.0 与解析依赖，建立只读环境诊断。
-- I1–I7：待完成。下方仅记录已经执行的证据，不以计划代替完成情况。
+- I0/B1–B2：本地锁定构建、严格 Clippy、全 workspace 测试与 Chrome 门禁通过；远程 CI/Windows 执行仍待独立验收。
+- I1：已完成 S1/S2a/S3a/S4a、E1/E2、R1/R3/R4a；E5a 待完成。
+- I2：实施中，发布内核已验证，生产会话与迁移尚未切换；C01/C02 仍未关闭。
+- I3–I7：部分独立工作提前完成（R2/R5/A1/A2/R4b/R6/P3），其余待完成，详见下方证据。
 
 ## 环境准备
 
@@ -72,3 +74,16 @@
   I2 改格式后需重新执行。Chrome 152.0.7977.76，Driver 152.0.7977.82，runner 0.2.128。
 - B2 CI：保留 Linux/Windows/Chrome 门禁并增加 macOS，全库严格 Clippy、本地锁文件、
   可选 feature 和 RustSec 检查进入 workflow。远端 CI 尚未运行，不将配置文件等同于平台通过。
+
+## I2 发布内核（尚未切换生产会话）
+
+- 新增 `project::publication`：唯一 Head、内容寻址 Catalog/Session、父 Head 摘要链、
+  Prepared/ Applying 分离、重复恢复与只读恢复门禁。领域目标仅允许 Content 与对象目录，
+  不允许操作元数据或其祖先。尚未替换现行 ProjectResourceSession 存储路径。
+- 7 项原生回归通过：逐个持久化边界故障后重开一致、Prepared 被竞争提交替代、
+  历史 Applying 不倒写、同代次多条意图在写前拒绝、外部内容与对象损坏、只读恢复门禁、
+  保留目录和非法路径拒绝。故障模拟覆盖单文件发布路径；不等同真实进程强杀。
+- 真实 Desktop 发布后以只读挂载重开 1 项通过；真实 Chrome IndexedDB 发布、断开、重开
+  1 项通过。命令：`cargo test --locked -p cell_project --lib publication::tests`、
+  `cargo test --locked -p cell_project --test publication` 及相同测试的 wasm32 浏览器运行。
+- cell_project 严格 Clippy 通过；发布内核持有写租约为调用方前提，尚不声称完整会话迁移闭合。

@@ -1,6 +1,6 @@
 //! UI-neutral project session contracts.
 //!
-//! M1 intentionally contains no filesystem opening, write lease, EUI, or domain implementation.
+//! Desktop/Web adapters compose storage, leases, recovery and registered domain implementations.
 
 mod adapter;
 mod change_set;
@@ -18,6 +18,7 @@ mod identity;
 mod lease;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
+pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;

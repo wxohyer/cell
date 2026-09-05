@@ -967,7 +967,7 @@ impl BlueprintEditor {
                 NodeTemplate::Multiply => RuntimeNodeKind::Mul,
                 NodeTemplate::PrintString => match &node.property {
                     NodeProperty::PrintString(settings)
-                        if settings.duration.is_finite() && settings.duration >= 0.0 =>
+                        if blueprint::execution::checked_duration(settings.duration).is_ok() =>
                     {
                         RuntimeNodeKind::PrintString
                     }
@@ -997,7 +997,7 @@ impl BlueprintEditor {
                     vec![("condition", Value::Bool(*value))]
                 }
                 (NodeTemplate::Delay, NodeProperty::Duration(value))
-                    if value.is_finite() && *value >= 0.0 =>
+                    if blueprint::execution::checked_duration(*value).is_ok() =>
                 {
                     vec![("duration", Value::Float(*value))]
                 }
@@ -1133,6 +1133,7 @@ impl BlueprintEditor {
                 .map_err(CompileError::InvalidControlFlow)?;
         }
 
+        graph.validate().map_err(CompileError::InvalidConnection)?;
         validate_control_flow(&graph, &entry)?;
         Ok(CompiledBlueprint { graph, entry })
     }

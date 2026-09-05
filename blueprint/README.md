@@ -11,12 +11,14 @@
 
 ## 当前能力
 
-- 数据节点递归求值与缓存；
+- 数据图迭代合法性检查，递归求值有 64 层深度上限；输入/输出 pin 必须存在且类型兼容；
+- 数据节点求值与缓存；
 - BeginPlay、Branch、Delay、PrintString 等执行流；
 - `Format Text`、`Append` 和类型化输入；
 - 可恢复的 `FlowExecution`，由宿主逐帧推进 Delay；
 - `Debugger` 与 `LiveValueListener` 扩展接口；
 - 独立 `ExecutionContext` 和 `run_id`。
+- Delay/PrintString 共用可失败的时长转换，超出 Duration 范围返回错误；PrintString 在输出副作用前校验。
 
 ## 边界
 

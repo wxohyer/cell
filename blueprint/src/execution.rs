@@ -9,6 +9,12 @@ use crate::value::{Value, ValueType};
 
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Shared author/runtime duration validation; finite values can still overflow Duration.
+pub fn checked_duration(seconds: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| "duration must be non-negative, finite and representable".to_owned())
+}
+
 /// 记录一次节点执行，用于时间旅行调试。
 #[derive(Clone, Debug)]
 pub struct ExecutionRecord {
@@ -201,6 +207,7 @@ impl<'a> Executor<'a> {
         ctx: &mut ExecutionContext,
         elapsed: Duration,
     ) -> Result<FlowStatus, String> {
+        self.graph.validate()?;
         if let Some(remaining) = execution.delay_remaining {
             if elapsed < remaining {
                 let remaining = remaining - elapsed;
@@ -246,7 +253,7 @@ impl<'a> Executor<'a> {
                         ));
                     }
                     execution.next_node = node.execution_outputs.get("completed").cloned();
-                    let duration = Duration::from_secs_f64(duration);
+                    let duration = checked_duration(duration)?;
                     if !duration.is_zero() {
                         execution.delay_remaining = Some(duration);
                         ctx.scheduled_delays.push(duration);
@@ -271,6 +278,12 @@ impl<'a> Executor<'a> {
         node_id: &NodeId,
         ctx: &mut ExecutionContext,
     ) -> Result<Value, String> {
+        if ctx.call_stack.is_empty() {
+            self.graph.validate()?;
+        }
+        if ctx.call_stack.len() >= 64 || ctx.call_stack.contains(node_id) {
+            return Err("data evaluation cycle or depth limit exceeded".into());
+        }
         let node = self
             .graph
             .nodes
@@ -497,6 +510,7 @@ impl<'a> Executor<'a> {
                     Value::Name(_) | Value::Str(_) => None,
                     _ => return Err(format!("Print String expects name on {}.key", node.id)),
                 };
+                let duration = checked_duration(duration)?;
                 if print_to_log {
                     let mut stdout = io::stdout();
                     writeln!(stdout, "{}", message).ok();
@@ -504,15 +518,10 @@ impl<'a> Executor<'a> {
                     ctx.console_messages.push(message.clone());
                 }
                 if print_to_screen {
-                    let seconds = if duration.is_finite() && duration >= 0.0 {
-                        duration
-                    } else {
-                        2.0
-                    };
                     ctx.push_screen_message(ScreenMessage {
                         text: message,
                         color: text_color,
-                        duration: Duration::from_secs_f64(seconds),
+                        duration,
                         key,
                     });
                 }
@@ -550,7 +559,15 @@ impl<'a> Executor<'a> {
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
         let expected = node.input_type(pin);
-        let value = if let Some((from_node, _from_pin)) = node.inputs.get(pin) {
+        let value = if let Some((from_node, from_pin)) = node.inputs.get(pin) {
+            if !self
+                .graph
+                .nodes
+                .get(from_node)
+                .is_some_and(|source| source.outputs.first() == Some(from_pin))
+            {
+                return Err(format!("unsupported value output {from_node}.{from_pin}"));
+            }
             let upstream = self.eval_node(from_node, ctx)?;
             self.cast_value(upstream, expected).ok_or_else(|| {
                 format!(

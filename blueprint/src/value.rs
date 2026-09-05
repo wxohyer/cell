@@ -16,6 +16,9 @@ pub enum ValueType {
 
 impl ValueType {
     pub fn can_cast_from(self, from: ValueType) -> bool {
+        if self == from {
+            return true;
+        }
         matches!(
             (self, from),
             (ValueType::Any, _)

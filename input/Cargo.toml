@@ -7,10 +7,10 @@ readme = "README.md"
 
 [features]
 default = ["ecs"]
-ecs = []
+ecs = ["dep:cell_core"]
 
 [dependencies]
-cell_core = { workspace = true }
+cell_core = { workspace = true, optional = true }
 math = { path = "../math" }
 winit = { workspace = true, features = ["serde"] }
 serde = { workspace = true }

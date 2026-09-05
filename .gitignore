@@ -14,3 +14,6 @@
 /math/assets/tests
 app/cell_ui_editor/generated/dashboard.eui.xml
 /exports/
+
+# Python validation scripts
+__pycache__/

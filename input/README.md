@@ -15,7 +15,7 @@
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
 - Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标，以及包含
   Tab / Shift+Tab 焦点导航、四方向键和主/次鼠标键边沿在内的 EUI 输入收集；
-- RON 解析、完整校验，以及可选的 `eui` / `ecs` 集成。
+- RON 解析、完整校验，以及可选的 `ecs` 集成。
 
 ## 快速开始
 
@@ -139,7 +139,7 @@ Hold、在时限内释放的 Tap，以及要求另一个语义 Action 已 Trigge
 ## 边界与依赖
 
 - 核心输入处理依赖 `math` 和 winit，不拥有应用业务状态。
-- `eui` 与 `ecs` 是可选集成 feature；关闭默认 feature 后可只使用 Action 核心。
+- `ecs` 是可选集成 feature；关闭默认 feature 后可只使用 Action 核心。
 - 宿主负责事件循环，并且每个应用帧只生成一次 `InputFrame`。
 
 ## 验证

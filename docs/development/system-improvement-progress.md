@@ -52,3 +52,11 @@
 - R4b：Control 队列限制请求数、累计排队字节和单请求大小；try_send 过载返回、排队取消、
   分帧条数/时间预算与预留字节释放回归通过。core/console/cell_eui_console 共 46 项测试
   通过，wasm32 检查通过。已开始的同步处理器不被抢占，宿主需保持其及时返回。
+
+- A1/A2/P3：更新根 AGENTS 与当前架构导航，清除 input 旧 eui feature/apply 和强制 core 规则；
+  math/blueprint 移除无用途 core，input 的 core 依赖由 ecs 控制。独立 JSON 政策覆盖 normal/dev/build、
+  optional、target 与带理由测试例外；3 组负例测试通过，重新生成依赖图不能批准违规边。
+  math/blueprint/input 共 190 项测试通过；input 无默认与显式 ecs 各 52 项通过，相关 wasm32 检查通过。
+- B2 依赖安全：移除 render 只为颜色类型引入的 GLDF 网络依赖链，锁文件包数 571→547；
+  RustSec 重跑漏洞项为 0，保留的维护/测试 oracle 提示及实际可达性见 dependency-security.md。
+  浏览器 runner 已在独立临时工具目录安装 0.2.128，系统原有 0.2.104 不被覆盖。

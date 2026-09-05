@@ -205,14 +205,13 @@ release。禁用或移除 Context 时，此前因此消失的激活 Action 同�
 `Completed`。整组 `apply_config` 成功替换时也遵守相同规则，并保留替换前本帧已经
 产生的边缘。
 
-## EUI 与 ECS feature 边界
+## UI 帧与 ECS feature 边界
 
-- `eui` feature 只控制 `eui` 依赖和 `UiInputFrame::apply`。UI 输入的收集、快照及
-  只读 getter 始终存在。
+- UI 输入的收集、快照及只读 getter 始终存在，不依赖 EUI；EUI 消费有序 UiInputEvent。
 - `ecs` feature 导出 `UiInputPlugin`。插件启动时仅在资源不存在时插入默认
   `InputFrame` 与 `UiInputFrame`；它不拥有 `InputManager`，也不调度窗口事件。宿主仍
   需生成当前快照并写入 ECS 资源。
-- 两者默认开启，也可以通过 `default-features = false` 独立使用核心映射层。
+- `ecs` 默认开启并启用可选 cell_core 依赖；`default-features = false` 可独立使用核心映射层。
 
 ## 配置编译与失败原子性
 

@@ -2,7 +2,7 @@
 
 ## 1. 选择 Cargo features
 
-`input` 默认启用 `eui` 与 `ecs`。普通 Cell 应用可直接依赖：
+`input` 默认启用 `ecs`。普通 Cell 应用可直接依赖：
 
 ```toml
 [dependencies]
@@ -19,11 +19,11 @@ input = { path = "../input", default-features = false }
 也可以在关闭默认项后单独启用一个 feature：
 
 ```toml
-input = { path = "../input", default-features = false, features = ["eui"] }
+input = { path = "../input", default-features = false, features = ["ecs"] }
 ```
 
-`eui` 提供 `UiInputFrame::apply`；`ecs` 提供 `UiInputPlugin`。核心类型
-`InputManager`、`InputEvent`、`InputFrame` 和 `UiInputFrame` 不依赖这两个 feature。
+`ecs` 提供 `UiInputPlugin`。核心类型 `InputManager`、`InputEvent`、`InputFrame`
+和 `UiInputFrame` 不依赖该 feature，也不依赖 EUI。
 
 ## 2. 加载配置
 
@@ -370,13 +370,8 @@ let frame = input.next_frame();
 
 ## 9. EUI 集成
 
-启用 `eui` feature 后，可以把同一份快照直接应用到 `UiRuntime`：
-
-```rust
-let frame = input.next_frame();
-frame.ui().apply(&mut ui_runtime);
-let ui_frame = ui_runtime.update(viewport_size);
-```
+宿主把 `frame.ui().events()` 的有序事件交给 EUI 输入适配层；
+输入模块不直接调用 UiRuntime。正式窗口装配见 `eui_winit`。
 
 UI 收集器支持：
 
@@ -386,7 +381,7 @@ UI 收集器支持：
 - Backspace、Delete、左右方向键、Home、End；
 - Winit 键盘文本和 IME Commit，并过滤控制字符。
 
-不启用 `eui` 时仍可用 `frame.ui()` 及 `pointer_pressed`、`pointer_released`、
+始终可用 `frame.ui()` 及 `pointer_pressed`、`pointer_released`、
 `pointer_down`、`pointer_left`、`scroll_delta`、`activate_requested`、`text_submitted`、
 `inserted_text`，以及 `backspace_count` / `delete_count` / 光标移动请求等 getter，自行
 接入其它 UI。
@@ -396,7 +391,7 @@ UI 收集器支持：
 启用 `ecs` feature 后注册插件：
 
 ```rust
-use core::App;
+use cell_core::App;
 use input::UiInputPlugin;
 
 let mut app = App::new();

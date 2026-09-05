@@ -8,7 +8,7 @@
 | `cell_semantics` | 稳定语义引用、快照、Action、Diff、Diagnostic 和 Provider 协议 | Blueprint、Widget、AST 业务规则、权限判定和事务执行 |
 | `cell_permission` | 身份上下文值类型、能力、作用域、策略、角色关系、权限判定与审计格式 | 登录、网络、持久化、加密和领域语义 |
 | `cell_storage` | 虚拟路径、字节读写、范围读取、原子替换和平台存储后端 | Asset、版本、权限和领域格式 |
-| `cell_project` | 项目会话契约、Desktop MetadataOnly 打开、进程内 Registry、单写者租约和 Explorer 投影 | UI、平台窗口、具体领域规则；资源写事务、Web 跨 Tab 租约和编辑器接入仍未实现 |
+| `cell_project` | 项目会话契约、Desktop/Web 会话、资源事务与恢复、单写者租约、领域 Adapter 和 Explorer 投影 | UI、平台窗口、具体领域规则 |
 | `math` | 数学类型、几何、算法、网格数据与格式转换 | 窗口、GPU 生命周期、编辑器状态 |
 | `cell_core` | ECS、系统设置、注册命令、来源层、设置快照交接、权限调用、请求/响应与控制事件 | UI、渲染、网络、文件 I/O 或领域命令 |
 | `cell_console` | Console 会话、脱敏输入历史、补全、输出、过滤和展示模型 | 设置/命令注册、权限、UI Widget 和网络传输 |
@@ -59,8 +59,7 @@
 
 ## Core 边界
 
-- 除 ID、权限、存储等独立基础节点外，运行时、领域、框架和应用项目直接依赖
-  `cell_core`；`cell_core` 不反向依赖高层 crate。
+- 使用 ECS 或 Control 的模块按职责依赖 `cell_core`，纯算法不强制依赖；`cell_core` 不反向依赖高层 crate。
 - `cell_core` 不使用 `math`、`eui`、`render`、`blueprint`、Winit、wgpu 或网络类型。
 - 通用控制机制位于 `cell_core::control`；`render.*`、`blueprint.*` 等具体注册内容由
   对应领域 crate 定义，并由应用组合根完成注册。

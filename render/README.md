@@ -79,3 +79,6 @@ cargo bench -p render --bench ui_offscreen
 
 离屏 benchmark 分别测量复用 UI mesh 和每帧重新上传 UI mesh 的端到端 GPU 完成耗时；
 详细口径见[性能基准测试](../docs/development/performance-benchmarking.md)。
+
+灯光颜色导入通过 `StandardMaterial::from_light_color(LightColor)` 接收 XYZ、色度或色温；
+外部 GLDF 等格式由上层适配，不为一个颜色类型把网络客户端/归档解析库引入渲染核心。

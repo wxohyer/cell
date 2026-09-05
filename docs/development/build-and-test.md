@@ -1,12 +1,14 @@
 # 构建与测试
 
-所有命令默认从工作区根目录执行。
+所有命令默认从工作区根目录执行；使用仓库 rust-toolchain.toml 和已跟踪 Cargo.lock。
+浏览器 runner 版本由 `python3 scripts/wasm_runner_version.py` 读取，检查时增加 `--check`。
+锁定依赖的公告与处置见[依赖安全检查](dependency-security.md)。
 
 ## 基线检查
 
 ```bash
 cargo fmt --all -- --check
-cargo test --workspace --all-targets
+cargo test --locked --workspace --all-targets
 git diff --check
 ```
 
@@ -15,9 +17,9 @@ git diff --check
 只修改单个 crate 时，优先运行对应包测试：
 
 ```bash
-cargo test -p math
-cargo test -p input
-cargo test -p editor -p cell_blueprint
+cargo test --locked -p math
+cargo test --locked -p input
+cargo test --locked -p editor -p cell_blueprint
 ```
 
 严格 Clippy 应针对本次作用域执行；不要把未清理的历史建议误报为本次已经达到
@@ -28,14 +30,13 @@ cargo test -p editor -p cell_blueprint
 已安装目标后运行：
 
 ```bash
-cargo check -p cell_blueprint --target wasm32-unknown-unknown
+cargo check --locked -p cell_blueprint --target wasm32-unknown-unknown
 ```
 
 具体应用可能还需要 Trunk。参见[桌面与 Web](desktop-and-web.md)。
 
-项目会话、单一 Explorer、统一事务和三个编辑器接入的阶段性命令、Stop Gate 与运行验收见
-[项目会话与 Explorer 实施计划](project-session-explorer-implementation-plan.md)。该计划要求每个
-里程碑独立测试、实际运行和提交，不能直接跳到统一应用。
+当前改进与验证入口见[系统改进计划](system-improvement-plan.md)和[验证矩阵](validation-matrix.md)。
+历史 ProjectSession 实施计划用于追溯，不再作为新任务的停止规则。
 
 ## 结果报告
 

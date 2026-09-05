@@ -29,7 +29,7 @@ pub use declarative::register_declarative_factories;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
-pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
+pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation,
     ProjectBrowserModelError, ProjectBrowserSource, ProjectBrowserSourceCapabilities,

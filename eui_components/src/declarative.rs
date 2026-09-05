@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::{
     ActiveStatGroups, ActivityBadge, ActivityBar, ActivityBarStylePatch, ActivityGroup,
     ActivityIcon, ActivityItem, ActivityTarget, CommandInput, CommandSuggestion, ConsoleDrawer,
-    EditorWorkspaceShell, LogView, ProjectBrowser, ProjectBrowserStylePatch,
+    EditorWorkspaceShell, LogView, LogViewStylePatch, ProjectBrowser, ProjectBrowserStylePatch,
     ProjectBrowserViewMode, ProjectExplorer, ProjectExplorerModel, ProjectExplorerState,
     ProjectExplorerStylePatch, SideBarHost, SideBarPage, StatOverlay, ViewDropDirection, Workbench,
     WorkbenchBottomBar, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchSide,
@@ -331,34 +331,28 @@ pub fn register_declarative_factories(
             element,
             "follow-tail",
         )?);
-        let properties = [
-            "row-height",
-            "message-offset",
-            "sequence-font-size",
-            "kind-font-size",
-            "message-font-size",
-        ];
-        if properties
-            .iter()
-            .any(|name| property(element, style, name).is_some())
-        {
-            let target = log.style_mut();
-            if let Some(value) = property(element, style, "row-height") {
-                target.row_height = number(value, element, "row-height")?.max(1.0);
-            }
-            if let Some(value) = property(element, style, "message-offset") {
-                target.message_offset = number(value, element, "message-offset")?.max(0.0);
-            }
-            if let Some(value) = property(element, style, "sequence-font-size") {
-                target.sequence_font_size = number(value, element, "sequence-font-size")?.max(1.0);
-            }
-            if let Some(value) = property(element, style, "kind-font-size") {
-                target.kind_font_size = number(value, element, "kind-font-size")?.max(1.0);
-            }
-            if let Some(value) = property(element, style, "message-font-size") {
-                target.message_font_size = number(value, element, "message-font-size")?.max(1.0);
-            }
-        }
+        log.apply_style_patch(LogViewStylePatch {
+            row_height: property(element, style, "row-height")
+                .map(|value| number(value, element, "row-height").map(|value| value.max(1.0)))
+                .transpose()?,
+            message_offset: property(element, style, "message-offset")
+                .map(|value| number(value, element, "message-offset").map(|value| value.max(0.0)))
+                .transpose()?,
+            sequence_font_size: property(element, style, "sequence-font-size")
+                .map(|value| {
+                    number(value, element, "sequence-font-size").map(|value| value.max(1.0))
+                })
+                .transpose()?,
+            kind_font_size: property(element, style, "kind-font-size")
+                .map(|value| number(value, element, "kind-font-size").map(|value| value.max(1.0)))
+                .transpose()?,
+            message_font_size: property(element, style, "message-font-size")
+                .map(|value| {
+                    number(value, element, "message-font-size").map(|value| value.max(1.0))
+                })
+                .transpose()?,
+            ..LogViewStylePatch::default()
+        });
         Ok(Box::new(log))
     })?;
 

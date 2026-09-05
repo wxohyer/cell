@@ -346,3 +346,6 @@ cargo test -p cell_eui_console
 
 旧 `restore` 是同一实现的 bool 适配器。分割比例必须为有限的 0.1—0.9，恢复不会
 静默修正非法值；展开前布局同样验证。已有分组容器尽量复用，已删除分组会获得新的容器 ID。
+
+`LogView::apply_style_patch(LogViewStylePatch)` 只覆盖指定字段，未覆盖的颜色继续跟随主题。
+声明式 LogView 的尺寸属性使用同一字段覆盖路径；`style_mut` 仍表示显式接管完整样式。

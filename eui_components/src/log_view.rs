@@ -74,6 +74,195 @@ pub struct LogViewStyle {
     pub meta_font_role: FontRole,
 }
 
+/// Field overrides layered over the current theme. `style_mut` still opts out
+/// of automatic theme management for the complete style.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LogViewStylePatch {
+    pub row_height: Option<f32>,
+    pub content_padding: Option<f32>,
+    pub message_offset: Option<f32>,
+    pub sequence_font_size: Option<f32>,
+    pub kind_font_size: Option<f32>,
+    pub message_font_size: Option<f32>,
+    pub border_color: Option<Color32>,
+    pub selection_color: Option<Color32>,
+    pub progress_track: Option<Color32>,
+    pub progress_fill: Option<Color32>,
+    pub empty_text: Option<Color32>,
+    pub sequence_text: Option<Color32>,
+    pub message_text: Option<Color32>,
+    pub muted_message_text: Option<Color32>,
+    pub row_hover: Option<Color32>,
+    pub focus_border: Option<Color32>,
+    pub divider_color: Option<Color32>,
+    pub command_color: Option<Color32>,
+    pub success_color: Option<Color32>,
+    pub pending_color: Option<Color32>,
+    pub error_color: Option<Color32>,
+    pub info_color: Option<Color32>,
+    pub error_background: Option<Color32>,
+    pub message_font_role: Option<FontRole>,
+    pub meta_font_role: Option<FontRole>,
+}
+
+impl LogViewStylePatch {
+    fn apply_to(&self, style: &mut LogViewStyle) {
+        if let Some(value) = self.row_height {
+            style.row_height = value;
+        }
+        if let Some(value) = self.content_padding {
+            style.content_padding = value;
+        }
+        if let Some(value) = self.message_offset {
+            style.message_offset = value;
+        }
+        if let Some(value) = self.sequence_font_size {
+            style.sequence_font_size = value;
+        }
+        if let Some(value) = self.kind_font_size {
+            style.kind_font_size = value;
+        }
+        if let Some(value) = self.message_font_size {
+            style.message_font_size = value;
+        }
+        if let Some(value) = self.border_color {
+            style.border_color = value;
+        }
+        if let Some(value) = self.selection_color {
+            style.selection_color = value;
+        }
+        if let Some(value) = self.progress_track {
+            style.progress_track = value;
+        }
+        if let Some(value) = self.progress_fill {
+            style.progress_fill = value;
+        }
+        if let Some(value) = self.empty_text {
+            style.empty_text = value;
+        }
+        if let Some(value) = self.sequence_text {
+            style.sequence_text = value;
+        }
+        if let Some(value) = self.message_text {
+            style.message_text = value;
+        }
+        if let Some(value) = self.muted_message_text {
+            style.muted_message_text = value;
+        }
+        if let Some(value) = self.row_hover {
+            style.row_hover = value;
+        }
+        if let Some(value) = self.focus_border {
+            style.focus_border = value;
+        }
+        if let Some(value) = self.divider_color {
+            style.divider_color = value;
+        }
+        if let Some(value) = self.command_color {
+            style.command_color = value;
+        }
+        if let Some(value) = self.success_color {
+            style.success_color = value;
+        }
+        if let Some(value) = self.pending_color {
+            style.pending_color = value;
+        }
+        if let Some(value) = self.error_color {
+            style.error_color = value;
+        }
+        if let Some(value) = self.info_color {
+            style.info_color = value;
+        }
+        if let Some(value) = self.error_background {
+            style.error_background = value;
+        }
+        if let Some(value) = self.message_font_role {
+            style.message_font_role = value;
+        }
+        if let Some(value) = self.meta_font_role {
+            style.meta_font_role = value;
+        }
+    }
+
+    fn merge(&mut self, patch: Self) {
+        if patch.row_height.is_some() {
+            self.row_height = patch.row_height;
+        }
+        if patch.content_padding.is_some() {
+            self.content_padding = patch.content_padding;
+        }
+        if patch.message_offset.is_some() {
+            self.message_offset = patch.message_offset;
+        }
+        if patch.sequence_font_size.is_some() {
+            self.sequence_font_size = patch.sequence_font_size;
+        }
+        if patch.kind_font_size.is_some() {
+            self.kind_font_size = patch.kind_font_size;
+        }
+        if patch.message_font_size.is_some() {
+            self.message_font_size = patch.message_font_size;
+        }
+        if patch.border_color.is_some() {
+            self.border_color = patch.border_color;
+        }
+        if patch.selection_color.is_some() {
+            self.selection_color = patch.selection_color;
+        }
+        if patch.progress_track.is_some() {
+            self.progress_track = patch.progress_track;
+        }
+        if patch.progress_fill.is_some() {
+            self.progress_fill = patch.progress_fill;
+        }
+        if patch.empty_text.is_some() {
+            self.empty_text = patch.empty_text;
+        }
+        if patch.sequence_text.is_some() {
+            self.sequence_text = patch.sequence_text;
+        }
+        if patch.message_text.is_some() {
+            self.message_text = patch.message_text;
+        }
+        if patch.muted_message_text.is_some() {
+            self.muted_message_text = patch.muted_message_text;
+        }
+        if patch.row_hover.is_some() {
+            self.row_hover = patch.row_hover;
+        }
+        if patch.focus_border.is_some() {
+            self.focus_border = patch.focus_border;
+        }
+        if patch.divider_color.is_some() {
+            self.divider_color = patch.divider_color;
+        }
+        if patch.command_color.is_some() {
+            self.command_color = patch.command_color;
+        }
+        if patch.success_color.is_some() {
+            self.success_color = patch.success_color;
+        }
+        if patch.pending_color.is_some() {
+            self.pending_color = patch.pending_color;
+        }
+        if patch.error_color.is_some() {
+            self.error_color = patch.error_color;
+        }
+        if patch.info_color.is_some() {
+            self.info_color = patch.info_color;
+        }
+        if patch.error_background.is_some() {
+            self.error_background = patch.error_background;
+        }
+        if patch.message_font_role.is_some() {
+            self.message_font_role = patch.message_font_role;
+        }
+        if patch.meta_font_role.is_some() {
+            self.meta_font_role = patch.meta_font_role;
+        }
+    }
+}
+
 impl Default for LogViewStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
@@ -298,6 +487,7 @@ struct LogBody {
     id: WidgetId,
     store: LogStore,
     style: LogViewStyle,
+    style_patch: LogViewStylePatch,
     bounds: Rect,
     viewport: Rect,
     selection_anchor: Option<TextPosition>,
@@ -320,6 +510,7 @@ impl LogBody {
             id: Uuid::new_v4(),
             store: LogStore::default(),
             style,
+            style_patch: LogViewStylePatch::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::new(1600.0, 1200.0)),
             selection_anchor: None,
@@ -342,6 +533,29 @@ impl LogBody {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
+    }
+
+    fn apply_style(&mut self, style: LogViewStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= self.style.row_height != style.row_height
+            || self.style.content_padding != style.content_padding
+            || self.style.message_offset != style.message_offset
+            || self.style.sequence_font_size != style.sequence_font_size
+            || self.style.kind_font_size != style.kind_font_size
+            || self.style.message_font_size != style.message_font_size
+            || self.style.message_font_role != style.message_font_role
+            || self.style.meta_font_role != style.meta_font_role;
+        self.style = style;
+        self.dirty = true;
+    }
+
+    fn apply_style_patch(&mut self, patch: LogViewStylePatch) {
+        let mut style = self.style.clone();
+        patch.apply_to(&mut style);
+        self.style_patch.merge(patch);
+        self.apply_style(style);
     }
 
     fn set_rows(&mut self, rows: impl IntoIterator<Item = LogEntry>) -> bool {
@@ -777,6 +991,10 @@ impl LogView {
 
     pub fn style_mut(&mut self) -> &mut LogViewStyle {
         self.body_mut().style_mut()
+    }
+
+    pub fn apply_style_patch(&mut self, patch: LogViewStylePatch) {
+        self.body_mut().apply_style_patch(patch);
     }
 
     pub fn scroll_style_mut(&mut self) -> &mut PanelStyle {
@@ -1229,9 +1447,9 @@ impl Widget for LogBody {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = LogViewStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            let mut style = LogViewStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut style);
+            self.apply_style(style);
         }
     }
 

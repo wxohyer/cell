@@ -24,6 +24,42 @@ fn main() {
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(30);
     println!("effective samples={samples}, warmup={warmup}");
+    if std::env::var("EUI_BENCH_CASE").as_deref() == Ok("interaction") {
+        for count in [1_000, 10_000] {
+            let mut editor = TextInput::new();
+            editor.set_text("中e\u{301}".repeat(count / 3));
+            editor.style_mut().min_size = Vec2::new(800.0, 240.0);
+            let id = editor.id();
+            let mut runtime = UiRuntime::new(UiScene::new(editor));
+            runtime.focus_widget(id);
+            runtime.update(Vec2::new(800.0, 240.0));
+            for mode in ["idle", "hover", "typing"] {
+                let mut times = Vec::new();
+                for index in 0..samples + warmup {
+                    let start = Instant::now();
+                    match mode {
+                        "hover" => runtime.pointer_moved(Vec2::new(
+                            if index % 2 == 0 { 770.0 } else { 30.0 },
+                            20.0,
+                        )),
+                        "typing" => {
+                            runtime.insert_text("中e\u{301}");
+                            black_box(runtime.update(Vec2::new(800.0, 240.0)));
+                            runtime.backspace();
+                            runtime.backspace();
+                        }
+                        _ => {}
+                    }
+                    black_box(runtime.update(Vec2::new(800.0, 240.0)));
+                    if index >= warmup {
+                        times.push(start.elapsed().as_nanos());
+                    }
+                }
+                report(&format!("{mode}/cjk_combining/{count}"), times);
+            }
+        }
+        return;
+    }
     for count in [1_000, 10_000] {
         if std::env::var("EUI_BENCH_CASE").as_deref() == Ok("cache") {
             continue;

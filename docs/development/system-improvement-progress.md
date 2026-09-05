@@ -108,3 +108,17 @@
 - `cargo test --locked --workspace --all-targets` 完整退出成功，1,145 项测试通过，含离屏
   GPU 测试和 benchmark smoke；`cargo clippy --locked --workspace --all-targets --no-deps
   -- -D warnings` 通过。文档检查 173 个 Markdown 通过。真实窗口交互、Windows 执行仍待 I7。
+
+## I2 复制基线、草稿与 Scene 身份
+
+- 复制准备改为异步，按需校验/读取不可变基线；command_id 命名空间派生 Asset/Revision/
+  ChangeSet ID，同请求 preview 与 apply 不会各分配一套身份。批量复制重新映射依赖，
+  包括指向被复制集合历史版本的固定引用；外部资源引用保持原目标。
+- 普通资源与 Scene 支持 clean/dirty/未保存副本，保存基线、dirty 草稿分别保留，源不被
+  隐式保存。Scene 实体/组件/Prefab 实例按目标资产命名空间映射；两份镜像共用映射，
+  Text 字段不会被字符串替换。UI/Blueprint 的复制仍等待 E3 身份格式，未支持时安全拒绝。
+- 新增回归包含 dirty Scene 的 baseline Content/草稿差异、共享根和组件 ID、preview/apply
+  ID、Checkpoint→Undo→Redo→重开、未保存副本不伪造 Revision、内部/外部/字面字符串引用。
+  这些测试也发现 Checkpoint 时间戳阻止资源 Undo，已移除其并发令牌作用，历史发布刷新时间。
+- `cargo test --locked -p cell_project -p scene_editor` 96 项通过；两包严格 Clippy、wasm32
+  检查通过。此批没有重复宣称整库或浏览器运行已验证新复制入口；相关综合验证归 I7。

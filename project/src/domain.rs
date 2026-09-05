@@ -21,6 +21,20 @@ pub trait ProjectDomainAdapter: Send + Sync {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError>;
+    /// Copies one image using a deterministic mapping shared by saved and draft images.
+    /// References to assets outside `assets` must remain unchanged.
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        _destination: AssetId,
+        _bytes: &[u8],
+        _assets: &std::collections::BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain does not implement identity-preserving copy",
+        ))
+    }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError>;
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.validate_document(bytes)

@@ -562,6 +562,7 @@ fn every_injected_operation_position_rolls_back_and_budget_rejection_is_clean() 
                 fixture
                     .session
                     .prepare(&request)
+                    .await
                     .unwrap()
                     .operations()
                     .len(),
@@ -739,9 +740,14 @@ async fn roundtrip(fixture: &mut Fixture, command: ProjectCommand) {
         .catalog
         .revisions
         .extend(after.catalog.revisions.clone());
+    assert!(fixture.session.state().catalog.updated_at >= after.catalog.updated_at);
+    expected_undo.catalog.updated_at = fixture.session.state().catalog.updated_at;
     assert_eq!(fixture.session.state(), &expected_undo);
     fixture.execute(ProjectCommand::Redo).await;
-    assert_eq!(fixture.session.state(), &after);
+    let mut expected_redo = after;
+    assert!(fixture.session.state().catalog.updated_at >= expected_undo.catalog.updated_at);
+    expected_redo.catalog.updated_at = fixture.session.state().catalog.updated_at;
+    assert_eq!(fixture.session.state(), &expected_redo);
 }
 
 fn project_scope(project: ProjectId) -> ScopePath {

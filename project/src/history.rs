@@ -227,7 +227,7 @@ where
         Ok(())
     }
 
-    pub fn prepare(
+    pub async fn prepare(
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
@@ -239,7 +239,9 @@ where
             ));
         }
         let mut ids = self.ids.clone();
-        self.prepare_change_set(request, &mut ids)
+        let prepared = self.prepare_change_set(request, &mut ids).await?;
+        self.authorize(&request.principal, prepared.capability())?;
+        Ok(prepared)
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
@@ -254,7 +256,7 @@ where
             }
             _ => {
                 let mut next_ids = self.ids.clone();
-                let change_set = match self.prepare_change_set(request, &mut next_ids) {
+                let change_set = match self.prepare_change_set(request, &mut next_ids).await {
                     Ok(change_set) => change_set,
                     Err(error) => return self.failure(request, error),
                 };
@@ -278,12 +280,23 @@ where
         }
     }
 
-    fn prepare_change_set(
+    async fn prepare_change_set(
         &self,
         request: &ProjectCommandRequest,
         ids: &mut G,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
+            ProjectCommand::DuplicateAssets { .. } => {
+                self.authorize(&request.principal, "project.resource.duplicate")?;
+                crate::copy::prepare_copy(
+                    &self.storage,
+                    &self.state,
+                    request,
+                    &self.domain_adapters,
+                )
+                .await
+            }
+
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: action,
@@ -485,6 +498,7 @@ where
         _history_move: bool,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
+        let new_objects = change_set.new_objects();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
         let mut candidate_history = self.history.clone();
@@ -494,8 +508,9 @@ where
         candidate_state
             .retain_published_history(&self.state)
             .map_err(operation_error)?;
+        candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
-        self.persist_candidate(next_revision, &candidate_state)
+        self.persist_candidate_objects(next_revision, &candidate_state, &new_objects)
             .await
             .map_err(persistence_error)?;
         self.state = candidate_state;
@@ -533,6 +548,7 @@ where
         candidate_state
             .retain_published_history(&self.state)
             .map_err(operation_error)?;
+        candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
         self.persist_candidate(next_revision, &candidate_state)
             .await
@@ -545,8 +561,18 @@ where
 
     async fn persist_candidate(
         &mut self,
+        revision: ProjectRevision,
+        candidate: &ProjectResourceState,
+    ) -> Result<(), ProjectResourceSessionError> {
+        self.persist_candidate_objects(revision, candidate, &Default::default())
+            .await
+    }
+
+    async fn persist_candidate_objects(
+        &mut self,
         next_revision: ProjectRevision,
         candidate: &ProjectResourceState,
+        new_objects: &std::collections::BTreeMap<db::BlobId, Vec<u8>>,
     ) -> Result<(), ProjectResourceSessionError> {
         candidate.validate()?;
         match commit_resource_state(
@@ -555,6 +581,7 @@ where
             next_revision,
             &self.state,
             candidate,
+            new_objects,
         )
         .await
         {

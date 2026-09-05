@@ -35,7 +35,11 @@ Catalog schema 为 2。`assets` 保存活动身份，`retired_assets` 保存退�
 删除把 AssetRecord 移到退休表；tombstone 只保存 AssetId、目录、入口、草稿和依赖恢复信息。
 Undo/Redo 发布新 Head，保留已发布 Revision 与其身份；未发布的内存事务仍能完整回滚。
 恢复检查名称和入口冲突。普通内容复制建立属于新 AssetId 的 Revision，复用不可变正文块；
-Content 使用保存基线，dirty 草稿不会被隐式保存。
+Content 使用保存基线，dirty 草稿不会被隐式保存。复制准备是异步读取，Asset/Revision ID 由
+command_id 命名空间稳定派生；保存基线和草稿经同一目标资产命名空间重映射。
+Scene Adapter 已重映射实体、组件、Prefab 实例和内部引用；批量范围外的 Asset 引用保留。
+领域没有复制实现时拒绝携带正文的复制。复制输入限制为 4,096 个资产、合计 64 MiB。
+Checkpoint 不进入 Undo 历史；时间戳不作为 Undo 的并发令牌，成功历史操作刷新 Catalog 时间。
 
 `ResourceRepository` 保留独立仓库的 `catalog.json` 格式。挂载受管 `.cell/` 时，它从 Head
 加载只读 Catalog；所有旧写 API 在写入对象前拒绝受管项目。`ProjectStaging` 只服务旧格式，

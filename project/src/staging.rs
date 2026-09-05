@@ -141,6 +141,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     after_revision: ProjectRevision,
     before_state: &ProjectResourceState,
     after_state: &ProjectResourceState,
+    new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
 ) -> Result<ProjectCommitId, ProjectCommitError> {
     let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
@@ -184,7 +185,9 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                                 "revision has no primary content".into(),
                             )
                         })?;
-                    let bytes = if let Some(copy) =
+                    let bytes = if let Some(bytes) = new_objects.get(&blob.blob) {
+                        bytes.clone()
+                    } else if let Some(copy) =
                         copy.filter(|copy| BlobId::for_bytes(&copy.bytes) == blob.blob)
                     {
                         copy.bytes.clone()
@@ -221,6 +224,20 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                 sources.insert(object_path(blob.blob)?, Some(copy.bytes.clone()));
             }
         }
+    }
+    let referenced = after_state
+        .catalog
+        .revisions
+        .values()
+        .flat_map(|revision| revision.blobs.iter().map(|blob| blob.blob))
+        .collect::<BTreeSet<_>>();
+    for (hash, bytes) in new_objects {
+        if BlobId::for_bytes(bytes) != *hash || !referenced.contains(hash) {
+            return Err(ProjectCommitError::InvalidPlan(
+                "unreferenced or mismatched prepared object".into(),
+            ));
+        }
+        sources.insert(object_path(*hash)?, Some(bytes.clone()));
     }
     for (path, bytes) in sources {
         plan = match bytes {

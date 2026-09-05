@@ -127,3 +127,5 @@ pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 
 #[cfg(test)]
 mod test_support;
+
+mod copy;

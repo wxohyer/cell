@@ -135,6 +135,122 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         })
     }
 
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        assets: &BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut scene = self.decode(bytes)?;
+        let namespace = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+        let entity_id =
+            |id: SceneEntityId| namespace.derive::<SceneEntityId>(format!("entity/{id}"));
+        let component_id =
+            |id: SceneComponentId| namespace.derive::<SceneComponentId>(format!("component/{id}"));
+        let instance_id = |id: crate::PrefabInstanceId| {
+            namespace.derive::<crate::PrefabInstanceId>(format!("instance/{id}"))
+        };
+        let asset_id = |id: &mut AssetId| {
+            if let Some(copied) = assets.get(id) {
+                *id = *copied;
+            }
+        };
+        let old_entities: std::collections::BTreeSet<_> = scene.entities.keys().copied().collect();
+        let value = |value: &mut SceneValue| -> Result<(), ProjectCommandError> {
+            match value {
+                SceneValue::Entity(id) => {
+                    if !old_entities.contains(id) {
+                        return Err(invalid("Scene copy contains a dangling entity reference"));
+                    }
+                    *id = entity_id(*id);
+                }
+                SceneValue::Asset(id) => asset_id(id),
+                _ => {}
+            }
+            Ok(())
+        };
+        for id in &mut scene.roots {
+            *id = entity_id(*id);
+        }
+        scene.entities = scene
+            .entities
+            .into_values()
+            .map(|mut entity| {
+                entity.id = entity_id(entity.id);
+                entity.parent = entity.parent.map(entity_id);
+                for id in &mut entity.children {
+                    *id = entity_id(*id);
+                }
+                for id in &mut entity.components {
+                    *id = component_id(*id);
+                }
+                if let Some(source) = &mut entity.prefab_source {
+                    asset_id(&mut source.prefab);
+                    source.instance = instance_id(source.instance);
+                }
+                (entity.id, entity)
+            })
+            .collect();
+        let mut components = BTreeMap::new();
+        for mut component in scene.components.into_values() {
+            component.id = component_id(component.id);
+            component.entity = entity_id(component.entity);
+            match &mut component.kind {
+                SceneComponentKind::MeshRenderer {
+                    model, materials, ..
+                }
+                | SceneComponentKind::SkinnedMeshRenderer {
+                    model, materials, ..
+                } => {
+                    asset_id(model);
+                    for id in materials {
+                        asset_id(id);
+                    }
+                }
+                SceneComponentKind::Animator {
+                    controller, clips, ..
+                } => {
+                    if let Some(id) = controller {
+                        asset_id(id);
+                    }
+                    for id in clips {
+                        asset_id(id);
+                    }
+                }
+                SceneComponentKind::PrefabInstance {
+                    prefab,
+                    instance,
+                    local_to_entity,
+                    overrides,
+                } => {
+                    asset_id(prefab);
+                    *instance = instance_id(*instance);
+                    for id in local_to_entity.values_mut() {
+                        if !old_entities.contains(id) {
+                            return Err(invalid("Scene copy contains a dangling prefab entity"));
+                        }
+                        *id = entity_id(*id);
+                    }
+                    for item in overrides {
+                        value(&mut item.value)?;
+                    }
+                }
+                SceneComponentKind::Custom { properties, .. } => {
+                    for item in properties.values_mut() {
+                        value(item)?;
+                    }
+                }
+                SceneComponentKind::Transform(_)
+                | SceneComponentKind::Camera { .. }
+                | SceneComponentKind::Light { .. } => {}
+            }
+            components.insert(component.id, component);
+        }
+        scene.components = components;
+        self.encode(&scene)
+    }
+
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.decode(bytes).map(|_| ())
     }

@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use db::{AssetId, ChangeSet, ChangeSetError, ChangeSetId, ReversibleOperation};
 
@@ -23,6 +24,7 @@ pub struct ProjectChangeSet {
     forward_changes: Vec<ProjectChange>,
     reverse_changes: Vec<ProjectChange>,
     capability: String,
+    new_objects: Arc<BTreeMap<db::BlobId, Vec<u8>>>,
 }
 
 impl ProjectChangeSet {
@@ -196,7 +198,16 @@ impl ProjectChangeSet {
             forward_changes,
             reverse_changes,
             capability: capability.into(),
+            new_objects: Arc::new(BTreeMap::new()),
         }
+    }
+
+    pub(crate) fn with_new_objects(mut self, objects: BTreeMap<db::BlobId, Vec<u8>>) -> Self {
+        self.new_objects = Arc::new(objects);
+        self
+    }
+    pub(crate) fn new_objects(&self) -> Arc<BTreeMap<db::BlobId, Vec<u8>>> {
+        self.new_objects.clone()
     }
 
     pub fn operations(&self) -> &[ProjectResourceOperation] {
@@ -253,6 +264,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
 
     fn estimated_bytes(&self) -> usize {
         self.operations.estimated_bytes()
+            + self.new_objects.values().map(Vec::len).sum::<usize>()
             + self.affected_assets.len() * std::mem::size_of::<AssetId>()
             + self.capability.len()
     }

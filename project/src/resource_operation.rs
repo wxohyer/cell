@@ -466,13 +466,9 @@ impl ProjectResourceOperation {
                 Ok(())
             }
             Self::SetCatalogUpdatedAt { before, after } => {
-                let expected = if reverse { after } else { before };
+                // Timestamps are metadata, not concurrency tokens. Checkpoints and trusted
+                // policy publications may advance them without invalidating resource Undo.
                 let replacement = if reverse { before } else { after };
-                if &target.catalog.updated_at != expected {
-                    return Err(ProjectResourceOperationError::StateMismatch(
-                        "catalog timestamp changed while applying a prepared transaction".into(),
-                    ));
-                }
                 target.catalog.updated_at = *replacement;
                 Ok(())
             }

@@ -888,7 +888,7 @@ fn child_path(
     join_optional(parent.as_deref(), name)
 }
 
-fn destination_folder(
+pub(crate) fn destination_folder(
     state: &ProjectResourceState,
     target: &ProjectEntryRef,
 ) -> Result<Option<String>, ProjectCommandError> {
@@ -946,7 +946,7 @@ fn ensure_available_except(
     }
 }
 
-fn next_copy_path(
+pub(crate) fn next_copy_path(
     state: &ProjectResourceState,
     destination: Option<&str>,
     source: &AssetPath,
@@ -1024,7 +1024,10 @@ fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySn
     }
 }
 
-fn asset_snapshot(project_id: db::ProjectId, asset: &AssetRecord) -> ProjectEntrySnapshot {
+pub(crate) fn asset_snapshot(
+    project_id: db::ProjectId,
+    asset: &AssetRecord,
+) -> ProjectEntrySnapshot {
     ProjectEntrySnapshot {
         key: ProjectEntryRef::Asset { id: asset.id },
         parent: Some(entry_parent(project_id, asset.path.as_str())),

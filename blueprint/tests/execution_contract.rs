@@ -101,3 +101,146 @@ fn pin_names_and_identity_casts_are_consistent() {
     }
     assert!(ValueType::Vector.can_cast_from(ValueType::Vector));
 }
+
+#[test]
+fn effectful_dependencies_repeat_and_input_changes_invalidate_cache() {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "count",
+        NodeKind::Const {
+            value: Value::Int(3),
+        },
+    ));
+    graph.add_node(Node::new(
+        "input",
+        NodeKind::Input {
+            name: "value".into(),
+            ty: ValueType::Str,
+        },
+    ));
+    graph.add_node(Node::new("log", NodeKind::ConsoleLog { prefix: None }));
+    graph.add_node(Node::new("append", NodeKind::Append));
+    graph.add_node(Node::new(
+        "suffix",
+        NodeKind::Const {
+            value: Value::Str("!".into()),
+        },
+    ));
+    graph.add_node(Node::new("loop", NodeKind::Loop));
+    graph.connect("input", "out", "log", "in").unwrap();
+    graph.connect("log", "out", "append", "a").unwrap();
+    graph.connect("suffix", "out", "append", "b").unwrap();
+    graph.connect("append", "out", "loop", "body").unwrap();
+    graph.connect("count", "out", "loop", "count").unwrap();
+    let mut ctx = ExecutionContext::new();
+    ctx.inputs
+        .insert("value".into(), Value::Str("first".into()));
+    let mut executor = Executor::new(&graph);
+    assert_eq!(
+        executor.eval_node(&"loop".into(), &mut ctx).unwrap(),
+        Value::Str("first!".into())
+    );
+    assert_eq!(ctx.console_messages, ["first", "first", "first"]);
+    ctx.inputs
+        .insert("value".into(), Value::Str("second".into()));
+    assert_eq!(
+        executor.eval_node(&"append".into(), &mut ctx).unwrap(),
+        Value::Str("second!".into())
+    );
+    assert_eq!(ctx.console_messages.last().unwrap(), "second");
+}
+
+#[test]
+fn consumed_events_and_async_values_are_not_reused() {
+    for kind in [
+        NodeKind::Event {
+            name: "ready".into(),
+            ty: ValueType::Int,
+        },
+        NodeKind::AsyncWait {
+            key: "ready".into(),
+            ty: ValueType::Int,
+        },
+    ] {
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("read", kind));
+        let mut ctx = ExecutionContext::new();
+        ctx.push_event("ready", Value::Int(1));
+        ctx.push_async_result("ready", Value::Int(1));
+        let mut executor = Executor::new(&graph);
+        assert_eq!(
+            executor.eval_node(&"read".into(), &mut ctx).unwrap(),
+            Value::Int(1)
+        );
+        assert!(executor.eval_node(&"read".into(), &mut ctx).is_err());
+    }
+}
+
+fn loop_graph(count: i64, body: NodeKind) -> Graph {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "count",
+        NodeKind::Const {
+            value: Value::Int(count),
+        },
+    ));
+    graph.add_node(Node::new("body", body));
+    graph.add_node(Node::new("loop", NodeKind::Loop));
+    graph.connect("count", "out", "loop", "count").unwrap();
+    graph.connect("body", "out", "loop", "body").unwrap();
+    graph
+}
+fn subgraph(graph: Graph, entry: &str) -> NodeKind {
+    NodeKind::SubGraph {
+        graph: std::sync::Arc::new(graph),
+        entry: entry.into(),
+        output_pin: "out".into(),
+        output_ty: ValueType::Any,
+        input_map: Default::default(),
+    }
+}
+
+#[test]
+fn subgraphs_share_step_depth_and_cancellation_limits() {
+    let inner = loop_graph(
+        1000,
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    );
+    let graph = loop_graph(1000, subgraph(inner, "loop"));
+    let mut ctx = ExecutionContext::new();
+    assert!(
+        Executor::new(&graph)
+            .eval_node(&"loop".into(), &mut ctx)
+            .unwrap_err()
+            .contains("budget")
+    );
+    assert!(ctx.call_stack.is_empty());
+    let mut graph = Graph::new();
+    graph.add_node(Node::new(
+        "entry",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    for _ in 0..80 {
+        let kind = subgraph(graph, "entry");
+        graph = Graph::new();
+        graph.add_node(Node::new("entry", kind));
+    }
+    assert!(
+        Executor::new(&graph)
+            .eval_node(&"entry".into(), &mut ExecutionContext::new())
+            .unwrap_err()
+            .contains("depth")
+    );
+    let mut cancelled = ExecutionContext::new();
+    cancelled.budget.clone().cancel();
+    assert!(
+        Executor::new(&graph)
+            .eval_node(&"entry".into(), &mut cancelled)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+}

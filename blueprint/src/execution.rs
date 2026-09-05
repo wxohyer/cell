@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use std::time::SystemTime;
 
@@ -38,10 +39,119 @@ pub trait LiveValueListener: Send + Sync {
     fn on_value(&self, run_id: u64, node_id: &NodeId, pin: &str, value: &Value);
 }
 
+const MAX_RUN_STEPS: usize = 100_000;
+const MAX_RETAINED_BYTES: usize = 16 * 1024 * 1024;
+const MAX_VALUE_BYTES: usize = 1024 * 1024;
+const MAX_RECORDS: usize = 4096;
+
+/// Clones and nested graphs share cancellation and resource accounting.
+#[derive(Clone, Debug)]
+pub struct RunBudget {
+    steps: Arc<AtomicUsize>,
+    bytes: Arc<AtomicUsize>,
+    cancelled: Arc<AtomicBool>,
+    depth: usize,
+}
+impl Default for RunBudget {
+    fn default() -> Self {
+        Self {
+            steps: Arc::new(AtomicUsize::new(MAX_RUN_STEPS)),
+            bytes: Arc::new(AtomicUsize::new(MAX_RETAINED_BYTES)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            depth: 0,
+        }
+    }
+}
+impl RunBudget {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+    fn step(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("execution cancelled".into());
+        }
+        self.steps
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .map(|_| ())
+            .map_err(|_| "execution step budget exhausted".into())
+    }
+    fn retain(&self, bytes: usize) -> Result<(), String> {
+        self.bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_sub(bytes)
+            })
+            .map(|_| ())
+            .map_err(|_| "execution retained data budget exhausted".into())
+    }
+}
+fn value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => s.len(),
+        _ => std::mem::size_of::<Value>(),
+    }
+}
+fn check_value_size(bytes: usize) -> Result<(), String> {
+    if bytes > MAX_VALUE_BYTES {
+        Err("execution value size budget exhausted".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn cacheable_nodes(graph: &Graph) -> HashSet<NodeId> {
+    let mut pending: HashMap<NodeId, usize> = graph
+        .nodes
+        .iter()
+        .map(|(id, n)| (id.clone(), n.inputs.len()))
+        .collect();
+    let mut dependents: HashMap<&NodeId, Vec<&NodeId>> = HashMap::new();
+    for (id, node) in &graph.nodes {
+        for (source, _) in node.inputs.values() {
+            dependents.entry(source).or_default().push(id);
+        }
+    }
+    let mut ready: Vec<NodeId> = pending
+        .iter()
+        .filter(|(_, n)| **n == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut pure = HashSet::new();
+    while let Some(id) = ready.pop() {
+        let node = &graph.nodes[&id];
+        if matches!(
+            node.kind,
+            NodeKind::Const { .. }
+                | NodeKind::Add
+                | NodeKind::Mul
+                | NodeKind::Conditional
+                | NodeKind::FormatText { .. }
+                | NodeKind::Append
+        ) && node
+            .inputs
+            .values()
+            .all(|(source, _)| pure.contains(source))
+        {
+            pure.insert(id.clone());
+        }
+        if let Some(children) = dependents.get(&id) {
+            for child in children {
+                if let Some(count) = pending.get_mut(*child) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push((*child).clone());
+                    }
+                }
+            }
+        }
+    }
+    pure
+}
+
 /// Holds state for a single execution run.
 #[derive(Clone, Debug)]
 pub struct ExecutionContext {
     pub run_id: u64,
+    pub budget: RunBudget,
     pub inputs: HashMap<String, Value>,
     pub outputs: HashMap<String, Value>,
     pub cache: HashMap<(NodeId, String), Value>,
@@ -63,6 +173,7 @@ impl ExecutionContext {
     pub fn new() -> Self {
         Self {
             run_id: NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed),
+            budget: RunBudget::default(),
             inputs: HashMap::new(),
             outputs: HashMap::new(),
             cache: HashMap::new(),
@@ -97,7 +208,9 @@ impl ExecutionContext {
             *existing = message;
             return;
         }
-        self.screen_messages.push(message);
+        if self.screen_messages.len() < MAX_RECORDS {
+            self.screen_messages.push(message);
+        }
     }
 }
 
@@ -164,6 +277,7 @@ pub struct Executor<'a> {
     listeners: Vec<&'a dyn LiveValueListener>,
     step_action: Option<StepAction>,
     pub want_quit: bool,
+    cacheable: HashSet<NodeId>,
 }
 
 impl<'a> Executor<'a> {
@@ -174,6 +288,7 @@ impl<'a> Executor<'a> {
             listeners: Vec::new(),
             step_action: None,
             want_quit: false,
+            cacheable: cacheable_nodes(graph),
         }
     }
 
@@ -208,6 +323,8 @@ impl<'a> Executor<'a> {
         elapsed: Duration,
     ) -> Result<FlowStatus, String> {
         self.graph.validate()?;
+        ctx.budget.step()?;
+        ctx.cache.clear();
         if let Some(remaining) = execution.delay_remaining {
             if elapsed < remaining {
                 let remaining = remaining - elapsed;
@@ -218,6 +335,7 @@ impl<'a> Executor<'a> {
         }
 
         while let Some(node_id) = execution.next_node.take() {
+            ctx.budget.step()?;
             execution.steps += 1;
             if execution.steps > self.graph.nodes.len().saturating_mul(2).max(1) {
                 return Err("invalid control flow: cycle or excessive execution".into());
@@ -227,13 +345,16 @@ impl<'a> Executor<'a> {
                 .nodes
                 .get(&node_id)
                 .ok_or_else(|| format!("control-flow node not found: {node_id}"))?;
-            ctx.flow_trace.push(node_id.clone());
+            if ctx.flow_trace.len() < MAX_RECORDS {
+                ctx.budget.retain(node_id.len())?;
+                ctx.flow_trace.push(node_id.clone());
+            }
 
             let next_pin = match &node.kind {
                 NodeKind::BeginPlay => "then",
                 NodeKind::Branch => {
                     let mut inputs = HashMap::new();
-                    let condition = self.read_input(&node, "condition", ctx, &mut inputs)?;
+                    let condition = self.read_input(node, "condition", ctx, &mut inputs)?;
                     match condition.cast_to(ValueType::Bool) {
                         Some(Value::Bool(true)) => "true",
                         Some(Value::Bool(false)) => "false",
@@ -243,7 +364,7 @@ impl<'a> Executor<'a> {
                 NodeKind::Delay => {
                     let mut inputs = HashMap::new();
                     let duration = self
-                        .read_input(&node, "duration", ctx, &mut inputs)?
+                        .read_input(node, "duration", ctx, &mut inputs)?
                         .as_f64()
                         .ok_or_else(|| format!("Delay expects number on {}.duration", node.id))?;
                     if !duration.is_finite() || duration < 0.0 {
@@ -256,7 +377,9 @@ impl<'a> Executor<'a> {
                     let duration = checked_duration(duration)?;
                     if !duration.is_zero() {
                         execution.delay_remaining = Some(duration);
-                        ctx.scheduled_delays.push(duration);
+                        if ctx.scheduled_delays.len() < MAX_RECORDS {
+                            ctx.scheduled_delays.push(duration);
+                        }
                         return Ok(FlowStatus::Delayed(duration));
                     }
                     continue;
@@ -278,10 +401,12 @@ impl<'a> Executor<'a> {
         node_id: &NodeId,
         ctx: &mut ExecutionContext,
     ) -> Result<Value, String> {
+        ctx.budget.step()?;
         if ctx.call_stack.is_empty() {
             self.graph.validate()?;
+            ctx.cache.clear();
         }
-        if ctx.call_stack.len() >= 64 || ctx.call_stack.contains(node_id) {
+        if ctx.budget.depth >= 64 || ctx.call_stack.contains(node_id) {
             return Err("data evaluation cycle or depth limit exceeded".into());
         }
         let node = self
@@ -295,7 +420,9 @@ impl<'a> Executor<'a> {
             .cloned()
             .unwrap_or_else(|| "out".into());
 
-        if let Some(v) = ctx.cache.get(&(node_id.clone(), out_pin.clone())) {
+        if self.cacheable.contains(node_id)
+            && let Some(v) = ctx.cache.get(&(node_id.clone(), out_pin.clone()))
+        {
             return Ok(v.clone());
         }
 
@@ -344,20 +471,39 @@ impl<'a> Executor<'a> {
         ctx.call_stack.push(node_id.clone());
         let mut inspected_inputs: HashMap<String, Value> = HashMap::new();
 
+        ctx.budget.depth += 1;
         let result = self.eval_node_inner(node, ctx, &mut inspected_inputs);
+        ctx.budget.depth -= 1;
 
         ctx.call_stack.pop();
 
         if let Ok(ref val) = result {
-            ctx.cache
-                .insert((node_id.clone(), out_pin.clone()), val.clone());
-            ctx.log.push(ExecutionRecord {
-                timestamp: SystemTime::now(),
-                node_id: node_id.clone(),
-                inputs: inspected_inputs.clone(),
-                output_pin: out_pin.clone(),
-                output: val.clone(),
-            });
+            check_value_size(value_bytes(val))?;
+            if self.cacheable.contains(node_id) {
+                ctx.budget.retain(
+                    value_bytes(val)
+                        .saturating_add(node_id.len())
+                        .saturating_add(out_pin.len()),
+                )?;
+                ctx.cache
+                    .insert((node_id.clone(), out_pin.clone()), val.clone());
+            }
+            if ctx.log.len() < MAX_RECORDS {
+                let bytes = inspected_inputs.iter().fold(
+                    value_bytes(val)
+                        .saturating_add(node_id.len())
+                        .saturating_add(out_pin.len()),
+                    |n, (key, v)| n.saturating_add(key.len()).saturating_add(value_bytes(v)),
+                );
+                ctx.budget.retain(bytes)?;
+                ctx.log.push(ExecutionRecord {
+                    timestamp: SystemTime::now(),
+                    node_id: node_id.clone(),
+                    inputs: inspected_inputs.clone(),
+                    output_pin: out_pin.clone(),
+                    output: val.clone(),
+                });
+            }
             if let Some(dbg) = self.debugger {
                 dbg.on_node_executed(node_id, val);
             }
@@ -432,6 +578,8 @@ impl<'a> Executor<'a> {
                     .ok_or_else(|| "Loop count must be int".to_string())?;
                 let mut last = Value::None;
                 for _ in 0..iterations {
+                    ctx.budget.step()?;
+                    ctx.cache.clear();
                     last = self.read_input(node, "body", ctx, inspected_inputs)?;
                 }
                 Ok(last)
@@ -451,6 +599,8 @@ impl<'a> Executor<'a> {
                 ..
             } => {
                 let mut sub_ctx = ExecutionContext::new();
+                sub_ctx.run_id = ctx.run_id;
+                sub_ctx.budget = ctx.budget.clone();
                 for (local_pin, remote_input) in input_map.iter() {
                     let value = self.read_input(node, local_pin, ctx, inspected_inputs)?;
                     sub_ctx.inputs.insert(remote_input.clone(), value);
@@ -458,30 +608,55 @@ impl<'a> Executor<'a> {
                 let mut sub_executor = Executor::new(graph.as_ref());
                 let value = sub_executor.eval_node(entry, &mut sub_ctx)?;
                 // Propagate log for replay
-                ctx.log.extend(sub_ctx.log);
-                ctx.console_messages.extend(sub_ctx.console_messages);
-                ctx.screen_messages.extend(sub_ctx.screen_messages);
+                ctx.log.extend(
+                    sub_ctx
+                        .log
+                        .into_iter()
+                        .take(MAX_RECORDS.saturating_sub(ctx.log.len())),
+                );
+                ctx.console_messages.extend(
+                    sub_ctx
+                        .console_messages
+                        .into_iter()
+                        .take(MAX_RECORDS.saturating_sub(ctx.console_messages.len())),
+                );
+                ctx.screen_messages.extend(
+                    sub_ctx
+                        .screen_messages
+                        .into_iter()
+                        .take(MAX_RECORDS.saturating_sub(ctx.screen_messages.len())),
+                );
                 Ok(value)
             }
             NodeKind::Output { name, .. } => {
                 let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                check_value_size(value_bytes(&value))?;
+                ctx.budget
+                    .retain(value_bytes(&value).saturating_add(name.len()))?;
                 ctx.outputs.insert(name.clone(), value.clone());
                 Ok(value)
             }
             NodeKind::ConsoleLog { prefix } => {
                 let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                check_value_size(
+                    value_bytes(&value).saturating_add(prefix.as_ref().map_or(0, String::len)),
+                )?;
                 let msg = match prefix {
                     Some(prefix) => format!("{}{}", prefix, value.to_string_lossy()),
                     None => value.to_string_lossy(),
                 };
+                ctx.budget.retain(msg.len())?;
                 let mut stdout = io::stdout();
                 writeln!(stdout, "{}", msg).ok();
                 stdout.flush().ok();
-                ctx.console_messages.push(msg);
+                if ctx.console_messages.len() < MAX_RECORDS {
+                    ctx.console_messages.push(msg);
+                }
                 Ok(value)
             }
             NodeKind::PrintString => {
                 let value = self.read_input(node, "in", ctx, inspected_inputs)?;
+                check_value_size(value_bytes(&value))?;
                 let message = value.to_string_lossy();
                 let print_to_screen = self
                     .read_input(node, "print_to_screen", ctx, inspected_inputs)?
@@ -511,11 +686,14 @@ impl<'a> Executor<'a> {
                     _ => return Err(format!("Print String expects name on {}.key", node.id)),
                 };
                 let duration = checked_duration(duration)?;
+                ctx.budget.retain(message.len().saturating_mul(2))?;
                 if print_to_log {
                     let mut stdout = io::stdout();
                     writeln!(stdout, "{}", message).ok();
                     stdout.flush().ok();
-                    ctx.console_messages.push(message.clone());
+                    if ctx.console_messages.len() < MAX_RECORDS {
+                        ctx.console_messages.push(message.clone());
+                    }
                 }
                 if print_to_screen {
                     ctx.push_screen_message(ScreenMessage {
@@ -531,11 +709,21 @@ impl<'a> Executor<'a> {
                 let mut text = self
                     .read_input(node, "format", ctx, inspected_inputs)?
                     .to_string_lossy();
+                check_value_size(text.len())?;
                 for index in 0..*arguments {
+                    ctx.budget.step()?;
                     let value = self
                         .read_input(node, &format!("arg{index}"), ctx, inspected_inputs)?
                         .to_string_lossy();
-                    text = text.replace(&format!("{{{index}}}"), &value);
+                    let placeholder = format!("{{{index}}}");
+                    check_value_size(
+                        text.len().saturating_add(
+                            text.matches(&placeholder)
+                                .count()
+                                .saturating_mul(value.len()),
+                        ),
+                    )?;
+                    text = text.replace(&placeholder, &value);
                 }
                 Ok(Value::Str(text))
             }
@@ -546,6 +734,7 @@ impl<'a> Executor<'a> {
                 let b = self
                     .read_input(node, "b", ctx, inspected_inputs)?
                     .to_string_lossy();
+                check_value_size(a.len().saturating_add(b.len()))?;
                 Ok(Value::Str(format!("{a}{b}")))
             }
         }
@@ -580,6 +769,7 @@ impl<'a> Executor<'a> {
         } else {
             return Err(format!("pin '{}' not connected on node {}", pin, node.id));
         };
+        check_value_size(value_bytes(&value))?;
         inspected_inputs.insert(pin.to_string(), value.clone());
         Ok(value)
     }

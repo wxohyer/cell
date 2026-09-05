@@ -31,6 +31,7 @@ mod resource_operation;
 mod revision;
 mod session;
 mod session_port;
+mod session_refs;
 mod snapshot;
 mod staging;
 mod store;

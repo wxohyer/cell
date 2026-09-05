@@ -539,10 +539,14 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
                 &intent.head,
                 barrier_generation,
                 &serde_json::to_vec(&barrier_state.catalog)?,
-                &crate::managed::session_bytes(
+                &crate::session_refs::persist_for_epoch(
+                    storage,
                     &barrier_state,
                     ProjectRevision::new(barrier_generation),
-                )?,
+                    intent.head.schema_version,
+                )
+                .await?,
+                3,
             )
             .await?;
         publisher.publish(ready).await?;
@@ -772,6 +776,12 @@ mod tests {
             publication::ProjectPublisher::new(crate::staging::BorrowedStorage(session.storage()));
         let mut head = publisher.head().await.unwrap().unwrap();
         head.schema_version = 2;
+        head.session_hash = publisher
+            .store_object(
+                &crate::managed::session_bytes(session.state(), session.revision()).unwrap(),
+            )
+            .await
+            .unwrap();
         let journal_path = path(&format!(
             ".cell/publication/journal/{}.json",
             head.commit_id.as_raw()
@@ -891,7 +901,7 @@ mod tests {
                     .unwrap()
                     .unwrap()
                     .schema_version,
-                    3
+                    4
                 );
                 assert!(!pending(reopened.storage()).await.unwrap());
             }

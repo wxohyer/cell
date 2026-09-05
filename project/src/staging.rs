@@ -325,7 +325,13 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             Some(&head),
             after_revision.value(),
             &serde_json::to_vec(&after_state.catalog)?,
-            &crate::managed::session_bytes(after_state, after_revision)?,
+            &crate::session_refs::persist_for_epoch(
+                storage,
+                after_state,
+                after_revision,
+                head.schema_version,
+            )
+            .await?,
             &plan.mutations,
             &expectations,
         )

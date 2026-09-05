@@ -46,6 +46,9 @@ pub(crate) fn session_matches(
     state: &ProjectResourceState,
     revision: ProjectRevision,
 ) -> Result<bool, ProjectCommitError> {
+    if serde_json::from_slice::<serde_json::Value>(bytes)?["schema_version"] == 3 {
+        return crate::session_refs::matches(bytes, state, revision);
+    }
     let stored: SessionRecord = serde_json::from_slice(bytes)?;
     let current: SessionRecord = serde_json::from_slice(&session_bytes(state, revision)?)?;
     Ok(stored == current)
@@ -54,6 +57,9 @@ pub(crate) fn session_matches(
 pub(crate) async fn load<S: AsyncStorage>(
     storage: &S,
 ) -> Result<StoredProjectResourceState, ProjectCommitError> {
+    if crate::session_refs::pending(storage).await? {
+        return Err(conflict("draft format migration requires writer recovery"));
+    }
     if crate::domain_migration::pending(storage).await? {
         return Err(conflict(
             "domain identity migration requires writer recovery",
@@ -69,7 +75,12 @@ pub(crate) async fn load<S: AsyncStorage>(
     let Some((head, catalog, session)) = publisher.load_state().await? else {
         return Err(StorageError::NotFound(vpath(RESOURCE_STATE_PATH)?).into());
     };
-    decode_state(head.generation, &catalog, &session)
+    if head.schema_version < 4
+        && serde_json::from_slice::<serde_json::Value>(&session)?["schema_version"] == 3
+    {
+        return Err(conflict("draft references require Head epoch 4"));
+    }
+    crate::session_refs::decode(storage, head.generation, &catalog, &session).await
 }
 pub(crate) fn decode_state(
     generation: u64,
@@ -120,6 +131,9 @@ struct InstallIntent {
 pub(crate) async fn open_or_migrate<S: AsyncStorage>(
     storage: &S,
 ) -> Result<(), ProjectCommitError> {
+    if crate::session_refs::pending(storage).await? {
+        crate::session_refs::upgrade(storage).await?;
+    }
     crate::domain_migration::recover(storage).await?;
     if read_optional(storage, INTENT).await?.is_some() {
         resume(storage).await?;
@@ -127,6 +141,7 @@ pub(crate) async fn open_or_migrate<S: AsyncStorage>(
     let publisher = ProjectPublisher::new(BorrowedStorage(storage));
     if publisher.head().await?.is_some() {
         publisher.recover().await?;
+        crate::session_refs::upgrade(storage).await?;
         return Ok(());
     }
     let original = snapshot(storage).await?;
@@ -268,7 +283,11 @@ async fn install<S: AsyncStorage>(
         commit_id: SystemIdGenerator.generate(),
         generation: revision.value(),
         catalog: save_object(storage, &serde_json::to_vec(&state.catalog)?).await?,
-        session: save_object(storage, &session_bytes(state, revision)?).await?,
+        session: save_object(
+            storage,
+            &crate::session_refs::persist(storage, state, revision).await?,
+        )
+        .await?,
         backup,
         files,
         complete: false,
@@ -316,7 +335,8 @@ async fn resume<S: AsyncStorage>(storage: &S) -> Result<(), ProjectCommitError> 
     {
         return Err(conflict("new author files appeared during migration"));
     }
-    let decoded = decode_state(intent.generation, &catalog, &session)?;
+    let decoded =
+        crate::session_refs::decode(storage, intent.generation, &catalog, &session).await?;
     for revision in decoded.state.catalog.revisions.values() {
         for blob in &revision.blobs {
             let hash = blob.blob.hex();

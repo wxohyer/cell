@@ -134,7 +134,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             None
         };
         let after = ProjectHead {
-            schema_version: expected.map_or(3, |head| head.schema_version),
+            schema_version: expected.map_or(4, |head| head.schema_version),
             generation,
             commit_id: id,
             parent_hash,
@@ -184,8 +184,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(PreparedPublication(id))
     }
 
-    /// A metadata-only publication that blocks prior author-ID implementations before conversion.
-    pub(crate) async fn prepare_format_barrier(
+    pub(crate) async fn resume_metadata(
         &self,
         id: ProjectCommitId,
         expected: &ProjectHead,
@@ -193,6 +192,39 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         catalog: &[u8],
         session: &[u8],
     ) -> Result<PreparedPublication, ProjectCommitError> {
+        if self.optional(&journal_path(id)?).await?.is_none() {
+            return self
+                .prepare(id, Some(expected), generation, catalog, session, &[])
+                .await;
+        }
+        let journal = self.journal(id).await?;
+        if journal.before.as_ref() != Some(expected)
+            || journal.after.generation != generation
+            || journal.after.catalog_hash != BlobId::for_bytes(catalog)
+            || journal.after.session_hash != BlobId::for_bytes(session)
+            || !journal.targets.is_empty()
+            || journal.phase == Phase::Aborted
+        {
+            return Err(conflict("metadata publication differs from migration plan"));
+        }
+        Ok(PreparedPublication(id))
+    }
+
+    /// A metadata-only publication that blocks prior author-ID implementations before conversion.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_format_barrier(
+        &self,
+        id: ProjectCommitId,
+        expected: &ProjectHead,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        epoch: u32,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        let epoch = epoch.max(expected.schema_version);
+        if !(3..=4).contains(&epoch) {
+            return Err(conflict("unsupported format barrier epoch"));
+        }
         let ready = if self.optional(&journal_path(id)?).await?.is_some() {
             PreparedPublication(id)
         } else {
@@ -211,13 +243,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 "domain format barrier does not match its durable plan",
             ));
         }
-        if journal.after.schema_version != 3 {
+        if journal.after.schema_version != epoch {
             if journal.phase != Phase::Prepared {
                 return Err(conflict(
                     "format barrier was published with the wrong epoch",
                 ));
             }
-            journal.after.schema_version = 3;
+            journal.after.schema_version = epoch;
             self.write_journal(&journal).await?;
         }
         Ok(ready)
@@ -465,7 +497,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if !(2..=3).contains(&head.schema_version) {
+        if !(2..=4).contains(&head.schema_version) {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())
@@ -551,7 +583,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             Err(error) => Err(error.into()),
         }
     }
-    async fn store_object(&self, bytes: &[u8]) -> Result<BlobId, ProjectCommitError> {
+    pub(crate) async fn store_object(&self, bytes: &[u8]) -> Result<BlobId, ProjectCommitError> {
         let hash = BlobId::for_bytes(bytes);
         let target = object_path(hash)?;
         if let Some(existing) = self.optional(&target).await? {
@@ -565,7 +597,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         }
         Ok(hash)
     }
-    async fn object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
+    pub(crate) async fn object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
         let bytes = self
             .storage
             .read_async(&object_path(hash)?, &OperationContext::default())

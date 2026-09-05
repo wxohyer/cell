@@ -6,7 +6,7 @@
 ## 发布与读取
 
 `ProjectResourceSession` 以 `project://.cell/HEAD.json` 为唯一发布指针。
-新建 Head 使用格式版本 3（作者身份屏障），仍支持读取版本 2；它记录单调 generation、commit_id、父 Head 摘要、Catalog 摘要和 Session 摘要。
+新建 Head 使用格式版本 4（草稿引用屏障），仍支持读取版本 2/3；它记录单调 generation、commit_id、父 Head 摘要、Catalog 摘要和 Session 摘要。
 Catalog 与 Session 分别存于 `.cell/publication/objects/<sha256>`，Session 不再内嵌 Catalog。
 读取验证对象摘要、Session generation 与 Catalog/项目不变量；只读读取不执行恢复写入。
 
@@ -65,6 +65,7 @@ schema_version 0 的屏障，不能继续作为权威状态使用。旧版本应
 外部内容诊断；不会通过迁移悄悄覆盖作者文件。
 
 UI/Blueprint 的数字 ID 升级和项目级历史屏障见[领域格式迁移](project-domain-migration.md)。
-Head 版本独立于 Catalog/Session schema 2 和 manifest format_version 2。
+Head 版本独立于 Catalog schema 2、Session schema 2/3 和 manifest format_version 2。
+Session 3 的草稿对象引用与 Head 4 迁移见 [ADR 0024](../adr/0024-draft-object-references.md)。
 
 外部作者文件的观察、接收和并发边界见[外改接收协议](project-external-changes.md)。

@@ -170,9 +170,7 @@ mod tests {
 
     fn has_widget_type<T: 'static>(scene: &UiScene, id: WidgetId) -> bool {
         scene
-            .with_widget(id, |widget| {
-                widget.as_any().downcast_ref::<T>().is_some()
-            })
+            .with_widget(id, |widget| widget.as_any().downcast_ref::<T>().is_some())
             .unwrap_or(false)
     }
 
@@ -182,16 +180,31 @@ mod tests {
         let scene = demo.declarative.runtime().scene();
 
         assert!(has_widget_type::<eui::SizeBox>(&scene, demo.ids.root));
-        assert!(has_widget_type::<eui::DockPanel>(&scene, demo.ids.shell_dock));
+        assert!(has_widget_type::<eui::DockPanel>(
+            &scene,
+            demo.ids.shell_dock
+        ));
         assert!(has_widget_type::<eui::VBox>(&scene, demo.ids.sidebar_vbox));
         assert!(has_widget_type::<eui::HBox>(&scene, demo.ids.linear_hbox));
         assert!(has_widget_type::<eui::VBox>(&scene, demo.ids.linear_vbox));
-        assert!(has_widget_type::<eui::GridPanel>(&scene, demo.ids.grid_panel));
-        assert!(has_widget_type::<eui::UniformGridPanel>(&scene, demo.ids.uniform_grid));
-        assert!(has_widget_type::<eui::SizeBox>(&scene, demo.ids.size_box_demo));
+        assert!(has_widget_type::<eui::GridPanel>(
+            &scene,
+            demo.ids.grid_panel
+        ));
+        assert!(has_widget_type::<eui::UniformGridPanel>(
+            &scene,
+            demo.ids.uniform_grid
+        ));
+        assert!(has_widget_type::<eui::SizeBox>(
+            &scene,
+            demo.ids.size_box_demo
+        ));
         assert!(has_widget_type::<eui::Panel>(&scene, demo.ids.scroll_panel));
         assert!(has_widget_type::<eui::Canvas>(&scene, demo.ids.canvas_demo));
-        assert!(has_widget_type::<eui::TabView>(&scene, demo.ids.layout_tabs));
+        assert!(has_widget_type::<eui::TabView>(
+            &scene,
+            demo.ids.layout_tabs
+        ));
     }
 
     #[test]

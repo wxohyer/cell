@@ -1215,7 +1215,11 @@ impl PlaygroundUi {
         let dome_radius = self.current_dome_radius;
         let dome_radius_label = self.dome_radius_label;
         if let Some(panel) = self.root_panel() {
-            Self::set_label_text(panel, dome_radius_label, format!("穹顶半径：{dome_radius:.0}"));
+            Self::set_label_text(
+                panel,
+                dome_radius_label,
+                format!("穹顶半径：{dome_radius:.0}"),
+            );
         }
     }
 
@@ -1290,7 +1294,10 @@ impl PlaygroundUi {
     }
 
     fn update_skybox_button(&mut self) {
-        let source = self.current_skybox_label.clone().unwrap_or_else(|| "默认".to_string());
+        let source = self
+            .current_skybox_label
+            .clone()
+            .unwrap_or_else(|| "默认".to_string());
         let skybox_label = self.current_skybox.label();
         let text = format!("天空盒：{skybox_label} ({source})");
         let button_id = self.skybox_button;

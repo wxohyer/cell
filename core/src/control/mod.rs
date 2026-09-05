@@ -30,7 +30,7 @@ pub use request::{
     ControlEvent, ControlEventKind, ControlOperation, ControlPayload, ControlRequest,
     ControlResponse, ControlStatus, HistoryEntry, RequestId,
 };
-pub use service::{ControlConfig, ControlHandle, ControlService};
+pub use service::{ControlConfig, ControlHandle, ControlService, SubmittedRequest};
 pub use value::{ControlValue, ValueConstraints, ValueKind};
 pub use variable::{VariableChange, VariableSnapshot, VariableSpec};
 pub use view::{ControlEntryView, ControlValueView, ControlVariableSpecView, ControlVariableView};
@@ -60,6 +60,9 @@ pub enum ControlError {
     Handler(String),
     Disconnected,
     Redacted,
+    QueueFull,
+    RequestTooLarge,
+    Cancelled,
 }
 
 impl std::fmt::Display for ControlError {
@@ -83,6 +86,9 @@ impl std::fmt::Display for ControlError {
             | Self::ReadOnly(message)
             | Self::Handler(message) => f.write_str(message),
             Self::Disconnected => f.write_str("control service is no longer available"),
+            Self::QueueFull => f.write_str("control request queue is full"),
+            Self::RequestTooLarge => f.write_str("control request exceeds the byte limit"),
+            Self::Cancelled => f.write_str("control request cancelled before execution"),
             Self::Redacted => f.write_str("sensitive operation failed: <redacted>"),
             Self::UnsupportedSchema { expected, actual } => write!(
                 f,

@@ -15,7 +15,10 @@
 
 `ControlService` 是每个应用运行实例拥有的服务，不是全局单例。注册表和请求执行位于
 应用更新线程；其它线程或远程适配器通过 `ControlHandle` 提交请求，宿主在安全点调用
-`process_pending`。
+`process_pending`。队列默认最多 256 条/1 MiB，单请求最多 16 KiB；满载时 `submit`
+立即返回 `QueueFull`。`submit_cancellable` 支持执行前取消，每次安全点默认处理最多
+64 条/2 ms，也可使用 `process_pending_with_budget`。同步命令一旦开始不会被抢占，
+处理器仍须及时返回。
 
 ```rust
 use cell_core::control::{

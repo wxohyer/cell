@@ -48,3 +48,7 @@
 - R5：Skeleton 通过 try_new 校验并按独立拓扑顺序求值，保留蒙皮索引；glTF 层级
   迭代校验并传播领域错误。animation/gltf 的 13 项测试及 wasm32 feature 检查通过，
   包含真实 glTF JSON 导入、父关节后置和循环拒绝；渲染窗口验证仍待 I7。
+
+- R4b：Control 队列限制请求数、累计排队字节和单请求大小；try_send 过载返回、排队取消、
+  分帧条数/时间预算与预留字节释放回归通过。core/console/cell_eui_console 共 46 项测试
+  通过，wasm32 检查通过。已开始的同步处理器不被抢占，宿主需保持其及时返回。

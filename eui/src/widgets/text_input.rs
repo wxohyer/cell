@@ -9,8 +9,9 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        EventContext, EventState, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
-        UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+        EventContext, EventState, PointerEventKind, SemanticsRole, TextEditState, UiEvent,
+        UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+        WidgetUpdate,
     },
 };
 use crate::{
@@ -313,7 +314,7 @@ impl TextInput {
         }
 
         if self.focused
-            && let Some(edit) = interaction.text_edit
+            && let Some(mut edit) = interaction.text_edit
         {
             if let Some(preedit) = edit.preedit.as_ref()
                 && self.preedit != *preedit
@@ -330,13 +331,14 @@ impl TextInput {
                     .map(|selection| self.text[selection].to_owned());
             }
             if self.read_only {
+                self.apply_navigation(&edit);
                 return event;
             }
             if edit.cut && self.delete_selection() {
                 event.changed = true;
                 self.dirty = true;
             }
-            if let Some(mut insert) = edit.insert {
+            if let Some(mut insert) = edit.insert.take() {
                 self.preedit.clear();
                 if !self.multiline {
                     insert.retain(|ch| ch != '\n');
@@ -376,31 +378,7 @@ impl TextInput {
                 }
             }
 
-            for _ in 0..edit.move_left {
-                if self.collapse_selection(false) || self.move_cursor_left() {
-                    self.dirty = true;
-                }
-            }
-
-            for _ in 0..edit.move_right {
-                if self.collapse_selection(true) || self.move_cursor_right() {
-                    self.dirty = true;
-                }
-            }
-
-            if edit.move_to_start {
-                self.selection_anchor = None;
-                if self.set_cursor_internal(0) {
-                    self.dirty = true;
-                }
-            }
-
-            if edit.move_to_end {
-                self.selection_anchor = None;
-                if self.set_cursor_internal(self.text.len()) {
-                    self.dirty = true;
-                }
-            }
+            self.apply_navigation(&edit);
 
             if edit.submit {
                 if self.multiline {
@@ -416,6 +394,34 @@ impl TextInput {
         }
 
         event
+    }
+
+    fn apply_navigation(&mut self, edit: &TextEditState) {
+        for _ in 0..edit.move_left {
+            if self.collapse_selection(false) || self.move_cursor_left() {
+                self.dirty = true;
+            }
+        }
+
+        for _ in 0..edit.move_right {
+            if self.collapse_selection(true) || self.move_cursor_right() {
+                self.dirty = true;
+            }
+        }
+
+        if edit.move_to_start {
+            self.selection_anchor = None;
+            if self.set_cursor_internal(0) {
+                self.dirty = true;
+            }
+        }
+
+        if edit.move_to_end {
+            self.selection_anchor = None;
+            if self.set_cursor_internal(self.text.len()) {
+                self.dirty = true;
+            }
+        }
     }
 
     fn cursor_from_pointer(&self, position: Vec2) -> usize {

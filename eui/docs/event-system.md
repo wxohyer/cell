@@ -79,6 +79,7 @@ TextInput 在 Cancel 和失焦时终止拖选，下一次 Down 重新建立选�
 - 焦点有效性、TabIndex 顺序和 scope 包含关系读取 Scene 的稳定 Widget 索引，不再为每次
   验证递归扫描或按具体控件类型判断 enabled/visible。
 - 文本输入由当前逻辑焦点控件消费，焦点描边只读取 `focus_visible`。
+- TextInput 的 readonly 允许左右键、Home/End、选择与复制；插入、删除、剪切删除和提交不会修改或提交文本。
 - 光标位置依据实际字体测量结果计算，不使用固定字符宽度。
 - IME preedit 只进入组合文字视觉状态，Commit 才写入值；Copy/Cut/Paste 通过平台宿主
 读写剪贴板，EUI 本身不依赖桌面剪贴板 API。

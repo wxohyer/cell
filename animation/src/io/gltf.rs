@@ -17,6 +17,10 @@ pub enum GltfError {
     Import(#[from] gltf::Error),
     #[error("skin is missing inverse bind matrix data")]
     MissingInverseBindData,
+    #[error("invalid skeleton: {0}")]
+    Skeleton(#[from] crate::skeletal::SkeletonError),
+    #[error("glTF node hierarchy contains multiple parents or a cycle")]
+    InvalidHierarchy,
     #[error("inverse bind count mismatch: expected {expected}, got {actual}")]
     InverseBindCountMismatch { expected: usize, actual: usize },
 }
@@ -46,7 +50,7 @@ pub fn load_skins_from_document(
     if nodes.is_empty() {
         return Ok(Vec::new());
     }
-    let parent_map = build_parent_map(document);
+    let parent_map = build_parent_map(document)?;
 
     let mut results = Vec::new();
     for skin in document.skins() {
@@ -84,7 +88,7 @@ pub fn load_skins_from_document(
             });
         }
 
-        let skeleton = Skeleton::new(joints, rest_pose, joint_nodes.clone());
+        let skeleton = Skeleton::try_new(joints, rest_pose, joint_nodes.clone())?;
         let animations = load_animations_for_skin(document, buffers, &node_to_joint)?;
 
         results.push(LoadedSkin {
@@ -113,7 +117,8 @@ fn load_animations_for_skin(
             let Some(joint_index) = node_to_joint.get(node_index).and_then(|v| *v) else {
                 continue;
             };
-            let reader = channel.reader(|buffer| Some(&buffers[buffer.index()]));
+            let reader =
+                channel.reader(|buffer| buffers.get(buffer.index()).map(|data| data.0.as_slice()));
             let Some(inputs) = reader.read_inputs() else {
                 continue;
             };
@@ -179,7 +184,8 @@ fn read_inverse_bind_matrices(
     joint_count: usize,
 ) -> Result<Vec<Mat4>, GltfError> {
     if skin.inverse_bind_matrices().is_some() {
-        let reader = skin.reader(|buffer| Some(&buffers[buffer.index()]));
+        let reader =
+            skin.reader(|buffer| buffers.get(buffer.index()).map(|data| data.0.as_slice()));
         let matrices = reader
             .read_inverse_bind_matrices()
             .ok_or(GltfError::MissingInverseBindData)?
@@ -206,21 +212,28 @@ fn mat4_from_array(matrix: [[f32; 4]; 4]) -> Mat4 {
     )
 }
 
-fn build_parent_map(document: &Document) -> Vec<Option<usize>> {
-    let mut parents = vec![None; document.nodes().len()];
-    for scene in document.scenes() {
-        for node in scene.nodes() {
-            assign_parent(node, None, &mut parents);
+fn build_parent_map(document: &Document) -> Result<Vec<Option<usize>>, GltfError> {
+    let count = document.nodes().len();
+    let mut parents = vec![None; count];
+    let mut children = vec![Vec::new(); count];
+    for node in document.nodes() {
+        for child in node.children() {
+            if parents[child.index()].replace(node.index()).is_some() {
+                return Err(GltfError::InvalidHierarchy);
+            }
+            children[node.index()].push(child.index());
         }
     }
-    parents
-}
-
-fn assign_parent(node: gltf::Node, parent: Option<usize>, parents: &mut [Option<usize>]) {
-    parents[node.index()] = parent;
-    for child in node.children() {
-        assign_parent(child, Some(node.index()), parents);
+    let mut ready: Vec<_> = (0..count).filter(|&i| parents[i].is_none()).collect();
+    let mut visited = 0;
+    while let Some(index) = ready.pop() {
+        visited += 1;
+        ready.extend(children[index].iter().copied());
     }
+    if visited != count {
+        return Err(GltfError::InvalidHierarchy);
+    }
+    Ok(parents)
 }
 
 fn find_parent_joint(
@@ -241,6 +254,18 @@ fn find_parent_joint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gltf_joint_order_and_invalid_hierarchy_use_checked_construction() {
+        let asset = gltf::Gltf::from_slice(br#"{"asset":{"version":"2.0"},"nodes":[{"translation":[2,0,0]},{"translation":[3,0,0],"children":[0]}],"skins":[{"joints":[0,1]}]}"#).unwrap();
+        let skins = load_skins_from_document(&asset.document, &[]).unwrap();
+        assert_eq!(skins[0].skeleton.rest_skinning_matrices()[0][3][0], 5.0);
+        let cyclic = gltf::Gltf::from_slice(br#"{"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[0]}],"skins":[{"joints":[0,1]}]}"#).unwrap();
+        assert!(matches!(
+            load_skins_from_document(&cyclic.document, &[]),
+            Err(GltfError::InvalidHierarchy)
+        ));
+    }
 
     #[test]
     fn document_without_scene_nodes_has_no_skins() {

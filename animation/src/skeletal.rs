@@ -30,20 +30,73 @@ pub struct Joint {
     pub inverse_bind: Mat4,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkeletonError {
+    LengthMismatch,
+    DuplicateNode,
+    InvalidParent,
+    Cycle,
+}
+impl std::fmt::Display for SkeletonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid skeleton: {self:?}")
+    }
+}
+impl std::error::Error for SkeletonError {}
+
 #[derive(Clone, Debug)]
 pub struct Skeleton {
     joints: Vec<Joint>,
     rest_pose: Vec<JointPose>,
     joint_nodes: Vec<usize>,
+    evaluation_order: Vec<usize>,
 }
 
 impl Skeleton {
-    pub fn new(joints: Vec<Joint>, rest_pose: Vec<JointPose>, joint_nodes: Vec<usize>) -> Self {
-        Self {
+    pub fn try_new(
+        joints: Vec<Joint>,
+        rest_pose: Vec<JointPose>,
+        joint_nodes: Vec<usize>,
+    ) -> Result<Self, SkeletonError> {
+        let count = joints.len();
+        if rest_pose.len() != count || joint_nodes.len() != count {
+            return Err(SkeletonError::LengthMismatch);
+        }
+        if joint_nodes
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != count
+        {
+            return Err(SkeletonError::DuplicateNode);
+        }
+        let mut children = vec![Vec::new(); count];
+        let mut ready = Vec::new();
+        for (index, joint) in joints.iter().enumerate() {
+            if let Some(parent) = joint.parent {
+                if parent >= count || parent == index {
+                    return Err(SkeletonError::InvalidParent);
+                }
+                children[parent].push(index);
+            } else {
+                ready.push(index);
+            }
+        }
+        let mut evaluation_order = Vec::with_capacity(count);
+        while let Some(index) = ready.pop() {
+            evaluation_order.push(index);
+            ready.extend(children[index].iter().copied());
+        }
+        if evaluation_order.len() != count {
+            return Err(SkeletonError::Cycle);
+        }
+        Ok(Self {
             joints,
             rest_pose,
             joint_nodes,
-        }
+            evaluation_order,
+        })
     }
 
     pub fn joint_count(&self) -> usize {
@@ -80,7 +133,9 @@ impl Skeleton {
     pub fn compute_global_matrices(&self, local: &[JointPose], out: &mut [Mat4]) {
         assert_eq!(local.len(), self.joints.len());
         assert_eq!(out.len(), self.joints.len());
-        for (index, (joint, pose)) in self.joints.iter().zip(local.iter()).enumerate() {
+        for &index in &self.evaluation_order {
+            let joint = &self.joints[index];
+            let pose = &local[index];
             let local_mat = pose.to_mat4();
             let global = if let Some(parent) = joint.parent {
                 out[parent].mul_mat4(&local_mat)
@@ -293,4 +348,54 @@ fn sample_quat(keys: &[Key<Quat>], time: f32, default: Quat) -> Quat {
         }
     }
     keys[keys.len() - 1].v
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    fn joints(parents: &[Option<usize>]) -> Vec<Joint> {
+        parents
+            .iter()
+            .map(|&parent| Joint {
+                name: None,
+                parent,
+                inverse_bind: Mat4::IDENTITY,
+            })
+            .collect()
+    }
+    #[test]
+    fn parent_after_child_preserves_skin_indices() {
+        let mut child = JointPose::identity();
+        child.translation = Vec3::new(2.0, 0.0, 0.0);
+        let mut parent = JointPose::identity();
+        parent.translation = Vec3::new(3.0, 0.0, 0.0);
+        let skeleton =
+            Skeleton::try_new(joints(&[Some(1), None]), vec![child, parent], vec![10, 20]).unwrap();
+        let matrices = skeleton.rest_skinning_matrices();
+        assert_eq!(matrices[0][3][0], 5.0);
+        assert_eq!(matrices[1][3][0], 3.0);
+        assert_eq!(skeleton.joint_nodes(), [10, 20]);
+    }
+    #[test]
+    fn invalid_skeletons_are_rejected_at_construction() {
+        for parents in [
+            vec![Some(1), Some(0)],
+            vec![Some(0), None],
+            vec![Some(9), None],
+        ] {
+            assert!(
+                Skeleton::try_new(joints(&parents), vec![JointPose::identity(); 2], vec![0, 1])
+                    .is_err()
+            );
+        }
+        assert!(Skeleton::try_new(joints(&[None]), vec![], vec![0]).is_err());
+        assert!(
+            Skeleton::try_new(
+                joints(&[None, None]),
+                vec![JointPose::identity(); 2],
+                vec![0, 0]
+            )
+            .is_err()
+        );
+    }
 }

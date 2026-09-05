@@ -1,0 +1,149 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EntryGesture {
+    SelectionChanged,
+    Activated,
+    ContextRequested,
+    Expanded,
+    Collapsed,
+}
+
+impl EntryGesture {
+    fn from_ui(kind: UiActionKind) -> Option<Self> {
+        match kind {
+            UiActionKind::SelectionChanged => Some(Self::SelectionChanged),
+            UiActionKind::Activated => Some(Self::Activated),
+            UiActionKind::ContextRequested => Some(Self::ContextRequested),
+            UiActionKind::Expanded => Some(Self::Expanded),
+            UiActionKind::Collapsed => Some(Self::Collapsed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ContextCommand {
+    Rename,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum BrowserIntent {
+    CancelRename,
+    SubmitRename {
+        target: ProjectBrowserEntryRef,
+        name: String,
+    },
+    ContextCommand {
+        target: Option<ProjectBrowserEntryRef>,
+        command: Option<ContextCommand>,
+    },
+    TreeEntry {
+        entry: ProjectBrowserEntryRef,
+        gesture: EntryGesture,
+        expanded: Vec<ProjectBrowserLocation>,
+    },
+    AssetEntry {
+        entry: ProjectBrowserEntryRef,
+        gesture: EntryGesture,
+        selected: Vec<ProjectBrowserEntryRef>,
+    },
+    LocationSelected(ProjectBrowserLocation),
+    Maximize(bool),
+    Refresh,
+    StateChanged,
+}
+
+impl ProjectBrowser {
+    /// Decode widget IDs and values without changing browser state.
+    pub(super) fn intent_from_ui(&self, action: &UiAction) -> Option<BrowserIntent> {
+        if action.source == self.rename_input.id() {
+            return match (&action.kind, &action.value) {
+                (UiActionKind::Cancelled, _) => Some(BrowserIntent::CancelRename),
+                (UiActionKind::Submitted, UiActionValue::Text(name)) => {
+                    Some(BrowserIntent::SubmitRename {
+                        target: self.rename_target.clone()?,
+                        name: name.clone(),
+                    })
+                }
+                _ => None,
+            };
+        }
+        if action.source == self.context_menu.id() && action.kind == UiActionKind::SelectionChanged
+        {
+            let selected = match &action.value {
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::StableId(id)),
+                    ..
+                } => Some(*id),
+                _ => None,
+            };
+            let command = if selected == Some(self.context_rename) {
+                Some(ContextCommand::Rename)
+            } else if selected == Some(self.context_delete) {
+                Some(ContextCommand::Delete)
+            } else {
+                None
+            };
+            return Some(BrowserIntent::ContextCommand {
+                target: self.context_target.clone(),
+                command,
+            });
+        }
+        if action.source == self.source_tree().id() {
+            let entry = self
+                .tree_entries
+                .get(&selection_key(&action.value)?)?
+                .clone();
+            return Some(BrowserIntent::TreeEntry {
+                entry,
+                gesture: EntryGesture::from_ui(action.kind)?,
+                expanded: self
+                    .source_tree()
+                    .state()
+                    .expanded_keys
+                    .iter()
+                    .filter_map(|key| self.tree_locations.get(key).cloned())
+                    .collect(),
+            });
+        }
+        if action.source == self.asset_view().id() {
+            let source_id = self.state.current_location.as_ref()?.source_id.clone();
+            return Some(BrowserIntent::AssetEntry {
+                entry: ProjectBrowserEntryRef {
+                    source_id: source_id.clone(),
+                    entry_key: selection_key(&action.value)?,
+                },
+                gesture: EntryGesture::from_ui(action.kind)?,
+                selected: self
+                    .asset_view()
+                    .selected_keys
+                    .iter()
+                    .map(|entry_key| ProjectBrowserEntryRef {
+                        source_id: source_id.clone(),
+                        entry_key: entry_key.clone(),
+                    })
+                    .collect(),
+            });
+        }
+        if action.source == self.id {
+            return match (&action.kind, &action.value) {
+                (UiActionKind::SelectionChanged, _) => {
+                    let location = self.state.current_location.as_ref()?;
+                    (location.entry_key == selection_key(&action.value)?)
+                        .then(|| BrowserIntent::LocationSelected(location.clone()))
+                }
+                (UiActionKind::ViewChanged, UiActionValue::Bool(maximized)) => {
+                    Some(BrowserIntent::Maximize(*maximized))
+                }
+                (UiActionKind::Activated, UiActionValue::Text(value)) if value == "refresh" => {
+                    Some(BrowserIntent::Refresh)
+                }
+                (UiActionKind::ViewChanged, _) => Some(BrowserIntent::StateChanged),
+                _ => None,
+            };
+        }
+        None
+    }
+}

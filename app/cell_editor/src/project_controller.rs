@@ -877,16 +877,25 @@ impl ProjectController {
 
     fn refresh(&mut self) {
         if let Some(session) = &self.session {
-            if let BrowserProjection::Directory(Some(location)) = &self.browser_projection
-                && session
-                    .current_browser_snapshot(Some(location))
-                    .is_err_and(|error| error.code() == ProjectSessionErrorCode::NotFound)
+            let mut snapshot =
+                snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
+            if matches!(
+                self.browser_projection,
+                BrowserProjection::Directory(Some(_))
+            ) && snapshot
+                .as_ref()
+                .is_err_and(|error| error.code() == ProjectSessionErrorCode::NotFound)
             {
                 // Repair the view after its directory was deleted. Mutation
                 // destinations continue to use the strict resolver.
                 self.browser_projection = BrowserProjection::Directory(None);
+                snapshot =
+                    snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
             }
-            match model_from_session_projection(session.as_ref(), &self.browser_projection) {
+            match snapshot
+                .map_err(|error| error.to_string())
+                .and_then(|snapshot| model_from_project_snapshot(session.as_ref(), &snapshot))
+            {
                 Ok(model) => self.model = model,
                 Err(error) => {
                     self.model.state = ProjectExplorerState::Error;
@@ -1515,19 +1524,34 @@ fn model_from_session(session: &dyn ProjectSessionPort) -> Result<ProjectExplore
     model_from_session_projection(session, &BrowserProjection::Full)
 }
 
+#[cfg(test)]
 fn model_from_session_projection(
     session: &dyn ProjectSessionPort,
     projection: &BrowserProjection,
 ) -> Result<ProjectExplorerModel, String> {
-    let snapshot = match projection {
+    let snapshot =
+        snapshot_from_session_projection(session, projection).map_err(|error| error.to_string())?;
+    model_from_project_snapshot(session, &snapshot)
+}
+
+fn snapshot_from_session_projection(
+    session: &dyn ProjectSessionPort,
+    projection: &BrowserProjection,
+) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+    match projection {
         BrowserProjection::Full => session.current_explorer_snapshot(),
         BrowserProjection::Directory(location) => {
             session.current_browser_snapshot(location.as_ref())
         }
     }
-    .map_err(|error| error.to_string())?;
+}
+
+fn model_from_project_snapshot(
+    session: &dyn ProjectSessionPort,
+    snapshot: &ProjectExplorerSnapshot,
+) -> Result<ProjectExplorerModel, String> {
     let mut model = explorer_model(
-        &snapshot,
+        snapshot,
         session.history_state().map_err(|error| error.to_string())?,
     );
     if session.access_mode().map_err(|error| error.to_string())? == ProjectAccessMode::ReadOnly {

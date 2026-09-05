@@ -24,9 +24,13 @@ const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(450);
 
 mod asset_view;
 mod commands;
+mod intents;
+mod layout;
 mod model;
 mod navigation;
 mod projection;
+mod reducer;
+mod render;
 
 use asset_view::ProjectAssetView;
 use model::SourceData;
@@ -317,103 +321,7 @@ impl Widget for ProjectBrowser {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.bounds = Rect::from_min_max(origin, origin + max_size);
-        let button = 26.0;
-        let gap = 2.0;
-        let y = origin.y + (self.style.header_height - button) * 0.5;
-        for index in 0..3 {
-            let x = origin.x + 6.0 + index as f32 * (button + gap);
-            self.toolbar_bounds[index] = rect_xywh(x, y, button, button);
-        }
-        for offset in 0..6 {
-            let index = 3 + offset;
-            let x = self.bounds.max.x - 6.0 - (6 - offset) as f32 * (button + gap) + gap;
-            self.toolbar_bounds[index] = rect_xywh(x, y, button, button);
-        }
-
-        self.breadcrumb_hits.clear();
-        let left = self.toolbar_bounds[2].max.x + 8.0;
-        let right = self.toolbar_bounds[3].min.x - 8.0;
-        let available = (right - left).max(0.0);
-        let crumbs = self.current_breadcrumbs();
-        let mut x = left;
-        for (index, (location, label)) in crumbs.iter().enumerate() {
-            if index > 0 {
-                x += 10.0;
-            }
-            let desired = (label.chars().count() as f32 * 6.5 + 12.0).clamp(42.0, 130.0);
-            let width = desired.min((left + available - x).max(0.0));
-            if width <= 4.0 {
-                break;
-            }
-            self.breadcrumb_hits.push((
-                rect_xywh(x, y, width, button),
-                location.clone(),
-                label.clone(),
-            ));
-            x += width;
-        }
-
-        let rename_height = if self.rename_target.is_some() {
-            30.0
-        } else {
-            0.0
-        };
-        if self.rename_target.is_some() {
-            self.rename_input.layout(
-                Vec2::new(origin.x + 8.0, origin.y + self.style.header_height + 2.0),
-                Vec2::new((max_size.x - 16.0).max(0.0), 26.0),
-            );
-        }
-        let content = Rect::from_min_max(
-            Vec2::new(
-                origin.x,
-                origin.y + self.style.header_height + rename_height,
-            ),
-            self.bounds.max,
-        );
-        match (
-            self.state.source_tree_visible,
-            self.state.asset_view_visible,
-        ) {
-            (true, true) => {
-                let source_width = self
-                    .style
-                    .source_width
-                    .min((content.width() * 0.45).max(0.0))
-                    .max(0.0);
-                self.source_bounds = Rect::from_min_max(
-                    content.min,
-                    Vec2::new(content.min.x + source_width, content.max.y),
-                );
-                self.asset_bounds = Rect::from_min_max(
-                    Vec2::new(self.source_bounds.max.x + 1.0, content.min.y),
-                    content.max,
-                );
-            }
-            (true, false) => {
-                self.source_bounds = content;
-                self.asset_bounds = zero_at(content.max);
-            }
-            (false, true) => {
-                self.source_bounds = zero_at(content.min);
-                self.asset_bounds = content;
-            }
-            (false, false) => {
-                self.source_bounds = zero_at(content.min);
-                self.asset_bounds = zero_at(content.min);
-            }
-        }
-        if self.state.source_tree_visible {
-            self.source_tree_scroll
-                .layout(self.source_bounds.min, self.source_bounds.size());
-        }
-        if self.state.asset_view_visible {
-            self.asset_scroll
-                .layout(self.asset_bounds.min, self.asset_bounds.size());
-        }
-        self.layout_dirty = false;
-        self.dirty = true;
+        self.layout_browser(origin, max_size);
     }
 
     fn bounds(&self) -> Rect {
@@ -525,123 +433,7 @@ impl Widget for ProjectBrowser {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        let header = Rect::from_min_max(
-            self.bounds.min,
-            Vec2::new(
-                self.bounds.max.x,
-                self.bounds.min.y + self.style.header_height,
-            ),
-        );
-        renderer.draw_rect(header, Some(self.style.header_background), None);
-        renderer.draw_rect(
-            rect_xywh(header.min.x, header.max.y - 1.0, header.width(), 1.0),
-            Some(self.style.border),
-            None,
-        );
-        let glyphs = ["‹", "›", "↑", "T", "A", "G", "L", "□", "↻"];
-        for (index, (bounds, glyph)) in self.toolbar_bounds.iter().copied().zip(glyphs).enumerate()
-        {
-            let active = match index {
-                3 => self.state.source_tree_visible,
-                4 => self.state.asset_view_visible,
-                5 => self.state.view_mode == ProjectBrowserViewMode::Tiles,
-                6 => self.state.view_mode == ProjectBrowserViewMode::List,
-                7 => self.state.maximized,
-                _ => false,
-            };
-            let fill = if self.pressed_toolbar == Some(index) {
-                Some(self.style.field)
-            } else if self.hovered_toolbar == Some(index) || active {
-                Some(self.style.elevated)
-            } else {
-                None
-            };
-            renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, None);
-            renderer.draw_text(
-                bounds.min + Vec2::new(7.0, 6.0),
-                glyph,
-                if self.toolbar_enabled(index) {
-                    if active {
-                        self.style.accent
-                    } else {
-                        self.style.muted
-                    }
-                } else {
-                    self.style.border
-                },
-                11.0,
-                Some((bounds.width() - 8.0).max(0.0)),
-            );
-        }
-        for (index, (bounds, _, label)) in self.breadcrumb_hits.iter().enumerate() {
-            if index > 0 {
-                renderer.draw_text(
-                    Vec2::new(bounds.min.x - 8.0, bounds.min.y + 6.0),
-                    "›",
-                    self.style.muted,
-                    10.0,
-                    Some(8.0),
-                );
-            }
-            let fill = (self.hovered_breadcrumb == Some(index)).then_some(self.style.elevated);
-            renderer.draw_rounded_rect(*bounds, CornerRadii::same(3.0), fill, None);
-            renderer.draw_text(
-                bounds.min + Vec2::new(6.0, 7.0),
-                label,
-                self.style.text,
-                10.5,
-                Some((bounds.width() - 12.0).max(0.0)),
-            );
-        }
-        let rename_height = if self.rename_target.is_some() {
-            renderer.render_widget(&self.rename_input);
-            30.0
-        } else {
-            0.0
-        };
-        if !self.state.source_tree_visible && !self.state.asset_view_visible {
-            renderer.draw_text(
-                header.min + Vec2::new(14.0, self.style.header_height + rename_height + 20.0),
-                "Source Tree 与 Asset View 均已隐藏",
-                self.style.muted,
-                11.0,
-                Some((self.bounds.width() - 28.0).max(0.0)),
-            );
-            return;
-        }
-        if let Some(message) = self.body_message() {
-            renderer.draw_text(
-                Vec2::new(
-                    self.bounds.min.x + 14.0,
-                    self.bounds.min.y + self.style.header_height + rename_height + 20.0,
-                ),
-                message,
-                self.style.muted,
-                11.0,
-                Some((self.bounds.width() - 28.0).max(0.0)),
-            );
-            return;
-        }
-        if self.state.source_tree_visible {
-            renderer.draw_rect(self.source_bounds, Some(self.style.source_background), None);
-            renderer.render_widget(&self.source_tree_scroll);
-        }
-        if self.state.asset_view_visible {
-            renderer.render_widget(&self.asset_scroll);
-        }
-        if self.state.source_tree_visible && self.state.asset_view_visible {
-            renderer.draw_rect(
-                rect_xywh(
-                    self.source_bounds.max.x,
-                    self.source_bounds.min.y,
-                    1.0,
-                    self.source_bounds.height(),
-                ),
-                Some(self.style.border),
-                None,
-            );
-        }
+        self.render_browser(renderer);
     }
 
     fn is_focusable(&self) -> bool {

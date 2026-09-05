@@ -2,6 +2,64 @@ use super::*;
 use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiModifiers, UiScene};
 
+#[test]
+fn decoding_browser_intent_does_not_mutate_state() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    browser.navigate_to(ProjectBrowserLocation {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "assets".into(),
+    });
+    let before = browser.state.clone();
+    let action = UiAction::new(browser.asset_view_id(), UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 1,
+            key: Some(UiSelectionKey::Text("robot".into())),
+        },
+    );
+    let intent = browser.intent_from_ui(&action).unwrap();
+    assert_eq!(browser.state, before);
+    let effects = browser.reduce_intent(intent);
+    assert!(matches!(&effects[0], ProjectBrowserAction::Explorer {
+        source_id, action: ProjectExplorerAction::Select { key },
+    } if source_id == "project" && key == "robot"));
+    assert_eq!(
+        browser.state.selected_entry.as_ref().unwrap().entry_key,
+        "robot"
+    );
+}
+
+#[test]
+fn reducer_rejects_stale_source_and_rename_targets() {
+    use super::intents::{BrowserIntent, EntryGesture};
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    let before = browser.state.clone();
+    assert!(
+        browser
+            .reduce_intent(BrowserIntent::AssetEntry {
+                entry: ProjectBrowserEntryRef {
+                    source_id: "library".into(),
+                    entry_key: "robot".into()
+                },
+                gesture: EntryGesture::Activated,
+                selected: Vec::new(),
+            })
+            .is_empty()
+    );
+    assert_eq!(browser.state, before);
+    let target = ProjectBrowserEntryRef {
+        source_id: "project".into(),
+        entry_key: "robot".into(),
+    };
+    assert!(browser.begin_rename(target.clone()));
+    let action = UiAction::new(browser.rename_input_id(), UiActionKind::Submitted)
+        .with_value(UiActionValue::Text("renamed.glb".into()));
+    let intent = browser.intent_from_ui(&action).unwrap();
+    browser.cancel_rename();
+    assert!(browser.reduce_intent(intent).is_empty());
+}
+
 fn item(
     key: &str,
     parent_key: Option<&str>,

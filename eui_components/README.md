@@ -147,7 +147,9 @@ F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键�
 
 Asset View 用索引计算条目几何，只绘制 viewport 与 overscan 内的条目；键盘选择会滚动到目标。
 Source 更新比较目录骨架和当前目录子项，避免无关变化重建可见视图。实现拆分为 model、projection、
-navigation、commands 和 asset_view；10k/100k 基准位于 `benches/project_browser.rs`。
+navigation、commands、intents/reducer、layout/render 和 asset_view。`UiAction` 先被只读地解释为
+带 source 身份的 Intent，再由 Reducer 校验目标、更新状态并输出应用副作用；10k/100k 基准位于
+`benches/project_browser.rs`。
 搜索、真实缩略图、用户缩放属于后续能力。Source Tree 可复用现有条目状态 Badge，但 Browser 专用的完整路径/类型 Tooltip
 与 Asset View 状态表现尚未完成。
 

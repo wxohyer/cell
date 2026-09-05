@@ -5,6 +5,8 @@ use db::AssetId;
 use serde::{Deserialize, Serialize};
 
 mod discovery;
+mod prefab;
+pub use prefab::{PrefabDocument, PrefabProjectAdapter};
 mod project_adapter;
 
 pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_root_ref};

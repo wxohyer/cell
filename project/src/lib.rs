@@ -54,7 +54,10 @@ pub use command::{
     ProjectCommandStatus, ProjectImportFile,
 };
 pub use diff::{ProjectChange, ProjectDiff};
-pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainMigration};
+pub use domain::{
+    ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainAssetReference,
+    ProjectDomainMigration,
+};
 pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,
     ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,

@@ -309,6 +309,7 @@ impl ProjectController {
             "editor-blueprint" => EditorKind::Blueprint,
             "editor-ui" => EditorKind::Ui,
             "editor-scene" => EditorKind::Scene,
+            "editor-prefab" => EditorKind::Prefab,
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
         outcome(self.active_editor_status())
@@ -1505,7 +1506,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     if session
         .registered_domain_adapter_count()
         .map_err(|error| error.to_string())?
-        == 3
+        == 4
     {
         return Ok(());
     }
@@ -1513,6 +1514,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         session.register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new())),
         session.register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new())),
         session.register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new())),
+        session.register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new())),
     ] {
         result.map_err(|error| error.to_string())?;
     }
@@ -2061,7 +2063,10 @@ mod tests {
         session
             .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
             .unwrap();
-        assert_eq!(session.registered_domain_adapter_count().unwrap(), 3);
+        session
+            .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(session.registered_domain_adapter_count().unwrap(), 4);
 
         let mut controller = ProjectController {
             model: model_from_session(session.as_ref()).unwrap(),

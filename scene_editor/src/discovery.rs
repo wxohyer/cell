@@ -153,11 +153,19 @@ fn index() -> cell_semantics::SemanticParameter {
     p.schema.minimum = Some(0.0);
     p
 }
-pub(crate) fn referenced_assets(scene: &SceneDocument) -> std::collections::BTreeSet<db::AssetId> {
-    let mut refs = std::collections::BTreeSet::new();
+pub(crate) fn referenced_assets(
+    scene: &SceneDocument,
+) -> Vec<cell_project::ProjectDomainAssetReference> {
+    let mut refs = Vec::new();
+    let mut add = |asset, expected_kind| {
+        refs.push(cell_project::ProjectDomainAssetReference {
+            asset,
+            expected_kind,
+        })
+    };
     for entity in scene.entities.values() {
         if let Some(source) = &entity.prefab_source {
-            refs.insert(source.prefab);
+            add(source.prefab, Some(db::AssetKind::Prefab));
         }
     }
     for component in scene.components.values() {
@@ -168,29 +176,35 @@ pub(crate) fn referenced_assets(scene: &SceneDocument) -> std::collections::BTre
             | C::SkinnedMeshRenderer {
                 model, materials, ..
             } => {
-                refs.insert(*model);
-                refs.extend(materials);
+                add(*model, Some(db::AssetKind::Model));
+                for id in materials {
+                    add(*id, Some(db::AssetKind::Material));
+                }
             }
             C::Animator {
                 controller, clips, ..
             } => {
-                refs.extend(controller);
-                refs.extend(clips);
+                if let Some(id) = controller {
+                    add(*id, Some(db::AssetKind::Animation));
+                }
+                for id in clips {
+                    add(*id, Some(db::AssetKind::Animation));
+                }
             }
             C::PrefabInstance {
                 prefab, overrides, ..
             } => {
-                refs.insert(*prefab);
+                add(*prefab, Some(db::AssetKind::Prefab));
                 for value in overrides {
                     if let SceneValue::Asset(id) = value.value {
-                        refs.insert(id);
+                        add(id, None);
                     }
                 }
             }
             C::Custom { properties, .. } => {
                 for value in properties.values() {
                     if let SceneValue::Asset(id) = value {
-                        refs.insert(*id);
+                        add(*id, None);
                     }
                 }
             }

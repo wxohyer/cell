@@ -35,6 +35,46 @@ impl SceneProjectAdapter {
         Ok(scene)
     }
 
+    pub(crate) fn edit_document(
+        &self,
+        asset: AssetId,
+        scene: &mut SceneDocument,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(), ProjectCommandError> {
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if request
+            .expected_revision
+            .is_some_and(|value| value != revision)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                format!(
+                    "expected Scene revision {:?}, current revision {revision}",
+                    request.expected_revision
+                ),
+            ));
+        }
+        if request.dry_run {
+            return Err(invalid(
+                "semantic dry-run must use ProjectCommandRequest.dry_run",
+            ));
+        }
+        validate_reference(asset, scene, &request.target)?;
+        let mut values: Vec<_> = request.arguments.values().collect();
+        while let Some(value) = values.pop() {
+            match value {
+                SemanticValue::Reference(reference) => validate_reference(asset, scene, reference)?,
+                SemanticValue::List(items) => values.extend(items),
+                SemanticValue::Object(items) => values.extend(items.values()),
+                _ => {}
+            }
+        }
+        apply_request(scene, request)?;
+        scene.validate().map_err(adapter_error)?;
+        Ok(())
+    }
+
     fn snapshot(
         &self,
         asset: AssetId,
@@ -79,7 +119,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     fn referenced_assets(
         &self,
         bytes: &[u8],
-    ) -> Result<std::collections::BTreeSet<AssetId>, ProjectCommandError> {
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
         Ok(crate::discovery::referenced_assets(&self.decode(bytes)?))
     }
     fn query_snapshot(
@@ -142,40 +182,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
-        if request
-            .expected_revision
-            .is_some_and(|value| value != revision)
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RevisionConflict,
-                format!(
-                    "expected Scene revision {:?}, current revision {revision}",
-                    request.expected_revision
-                ),
-            ));
-        }
-        if request.dry_run {
-            return Err(invalid(
-                "semantic dry-run must use ProjectCommandRequest.dry_run",
-            ));
-        }
         let mut scene = self.decode(bytes)?;
-        validate_reference(asset, &scene, &request.target)?;
-        let mut values: Vec<_> = request.arguments.values().collect();
-        while let Some(value) = values.pop() {
-            match value {
-                SemanticValue::Reference(reference) => {
-                    validate_reference(asset, &scene, reference)?
-                }
-                SemanticValue::List(items) => values.extend(items),
-                SemanticValue::Object(items) => values.extend(items.values()),
-                _ => {}
-            }
-        }
         let before = self.snapshot(asset, revision, &scene)?;
-        apply_request(&mut scene, request)?;
-        scene.validate().map_err(adapter_error)?;
+        self.edit_document(asset, &mut scene, revision, request)?;
         let after = self.snapshot(asset, revision + 1, &scene)?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&scene)?,

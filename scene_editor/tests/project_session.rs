@@ -770,3 +770,319 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         );
     });
 }
+
+#[test]
+fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_scene() {
+    use cell_project::{ProjectDomainQuery, ProjectErrorCode};
+    use scene_editor::PrefabProjectAdapter;
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.session
+            .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
+            .unwrap();
+        let query = ProjectDomainQuery::new(f.prefab);
+        let before = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert_eq!(before.schema.domain.as_str(), "cell.prefab");
+        assert_eq!(before.schema.operations.len(), 9);
+        assert_eq!(before.snapshot.nodes.len(), 3);
+        assert_eq!(
+            before,
+            f.session.query_domain(&f.principal, &query).await.unwrap()
+        );
+        assert!(f.session.state().working_copies.is_empty());
+        let root = before
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "prefab.entity")
+            .unwrap()
+            .reference
+            .clone();
+        let action = |target, operation: &str, arguments, revision| SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target,
+            operation: name(operation),
+            arguments,
+            expected_revision: Some(revision),
+            dry_run: false,
+        };
+        let create = ProjectCommand::ApplySemanticAction {
+            asset: f.prefab,
+            request: action(
+                root.clone(),
+                "prefab.entity_create",
+                [(name("prefab.name"), SemanticValue::Text("Child".into()))].into(),
+                0,
+            ),
+        };
+        let request = f.request(create, None);
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        let diff = plan.changes().to_vec();
+        let result = f.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.diff.changes, diff);
+        let adapter = PrefabProjectAdapter::new();
+        let bytes = f.session.state().working_copies[&f.prefab].bytes.clone();
+        let document = adapter.decode(&bytes).unwrap();
+        assert_eq!(document.scene.entities.len(), 2);
+        assert!(SceneProjectAdapter::new().decode(&bytes).is_err());
+        assert!(
+            adapter
+                .decode(&SceneProjectAdapter::new().encode(&document.scene).unwrap())
+                .is_err()
+        );
+        let mut nested = document.clone();
+        nested
+            .scene
+            .instantiate_prefab(&mut f.ids, Some(document.root), f.prefab, "Nested")
+            .unwrap();
+        assert_eq!(
+            adapter.encode(&nested).unwrap_err().code,
+            ProjectErrorCode::Unsupported
+        );
+        let child = f
+            .session
+            .query_domain(&f.principal, &query)
+            .await
+            .unwrap()
+            .snapshot
+            .nodes
+            .into_iter()
+            .find(|node| node.label == "Child")
+            .unwrap();
+        let add = ProjectCommand::ApplySemanticAction {
+            asset: f.prefab,
+            request: action(
+                child.reference,
+                "prefab.component_add",
+                [(
+                    name("prefab.component_kind"),
+                    SemanticValue::Text("camera".into()),
+                )]
+                .into(),
+                1,
+            ),
+        };
+        f.execute(add, None).await;
+        f.execute(
+            ProjectCommand::CommitWorkingCopy {
+                asset: f.prefab,
+                message: "Definition".into(),
+            },
+            None,
+        )
+        .await;
+        let saved = adapter
+            .decode(&f.session.state().working_copies[&f.prefab].bytes)
+            .unwrap();
+        let rejected = ProjectCommand::ApplySemanticAction {
+            asset: f.prefab,
+            request: action(root, "prefab.entity_delete", Default::default(), 2),
+        };
+        let rejected = f.request(rejected, None);
+        assert_eq!(
+            f.session
+                .prepare_command(&rejected)
+                .await
+                .err()
+                .unwrap()
+                .code,
+            ProjectErrorCode::Unsupported
+        );
+        let copy = f.request(
+            ProjectCommand::DuplicateAssets {
+                assets: vec![f.prefab],
+                destination: ProjectEntryRef::Project {
+                    id: f.session.state().catalog.project_id,
+                },
+            },
+            None,
+        );
+        let plan = f.session.prepare_command(&copy).await.unwrap();
+        let copied = plan.affected_assets()[0];
+        assert_eq!(
+            f.session.apply_prepared(plan).await.status,
+            ProjectCommandStatus::Applied
+        );
+        let copied_doc = adapter
+            .decode(&f.session.state().working_copies[&copied].bytes)
+            .unwrap();
+        assert_ne!(copied_doc.root, saved.root);
+        assert!(
+            copied_doc
+                .scene
+                .entities
+                .keys()
+                .all(|id| !saved.scene.entities.contains_key(id))
+        );
+        f.execute(ProjectCommand::Undo, None).await;
+        f.execute(ProjectCommand::Redo, None).await;
+        let instantiate = f.action(
+            scene_root_ref(f.scene),
+            "scene.prefab_instantiate",
+            [(
+                name("scene.prefab"),
+                SemanticValue::Text(f.prefab.to_string()),
+            )]
+            .into(),
+            0,
+        );
+        f.execute(instantiate, None).await;
+        assert!(
+            f.session
+                .state()
+                .catalog
+                .dependencies
+                .iter()
+                .any(|edge| edge.source == f.scene && edge.target == f.prefab)
+        );
+        let source_id = f.prefab;
+        let deletion = f.request(
+            ProjectCommand::DeleteEntries {
+                targets: vec![ProjectEntryRef::Asset { id: source_id }],
+            },
+            None,
+        );
+        assert!(f.session.prepare_command(&deletion).await.is_err());
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
+            .unwrap();
+        let view = reopened.query_domain(&f.principal, &query).await.unwrap();
+        assert!(view.read_only);
+        assert_eq!(
+            adapter
+                .decode(&reopened.state().working_copies[&source_id].bytes)
+                .unwrap(),
+            saved
+        );
+    });
+}
+
+#[test]
+fn scene_reference_type_permission_and_history_checks_protect_dependency_targets() {
+    use cell_project::ProjectErrorCode;
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let wrong = f.action(
+            scene_root_ref(f.scene),
+            "scene.prefab_instantiate",
+            [(
+                name("scene.prefab"),
+                SemanticValue::Text(f.model.to_string()),
+            )]
+            .into(),
+            0,
+        );
+        let wrong = f.request(wrong, None);
+        assert_eq!(
+            f.session.prepare_command(&wrong).await.err().unwrap().code,
+            ProjectErrorCode::InvalidTarget
+        );
+        assert!(f.session.state().working_copies.is_empty());
+        let command = f.action(
+            scene_root_ref(f.scene),
+            "scene.prefab_instantiate",
+            [(
+                name("scene.prefab"),
+                SemanticValue::Text(f.prefab.to_string()),
+            )]
+            .into(),
+            0,
+        );
+        f.execute(command, None).await;
+        f.execute(ProjectCommand::Undo, None).await;
+        let mut policies = f.session.state().catalog.policies.clone();
+        policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "asset.view".parse().unwrap(),
+                db::asset_scope(&f.session.state().catalog, f.prefab).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        f.session
+            .replace_policies_from_trusted_host(policies)
+            .await
+            .unwrap();
+        let state = f.session.state().clone();
+        let redo = f.request(ProjectCommand::Redo, None);
+        let result = f.session.execute(&redo).await;
+        assert_eq!(
+            result.diagnostics[0].code,
+            ProjectErrorCode::PermissionDenied
+        );
+        assert_eq!(f.session.state(), &state);
+    });
+}
+
+#[test]
+fn deletion_checks_legacy_author_references_even_when_catalog_index_is_missing() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let command = f.action(
+            scene_root_ref(f.scene),
+            "scene.prefab_instantiate",
+            [(
+                name("scene.prefab"),
+                SemanticValue::Text(f.prefab.to_string()),
+            )]
+            .into(),
+            0,
+        );
+        f.execute(command, None).await;
+        let publisher = cell_project::publication::ProjectPublisher::new(f.session.into_storage());
+        let (head, catalog, session) = publisher.load_state().await.unwrap().unwrap();
+        let mut catalog: serde_json::Value = serde_json::from_slice(&catalog).unwrap();
+        let mut session: serde_json::Value = serde_json::from_slice(&session).unwrap();
+        catalog["dependencies"] = serde_json::json!([]);
+        session["revision"] = (head.generation + 1).into();
+        let ready = publisher
+            .prepare(
+                f.ids.generate(),
+                Some(&head),
+                head.generation + 1,
+                &serde_json::to_vec(&catalog).unwrap(),
+                &serde_json::to_vec(&session).unwrap(),
+                &[],
+            )
+            .await
+            .unwrap();
+        publisher.publish(ready).await.unwrap();
+        let mut reopened = ProjectResourceSession::open(
+            publisher.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        let request = ProjectCommandRequest {
+            command_id: f.ids.generate(),
+            expected_revision: reopened.revision(),
+            principal: f.principal,
+            label: "Delete referenced definition".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::DeleteEntries {
+                targets: vec![ProjectEntryRef::Asset { id: f.prefab }],
+            },
+        };
+        assert_eq!(
+            reopened.prepare_command(&request).await.err().unwrap().code,
+            cell_project::ProjectErrorCode::InvalidTarget
+        );
+        assert!(reopened.state().catalog.assets.contains_key(&f.prefab));
+    });
+}

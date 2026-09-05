@@ -17,7 +17,7 @@ EditorRegistry 按 AssetKind 路由：
 
 - Blueprint → `BlueprintProjectAdapter`；
 - Custom(`ui`) → `UiProjectAdapter`；
-- Scene / Prefab → `SceneProjectAdapter`；
+- Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
 - 其它资源 → 通用 Asset Inspector。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于

@@ -534,7 +534,14 @@ where
             Ok(change) => change,
             Err(error) => return self.failure(&request, error),
         };
+        let change = match self.complete_domain_dependencies(&request.principal, change) {
+            Ok(change) => change,
+            Err(error) => return self.failure(&request, error),
+        };
         if let Err(error) = self.authorize_change_set(&request.principal, &change, false) {
+            return self.failure(&request, error);
+        }
+        if let Err(error) = self.check_deleted_domain_references(&change).await {
             return self.failure(&request, error);
         }
         let forward = change.forward_changes().to_vec();
@@ -581,6 +588,8 @@ where
         }
         let mut next_ids = self.ids.clone();
         let change = self.prepare_change_set(request, &mut next_ids).await?;
+        let change = self.complete_domain_dependencies(&request.principal, change)?;
+        self.check_deleted_domain_references(&change).await?;
         self.authorize_change_set(&request.principal, &change, false)?;
         self.ensure_change_epoch(&change).await?;
         if publisher
@@ -661,6 +670,8 @@ where
         }
         let mut ids = self.ids.clone();
         let prepared = self.prepare_change_set(request, &mut ids).await?;
+        let prepared = self.complete_domain_dependencies(&request.principal, prepared)?;
+        self.check_deleted_domain_references(&prepared).await?;
         self.authorize_change_set(&request.principal, &prepared, false)?;
         self.ensure_change_epoch(&prepared).await?;
         Ok(prepared)
@@ -792,12 +803,25 @@ where
                     &request.label,
                     request.merge_key.clone(),
                     adapter.as_ref(),
+                    &request.principal,
                     baseline,
                     ids,
                 )
             }
             ProjectCommand::CommitWorkingCopy { asset, .. } => {
                 let adapter = self.adapter_for(*asset)?;
+                let copy = self.state.working_copies.get(asset).ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::TargetNotFound,
+                        "working copy missing",
+                    )
+                })?;
+                let reads = crate::transaction::validate_domain_references(
+                    &self.state,
+                    &request.principal,
+                    adapter.as_ref(),
+                    &copy.bytes,
+                )?;
                 prepare_commit_working_copy(
                     &self.state,
                     *asset,
@@ -806,6 +830,7 @@ where
                     request.principal.principal(),
                     ids,
                 )
+                .map(|change| change.with_source_reads(&self.state.catalog, reads))
             }
             _ => prepare_resource_change_set(
                 &self.state,
@@ -1194,12 +1219,216 @@ where
         Ok(())
     }
 
+    async fn check_deleted_domain_references(
+        &self,
+        change: &ProjectChangeSet,
+    ) -> Result<(), ProjectCommandError> {
+        let deleted: std::collections::BTreeSet<_> = change
+            .operations()
+            .iter()
+            .filter_map(|operation| match operation {
+                crate::ProjectResourceOperation::SetAsset {
+                    id, after: None, ..
+                } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let mut remaining = 256usize * 1024 * 1024;
+        // A legacy catalog may not yet have a domain dependency index. Do not trust absence
+        // of an edge as proof that deletion is safe. This internal check returns no source data.
+        for record in self
+            .state
+            .catalog
+            .assets
+            .values()
+            .filter(|asset| !deleted.contains(&asset.id))
+        {
+            let Some(adapter) = self
+                .domain_adapters
+                .iter()
+                .find(|adapter| adapter.supports(&record.kind))
+            else {
+                continue;
+            };
+            let changed_copy =
+                change
+                    .operations()
+                    .iter()
+                    .find_map(|operation| match operation {
+                        crate::ProjectResourceOperation::SetWorkingCopy {
+                            asset, after, ..
+                        } if *asset == record.id => Some(after.as_deref()),
+                        _ => None,
+                    });
+            let cached = changed_copy.unwrap_or_else(|| self.state.working_copies.get(&record.id));
+            let bytes = if let Some(copy) = cached {
+                copy.bytes.clone()
+            } else if let Some(revision) = record.current_revision {
+                let blob = self.state.catalog.revisions[&revision]
+                    .blobs
+                    .iter()
+                    .find(|blob| blob.role == "content")
+                    .ok_or_else(|| {
+                        ProjectCommandError::new(
+                            ProjectErrorCode::InvalidTarget,
+                            "domain baseline has no content",
+                        )
+                    })?;
+                if blob.len > remaining as u64 {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "deletion dependency scan exceeds 256 MiB",
+                    ));
+                }
+                let hex = blob.blob.hex();
+                let bytes = crate::external_plan::read_optional(
+                    &self.storage,
+                    &format!(".cell/objects/{}/{hex}", &hex[..2]),
+                )
+                .await?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidTarget,
+                        "domain baseline missing",
+                    )
+                })?;
+                if bytes.len() as u64 != blob.len || db::BlobId::for_bytes(&bytes) != blob.blob {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::InvalidTarget,
+                        "domain baseline integrity mismatch",
+                    ));
+                }
+                bytes
+            } else {
+                continue;
+            };
+            remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "deletion dependency scan exceeds 256 MiB",
+                )
+            })?;
+            if adapter
+                .referenced_assets(&bytes)?
+                .iter()
+                .any(|reference| deleted.contains(&reference.asset))
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidTarget,
+                    "deletion is blocked by an active domain reference",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn referenced_state(&self, change: &ProjectChangeSet, reverse: bool) -> ProjectResourceState {
+        let mut state = self.state.clone();
+        for operation in change.operations() {
+            if let crate::ProjectResourceOperation::SetAsset { id, before, after } = operation {
+                match if reverse { before } else { after } {
+                    Some(record) => {
+                        state.catalog.assets.insert(*id, *record.clone());
+                    }
+                    None => {
+                        state.catalog.assets.remove(id);
+                    }
+                }
+            }
+        }
+        state
+    }
+
+    fn check_reference_changes(
+        &self,
+        principal: &PrincipalContext,
+        change: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<
+        Vec<(db::AssetId, String, std::collections::BTreeSet<db::AssetId>)>,
+        ProjectCommandError,
+    > {
+        let state = self.referenced_state(change, reverse);
+        let mut records = Vec::new();
+        for operation in change.operations() {
+            if let crate::ProjectResourceOperation::SetWorkingCopy {
+                asset,
+                before,
+                after,
+            } = operation
+            {
+                let Some(copy) = (if reverse { before } else { after }) else {
+                    continue;
+                };
+                let Some(record) = state.catalog.assets.get(asset) else {
+                    continue;
+                };
+                if let Some(adapter) = self
+                    .domain_adapters
+                    .iter()
+                    .find(|adapter| adapter.supports(&record.kind))
+                {
+                    let reads = crate::transaction::validate_domain_references(
+                        &state,
+                        principal,
+                        adapter.as_ref(),
+                        &copy.bytes,
+                    )?;
+                    records.push((*asset, format!("domain:{}", adapter.domain()), reads));
+                }
+            }
+        }
+        Ok(records)
+    }
+
+    fn complete_domain_dependencies(
+        &self,
+        principal: &PrincipalContext,
+        mut change: ProjectChangeSet,
+    ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        let references = self.check_reference_changes(principal, &change, false)?;
+        let before = change
+            .operations()
+            .iter()
+            .rev()
+            .find_map(|operation| match operation {
+                crate::ProjectResourceOperation::SetDependencies { after, .. } => {
+                    Some(after.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| self.state.catalog.dependencies.clone());
+        let mut after = before.clone();
+        let mut reads = std::collections::BTreeSet::new();
+        for (source, role, targets) in references {
+            after.retain(|edge| !(edge.source == source && edge.role == role));
+            after.extend(targets.iter().map(|target| db::DependencyEdge {
+                source,
+                target: *target,
+                pinned_revision: None,
+                role: role.clone(),
+            }));
+            reads.extend(targets);
+        }
+        if before != after {
+            change.append_operation(crate::ProjectResourceOperation::SetDependencies {
+                before,
+                after,
+            });
+        }
+        Ok(change.with_source_reads(&self.state.catalog, reads))
+    }
+
     fn authorize_history_change_set(
         &self,
         principal: &PrincipalContext,
         change_set: &ProjectChangeSet,
         reverse: bool,
     ) -> Result<(), ProjectCommandError> {
+        self.check_reference_changes(principal, change_set, reverse)?;
         for requirement in change_set.requirements_for_history(&self.state.catalog, reverse) {
             self.authorize_requirement(principal, &requirement)?;
         }
@@ -1212,6 +1441,7 @@ where
         change_set: &ProjectChangeSet,
         reverse: bool,
     ) -> Result<(), ProjectCommandError> {
+        self.check_reference_changes(principal, change_set, reverse)?;
         for requirement in change_set.authorization_requirements(reverse) {
             self.authorize_requirement(principal, requirement)?;
         }

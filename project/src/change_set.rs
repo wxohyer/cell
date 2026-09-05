@@ -290,6 +290,10 @@ impl ProjectChangeSet {
             "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>()})
     }
 
+    pub(crate) fn append_operation(&mut self, operation: ProjectResourceOperation) {
+        self.operations.push(operation);
+    }
+
     pub fn operations(&self) -> &[ProjectResourceOperation] {
         self.operations.operations()
     }

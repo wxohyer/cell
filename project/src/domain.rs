@@ -19,6 +19,13 @@ pub struct ProjectDomainMigration {
     pub identity_map: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectDomainAssetReference {
+    pub asset: AssetId,
+    /// None means any active asset; typed built-in slots declare their required kind.
+    pub expected_kind: Option<AssetKind>,
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
     fn operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
         Err(ProjectCommandError::new(
@@ -40,7 +47,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn referenced_assets(
         &self,
         _bytes: &[u8],
-    ) -> Result<std::collections::BTreeSet<AssetId>, ProjectCommandError> {
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
         Ok(Default::default())
     }
     fn minimum_project_epoch(&self) -> u32 {

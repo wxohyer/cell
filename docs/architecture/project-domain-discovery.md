@@ -9,9 +9,9 @@
 ProjectDomainView 包含 ProjectId、AssetId、项目/文档 revision、dirty、read_only、操作 schema
 及 SemanticSnapshot。读取顺序为当前 WorkingCopy、保存版本的校验 Blob、无副作用初始文档。
 查询不会创建草稿或推进历史。权限拒绝不返回资产名称、路径或文档内容；Scene 的类型化外部
-资产引用也检查读取权限，存在不可见引用时拒绝整个投影，不泄露部分关联元数据。
+资产引用也检查读取权限，检查活动身份、槽位类型；存在不可见引用时拒绝整个投影，不泄露部分关联元数据。
 
-UI、Blueprint、Scene 各维护操作 schema 和实际 affordance。schema 列出目标引用种类、参数
+UI、Blueprint、Scene 与独立 Prefab Definition 各维护操作 schema 和实际 affordance。schema 列出目标引用种类、参数
 类型/必需性/枚举、约束说明和可逆性。Blueprint 节点类型来自实际 Registry；未实现的
 node_explain 不作为项目写操作公开。状态相关约束仍由准备阶段验证；affordance 不是授权凭证。
 read_only 同时反映资源编辑权限、会话模式，以及宿主已观察到的租约/外改写入阻塞。

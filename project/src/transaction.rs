@@ -22,6 +22,7 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     label: &str,
     merge_key: Option<String>,
     adapter: &dyn ProjectDomainAdapter,
+    principal: &cell_permission::PrincipalContext,
     baseline: Option<Vec<u8>>,
     ids: &mut G,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
@@ -65,11 +66,26 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     }
     let applied = adapter.apply_action(asset, &before_copy.bytes, before_copy.revision, request)?;
     adapter.validate_document(&applied.bytes)?;
+    let source_reads = validate_domain_references(state, principal, adapter, &applied.bytes)?;
     let next_revision = before_copy
         .revision
         .checked_add(1)
         .ok_or_else(|| invalid("working copy revision overflow"))?;
     let mut after = state.clone();
+    let role = format!("domain:{}", adapter.domain());
+    after
+        .catalog
+        .dependencies
+        .retain(|edge| !(edge.source == asset && edge.role == role));
+    after
+        .catalog
+        .dependencies
+        .extend(source_reads.iter().map(|target| db::DependencyEdge {
+            source: asset,
+            target: *target,
+            pinned_revision: None,
+            role: role.clone(),
+        }));
     after.working_copies.insert(
         asset,
         ProjectWorkingCopy {
@@ -109,7 +125,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             affected_assets: vec![asset],
             blocking_dependents: Vec::new(),
         },
-    ))
+    )
+    .with_source_reads(&state.catalog, source_reads))
 }
 
 pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
@@ -1114,4 +1131,34 @@ fn path_conflict(path: &AssetPath) -> ProjectCommandError {
 
 fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}
+
+pub(crate) fn validate_domain_references(
+    state: &ProjectResourceState,
+    principal: &cell_permission::PrincipalContext,
+    adapter: &dyn ProjectDomainAdapter,
+    bytes: &[u8],
+) -> Result<BTreeSet<AssetId>, ProjectCommandError> {
+    let references = adapter.referenced_assets(bytes)?;
+    let mut reads = BTreeSet::new();
+    for reference in references {
+        crate::external_plan::authorize(state, principal, "asset.view", Some(reference.asset))?;
+        let record = state.catalog.assets.get(&reference.asset).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "domain reference must identify an active asset",
+            )
+        })?;
+        if reference
+            .expected_kind
+            .is_some_and(|kind| kind != record.kind)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "asset kind does not match the domain reference slot",
+            ));
+        }
+        reads.insert(reference.asset);
+    }
+    Ok(reads)
 }

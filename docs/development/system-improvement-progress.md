@@ -6,7 +6,7 @@
 ## 当前状态
 
 - I0/B1–B2：本地锁定构建、严格 Clippy、全 workspace 测试与 Chrome 门禁通过；远程 CI/Windows 执行仍待独立验收。
-- I1：已完成 S1/S2a/S3a/S4a、E1/E2、R1/R3/R4a；E5a 待完成。
+- I1：已完成 S1/S2a/S3a/S4a、E1/E2、R1/R3/R4a；E5a 已完成，E5b 独立 Definition 能力随后接入。
 - I2：实施中，生产会话已接入 Head，生命周期与 v1 迁移通过原生/浏览器回归；领域复制、外部接收和授权矩阵已实现；跨阶段与真实平台验收仍归 I7。
 - I3–I7：部分独立工作提前完成（R2/R5/A1/A2/R4b/R6/P3），其余待完成，详见下方证据。
 
@@ -207,3 +207,16 @@
 
 - Prefab 先路由到明确标注只读的 Inspector，不再声称 Scene Adapter 能编辑 Definition。
   路由回归同时检查实际 Adapter 拒绝 Prefab 类型。独立 Definition 能力在 E5b 接入后再开放。
+
+## I6 单根 Prefab Definition（E5b）
+
+- 独立 PrefabDocument/PrefabProjectAdapter 具有格式标识、固定单根和独立语义路径；
+  共享 Scene 文档操作内核，禁止嵌套/variant。cell_editor 注册并路由独立 Definition。
+- 层级/组件编辑、保存、复制、Undo/Redo/重开，Scene/Prefab 格式错配与根删除拒绝通过回归；
+  现有 Scene 实例保持 Definition AssetId/root 引用，不虚称完整树展开、传播或 Unpack。
+- E1/S3/S5 补齐类型化外部引用：准备、应用、查询和历史恢复检查读取权限与活动资产类型；
+  派生 Catalog 依赖与正文一起提交。删除还检查旧 Catalog 缺少索引时的当前作者引用，
+  有 256 MiB 扫描预算。实际应用窗口验收仍归 I7。
+
+- E5b 验证：project/scene_editor/cell_editor 共 161 项测试通过，另补旧依赖索引缺失删除
+  回归后 Scene 项目集成 9 项通过；三包严格 Clippy 和 wasm32 检查通过。

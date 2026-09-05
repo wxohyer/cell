@@ -190,9 +190,7 @@ pub(crate) async fn query<S: AsyncStorage>(
     if bytes.len() as u64 > MAX_DOCUMENT {
         return Err(budget());
     }
-    for referenced in adapter.referenced_assets(&bytes)? {
-        crate::external_plan::authorize(state, principal, "asset.view", Some(referenced))?;
-    }
+    crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
     let read_only = mode != ProjectAccessMode::Writable
         || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset.id))
             .is_err();

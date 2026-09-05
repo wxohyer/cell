@@ -58,6 +58,15 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 Pointer Cancel，再清空路径，让控件结束 pressed/dragging 状态。尚未重写状态机的控件由
 Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再自动捕获命中路径。
 
+## 祖先状态与异常结束
+
+Scene 的焦点索引使用沿祖先继承后的可见性和 enabled 状态：Hidden 保留布局，但后代
+不进入焦点链；禁用祖先的后代同样不接收输入。程序化焦点与 Tab 使用相同条件，语义树也
+传播禁用状态。`with_widget_mut_preserving_structure` 会检测被编辑子树的交互状态变化，
+必要时刷新索引，纯值与颜色变化仍保留路径索引。
+捕获目标隐藏、禁用或退出活动路径时，Scene 发送 Cancel；FocusOut/Cancel 可沿全部拥有
+节点到达非活动页签内容。已经移除的节点不再可访问时只清除 Scene 的对应状态。
+
 ## 焦点与文本
 
 - `input::UiInputFrame` 把 Tab / Shift+Tab 转换为向前/向后的焦点导航，不把原始

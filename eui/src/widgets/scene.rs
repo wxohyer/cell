@@ -77,10 +77,18 @@ impl WidgetTreeIndex {
             path: &mut Vec<WidgetId>,
             next_order: &mut usize,
             index: &mut WidgetTreeIndex,
+            ancestors_visible: bool,
+            ancestors_enabled: bool,
         ) {
-            let state = widget.widget_state();
+            let mut state = widget.widget_state();
             if !state.visibility.participates_in_layout() {
                 return;
+            }
+            let visible = ancestors_visible && state.visibility.is_visible();
+            state.enabled &= ancestors_enabled;
+            let enabled = state.enabled;
+            if !visible {
+                state.visibility = super::widget::WidgetVisibility::Hidden;
             }
             path.push(widget.id());
             let entry = IndexedWidget {
@@ -92,7 +100,9 @@ impl WidgetTreeIndex {
             if index.active.insert(widget.id(), entry).is_some() {
                 index.duplicates.insert(widget.id());
             }
-            widget.visit_children(&mut |child| collect_active(child, path, next_order, index));
+            widget.visit_children(&mut |child| {
+                collect_active(child, path, next_order, index, visible, enabled)
+            });
             path.pop();
         }
 
@@ -106,7 +116,7 @@ impl WidgetTreeIndex {
         }
 
         let mut index = Self::default();
-        collect_active(root, &mut Vec::new(), &mut 0, &mut index);
+        collect_active(root, &mut Vec::new(), &mut 0, &mut index, true, true);
         collect_all(root, &mut Vec::new(), &mut index);
         index
     }
@@ -134,7 +144,8 @@ impl WidgetTreeIndex {
             .active
             .values()
             .filter(|entry| {
-                entry.state.accepts_tab_focus()
+                !self.duplicates.contains(&entry.state.id)
+                    && entry.state.accepts_tab_focus()
                     && entry.state.tab_index >= 0
                     && scope.is_none_or(|scope| entry.path.contains(&scope))
             })
@@ -507,10 +518,20 @@ impl UiScene {
             .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
             .flatten();
         self.dirty = true;
-        if let Some(path) = path {
-            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
-        }
-        visit_widget_mut(self.root.as_mut(), id, visitor)
+        let mut interaction_changed = false;
+        let checked_visitor = |widget: &mut dyn Widget| {
+            let before = interaction_signature(widget);
+            let result = visitor(widget);
+            interaction_changed = before != interaction_signature(widget);
+            result
+        };
+        let result = if let Some(path) = path {
+            visit_widget_mut_on_path(self.root.as_mut(), &path, checked_visitor)
+        } else {
+            visit_widget_mut(self.root.as_mut(), id, checked_visitor)
+        };
+        self.widget_index_dirty |= interaction_changed;
+        result
     }
 
     // Unit tests are being migrated to callback-scoped access. Keep this
@@ -696,7 +717,15 @@ impl UiScene {
         let interaction_started = Instant::now();
 
         let mut announced_focus = self.focus.current();
-        let visible_modals = self.overlays.focus_scopes().collect::<Vec<_>>();
+        let visible_modals = self
+            .overlays
+            .focus_scopes()
+            .filter(|id| {
+                self.widget_index
+                    .active_state(*id)
+                    .is_some_and(|state| state.enabled && state.visibility.is_visible())
+            })
+            .collect::<Vec<_>>();
         if self.focus.sync_modal_scopes(&visible_modals) {
             self.dirty = true;
         }
@@ -784,6 +813,31 @@ impl UiScene {
             focus_visible: self.is_focus_visible(),
             ..UiFrame::default()
         };
+        if self.pointer_capture.as_ref().is_some_and(|path| {
+            !self.window_focused
+                || path.last().is_none_or(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_none_or(|state| !state.accepts_pointer())
+                        || self.widget_index.active_path(*id) != Some(path.as_slice())
+                })
+        }) {
+            let path = self.pointer_capture.take().expect("capture was checked");
+            dispatch_pointer_event_on_path(
+                self.root.as_mut(),
+                PointerState {
+                    position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                    pressed: false,
+                    released: false,
+                },
+                PointerButton::Primary,
+                PointerEventKind::Cancel,
+                &path,
+                input.modifiers,
+                &mut frame,
+            );
+            frame.pointer_capture_request = None;
+        }
         if let Some(window_focused) = window_focus_changed {
             let logical_focus = self.focus.current();
             let (previous, current) = if window_focused {
@@ -1106,7 +1160,15 @@ impl UiScene {
         if overlay_state_changed {
             self.overlays = collect_overlay_manager(self.root.as_ref());
         }
-        let visible_modals_after_interaction = self.overlays.focus_scopes().collect::<Vec<_>>();
+        let visible_modals_after_interaction = self
+            .overlays
+            .focus_scopes()
+            .filter(|id| {
+                self.widget_index
+                    .active_state(*id)
+                    .is_some_and(|state| state.enabled && state.visibility.is_visible())
+            })
+            .collect::<Vec<_>>();
         let scope_changed = self
             .focus
             .sync_modal_scopes(&visible_modals_after_interaction);
@@ -1229,6 +1291,9 @@ fn intersect_rect(left: Rect, right: Rect) -> Rect {
 
 fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
     fn collect(widget: &dyn Widget, context: &[u32], overlays: &mut OverlayManager) {
+        if !widget.visibility().is_visible() {
+            return;
+        }
         let mut child_context = context.to_vec();
 
         if let Some(descriptor) = widget.overlay_descriptor() {
@@ -1369,13 +1434,22 @@ fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
 }
 
 fn build_semantics_tree(widget: &dyn Widget, focused: Option<WidgetId>) -> Option<SemanticsNode> {
-    let state = widget.widget_state();
+    build_effective_semantics_tree(widget, focused, true)
+}
+
+fn build_effective_semantics_tree(
+    widget: &dyn Widget,
+    focused: Option<WidgetId>,
+    ancestors_enabled: bool,
+) -> Option<SemanticsNode> {
+    let mut state = widget.widget_state();
     if !state.visibility.is_visible() {
         return None;
     }
+    state.enabled &= ancestors_enabled;
     let mut children = Vec::new();
     widget.visit_children(&mut |child| {
-        if let Some(child) = build_semantics_tree(child, focused) {
+        if let Some(child) = build_effective_semantics_tree(child, focused, state.enabled) {
             children.push(child);
         }
     });
@@ -1383,7 +1457,7 @@ fn build_semantics_tree(widget: &dyn Widget, focused: Option<WidgetId>) -> Optio
         id: state.id,
         bounds: state.bounds,
         enabled: state.enabled,
-        focused: focused == Some(state.id),
+        focused: state.enabled && focused == Some(state.id),
         semantics: state.semantics,
         children,
     })
@@ -1811,7 +1885,7 @@ fn dispatch_focus_transition(
         return;
     }
     if let Some(previous) = previous
-        && let Some(path) = index.active_path(previous)
+        && let Some(path) = index.all_path(previous)
     {
         let event = UiEvent {
             kind: UiEventKind::Focus(UiFocusEvent {
@@ -1932,7 +2006,6 @@ fn dispatch_event_along_path(
     if path.is_empty() {
         return false;
     }
-
     // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
     if dispatch_capture_phase(root, path, 0, event, frame, Vec2::ZERO) {
         return true;
@@ -1941,6 +2014,12 @@ fn dispatch_event_along_path(
         return true;
     }
     dispatch_bubble_phase(root, path, 0, event, frame, Vec2::ZERO)
+}
+
+fn accepts_routed_event(widget: &dyn Widget, event: &UiEvent) -> bool {
+    (widget.visibility().is_visible() && widget.is_enabled())
+        || matches!(&event.kind, UiEventKind::Pointer(pointer) if matches!(pointer.kind, PointerEventKind::Cancel | PointerEventKind::Leave))
+        || matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
 }
 
 fn dispatch_capture_phase(
@@ -1959,6 +2038,9 @@ fn dispatch_capture_phase(
         return false;
     }
 
+    if !accepts_routed_event(widget, event) {
+        return true;
+    }
     let local_event = event_with_translation(event, translation);
     let mut ctx = EventContext::new_for_scene(
         UiEventPhase::Capture,
@@ -1983,7 +2065,7 @@ fn dispatch_capture_phase(
     }
 
     let child_translation = translation + widget.children_translation();
-    if let Some(stopped) = with_child_mut(widget, path[depth + 1], |child| {
+    if let Some(stopped) = with_event_child_mut(widget, path[depth + 1], event, |child| {
         dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation)
     }) {
         return stopped;
@@ -2006,7 +2088,7 @@ fn dispatch_target_phase(
 
     if depth + 1 < path.len() {
         let child_translation = translation + widget.children_translation();
-        if let Some(halted) = with_child_mut(widget, path[depth + 1], |child| {
+        if let Some(halted) = with_event_child_mut(widget, path[depth + 1], event, |child| {
             dispatch_target_phase(child, path, depth + 1, event, frame, child_translation)
         }) && halted
         {
@@ -2015,6 +2097,9 @@ fn dispatch_target_phase(
         return false;
     }
 
+    if !accepts_routed_event(widget, event) {
+        return true;
+    }
     let local_event = event_with_translation(event, translation);
     let mut ctx = EventContext::new_for_scene(
         UiEventPhase::Target,
@@ -2052,7 +2137,7 @@ fn dispatch_bubble_phase(
     let mut halted = false;
     if depth + 1 < path.len() {
         let child_translation = translation + widget.children_translation();
-        halted = with_child_mut(widget, path[depth + 1], |child| {
+        halted = with_event_child_mut(widget, path[depth + 1], event, |child| {
             dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation)
         })
         .unwrap_or(false);
@@ -2169,6 +2254,49 @@ fn pointer_capture_path(
             .map(|index| event_path[..=index].to_vec()),
         PointerCaptureRequest::Release => None,
     }
+}
+
+fn with_event_child_mut<R>(
+    widget: &mut dyn Widget,
+    child_id: WidgetId,
+    event: &UiEvent,
+    f: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
+        || matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
+    {
+        with_all_child_mut(widget, child_id, f)
+    } else {
+        with_child_mut(widget, child_id, f)
+    }
+}
+
+#[derive(PartialEq)]
+struct InteractionState {
+    id: WidgetId,
+    visibility: super::widget::WidgetVisibility,
+    enabled: bool,
+    hit_test_visible: bool,
+    focus_policy: super::widget::FocusPolicy,
+    tab_index: i32,
+}
+
+/// Only the edited subtree is inspected; pure value/paint changes preserve its index.
+fn interaction_signature(widget: &dyn Widget) -> Vec<InteractionState> {
+    fn collect(widget: &dyn Widget, states: &mut Vec<InteractionState>) {
+        states.push(InteractionState {
+            id: widget.id(),
+            visibility: widget.visibility(),
+            enabled: widget.is_enabled(),
+            hit_test_visible: widget.hit_test_visible(),
+            focus_policy: widget.focus_policy(),
+            tab_index: widget.tab_index(),
+        });
+        widget.visit_all_children(&mut |child| collect(child, states));
+    }
+    let mut states = Vec::new();
+    collect(widget, &mut states);
+    states
 }
 
 fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>

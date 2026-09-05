@@ -23,6 +23,14 @@ fn writable_storage_contract(storage: &dyn Storage) {
     assert_eq!(storage.metadata(&source).unwrap().len, 6);
     assert_eq!(storage.list(&path("project://contract")).unwrap().len(), 1);
 
+    storage.move_path(&source, &source, &context).unwrap();
+    assert_eq!(storage.read(&source, &context).unwrap(), b"012345");
+    let absent = path("project://contract/absent.bin");
+    assert!(matches!(
+        storage.move_path(&absent, &absent, &context),
+        Err(StorageError::NotFound(_))
+    ));
+
     let copied = path("project://contract/copied.bin");
     storage.copy(&source, &copied, &context).unwrap();
     let moved = path("project://contract/moved.bin");
@@ -36,6 +44,11 @@ fn writable_storage_contract(storage: &dyn Storage) {
 
     let cancelled = OperationContext::default();
     cancelled.cancellation.cancel();
+    assert_eq!(
+        storage.move_path(&source, &source, &cancelled),
+        Err(StorageError::Cancelled)
+    );
+    assert_eq!(storage.read(&source, &context).unwrap(), b"012345");
     assert_eq!(
         storage.read(&source, &cancelled),
         Err(StorageError::Cancelled)

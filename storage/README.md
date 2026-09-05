@@ -23,6 +23,9 @@ Desktop 临时文件使用进程随机 nonce 和全局序号，`create_new` 碰�
 不会共享临时文件。文件内容在替换前刷盘；Unix 还刷新父目录，Windows 不声称具有同等目录刷盘
 保证，因为标准库未提供可移植的目录 flush。
 
+对同一 VirtualPath 执行移动会保留文件；仍检查源存在性、可写性、取消和读取预算。
+原生路径别名不等同于 VirtualPath 相等，平台别名行为需要独立验证。
+
 ```rust
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 

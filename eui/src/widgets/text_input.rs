@@ -1274,6 +1274,33 @@ impl TextInput {
     }
 }
 
+fn clamp_grapheme_index(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    let mut cursor = GraphemeCursor::new(index, text.len(), true);
+    if cursor.is_boundary(text, 0) == Ok(true) {
+        index
+    } else {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    }
+}
+fn previous_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .prev_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+fn next_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1497,31 +1524,4 @@ mod tests {
         explicit.apply_theme(&Theme::light());
         assert_eq!(explicit.style().background, custom.background);
     }
-}
-
-fn clamp_grapheme_index(text: &str, index: usize) -> usize {
-    let mut index = index.min(text.len());
-    while !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    let mut cursor = GraphemeCursor::new(index, text.len(), true);
-    if cursor.is_boundary(text, 0) == Ok(true) {
-        index
-    } else {
-        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
-    }
-}
-fn previous_grapheme(text: &str, index: usize) -> usize {
-    GraphemeCursor::new(index, text.len(), true)
-        .prev_boundary(text, 0)
-        .ok()
-        .flatten()
-        .unwrap_or(0)
-}
-fn next_grapheme(text: &str, index: usize) -> usize {
-    GraphemeCursor::new(index, text.len(), true)
-        .next_boundary(text, 0)
-        .ok()
-        .flatten()
-        .unwrap_or(text.len())
 }

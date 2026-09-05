@@ -886,8 +886,10 @@ mod tests {
                 ("sliding", 4000, 200),
             ] {
                 for legacy in [true, false] {
-                    let mut atlas = FontAtlas::default();
-                    atlas.legacy_clear_on_full = legacy;
+                    let mut atlas = FontAtlas {
+                        legacy_clear_on_full: legacy,
+                        ..FontAtlas::default()
+                    };
                     let texts = (0..6000)
                         .map(|i| format!("Cache row {i:05}: 中a"))
                         .collect::<Vec<_>>();

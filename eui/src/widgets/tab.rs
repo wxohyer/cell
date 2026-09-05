@@ -1137,6 +1137,33 @@ impl TabView {
     }
 }
 
+impl TabView {
+    fn event_update(&self, event: TabEvent) -> WidgetUpdate {
+        let (kind, id) = match event {
+            TabEvent::None => return WidgetUpdate::default(),
+            TabEvent::Selected(id) => (UiActionKind::SelectionChanged, id),
+            TabEvent::CloseRequested(id) => (UiActionKind::CloseRequested, id),
+        };
+        let Some(index) = self.pages.iter().position(|page| page.id() == id) else {
+            return WidgetUpdate::default();
+        };
+        let key = self.pages[index]
+            .key()
+            .map(|key| UiSelectionKey::Text(key.to_owned()))
+            .unwrap_or_else(|| UiSelectionKey::StableId(id.as_uuid()));
+        WidgetUpdate {
+            actions: vec![
+                UiAction::new(self.id, kind).with_value(UiActionValue::Selection {
+                    index,
+                    key: Some(key),
+                }),
+            ],
+            layout_requested: kind == UiActionKind::SelectionChanged,
+            ..WidgetUpdate::default()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::widgets::Label;
@@ -1268,32 +1295,5 @@ mod tests {
             tabs.style().close_hover_background,
             tabs.style().bar_background
         );
-    }
-}
-
-impl TabView {
-    fn event_update(&self, event: TabEvent) -> WidgetUpdate {
-        let (kind, id) = match event {
-            TabEvent::None => return WidgetUpdate::default(),
-            TabEvent::Selected(id) => (UiActionKind::SelectionChanged, id),
-            TabEvent::CloseRequested(id) => (UiActionKind::CloseRequested, id),
-        };
-        let Some(index) = self.pages.iter().position(|page| page.id() == id) else {
-            return WidgetUpdate::default();
-        };
-        let key = self.pages[index]
-            .key()
-            .map(|key| UiSelectionKey::Text(key.to_owned()))
-            .unwrap_or_else(|| UiSelectionKey::StableId(id.as_uuid()));
-        WidgetUpdate {
-            actions: vec![
-                UiAction::new(self.id, kind).with_value(UiActionValue::Selection {
-                    index,
-                    key: Some(key),
-                }),
-            ],
-            layout_requested: kind == UiActionKind::SelectionChanged,
-            ..WidgetUpdate::default()
-        }
     }
 }

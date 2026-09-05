@@ -1463,6 +1463,43 @@ impl Menu {
     }
 }
 
+impl Menu {
+    fn event_update(&self, event: MenuEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            layout_requested: event.open_changed.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some(key) = event.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.selection_changed
+            && let Some(key) = event.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1764,42 +1801,5 @@ mod tests {
                 && action.kind == UiActionKind::Activated
                 && action.value == UiActionValue::Text("file.open".into())
         }));
-    }
-}
-
-impl Menu {
-    fn event_update(&self, event: MenuEvent) -> WidgetUpdate {
-        let mut output = WidgetUpdate {
-            layout_requested: event.open_changed.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if let Some(key) = event.clicked {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if event.selection_changed
-            && let Some(key) = event.selected
-        {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if let Some((key, open)) = event.open_changed {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if open {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Text(key)),
-            );
-        }
-        output
     }
 }

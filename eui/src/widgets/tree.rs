@@ -1403,6 +1403,47 @@ impl TreeView {
     }
 }
 
+impl TreeView {
+    fn event_update(&self, event: TreeViewEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            layout_requested: event.toggled.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if event.hover_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Highlighted)
+                    .with_value(tree_selection_value(&self.rows, event.hovered)),
+            );
+        }
+        if event.selection_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(tree_selection_value(&self.rows, event.selected)),
+            );
+        }
+        if let Some((id, expanded)) = event.toggled {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
+        if let Some(id) = event.activated {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
+        output
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use input::UiModifiers;
@@ -1636,46 +1677,5 @@ mod tests {
         assert!(text.ends_with('…'));
         assert!(estimate_text_size(&text, 14.0).x <= 90.0);
         assert!(!text.contains('\n'));
-    }
-}
-
-impl TreeView {
-    fn event_update(&self, event: TreeViewEvent) -> WidgetUpdate {
-        let mut output = WidgetUpdate {
-            layout_requested: event.toggled.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if event.hover_changed {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Highlighted)
-                    .with_value(tree_selection_value(&self.rows, event.hovered)),
-            );
-        }
-        if event.selection_changed {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(tree_selection_value(&self.rows, event.selected)),
-            );
-        }
-        if let Some((id, expanded)) = event.toggled {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if expanded {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(tree_selection_value(&self.rows, Some(id))),
-            );
-        }
-        if let Some(id) = event.activated {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(tree_selection_value(&self.rows, Some(id))),
-            );
-        }
-        output
     }
 }

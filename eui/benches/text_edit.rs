@@ -33,10 +33,10 @@ fn main() {
             ("cjk_combining", "中e\u{301}", false),
             ("multiline", "中e\u{301} line\n", true),
         ] {
-            if let Ok(filter) = std::env::var("EUI_BENCH_FILTER") {
-                if !format!("{label}/{count}").contains(&filter) {
-                    continue;
-                }
+            if let Ok(filter) = std::env::var("EUI_BENCH_FILTER")
+                && !format!("{label}/{count}").contains(&filter)
+            {
+                continue;
             }
             let mut editor = TextInput::new();
             editor.set_text(unit.repeat(count / unit.chars().count()));

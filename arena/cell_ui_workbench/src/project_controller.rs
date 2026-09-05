@@ -191,12 +191,16 @@ impl ProjectController {
                         .values()
                         .find(|node| node.kind == ui_editor::WidgetKind::VBox)
                     {
-                        (container.id.0, "button", "action")
+                        (container.id, "button", "action")
                     } else {
-                        (document.root.0, "vbox", "content")
+                        (document.root, "vbox", "content")
                     }
                 } else {
-                    (1, "vbox", "content")
+                    (
+                        ui_editor::UiProjectAdapter::initial_root(asset),
+                        "vbox",
+                        "content",
+                    )
                 };
                 self.ui_semantic_command(
                     asset,
@@ -228,7 +232,7 @@ impl ProjectController {
                 self.ui_semantic_command(
                     asset,
                     revision,
-                    node.id.0,
+                    node.id,
                     "ui.property_set",
                     BTreeMap::from([
                         (
@@ -257,15 +261,12 @@ impl ProjectController {
                 self.ui_semantic_command(
                     asset,
                     revision,
-                    node.id.0,
+                    node.id,
                     "ui.widget_reparent",
                     BTreeMap::from([
                         (
                             semantic_name("ui.parent"),
-                            SemanticValue::Reference(Box::new(ui_reference(
-                                asset,
-                                document.root.0,
-                            ))),
+                            SemanticValue::Reference(Box::new(ui_reference(asset, document.root))),
                         ),
                         (semantic_name("ui.index"), SemanticValue::Integer(0)),
                     ]),
@@ -286,7 +287,7 @@ impl ProjectController {
                 self.ui_semantic_command(
                     asset,
                     revision,
-                    node.id.0,
+                    node.id,
                     "ui.widget_delete",
                     BTreeMap::new(),
                 )
@@ -305,7 +306,7 @@ impl ProjectController {
         &mut self,
         asset: db::AssetId,
         revision: u64,
-        target: u64,
+        target: ui_editor::NodeId,
         operation: &str,
         arguments: BTreeMap<SemanticName, SemanticValue>,
     ) -> ProjectCommand {
@@ -656,7 +657,7 @@ fn semantic_name(value: &str) -> SemanticName {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn ui_reference(asset: db::AssetId, node: u64) -> SemanticRef {
+fn ui_reference(asset: db::AssetId, node: ui_editor::NodeId) -> SemanticRef {
     SemanticRef::document_path(
         semantic_name("ui.widget"),
         asset.into_raw(),

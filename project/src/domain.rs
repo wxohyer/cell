@@ -10,7 +10,19 @@ pub struct ProjectDomainApplyResult {
     pub reverse_diff: SemanticDiff,
 }
 
+/// A validated author-format conversion. The session owns publication, backup, and history barriers.
+#[derive(Clone, Debug)]
+pub struct ProjectDomainMigration {
+    pub from_schema: u32,
+    pub to_schema: u32,
+    pub bytes: Vec<u8>,
+    pub identity_map: std::collections::BTreeMap<String, String>,
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
+    fn minimum_project_epoch(&self) -> u32 {
+        2
+    }
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;
@@ -34,6 +46,13 @@ pub trait ProjectDomainAdapter: Send + Sync {
             crate::ProjectErrorCode::Unsupported,
             "domain does not implement identity-preserving copy",
         ))
+    }
+    fn migrate_document(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
+        Ok(None)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError>;
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {

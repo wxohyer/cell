@@ -6,7 +6,7 @@
 ## 发布与读取
 
 `ProjectResourceSession` 以 `project://.cell/HEAD.json` 为唯一发布指针。
-Head 记录格式版本 2、单调 generation、commit_id、父 Head 摘要、Catalog 摘要和 Session 摘要。
+新建 Head 使用格式版本 3（作者身份屏障），仍支持读取版本 2；它记录单调 generation、commit_id、父 Head 摘要、Catalog 摘要和 Session 摘要。
 Catalog 与 Session 分别存于 `.cell/publication/objects/<sha256>`，Session 不再内嵌 Catalog。
 读取验证对象摘要、Session generation 与 Catalog/项目不变量；只读读取不执行恢复写入。
 
@@ -37,7 +37,8 @@ Undo/Redo 发布新 Head，保留已发布 Revision 与其身份；未发布的�
 恢复检查名称和入口冲突。普通内容复制建立属于新 AssetId 的 Revision，复用不可变正文块；
 Content 使用保存基线，dirty 草稿不会被隐式保存。复制准备是异步读取，Asset/Revision ID 由
 command_id 命名空间稳定派生；保存基线和草稿经同一目标资产命名空间重映射。
-Scene Adapter 已重映射实体、组件、Prefab 实例和内部引用；批量范围外的 Asset 引用保留。
+Scene Adapter 重映射实体、组件、Prefab 实例和内部引用；UI/Blueprint schema 2
+重映射作者节点与持久 Pin，保存基线和草稿使用相同映射；批量范围外的 Asset 引用保留。
 领域没有复制实现时拒绝携带正文的复制。复制输入限制为 4,096 个资产、合计 64 MiB。
 Checkpoint 不进入 Undo 历史；时间戳不作为 Undo 的并发令牌，成功历史操作刷新 Catalog 时间。
 
@@ -62,5 +63,8 @@ schema_version 0 的屏障，不能继续作为权威状态使用。旧版本应
 当前隔离迁移有 256 MiB 输入与 100,000 文件/目录预算；超限返回诊断并保留原项目。
 正常受管打开不读取全部资源正文。旧项目中已登记 Content 与保存基线不符时保留原文件并返回
 外部内容诊断；不会通过迁移悄悄覆盖作者文件。
+
+UI/Blueprint 的数字 ID 升级和项目级历史屏障见[领域格式迁移](project-domain-migration.md)。
+Head 版本独立于 Catalog/Session schema 2 和 manifest format_version 2。
 
 外部作者文件的观察、接收和并发边界见[外改接收协议](project-external-changes.md)。

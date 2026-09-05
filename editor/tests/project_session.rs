@@ -49,6 +49,13 @@ impl Fixture {
             .child(project.to_string())
             .unwrap();
         for capability in [
+            "asset.view",
+            "project.migrate",
+            "project.checkpoint",
+            "project.resource.create",
+            "project.resource.duplicate",
+            "project.resource.delete",
+            "project.resource.restore",
             "project.domain.edit",
             "project.domain.commit",
             "project.resource.rename",
@@ -162,15 +169,39 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             1,
         );
         fixture.execute(create_print).await;
+        let authored = BlueprintProjectAdapter::new()
+            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .unwrap();
+        let begin = authored
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .unwrap();
+        let print = authored
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .unwrap();
+        let print_id = print.id;
+        let begin_pin = format!(
+            "graph/main/node/{}/pin/{}",
+            begin.id,
+            begin.pin_id(0).unwrap()
+        );
+        let print_pin = format!(
+            "graph/main/node/{}/pin/{}",
+            print.id,
+            print.pin_id(0).unwrap()
+        );
         let connect = fixture.semantic_request(
-            reference(fixture.asset, "blueprint.pin", "graph/main/node/1/pin/then"),
+            reference(fixture.asset, "blueprint.pin", &begin_pin),
             "blueprint.pin_connect",
             BTreeMap::from([(
                 name("blueprint.target_pin"),
                 SemanticValue::Reference(Box::new(reference(
                     fixture.asset,
                     "blueprint.pin",
-                    "graph/main/node/2/pin/exec",
+                    &print_pin,
                 ))),
             )]),
             2,
@@ -184,7 +215,11 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             })
             .await;
         let move_node = fixture.semantic_request(
-            reference(fixture.asset, "blueprint.node", "graph/main/node/2"),
+            reference(
+                fixture.asset,
+                "blueprint.node",
+                &format!("graph/main/node/{print_id}"),
+            ),
             "blueprint.node_move",
             BTreeMap::from([
                 (name("blueprint.position_x"), SemanticValue::Number(420.0)),
@@ -198,14 +233,14 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
         let moved = adapter
             .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
-        assert_eq!(moved.node(2).unwrap().position.x, 420.0);
+        assert_eq!(moved.node(print_id).unwrap().position.x, 420.0);
         assert!(moved.compile_runtime_graph().is_ok());
 
         fixture.execute(ProjectCommand::Undo).await;
         let before_move = adapter
             .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
-        assert_eq!(before_move.node(2).unwrap().position.x, 300.0);
+        assert_eq!(before_move.node(print_id).unwrap().position.x, 300.0);
         fixture.execute(ProjectCommand::Undo).await;
         assert_eq!(
             fixture.session.state().catalog.assets[&fixture.asset]
@@ -273,7 +308,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             .decode(&reopened.state().working_copies[&fixture.asset].bytes)
             .unwrap();
         assert!(document.compile_runtime_graph().is_ok());
-        assert_eq!(document.node(2).unwrap().position.x, 420.0);
+        assert_eq!(document.node(print_id).unwrap().position.x, 420.0);
         assert!(!reopened.history_state().can_undo);
     });
 }
@@ -297,8 +332,17 @@ fn stale_semantic_revision_and_delete_are_reversible() {
             0,
         );
         fixture.execute(create).await;
+        let node_id = BlueprintProjectAdapter::new()
+            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .unwrap()
+            .nodes[0]
+            .id;
         let stale = fixture.semantic_request(
-            reference(fixture.asset, "blueprint.node", "graph/main/node/1"),
+            reference(
+                fixture.asset,
+                "blueprint.node",
+                &format!("graph/main/node/{node_id}"),
+            ),
             "blueprint.node_move",
             BTreeMap::from([
                 (name("blueprint.position_x"), SemanticValue::Number(8.0)),
@@ -311,7 +355,11 @@ fn stale_semantic_revision_and_delete_are_reversible() {
         assert_eq!(result.status, ProjectCommandStatus::Conflict);
 
         let delete = fixture.semantic_request(
-            reference(fixture.asset, "blueprint.node", "graph/main/node/1"),
+            reference(
+                fixture.asset,
+                "blueprint.node",
+                &format!("graph/main/node/{node_id}"),
+            ),
             "blueprint.node_delete",
             BTreeMap::new(),
             1,
@@ -347,4 +395,183 @@ fn reference(asset: db::AssetId, kind: &str, path: &str) -> SemanticRef {
 
 fn name(value: &str) -> SemanticName {
     SemanticName::new(value).unwrap()
+}
+
+#[test]
+fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let command = f.semantic_request(
+            reference(f.asset, "blueprint.graph", "graph/main"),
+            "blueprint.node_create",
+            BTreeMap::from([
+                (
+                    name("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.data.float".into()),
+                ),
+                (name("blueprint.position_x"), SemanticValue::Number(0.0)),
+                (name("blueprint.position_y"), SemanticValue::Number(0.0)),
+            ]),
+            0,
+        );
+        f.execute(command).await;
+        for (kind, revision) in [
+            ("blueprint.event.begin_play", 1),
+            ("blueprint.output.print_string", 2),
+        ] {
+            let action = f.semantic_request(
+                reference(f.asset, "blueprint.graph", "graph/main"),
+                "blueprint.node_create",
+                BTreeMap::from([
+                    (
+                        name("blueprint.node_kind"),
+                        SemanticValue::Text(kind.into()),
+                    ),
+                    (name("blueprint.position_x"), SemanticValue::Number(100.0)),
+                    (name("blueprint.position_y"), SemanticValue::Number(100.0)),
+                ]),
+                revision,
+            );
+            f.execute(action).await;
+        }
+        let graph = BlueprintProjectAdapter::new()
+            .decode(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let begin = graph
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .unwrap();
+        let print = graph
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .unwrap();
+        let connect = f.semantic_request(
+            reference(
+                f.asset,
+                "blueprint.pin",
+                &format!(
+                    "graph/main/node/{}/pin/{}",
+                    begin.id,
+                    begin.pin_id(0).unwrap()
+                ),
+            ),
+            "blueprint.pin_connect",
+            BTreeMap::from([(
+                name("blueprint.target_pin"),
+                SemanticValue::Reference(Box::new(reference(
+                    f.asset,
+                    "blueprint.pin",
+                    &format!(
+                        "graph/main/node/{}/pin/{}",
+                        print.id,
+                        print.pin_id(0).unwrap()
+                    ),
+                ))),
+            )]),
+            3,
+        );
+        f.execute(connect).await;
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "baseline".into(),
+        })
+        .await;
+        let adapter = BlueprintProjectAdapter::new();
+        let source = adapter
+            .decode(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        let source_node = source
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::Float)
+            .unwrap();
+        let node = source_node.id;
+        let action = f.semantic_request(
+            reference(
+                f.asset,
+                "blueprint.node",
+                &format!("graph/main/node/{node}"),
+            ),
+            "blueprint.property_set",
+            BTreeMap::from([
+                (
+                    name("blueprint.property_name"),
+                    SemanticValue::Text("blueprint.value".into()),
+                ),
+                (
+                    name("blueprint.property_value"),
+                    SemanticValue::Number(42.0),
+                ),
+            ]),
+            4,
+        );
+        f.execute(action).await;
+        f.execute(ProjectCommand::DuplicateAssets {
+            assets: vec![f.asset],
+            destination: ProjectEntryRef::Folder {
+                path: AssetPath::new("Blueprints").unwrap(),
+            },
+        })
+        .await;
+        let copy = f
+            .session
+            .state()
+            .catalog
+            .assets
+            .values()
+            .find(|asset| asset.id != f.asset)
+            .unwrap()
+            .clone();
+        let draft = adapter
+            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .unwrap();
+        let saved = adapter
+            .decode(
+                &f.session
+                    .storage()
+                    .read(
+                        &VirtualPath::new(
+                            cell_storage::StorageScheme::Project,
+                            format!("Content/{}", copy.path.as_str()),
+                        )
+                        .unwrap(),
+                        &OperationContext::default(),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        let draft_node = draft
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::Float)
+            .unwrap();
+        let saved_node = saved
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::Float)
+            .unwrap();
+        assert_ne!(draft_node.id, node);
+        assert_eq!(draft_node.id, saved_node.id);
+        assert_ne!(draft_node.pin_id(0), source_node.pin_id(0));
+        assert_eq!(draft_node.pin_id(0), saved_node.pin_id(0));
+        assert_eq!(draft_node.property, editor::NodeProperty::Float(42.0));
+        assert_eq!(saved_node.property, source_node.property);
+        f.execute(ProjectCommand::Undo).await;
+        f.execute(ProjectCommand::Redo).await;
+        let restored = adapter
+            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .unwrap();
+        assert_eq!(
+            restored
+                .nodes
+                .iter()
+                .find(|node| node.template == editor::NodeTemplate::Float)
+                .unwrap()
+                .id,
+            draft_node.id
+        );
+        assert!(f.session.state().working_copies[&f.asset].dirty);
+    });
 }

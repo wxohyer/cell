@@ -446,7 +446,11 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         port: crate::PinDefinition,
         parent: SemanticRef,
     ) -> SemanticNode {
-        let reference = port_ref(self.document, node.id, port.id);
+        let reference = port_ref(
+            self.document,
+            node.id,
+            node.pin_id(index).expect("validated persistent pin"),
+        );
         let mut relations = vec![SemanticRelation {
             kind: semantic_name("semantic.contained_by"),
             source: reference.clone(),
@@ -463,12 +467,12 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 .node(connection.to_node)
                 .expect("editor connections always reference existing nodes");
             let target_port = target_node
-                .pin(connection.to_pin)
+                .pin_id(connection.to_pin)
                 .expect("editor connections always reference existing pins");
             relations.push(SemanticRelation {
                 kind: semantic_name("blueprint.connected_to"),
                 source: reference.clone(),
-                target: port_ref(self.document, connection.to_node, target_port.id),
+                target: port_ref(self.document, connection.to_node, target_port),
                 label: None,
             });
         }
@@ -889,7 +893,7 @@ fn node_ref(document: CellId, node: NodeId) -> SemanticRef {
     )
 }
 
-fn port_ref(document: CellId, node: NodeId, port: &str) -> SemanticRef {
+fn port_ref(document: CellId, node: NodeId, port: crate::BlueprintPinId) -> SemanticRef {
     document_ref(
         document,
         &format!("graph/main/node/{node}/pin/{port}"),

@@ -51,3 +51,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0021：完整语义投影与可逆 Diff](0021-complete-semantic-diffs.md)
 
 - [0022：项目发布指针与资源生命周期](0022-project-publication-and-resource-lifecycle.md)
+
+- [ADR-0023：持久作者身份与项目迁移屏障](0023-persistent-author-identities.md)

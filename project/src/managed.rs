@@ -54,6 +54,11 @@ pub(crate) fn session_matches(
 pub(crate) async fn load<S: AsyncStorage>(
     storage: &S,
 ) -> Result<StoredProjectResourceState, ProjectCommitError> {
+    if crate::domain_migration::pending(storage).await? {
+        return Err(conflict(
+            "domain identity migration requires writer recovery",
+        ));
+    }
     if let Some(intent) = read_optional(storage, INTENT).await? {
         let intent: InstallIntent = serde_json::from_slice(&intent)?;
         if !intent.complete {
@@ -66,7 +71,7 @@ pub(crate) async fn load<S: AsyncStorage>(
     };
     decode_state(head.generation, &catalog, &session)
 }
-fn decode_state(
+pub(crate) fn decode_state(
     generation: u64,
     catalog: &[u8],
     session: &[u8],
@@ -115,6 +120,7 @@ struct InstallIntent {
 pub(crate) async fn open_or_migrate<S: AsyncStorage>(
     storage: &S,
 ) -> Result<(), ProjectCommitError> {
+    crate::domain_migration::recover(storage).await?;
     if read_optional(storage, INTENT).await?.is_some() {
         resume(storage).await?;
     }

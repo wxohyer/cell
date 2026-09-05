@@ -134,7 +134,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             None
         };
         let after = ProjectHead {
-            schema_version: SCHEMA,
+            schema_version: expected.map_or(3, |head| head.schema_version),
             generation,
             commit_id: id,
             parent_hash,
@@ -182,6 +182,45 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             .await
             .map_err(|error| incomplete(id, error))?;
         Ok(PreparedPublication(id))
+    }
+
+    /// A metadata-only publication that blocks prior author-ID implementations before conversion.
+    pub(crate) async fn prepare_format_barrier(
+        &self,
+        id: ProjectCommitId,
+        expected: &ProjectHead,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        let ready = if self.optional(&journal_path(id)?).await?.is_some() {
+            PreparedPublication(id)
+        } else {
+            self.prepare(id, Some(expected), generation, catalog, session, &[])
+                .await?
+        };
+        let mut journal = self.journal(id).await?;
+        if journal.before.as_ref() != Some(expected)
+            || journal.after.generation != generation
+            || journal.after.catalog_hash != BlobId::for_bytes(catalog)
+            || journal.after.session_hash != BlobId::for_bytes(session)
+            || !journal.targets.is_empty()
+            || journal.phase == Phase::Aborted
+        {
+            return Err(conflict(
+                "domain format barrier does not match its durable plan",
+            ));
+        }
+        if journal.after.schema_version != 3 {
+            if journal.phase != Phase::Prepared {
+                return Err(conflict(
+                    "format barrier was published with the wrong epoch",
+                ));
+            }
+            journal.after.schema_version = 3;
+            self.write_journal(&journal).await?;
+        }
+        Ok(ready)
     }
 
     pub async fn publish(
@@ -426,7 +465,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if head.schema_version != SCHEMA {
+        if !(2..=3).contains(&head.schema_version) {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())

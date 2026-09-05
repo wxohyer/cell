@@ -7,6 +7,7 @@ mod change_set;
 mod command;
 mod diff;
 mod domain;
+mod domain_migration;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,7 +51,7 @@ pub use command::{
     ProjectCommandStatus, ProjectImportFile,
 };
 pub use diff::{ProjectChange, ProjectDiff};
-pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult};
+pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainMigration};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
     ProjectBrowserQueryError, ProjectExplorerSnapshot, project_browser_snapshot,
@@ -142,3 +143,5 @@ pub use external_plan::{
 };
 
 pub use prepared::PreparedProjectCommand;
+
+pub use domain_migration::{DomainMigrationEntry, ProjectDomainMigrationPlan};

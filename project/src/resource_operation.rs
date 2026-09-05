@@ -130,11 +130,27 @@ impl ProjectResourceState {
                 )));
             }
         }
-        for asset in self.working_copies.keys() {
-            if !self.catalog.assets.contains_key(asset) {
-                return Err(ProjectResourceOperationError::Invariant(format!(
+        for (asset, copy) in &self.working_copies {
+            let record = self.catalog.assets.get(asset).ok_or_else(|| {
+                ProjectResourceOperationError::Invariant(format!(
                     "working copy refers to missing asset {asset}"
-                )));
+                ))
+            })?;
+            if !copy.dirty
+                && let Some(revision) = record.current_revision
+            {
+                let primary = self.catalog.revisions[&revision]
+                    .blobs
+                    .iter()
+                    .find(|blob| blob.role == "content");
+                if primary.is_none_or(|blob| {
+                    blob.blob != db::BlobId::for_bytes(&copy.bytes)
+                        || blob.len != copy.bytes.len() as u64
+                }) {
+                    return Err(ProjectResourceOperationError::Invariant(format!(
+                        "clean working copy differs from saved revision for {asset}"
+                    )));
+                }
             }
         }
         let mut tombstones = BTreeSet::new();
@@ -222,7 +238,7 @@ impl ProjectResourceState {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub enum ProjectResourceOperation {
     SetFolder {
         path: AssetPath,

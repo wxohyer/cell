@@ -276,14 +276,22 @@ impl ProjectController {
                     revision,
                     reference(
                         "blueprint.pin",
-                        format!("graph/main/node/{}/pin/then", begin.id),
+                        format!(
+                            "graph/main/node/{}/pin/{}",
+                            begin.id,
+                            begin.pin_id(0).expect("Begin Play output")
+                        ),
                     ),
                     "blueprint.pin_connect",
                     BTreeMap::from([(
                         semantic("blueprint.target_pin"),
                         SemanticValue::Reference(Box::new(reference(
                             "blueprint.pin",
-                            format!("graph/main/node/{}/pin/exec", print.id),
+                            format!(
+                                "graph/main/node/{}/pin/{}",
+                                print.id,
+                                print.pin_id(0).expect("Print execution input")
+                            ),
                         ))),
                     )]),
                 )

@@ -24,14 +24,19 @@
 
 ## 依赖
 
-`editor` 只直接依赖 `blueprint` 与 `math`。`blueprint` 不得反向依赖 `editor`。
+`editor` 依赖 `blueprint`、`math`、`cell_id`、`cell_semantics`、`cell_project` 等共享契约；
+准确依赖和 feature 以 Cargo.toml 为准。`blueprint` 不得反向依赖 `editor`。
 
-语义适配器用文档 ID 为现有局部节点 ID 建立迁移期稳定路径。只读
+作者节点和 Pin 使用类型化 UUID，schema 2 的连线保存持久 Pin 引用；
+运行图保留密集索引。语义路径绑定资产、节点与 Pin 完整身份。只读
 `BlueprintSemanticAdapter` 负责快照/验证；`BlueprintEditSession` 可执行创建、移动、属性、连接
 和删除 Action 并推进文档 Revision，但故意不保存独立 Undo 历史。应用写入通过
 `BlueprintProjectAdapter` 编码工作副本，再由 `cell_project` 的同一 ChangeSet/History 发布、
 撤销和保存。提交会校验运行图、写 Content 源文件、不可变 Blob 和 AssetRevision。
 权威 Diff 使用完整内部快照；公开 Query 的 256 默认页和 4096 上限不影响事务比较。
+
+旧数字身份通过[项目领域迁移](../docs/architecture/project-domain-migration.md)显式升级；
+普通加载和写引用不接受旧格式。复制同时重映射保存基线与草稿中的节点和 Pin。
 
 ## 验证
 

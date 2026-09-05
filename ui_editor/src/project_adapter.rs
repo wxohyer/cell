@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{EditorDocument, NodeId, UiNode, WidgetKind};
 
-const UI_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct UiProjectAdapter;
@@ -24,26 +24,30 @@ impl UiProjectAdapter {
         Self
     }
 
+    pub fn initial_root(asset: AssetId) -> NodeId {
+        cell_id::NamespacedIdGenerator::new(*asset.as_raw()).derive("ui/document/root")
+    }
+
     pub fn encode(&self, document: &EditorDocument) -> Result<Vec<u8>, ProjectCommandError> {
         let nodes = document
             .nodes
             .values()
             .map(|node| StoredUiNode {
-                id: node.id.0,
+                id: node.id,
                 kind: node.kind,
                 name: node.name.clone(),
                 text: node.text.clone(),
                 position: [node.position.x, node.position.y],
                 size: [node.size.x, node.size.y],
                 visible: node.visible,
-                children: node.children.iter().map(|child| child.0).collect(),
+                children: node.children.clone(),
                 attributes: node.attributes.clone(),
             })
             .collect();
         serde_json::to_vec(&StoredUiDocument {
             schema_version: UI_DOCUMENT_SCHEMA_VERSION,
             title: document.title.clone(),
-            root: document.root.0,
+            root: document.root,
             stylesheet: document.stylesheet.clone(),
             nodes,
         })
@@ -58,11 +62,12 @@ impl UiProjectAdapter {
                 stored.schema_version
             )));
         }
+        let count = stored.nodes.len();
         let nodes = stored
             .nodes
             .into_iter()
             .map(|node| {
-                let id = NodeId(node.id);
+                let id = node.id;
                 (
                     id,
                     UiNode {
@@ -73,18 +78,21 @@ impl UiProjectAdapter {
                         position: Vec2::new(node.position[0], node.position[1]),
                         size: Vec2::new(node.size[0], node.size[1]),
                         visible: node.visible,
-                        children: node.children.into_iter().map(NodeId).collect(),
+                        children: node.children,
                         attributes: node.attributes,
                     },
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        if !nodes.contains_key(&NodeId(stored.root)) {
+        if nodes.len() != count {
+            return Err(adapter_failure("duplicate UI object ID"));
+        }
+        if !nodes.contains_key(&stored.root) {
             return Err(adapter_failure("UI document root is missing"));
         }
         let document = EditorDocument::from_document_parts(
             stored.title,
-            NodeId(stored.root),
+            stored.root,
             nodes,
             stored.stylesheet,
         );
@@ -110,6 +118,10 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn minimum_project_epoch(&self) -> u32 {
+        3
+    }
+
     fn domain(&self) -> SemanticName {
         name("cell.ui")
     }
@@ -118,8 +130,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         matches!(kind, AssetKind::Custom(value) if value == "ui")
     }
 
-    fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        self.encode(&EditorDocument::empty("UI Document"))
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        let root = Self::initial_root(asset);
+        self.encode(&EditorDocument::empty_with_root("UI Document", root))
     }
 
     fn apply_action(
@@ -170,6 +183,103 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
                 .map_err(adapter_error)?,
         })
+    }
+
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        _assets: &BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+        let mapping: BTreeMap<NodeId, NodeId> = document
+            .nodes
+            .keys()
+            .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
+            .collect();
+        let root = mapping[&document.root];
+        let nodes = document
+            .nodes
+            .into_values()
+            .map(|mut node| {
+                node.id = mapping[&node.id];
+                node.children = node.children.iter().map(|id| mapping[id]).collect();
+                (node.id, node)
+            })
+            .collect();
+        self.encode(&EditorDocument::from_document_parts(
+            document.title,
+            root,
+            nodes,
+            document.stylesheet,
+        ))
+    }
+
+    fn migrate_document(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if value["schema_version"].as_u64() == Some(2) {
+            self.decode(bytes)?;
+            return Ok(None);
+        }
+        if value["schema_version"].as_u64() != Some(1) {
+            return Err(adapter_failure("unsupported UI migration source schema"));
+        }
+        let ids = cell_id::NamespacedIdGenerator::new(*asset.as_raw());
+        let mut mapping = BTreeMap::<u64, NodeId>::new();
+        for node in value["nodes"]
+            .as_array()
+            .ok_or_else(|| adapter_failure("legacy UI nodes must be an array"))?
+        {
+            let old = node["id"]
+                .as_u64()
+                .ok_or_else(|| adapter_failure("invalid legacy UI node ID"))?;
+            if mapping
+                .insert(old, ids.derive(format!("ui/migration/v1/node/{old}")))
+                .is_some()
+            {
+                return Err(adapter_failure("duplicate legacy UI node ID"));
+            }
+        }
+        let remap = |value: &serde_json::Value| -> Result<serde_json::Value, ProjectCommandError> {
+            let old = value
+                .as_u64()
+                .ok_or_else(|| adapter_failure("invalid legacy UI reference"))?;
+            serde_json::to_value(
+                mapping
+                    .get(&old)
+                    .ok_or_else(|| adapter_failure("missing legacy UI reference"))?,
+            )
+            .map_err(adapter_error)
+        };
+        value["root"] = remap(&value["root"])?;
+        for node in value["nodes"].as_array_mut().expect("checked nodes") {
+            node["id"] = remap(&node["id"])?;
+            for child in node["children"]
+                .as_array_mut()
+                .ok_or_else(|| adapter_failure("invalid legacy UI children"))?
+            {
+                *child = remap(child)?;
+            }
+        }
+        value["schema_version"] = 2.into();
+        let migrated = serde_json::to_vec(&value).map_err(adapter_error)?;
+        let document = self.decode(&migrated)?;
+        let identity_map = mapping
+            .iter()
+            .map(|(old, new)| (format!("ui/widget/{old}"), format!("ui/widget/{new}")))
+            .collect();
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: 1,
+            to_schema: 2,
+            bytes: self.encode(&document)?,
+            identity_map,
+        }))
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
@@ -345,7 +455,7 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
         origin: Some(SemanticOrigin {
             source_kind: name("ui.editor_widget"),
             document: Some(asset.into_raw()),
-            path: Some(format!("ui/widget/{}", node.id.0)),
+            path: Some(format!("ui/widget/{}", node.id)),
             span: None,
         }),
     }
@@ -396,8 +506,7 @@ fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandErr
     path.as_str()
         .strip_prefix("ui/widget/")
         .ok_or_else(|| invalid("target is not a UI widget"))?
-        .parse::<u64>()
-        .map(NodeId)
+        .parse::<NodeId>()
         .map_err(|_| invalid("invalid UI widget ID"))
 }
 
@@ -405,7 +514,7 @@ fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
     SemanticRef::document_path(
         name("ui.widget"),
         asset.into_raw(),
-        SemanticPath::new(format!("ui/widget/{}", id.0)).expect("UI widget path is valid"),
+        SemanticPath::new(format!("ui/widget/{}", id)).expect("UI widget path is valid"),
     )
 }
 
@@ -526,21 +635,21 @@ fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
 struct StoredUiDocument {
     schema_version: u32,
     title: String,
-    root: u64,
+    root: NodeId,
     stylesheet: String,
     nodes: Vec<StoredUiNode>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct StoredUiNode {
-    id: u64,
+    id: NodeId,
     kind: WidgetKind,
     name: String,
     text: String,
     position: [f32; 2],
     size: [f32; 2],
     visible: bool,
-    children: Vec<u64>,
+    children: Vec<NodeId>,
     attributes: BTreeMap<String, String>,
 }
 

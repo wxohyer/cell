@@ -7,14 +7,9 @@ mod project_adapter;
 
 pub use project_adapter::UiProjectAdapter;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NodeId(pub u64);
-
-impl std::fmt::Display for NodeId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}", self.0)
-    }
-}
+cell_id::define_id!(pub struct UiNodeId("uinode"));
+pub type NodeId = UiNodeId;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,7 +118,7 @@ impl UiNode {
         Self {
             id,
             kind,
-            name: format!("{}{}", kind.tag().to_ascii_lowercase(), id.0),
+            name: kind.tag().to_ascii_lowercase(),
             text: kind.default_text().into(),
             position: Vec2::new(28.0, 28.0),
             size: kind.default_size(),
@@ -140,7 +135,6 @@ pub struct EditorDocument {
     pub root: NodeId,
     pub nodes: BTreeMap<NodeId, UiNode>,
     pub stylesheet: String,
-    next_id: u64,
 }
 
 impl Default for EditorDocument {
@@ -182,7 +176,10 @@ impl Default for EditorDocument {
 
 impl EditorDocument {
     pub fn empty(title: impl Into<String>) -> Self {
-        let root = NodeId(1);
+        Self::empty_with_root(title, SystemIdGenerator.generate())
+    }
+
+    pub(crate) fn empty_with_root(title: impl Into<String>, root: NodeId) -> Self {
         let mut root_node = UiNode::new(root, WidgetKind::Canvas);
         root_node.name = "root".into();
         root_node.position = Vec2::ZERO;
@@ -197,7 +194,6 @@ impl EditorDocument {
             root,
             nodes,
             stylesheet: default_stylesheet(),
-            next_id: 2,
         }
     }
 
@@ -207,18 +203,11 @@ impl EditorDocument {
         nodes: BTreeMap<NodeId, UiNode>,
         stylesheet: String,
     ) -> Self {
-        let next_id = nodes
-            .keys()
-            .map(|id| id.0)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
         Self {
             title,
             root,
             nodes,
             stylesheet,
-            next_id,
         }
     }
 
@@ -244,9 +233,18 @@ impl EditorDocument {
         {
             return Err("目标节点不能包含子控件".into());
         }
-        let id = NodeId(self.next_id);
-        self.next_id += 1;
-        self.nodes.insert(id, UiNode::new(id, kind));
+        let id = SystemIdGenerator.generate();
+        let mut node = UiNode::new(id, kind);
+        let mut suffix = self.nodes.len() + 1;
+        loop {
+            let name = format!("{}{suffix}", kind.tag().to_ascii_lowercase());
+            if self.nodes.values().all(|node| node.name != name) {
+                node.name = name;
+                break;
+            }
+            suffix += 1;
+        }
+        self.nodes.insert(id, node);
         self.nodes.get_mut(&parent).unwrap().children.push(id);
         Ok(id)
     }
@@ -354,8 +352,7 @@ impl EditorDocument {
     }
 
     fn clone_subtree(&mut self, source: &UiNode) -> Result<NodeId, String> {
-        let id = NodeId(self.next_id);
-        self.next_id += 1;
+        let id = SystemIdGenerator.generate();
         let children = source.children.clone();
         let mut copy = source.clone();
         copy.id = id;

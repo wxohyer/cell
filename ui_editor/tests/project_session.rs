@@ -49,6 +49,13 @@ impl Fixture {
             .child(project.to_string())
             .unwrap();
         for capability in [
+            "asset.view",
+            "project.migrate",
+            "project.checkpoint",
+            "project.resource.create",
+            "project.resource.duplicate",
+            "project.resource.delete",
+            "project.resource.restore",
             "project.domain.edit",
             "project.domain.commit",
             "project.resource.rename",
@@ -110,7 +117,7 @@ impl Fixture {
 
     fn action(
         &mut self,
-        target: u64,
+        target: ui_editor::NodeId,
         operation: &str,
         arguments: BTreeMap<SemanticName, SemanticValue>,
         revision: u64,
@@ -133,8 +140,9 @@ impl Fixture {
 fn hierarchy_properties_bindings_and_explorer_share_one_history() {
     pollster::block_on(async {
         let mut fixture = Fixture::new().await;
+        let root = UiProjectAdapter::initial_root(fixture.asset);
         let create_vbox = fixture.action(
-            1,
+            root,
             "ui.widget_create",
             BTreeMap::from([
                 (name("ui.widget_kind"), SemanticValue::Text("vbox".into())),
@@ -143,8 +151,16 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
             0,
         );
         fixture.execute(create_vbox).await;
+        let vbox = UiProjectAdapter::new()
+            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.name == "content")
+            .unwrap()
+            .id;
         let create_button = fixture.action(
-            2,
+            vbox,
             "ui.widget_create",
             BTreeMap::from([
                 (name("ui.widget_kind"), SemanticValue::Text("button".into())),
@@ -153,8 +169,16 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
             1,
         );
         fixture.execute(create_button).await;
+        let button = UiProjectAdapter::new()
+            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .unwrap()
+            .nodes
+            .values()
+            .find(|node| node.name == "submit")
+            .unwrap()
+            .id;
         let set_text = fixture.action(
-            3,
+            button,
             "ui.property_set",
             BTreeMap::from([
                 (name("ui.property_name"), SemanticValue::Text("text".into())),
@@ -167,7 +191,7 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         );
         fixture.execute(set_text).await;
         let bind = fixture.action(
-            3,
+            button,
             "ui.binding_set",
             BTreeMap::from([
                 (
@@ -189,12 +213,12 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
             })
             .await;
         let reparent = fixture.action(
-            3,
+            button,
             "ui.widget_reparent",
             BTreeMap::from([
                 (
                     name("ui.parent"),
-                    SemanticValue::Reference(Box::new(widget_ref(fixture.asset, 1))),
+                    SemanticValue::Reference(Box::new(widget_ref(fixture.asset, root))),
                 ),
                 (name("ui.index"), SemanticValue::Integer(0)),
             ]),
@@ -206,15 +230,12 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         let moved = adapter
             .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
-        assert_eq!(moved.parent_of(ui_editor::NodeId(3)), Some(moved.root));
+        assert_eq!(moved.parent_of(button), Some(moved.root));
         fixture.execute(ProjectCommand::Undo).await;
         let nested = adapter
             .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
-        assert_eq!(
-            nested.parent_of(ui_editor::NodeId(3)),
-            Some(ui_editor::NodeId(2))
-        );
+        assert_eq!(nested.parent_of(button), Some(vbox));
         fixture.execute(ProjectCommand::Undo).await;
         assert_eq!(
             fixture.session.state().catalog.assets[&fixture.asset]
@@ -258,15 +279,9 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         let reopened_document = adapter
             .decode(&reopened.state().working_copies[&fixture.asset].bytes)
             .unwrap();
+        assert_eq!(reopened_document.node(button).unwrap().text, "提交");
         assert_eq!(
-            reopened_document.node(ui_editor::NodeId(3)).unwrap().text,
-            "提交"
-        );
-        assert_eq!(
-            reopened_document
-                .node(ui_editor::NodeId(3))
-                .unwrap()
-                .attributes["bind"],
+            reopened_document.node(button).unwrap().attributes["bind"],
             "form.submit_label"
         );
         assert!(!reopened.history_state().can_undo);
@@ -286,7 +301,7 @@ fn thousand_widget_document_roundtrips_without_runtime_widget_authority() {
     assert_eq!(decoded.to_xml(), document.to_xml());
 }
 
-fn widget_ref(asset: db::AssetId, node: u64) -> SemanticRef {
+fn widget_ref(asset: db::AssetId, node: ui_editor::NodeId) -> SemanticRef {
     SemanticRef::document_path(
         name("ui.widget"),
         asset.into_raw(),
@@ -296,4 +311,189 @@ fn widget_ref(asset: db::AssetId, node: u64) -> SemanticRef {
 
 fn name(value: &str) -> SemanticName {
     SemanticName::new(value).unwrap()
+}
+
+#[test]
+fn dirty_ui_copy_uses_distinct_persistent_ids_shared_by_saved_and_draft_images() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let root = UiProjectAdapter::initial_root(f.asset);
+        let action = f.action(
+            root,
+            "ui.property_set",
+            BTreeMap::from([
+                (name("ui.property_name"), SemanticValue::Text("text".into())),
+                (
+                    name("ui.property_value"),
+                    SemanticValue::Text("saved".into()),
+                ),
+            ]),
+            0,
+        );
+        f.execute(action).await;
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "baseline".into(),
+        })
+        .await;
+        let action = f.action(
+            root,
+            "ui.property_set",
+            BTreeMap::from([
+                (name("ui.property_name"), SemanticValue::Text("text".into())),
+                (
+                    name("ui.property_value"),
+                    SemanticValue::Text("draft".into()),
+                ),
+            ]),
+            1,
+        );
+        f.execute(action).await;
+        let request = f.request(ProjectCommand::DuplicateAssets {
+            assets: vec![f.asset],
+            destination: ProjectEntryRef::Folder {
+                path: AssetPath::new("UI").unwrap(),
+            },
+        });
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        let reviewed = plan.changes().to_vec();
+        let result = f.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(result.diff.changes, reviewed);
+        let copy = f
+            .session
+            .state()
+            .catalog
+            .assets
+            .values()
+            .find(|asset| asset.id != f.asset)
+            .unwrap()
+            .clone();
+        let adapter = UiProjectAdapter::new();
+        let draft = adapter
+            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .unwrap();
+        let saved = adapter
+            .decode(
+                &f.session
+                    .storage()
+                    .read(
+                        &VirtualPath::new(
+                            cell_storage::StorageScheme::Project,
+                            format!("Content/{}", copy.path.as_str()),
+                        )
+                        .unwrap(),
+                        &OperationContext::default(),
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(draft.root, saved.root);
+        assert_ne!(draft.root, root);
+        assert_eq!(draft.nodes[&draft.root].text, "draft");
+        assert_eq!(saved.nodes[&saved.root].text, "saved");
+        assert_eq!(
+            f.session.state().catalog.revisions[&copy.current_revision.unwrap()].asset_id,
+            copy.id
+        );
+        f.execute(ProjectCommand::Undo).await;
+        f.execute(ProjectCommand::Redo).await;
+        let restored = adapter
+            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .unwrap();
+        assert_eq!(restored.root, draft.root);
+        assert!(f.session.state().working_copies[&f.asset].dirty);
+    });
+}
+
+#[test]
+fn unsaved_legacy_ui_migrates_through_project_barrier_and_old_write_refs_are_rejected() {
+    pollster::block_on(async {
+        use cell_project::ProjectDomainAdapter;
+        let mut f = Fixture::new().await;
+        let adapter = UiProjectAdapter::new();
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&adapter.create_document(f.asset).unwrap()).unwrap();
+        legacy["schema_version"] = 1.into();
+        legacy["root"] = 1.into();
+        legacy["nodes"][0]["id"] = 1.into();
+        let old = serde_json::to_vec(&legacy).unwrap();
+        let publisher = cell_project::publication::ProjectPublisher::new(f.session.into_storage());
+        let (head, catalog, session) = publisher.load_state().await.unwrap().unwrap();
+        let mut session: serde_json::Value = serde_json::from_slice(&session).unwrap();
+        session["working_copies"][f.asset.to_string()] =
+            serde_json::to_value(cell_project::ProjectWorkingCopy {
+                domain: "cell.ui".into(),
+                revision: 9,
+                bytes: old.clone(),
+                dirty: true,
+            })
+            .unwrap();
+        session["revision"] = (head.generation + 1).into();
+        let ready = publisher
+            .prepare(
+                f.ids.generate(),
+                Some(&head),
+                head.generation + 1,
+                &catalog,
+                &serde_json::to_vec(&session).unwrap(),
+                &[],
+            )
+            .await
+            .unwrap();
+        publisher.publish(ready).await.unwrap();
+        f.session = ProjectResourceSession::open(
+            publisher.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(50_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        f.session
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
+            .unwrap();
+        let plan = f
+            .session
+            .prepare_domain_migration(f.principal.clone(), &[f.asset])
+            .await
+            .unwrap();
+        assert_eq!(plan.entries().len(), 1);
+        let mapping = plan.entries()[0].identity_map.clone();
+        let result = f.session.apply_domain_migration(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        let copy = &f.session.state().working_copies[&f.asset];
+        assert!(copy.dirty);
+        assert_eq!(copy.revision, 10);
+        let document = adapter.decode(&copy.bytes).unwrap();
+        assert_eq!(
+            mapping["ui/widget/1"],
+            format!("ui/widget/{}", document.root)
+        );
+        let mut action = f.action(
+            document.root,
+            "ui.property_set",
+            BTreeMap::from([
+                (name("ui.property_name"), SemanticValue::Text("text".into())),
+                (
+                    name("ui.property_value"),
+                    SemanticValue::Text("after migration".into()),
+                ),
+            ]),
+            10,
+        );
+        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut action {
+            request.target = SemanticRef::document_path(
+                name("ui.widget"),
+                f.asset.into_raw(),
+                SemanticPath::new("ui/widget/1").unwrap(),
+            );
+        }
+        let request = f.request(action);
+        assert_eq!(
+            f.session.execute(&request).await.status,
+            ProjectCommandStatus::Rejected
+        );
+        assert!(!f.session.history_state().can_undo);
+    });
 }

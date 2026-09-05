@@ -14,7 +14,7 @@ use crate::{
     NodeId, NodeProperty, NodeTemplate,
 };
 
-const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+const BLUEPRINT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct BlueprintProjectAdapter;
@@ -46,6 +46,7 @@ impl BlueprintProjectAdapter {
                 node.enabled = stored.enabled;
                 node.property = stored.property;
                 node.format_text_arguments = stored.format_text_arguments;
+                node.pin_ids = stored.pins;
                 node
             })
             .collect::<Vec<_>>();
@@ -58,13 +59,20 @@ impl BlueprintProjectAdapter {
             nodes,
             Vec::new(),
         );
+        validate_identities(&editor)?;
         for connection in document.connections {
             editor
                 .connect(
                     connection.from_node,
-                    connection.from_pin,
+                    editor
+                        .node(connection.from_node)
+                        .and_then(|node| node.pin_index(connection.from_pin))
+                        .ok_or_else(|| adapter_failure("missing persistent source pin"))?,
                     connection.to_node,
-                    connection.to_pin,
+                    editor
+                        .node(connection.to_node)
+                        .and_then(|node| node.pin_index(connection.to_pin))
+                        .ok_or_else(|| adapter_failure("missing persistent target pin"))?,
                 )
                 .map_err(|error| adapter_failure(format!("invalid connection: {error:?}")))?;
         }
@@ -72,6 +80,7 @@ impl BlueprintProjectAdapter {
     }
 
     pub fn encode(&self, editor: &BlueprintEditor) -> Result<Vec<u8>, ProjectCommandError> {
+        validate_identities(editor)?;
         let mut nodes = editor
             .nodes
             .iter()
@@ -84,6 +93,7 @@ impl BlueprintProjectAdapter {
                 enabled: node.enabled,
                 property: node.property.clone(),
                 format_text_arguments: node.format_text_arguments,
+                pins: node.pin_ids.clone(),
             })
             .collect::<Vec<_>>();
         nodes.sort_by_key(|node| node.id);
@@ -92,9 +102,15 @@ impl BlueprintProjectAdapter {
             .iter()
             .map(|connection| StoredBlueprintConnection {
                 from_node: connection.from_node,
-                from_pin: connection.from_pin,
+                from_pin: editor
+                    .node(connection.from_node)
+                    .and_then(|node| node.pin_id(connection.from_pin))
+                    .expect("validated persistent source pin"),
                 to_node: connection.to_node,
-                to_pin: connection.to_pin,
+                to_pin: editor
+                    .node(connection.to_node)
+                    .and_then(|node| node.pin_id(connection.to_pin))
+                    .expect("validated persistent target pin"),
             })
             .collect::<Vec<_>>();
         connections.sort_by_key(|connection| {
@@ -132,6 +148,10 @@ impl BlueprintProjectAdapter {
 }
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn minimum_project_epoch(&self) -> u32 {
+        3
+    }
+
     fn domain(&self) -> SemanticName {
         semantic_name("cell.blueprint")
     }
@@ -186,6 +206,133 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         })
     }
 
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        _assets: &std::collections::BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut editor = self.decode(bytes)?;
+        let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+        let mapping: std::collections::BTreeMap<NodeId, NodeId> = editor
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.id,
+                    ids.derive(format!("blueprint/copy/node/{}", node.id)),
+                )
+            })
+            .collect();
+        for node in &mut editor.nodes {
+            node.id = mapping[&node.id];
+            node.pin_ids = node
+                .pin_ids
+                .iter()
+                .map(|id| ids.derive(format!("blueprint/copy/pin/{id}")))
+                .collect();
+        }
+        for connection in &mut editor.connections {
+            connection.from_node = mapping[&connection.from_node];
+            connection.to_node = mapping[&connection.to_node];
+        }
+        editor.selected_node = None;
+        self.encode(&editor)
+    }
+
+    fn migrate_document(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if value["schema_version"].as_u64() == Some(2) {
+            self.decode(bytes)?;
+            return Ok(None);
+        }
+        if value["schema_version"].as_u64() != Some(1) {
+            return Err(adapter_failure(
+                "unsupported Blueprint migration source schema",
+            ));
+        }
+        let ids = cell_id::NamespacedIdGenerator::new(*asset.as_raw());
+        let mut nodes = std::collections::BTreeMap::<u64, BlueprintNode>::new();
+        let mut identity_map = std::collections::BTreeMap::new();
+        for stored in value["nodes"]
+            .as_array_mut()
+            .ok_or_else(|| adapter_failure("legacy Blueprint nodes must be an array"))?
+        {
+            let old = stored["id"]
+                .as_u64()
+                .ok_or_else(|| adapter_failure("invalid legacy Blueprint node ID"))?;
+            let id: NodeId = ids.derive(format!("blueprint/migration/v1/node/{old}"));
+            let template: NodeTemplate =
+                serde_json::from_value(stored["template"].clone()).map_err(adapter_error)?;
+            let mut node = BlueprintNode::new(id, template, Vec2::ZERO);
+            node.format_text_arguments = stored["format_text_arguments"]
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(1);
+            if template == NodeTemplate::FormatText
+                && !(1..=8).contains(&node.format_text_arguments)
+            {
+                return Err(adapter_failure("invalid legacy Format Text argument count"));
+            }
+            let node_ids = cell_id::NamespacedIdGenerator::new(*id.as_raw());
+            node.pin_ids = node
+                .pins()
+                .iter()
+                .map(|pin| node_ids.derive(format!("pin/{}", pin.id)))
+                .collect();
+            identity_map.insert(
+                format!("graph/main/node/{old}"),
+                format!("graph/main/node/{id}"),
+            );
+            for (index, pin) in node.pins().iter().enumerate() {
+                identity_map.insert(
+                    format!("graph/main/node/{old}/pin/{}", pin.id),
+                    format!("graph/main/node/{id}/pin/{}", node.pin_ids[index]),
+                );
+            }
+            stored["id"] = serde_json::to_value(id).map_err(adapter_error)?;
+            stored["pins"] = serde_json::to_value(&node.pin_ids).map_err(adapter_error)?;
+            if nodes.insert(old, node).is_some() {
+                return Err(adapter_failure("duplicate legacy Blueprint node ID"));
+            }
+        }
+        for connection in value["connections"]
+            .as_array_mut()
+            .ok_or_else(|| adapter_failure("legacy connections must be an array"))?
+        {
+            for (node_key, pin_key) in [("from_node", "from_pin"), ("to_node", "to_pin")] {
+                let old = connection[node_key]
+                    .as_u64()
+                    .ok_or_else(|| adapter_failure("invalid legacy wire node"))?;
+                let index = connection[pin_key]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| adapter_failure("invalid legacy wire pin"))?;
+                let node = nodes
+                    .get(&old)
+                    .ok_or_else(|| adapter_failure("missing legacy wire node"))?;
+                let pin = node
+                    .pin_id(index)
+                    .ok_or_else(|| adapter_failure("missing legacy wire pin"))?;
+                connection[node_key] = serde_json::to_value(node.id).map_err(adapter_error)?;
+                connection[pin_key] = serde_json::to_value(pin).map_err(adapter_error)?;
+            }
+        }
+        value["schema_version"] = 2.into();
+        let document = self.decode(&serde_json::to_vec(&value).map_err(adapter_error)?)?;
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: 1,
+            to_schema: 2,
+            bytes: self.encode(&document)?,
+            identity_map,
+        }))
+    }
+
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.decode(bytes).map(|_| ())
     }
@@ -200,6 +347,40 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             .map(|_| ())
             .map_err(|error| adapter_failure(format!("Blueprint compile failed: {error:?}")))
     }
+}
+
+pub(crate) fn validate_identities(editor: &BlueprintEditor) -> Result<(), ProjectCommandError> {
+    let mut nodes = std::collections::BTreeSet::new();
+    let mut pins = std::collections::BTreeSet::new();
+    for node in &editor.nodes {
+        if !nodes.insert(node.id)
+            || node.pin_ids.len() != node.pin_count()
+            || node.pin_ids.iter().any(|id| !pins.insert(*id))
+        {
+            return Err(adapter_failure(
+                "duplicate node/pin identity or invalid pin inventory",
+            ));
+        }
+        if node.template == NodeTemplate::FormatText
+            && !(1..=8).contains(&node.format_text_arguments)
+        {
+            return Err(adapter_failure("invalid Format Text argument count"));
+        }
+    }
+    for connection in &editor.connections {
+        if editor
+            .node(connection.from_node)
+            .and_then(|node| node.pin_id(connection.from_pin))
+            .is_none()
+            || editor
+                .node(connection.to_node)
+                .and_then(|node| node.pin_id(connection.to_pin))
+                .is_none()
+        {
+            return Err(adapter_failure("connection points to missing node or pin"));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_semantic_request(
@@ -378,7 +559,11 @@ fn pin_index(
 ) -> Result<usize, ProjectCommandError> {
     editor
         .node(node)
-        .and_then(|node| node.pins().iter().position(|pin| pin.id == key))
+        .and_then(|node| {
+            key.parse::<crate::BlueprintPinId>()
+                .ok()
+                .and_then(|id| node.pin_index(id))
+        })
         .ok_or_else(|| invalid_request(format!("pin {node}/{key} does not exist")))
 }
 
@@ -424,14 +609,15 @@ struct StoredBlueprintNode {
     enabled: bool,
     property: NodeProperty,
     format_text_arguments: usize,
+    pins: Vec<crate::BlueprintPinId>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct StoredBlueprintConnection {
     from_node: NodeId,
-    from_pin: usize,
+    from_pin: crate::BlueprintPinId,
     to_node: NodeId,
-    to_pin: usize,
+    to_pin: crate::BlueprintPinId,
 }
 
 #[cfg(test)]

@@ -14,6 +14,10 @@ Workbench 布局和 GPU 预览仍属于应用层。
 - `EditorModel` 不再拥有快照 Undo/Redo，旧方法固定返回 `false`；
 - 旧 `cell_ui_editor` 的直接保存入口已禁用，只保留视觉/行为验证用途。
 
+作者节点使用 `UiNodeId` 类型化 UUID；schema 2 编码不再保存可重用数字计数器。
+旧格式通过[项目领域迁移](../docs/architecture/project-domain-migration.md)升级；
+复制为保存基线和草稿中的同一节点派生相同的新身份。
+
 运行验证：
 
 ```bash

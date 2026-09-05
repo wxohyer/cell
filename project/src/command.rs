@@ -60,6 +60,9 @@ pub enum ProjectCommand {
         asset: AssetId,
         message: String,
     },
+    MigrateDomains {
+        assets: Vec<AssetId>,
+    },
     Undo,
     Redo,
     CreateCheckpoint {

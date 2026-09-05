@@ -284,6 +284,12 @@ impl ProjectChangeSet {
         self.new_objects.clone()
     }
 
+    pub(crate) fn backup_record(&self) -> serde_json::Value {
+        serde_json::json!({"id": self.id, "label": self.label, "merge_key": self.merge_key,
+            "operations": self.operations(), "forward": self.forward_changes, "reverse": self.reverse_changes,
+            "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>()})
+    }
+
     pub fn operations(&self) -> &[ProjectResourceOperation] {
         self.operations.operations()
     }

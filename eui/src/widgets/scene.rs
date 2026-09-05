@@ -800,10 +800,20 @@ impl UiScene {
 
             if input.pointer_pressed {
                 if !blocking_overlay_path.is_empty() {
-                    let candidate = blocking_overlay_path.iter().rev().copied().find(|id| {
+                    // A popup owned by a composite input is outside the input's
+                    // hit bounds, but remains inside its focus interaction. Keep
+                    // that descendant focused until the option receives Up.
+                    let retained_focus = self.focus.current().filter(|id| {
                         self.widget_index
-                            .active_state(*id)
-                            .is_some_and(WidgetState::accepts_pointer_focus)
+                            .active_path(*id)
+                            .is_some_and(|path| path.starts_with(&blocking_overlay_path))
+                    });
+                    let candidate = retained_focus.or_else(|| {
+                        blocking_overlay_path.iter().rev().copied().find(|id| {
+                            self.widget_index
+                                .active_state(*id)
+                                .is_some_and(WidgetState::accepts_pointer_focus)
+                        })
                     });
                     if self.focus.accepts_path(&blocking_overlay_path)
                         && (candidate.is_some() || self.focus.active_scope().is_none())

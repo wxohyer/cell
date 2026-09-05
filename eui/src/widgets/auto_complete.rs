@@ -835,8 +835,9 @@ mod tests {
     fn popup_pointer_selection_emits_stable_value() {
         let mut input = AutoComplete::new();
         input.set_options(vec![AutoCompleteOption::new("fixed60", "Fixed 60")]);
-        input.set_open(true);
+        let input_id = input.input_id();
         let mut scene = UiScene::new(input);
+        scene.request_focus(input_id);
         let size = Vec2::new(360.0, 240.0);
         scene.update(size, UiInput::default());
         let position = Vec2::new(20.0, 52.0);

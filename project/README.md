@@ -32,7 +32,13 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
   IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；
-- `ProjectWriteLease`：Desktop 可写工程的非抢占式单写者锁；
+- `ProjectWriteLease`：Desktop 单写者锁；v2 使用三态进程探测和启动身份，Linux 结合 Boot ID，
+  macOS/Windows 使用绝对启动时间。Unknown、权限不足、远程 host 和缺少可靠身份的旧记录保持
+  Busy；确认旧进程死亡或 PID 已重用才回收。owner 生命周期驱动三秒心跳，心跳失败后 Session
+  拒绝后续写命令。回收协调文件保留，OS 文件锁在进程退出时自动释放；其它平台无法取得可靠
+  身份时拒绝可写打开；
+- `ProjectUserStateWriter`：按 `(ProjectId, state key)` 串行合并最新 generation，提供完成诊断、
+  debounce 和 flush；不同 key 独立推进。Native Provider panic 转为错误，下一次更新可重试；
 - `project_explorer_snapshot`：从 Manifest/Catalog 生成确定性、Content 扁平的只读投影。
 - `ProjectResourceSession`：执行 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint，
   校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。
@@ -49,6 +55,8 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
+Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
+macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
 `ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与
 `project://.cell/catalog.json` 进入同一 M4B 计划；调用方可在同一计划追加 Content 写入或删除。
 发布中断后 `recover` 幂等完成 Applying/Reverting，stage 损坏则显式返回 RecoveryRequired。

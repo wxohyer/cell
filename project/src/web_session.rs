@@ -39,6 +39,11 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        WebProjectSession::access_mode(self)
+            .map_err(|error| web_port_error("read access mode", error))
+    }
+
     fn manifest(&self) -> &ProjectManifest {
         WebProjectSession::manifest(self)
     }

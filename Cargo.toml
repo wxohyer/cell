@@ -63,6 +63,7 @@ gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
 getrandom = "0.3.4"
 image = { version = "0.25.10", default-features = false }
 js-sys = "0.3"
+libc = "0.2.189"
 log = "0.4.33"
 muda = { version = "0.19.3", default-features = false }
 pollster = "0.4.0"

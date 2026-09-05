@@ -98,6 +98,20 @@ impl ProjectSessionPortError {
 pub trait ProjectSessionQueryPort {
     fn manifest(&self) -> &ProjectManifest;
 
+    fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
+        let snapshot = self.current_explorer_snapshot()?;
+        Ok(
+            if snapshot.entries.iter().any(|entry| {
+                matches!(entry.kind, crate::ProjectEntryKind::ProjectRoot)
+                    && entry.state == crate::ProjectEntryState::ReadOnly
+            }) {
+                crate::ProjectAccessMode::ReadOnly
+            } else {
+                crate::ProjectAccessMode::Writable
+            },
+        )
+    }
+
     fn current_explorer_snapshot(&self)
     -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
 

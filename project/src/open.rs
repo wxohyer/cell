@@ -35,6 +35,10 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        Ok(self.access_mode)
+    }
+
     fn manifest(&self) -> &ProjectManifest {
         DesktopProjectSession::manifest(self)
     }
@@ -129,6 +133,11 @@ fn desktop_port_error(
     error: DesktopProjectCommandError,
 ) -> ProjectSessionPortError {
     match error {
+        DesktopProjectCommandError::LeaseUnhealthy(message) => ProjectSessionPortError::new(
+            ProjectSessionErrorCode::FaultedSession,
+            operation,
+            message,
+        ),
         DesktopProjectCommandError::ReadOnly => ProjectSessionPortError::new(
             ProjectSessionErrorCode::ReadOnly,
             operation,
@@ -413,6 +422,13 @@ impl DesktopProjectSession {
         label: impl Into<String>,
         merge_key: Option<String>,
     ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        if let Some(message) = self
+            ._lease
+            .as_ref()
+            .and_then(ProjectWriteLease::health_error)
+        {
+            return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
+        }
         let resource = self
             .resource
             .as_ref()
@@ -512,6 +528,8 @@ impl DesktopProjectSession {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopProjectCommandError {
+    #[error("project write lease is unhealthy: {0}")]
+    LeaseUnhealthy(String),
     #[error("project session is read-only")]
     ReadOnly,
     #[error("project session state lock is poisoned")]

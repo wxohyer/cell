@@ -393,6 +393,109 @@ where
         }
     }
 
+    /// Prepares a committable review object; it performs no persistent writes.
+    pub async fn prepare_command(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<crate::PreparedProjectCommand<G>, ProjectCommandError> {
+        self.validate_request(request)?;
+        if request.dry_run
+            || matches!(
+                request.command,
+                ProjectCommand::Undo
+                    | ProjectCommand::Redo
+                    | ProjectCommand::CreateCheckpoint { .. }
+            )
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "prepare_command needs a regular command with dry_run=false; preparing itself never commits",
+            ));
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let head = publisher
+            .head()
+            .await
+            .map_err(|error| persistence_error(error.into()))?
+            .ok_or_else(|| {
+                ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, "managed Head missing")
+            })?;
+        if head.generation != self.revision.value() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed before preparation",
+            ));
+        }
+        let mut next_ids = self.ids.clone();
+        let change = self.prepare_change_set(request, &mut next_ids).await?;
+        self.authorize_change_set(&request.principal, &change, false)?;
+        if publisher
+            .head()
+            .await
+            .map_err(|error| persistence_error(error.into()))?
+            != Some(head.clone())
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed while preparing command",
+            ));
+        }
+        let state_hash =
+            db::BlobId::for_bytes(&serde_json::to_vec(&self.state).map_err(|error| {
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+            })?);
+        Ok(crate::PreparedProjectCommand {
+            request: request.clone(),
+            change,
+            next_ids,
+            head,
+            state_hash,
+            adapter_count: self.domain_adapters.len(),
+        })
+    }
+
+    pub async fn apply_prepared(
+        &mut self,
+        prepared: crate::PreparedProjectCommand<G>,
+    ) -> ProjectCommandResult {
+        let request = &prepared.request;
+        if let Err(error) = self.validate_request(request) {
+            return self.failure(request, error);
+        }
+        let current_hash = match serde_json::to_vec(&self.state) {
+            Ok(bytes) => db::BlobId::for_bytes(&bytes),
+            Err(error) => {
+                return self.failure(
+                    request,
+                    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string()),
+                );
+            }
+        };
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        if current_hash != prepared.state_hash
+            || self.domain_adapters.len() != prepared.adapter_count
+            || !matches!(publisher.head().await, Ok(Some(head)) if head == prepared.head)
+        {
+            return self.failure(request, ProjectCommandError::new(ProjectErrorCode::RevisionConflict,
+                "reviewed command no longer matches this project, Head, state, or adapter registry"));
+        }
+        if let Err(error) = self.authorize_change_set(&request.principal, &prepared.change, false) {
+            return self.failure(request, error);
+        }
+        let changes = prepared.change.forward_changes().to_vec();
+        match self
+            .commit_change_set(prepared.change, prepared.next_ids, changes, false)
+            .await
+        {
+            Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
+            Err(error) => self.failure(request, error),
+        }
+    }
+
     pub async fn prepare(
         &self,
         request: &ProjectCommandRequest,
@@ -421,27 +524,14 @@ where
                 self.create_checkpoint(request, message).await
             }
             _ => {
-                let mut next_ids = self.ids.clone();
-                let change_set = match self.prepare_change_set(request, &mut next_ids).await {
-                    Ok(change_set) => change_set,
-                    Err(error) => return self.failure(request, error),
-                };
-                if let Err(error) =
-                    self.authorize_change_set(&request.principal, &change_set, false)
-                {
-                    return self.failure(request, error);
-                }
                 if request.dry_run {
-                    return self.validated(request);
+                    return match self.prepare(request).await {
+                        Ok(_) => self.validated(request),
+                        Err(error) => self.failure(request, error),
+                    };
                 }
-                let forward = change_set.forward_changes().to_vec();
-                match self
-                    .commit_change_set(change_set, next_ids, forward, false)
-                    .await
-                {
-                    Ok((revision, changes, history)) => {
-                        self.applied(request, revision, changes, history)
-                    }
+                match self.prepare_command(request).await {
+                    Ok(prepared) => self.apply_prepared(prepared).await,
                     Err(error) => self.failure(request, error),
                 }
             }

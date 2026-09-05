@@ -42,7 +42,9 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `project_explorer_snapshot`：从 Manifest/Catalog 生成确定性、Content 扁平的只读投影。
 - `ProjectResourceSession`：执行 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint，
   校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。`prepare` 为异步且无持久化副作用；
-  复制可按需读取保存基线，Scene 基线/草稿共享身份重映射。
+  复制可按需读取保存基线，Scene 基线/草稿共享身份重映射。`prepare_command` 返回不可改写的审阅对象，
+  `apply_prepared` 消费其已分配身份和候选操作，重新核对 Head、状态、Adapter 注册及当前授权。
+  `dry_run` 仍是仅校验入口，不是后续提交令牌；要提交审阅的精确 Diff 应保留 PreparedProjectCommand。
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
 - `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，

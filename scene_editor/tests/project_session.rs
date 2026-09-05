@@ -632,3 +632,69 @@ fn never_saved_scene_copy_stays_a_draft_and_remaps_internal_but_not_external_ref
     assert_eq!(properties["external"], SceneValue::Asset(external_asset));
     assert_eq!(properties["literal"], SceneValue::Text(root.to_string()));
 }
+
+#[test]
+fn prepared_action_applies_reviewed_identity_and_rejects_stale_or_other_sessions() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new().await;
+        let command = fixture.action(
+            scene_root_ref(fixture.scene),
+            "scene.entity_create",
+            BTreeMap::from([(
+                name("scene.name"),
+                SemanticValue::Text("Reviewed entity".into()),
+            )]),
+            0,
+        );
+        let mut request = fixture.request(command, None);
+        let before = fixture.session.state().clone();
+        let history = fixture.session.history_state();
+        let plan = fixture.session.prepare_command(&request).await.unwrap();
+        let reviewed = plan.changes().to_vec();
+        assert!(!reviewed.is_empty());
+        assert_eq!(fixture.session.state(), &before);
+        assert_eq!(fixture.session.history_state(), history);
+        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut request.command {
+            request.arguments.insert(
+                name("scene.name"),
+                SemanticValue::Text("Unreviewed replacement".into()),
+            );
+        }
+        let result = fixture.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(result.diff.changes, reviewed);
+        let document = SceneProjectAdapter::new()
+            .decode(&fixture.session.state().working_copies[&fixture.scene].bytes)
+            .unwrap();
+        assert_eq!(
+            document.entities[&document.roots[0]].name,
+            "Reviewed entity"
+        );
+        let command = fixture.action(
+            scene_root_ref(fixture.scene),
+            "scene.entity_create",
+            BTreeMap::from([(
+                name("scene.name"),
+                SemanticValue::Text("Stale entity".into()),
+            )]),
+            1,
+        );
+        let request = fixture.request(command.clone(), None);
+        let stale = fixture.session.prepare_command(&request).await.unwrap();
+        let other_plan = fixture.session.prepare_command(&request).await.unwrap();
+        let mut other = Fixture::new().await;
+        let other_before = other.session.state().clone();
+        assert_eq!(
+            other.session.apply_prepared(other_plan).await.status,
+            ProjectCommandStatus::Conflict
+        );
+        assert_eq!(other.session.state(), &other_before);
+        fixture.execute(command, None).await;
+        let after = fixture.session.state().clone();
+        assert_eq!(
+            fixture.session.apply_prepared(stale).await.status,
+            ProjectCommandStatus::Conflict
+        );
+        assert_eq!(fixture.session.state(), &after);
+    });
+}

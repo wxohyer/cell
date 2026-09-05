@@ -160,3 +160,12 @@
   外改计划、v1 迁移和普通项目会话 3 项通过；没有将 IndexedDB 测试等同于浏览器本机目录监听。
 - 并发边界见 project-external-changes.md：对不遵守 Cell 租约的外部程序不提供 OS 文件 CAS。
   本阶段没有新增冲突面板，API 选择与已有重载路径已接通，实际 GUI 验收仍归 I7。
+
+## I3 准备与应用协议（E3 第一部分）
+
+- 普通执行内部统一为 prepare_command/apply_prepared。PreparedProjectCommand 持有私有请求、
+  候选操作、预分配 ID、Head/状态摘要和 Adapter 注册数量；应用消费原候选，不再运行领域 Action。
+  跨会话/过期计划拒绝，当前权限与可写状态重查。底层调用方仍必须持有项目写租约。
+- Scene 公开入口验证准备无状态/历史变化，修改原请求不能替换审阅内容，实际 Diff 与审阅 Diff
+  完全一致，跨会话与过期计划不改变目标状态。四包 144 项测试通过；project/Scene 严格 Clippy、
+  wasm32 检查通过。高层远程令牌与发现接口留在 A3，UI/Blueprint 身份格式继续推进。

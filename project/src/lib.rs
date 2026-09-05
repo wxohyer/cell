@@ -20,6 +20,7 @@ mod lease;
 mod managed;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
+mod prepared;
 pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
@@ -139,3 +140,5 @@ pub use staging::ProjectPublicationReceipt;
 pub use external_plan::{
     ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
 };
+
+pub use prepared::PreparedProjectCommand;

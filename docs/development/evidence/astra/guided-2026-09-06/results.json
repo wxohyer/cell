@@ -1,0 +1,95 @@
+{
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "model_evidence": "Current task turn_context.model/effort; only these metadata fields inspected.",
+  "trial_kind": "guided public-fixture trial by the same agent that implemented the repository; not blind or comparative",
+  "baseline": "d1610d8e9423d5765edc0f57f21752e339359f14",
+  "initial_suite_sha256": "c56a2f6a2cdc5cec77b74b47b70bc4706e2841377759e7b3af94f96d7a27445f",
+  "effective_suite_sha256": "a4731da78b997cf4003f22dffe480e942f49b804f0bdbc26c9992cb2a89adfe8",
+  "per_task_model_tokens": null,
+  "token_limitation": "Concurrent GUI and integration work prevents reliable per-task token attribution. No efficiency comparison.",
+  "calibration": [
+    "T2 initial environment failure: all LFS fonts required; not counted as defect detection.",
+    "T3 initial test filter selected zero tests; fixed selection, preserved invalid run, and required nonzero test count."
+  ],
+  "cases": [
+    {
+      "id": "T1",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 0.227,
+      "command_seconds_after": 0.276,
+      "elapsed_seconds_including_interleaved_other_work": 63.522
+    },
+    {
+      "id": "T2",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 6.293,
+      "command_seconds_after": 3.51,
+      "elapsed_seconds_including_interleaved_other_work": 207.546
+    },
+    {
+      "id": "T3",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 0.24,
+      "command_seconds_after": 2.077,
+      "elapsed_seconds_including_interleaved_other_work": 132.567
+    },
+    {
+      "id": "T4",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 2.404,
+      "command_seconds_after": 0.883,
+      "elapsed_seconds_including_interleaved_other_work": 83.62
+    },
+    {
+      "id": "T5",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 43.978,
+      "command_seconds_after": 7.162,
+      "elapsed_seconds_including_interleaved_other_work": 85.309
+    },
+    {
+      "id": "T6",
+      "before_expected_failure": true,
+      "after_checks_passed": true,
+      "agent_review": "pass",
+      "user_acceptance": "pending",
+      "routine_permission_questions": 0,
+      "unrelated_changes": [],
+      "command_seconds_before": 4.308,
+      "command_seconds_after": 2.188,
+      "elapsed_seconds_including_interleaved_other_work": 82.353
+    }
+  ],
+  "limitations": [
+    "Same agent knows prior implementation and public repair targets.",
+    "No independent human scoring yet.",
+    "T6 follow-up is disclosed at start; no multi-agent concurrent write-conflict trial.",
+    "Command CPU/RSS describes local compiler/tests, not model compute."
+  ]
+}

@@ -1,0 +1,11 @@
+--- a/project/src/task_host.rs
++++ b/project/src/task_host.rs
+@@ -231,7 +231,7 @@
+             return Ok(ProjectTaskDispatch::Busy);
+         }
+         let events = Rc::clone(&self.events);
+-        pollster::block_on(async move {
++        wasm_bindgen_futures::spawn_local(async move {
+             let event = factory().await;
+             events.borrow_mut().push_back(Ok(event));
+         });

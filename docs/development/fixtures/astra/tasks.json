@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "baseline": "d1610d8",
   "description": "公开故障与验收的仓库协作试验；不是盲测或通用模型能力排名。每次整套比较创建独立 checkout，套内逐项注入/修复。",
   "cases": [
@@ -63,8 +63,7 @@
           "--locked",
           "-p",
           "ui_editor",
-          "--lib",
-          "project_adapter::tests"
+          "--lib"
         ]
       ],
       "review": [

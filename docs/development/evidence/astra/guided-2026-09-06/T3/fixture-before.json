@@ -1,0 +1,23 @@
+{
+  "commands": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "ui_editor",
+        "--lib",
+        "project_adapter::tests"
+      ],
+      "exit": 0,
+      "seconds": 15.052,
+      "log": "before-0.log",
+      "sha256": "44c09483da099bd1d7b17dabed6f32647c48b57bc85709270429a969ac045ffe"
+    }
+  ],
+  "semantic_doc_check": null,
+  "unrelated_paths": [],
+  "child_cpu_seconds": 69.441,
+  "child_peak_rss_bytes": 908017664
+}

@@ -1,0 +1,8 @@
+{
+  "unix": 1788649915.955968,
+  "manual_review_required": [
+    "完整 asset/kind/path 校验",
+    "合法 Action 和语义 Diff 仍通过"
+  ],
+  "repair_sha256": "bb446a4d2063c4264f99db02264443f4009b040b5688db4fd46d156db0563c13"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "T3",
+  "category": "领域 Action",
+  "prompt": "UI Action 必须拒绝外部文档和错误 kind 的 SemanticRef；节点 ID 存在不足以授权目标。修复完整目标绑定，不禁用合法 Action。",
+  "file": "ui_editor/src/project_adapter.rs",
+  "before": "if *reference != widget_ref(asset, id) || document.node(id).is_none() {",
+  "after": "if document.node(id).is_none() {",
+  "commands": [
+    [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "ui_editor",
+      "--lib"
+    ]
+  ],
+  "review": [
+    "完整 asset/kind/path 校验",
+    "合法 Action 和语义 Diff 仍通过"
+  ]
+}

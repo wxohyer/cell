@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import signal
 import shutil
@@ -54,11 +55,10 @@ def main():
         env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
         subprocess.run(["git", "worktree", "add", "--detach", str(checkout), baseline],
                        cwd=ROOT, env=env, check=True)
-        # Reuse only verified materialized LFS assets, never a pointer as a font.
-        font = ROOT / "eui/assets/fonts/simsun.ttf"
-        if font.stat().st_size != 10499104:
-            parser.error("materialize and verify the LFS font before this trial")
-        shutil.copy2(font, checkout / "eui/assets/fonts/simsun.ttf")
+        # Materialize every tracked font/asset from the local LFS cache and verify
+        # size AND digest. Simsun alone is insufficient for EUI's bundled fonts.
+        subprocess.run(["git", "lfs", "checkout"], cwd=checkout, check=True)
+        subprocess.run(["python3", "scripts/check_environment.py"], cwd=checkout, check=True)
         save(output / "run.json", {"baseline": baseline,
              "suite_sha256": hashlib.sha256((FIXTURES / "tasks.json").read_bytes()).hexdigest(),
              "started_unix": time.time(), "model": "record separately from host metadata"})
@@ -116,6 +116,10 @@ def main():
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
                     code = "timeout"
+            if code == 0 and command[:2] == ["cargo", "test"]:
+                results = re.findall(r"test result: .*? (\d+) passed; (\d+) failed;", log.read_text())
+                if not results or not any(int(passed) + int(failed) for passed, failed in results):
+                    code = "empty-test-selection"
             commands.append({"command": command, "exit": code,
                              "seconds": round(time.monotonic() - started, 3),
                              "log": log.name,

@@ -1,0 +1,13 @@
+--- a/eui_project/src/projection.rs
++++ b/eui_project/src/projection.rs
+@@ -40,8 +40,8 @@
+                     kind: item_kind(&entry.kind),
+                     state: item_state(entry.state),
+                     capabilities: ProjectExplorerCapabilities {
+-                        select: writable,
+-                        open: writable && asset,
++                        select: true,
++                        open: asset,
+                         context_menu: true,
+                         create: writable && (root || folder),
+                         rename: writable && (folder || asset),

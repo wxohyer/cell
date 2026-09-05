@@ -1,0 +1,23 @@
+{
+  "id": "T4",
+  "category": "资源生命周期",
+  "prompt": "Desktop Storage 对同一路径 move 后原字节必须保留，缺失、取消、预算和普通移动仍遵守共享契约。",
+  "file": "storage/src/desktop.rs",
+  "before": "        if source == destination {\n            // Preserve source validation (including cancellation and budget), but\n            // never copy then remove the only file for an identity move.\n            self.read(source, context)?;\n            return Ok(());\n        }\n",
+  "after": "",
+  "commands": [
+    [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "cell_storage",
+      "--test",
+      "storage_contract"
+    ]
+  ],
+  "review": [
+    "没有 copy/remove 同一文件",
+    "拒绝路径仍校验输入"
+  ]
+}

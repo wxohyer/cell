@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use eui::{SharedFontAtlas, SharedImageAtlas};
+use eui::{SharedFontAtlas, SharedImageAtlas, TextureVersion};
 use math::UiMesh;
 use wgpu::util::DeviceExt;
 
@@ -19,6 +19,7 @@ pub struct UiRenderer {
     glyph_sampler: wgpu::Sampler,
     glyph_texture_size: (u32, u32),
     font_atlas: SharedFontAtlas,
+    uploaded_font: Option<TextureVersion>,
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_bind_group: wgpu::BindGroup,
     image_texture: wgpu::Texture,
@@ -26,6 +27,7 @@ pub struct UiRenderer {
     image_sampler: wgpu::Sampler,
     image_texture_size: (u32, u32),
     image_atlas: SharedImageAtlas,
+    uploaded_images: Option<TextureVersion>,
     surface_format: wgpu::TextureFormat,
 }
 
@@ -258,6 +260,7 @@ impl UiRenderer {
             glyph_sampler,
             glyph_texture_size: (1, 1),
             font_atlas,
+            uploaded_font: None,
             image_bind_group_layout: image_layout,
             image_bind_group,
             image_texture,
@@ -265,6 +268,7 @@ impl UiRenderer {
             image_sampler,
             image_texture_size: (1, 1),
             image_atlas,
+            uploaded_images: None,
             surface_format,
         }
     }
@@ -323,7 +327,14 @@ impl UiRenderer {
             self.glyph_texture_size = (width, height);
         }
 
-        if needs_resize || atlas.take_dirty() {
+        if atlas
+            .take_dirty_region_since(if needs_resize {
+                None
+            } else {
+                self.uploaded_font
+            })
+            .is_some()
+        {
             let data = atlas.texture_data();
             if !data.is_empty() {
                 queue.write_texture(
@@ -346,6 +357,7 @@ impl UiRenderer {
                     },
                 );
             }
+            self.uploaded_font = Some(atlas.texture_version());
         }
     }
 
@@ -391,7 +403,14 @@ impl UiRenderer {
             self.image_texture_size = (width, height);
         }
 
-        if needs_resize || atlas.take_dirty() {
+        if atlas
+            .take_dirty_region_since(if needs_resize {
+                None
+            } else {
+                self.uploaded_images
+            })
+            .is_some()
+        {
             let data = atlas.texture_data();
             if !data.is_empty() {
                 queue.write_texture(
@@ -414,6 +433,7 @@ impl UiRenderer {
                     },
                 );
             }
+            self.uploaded_images = Some(atlas.texture_version());
         }
     }
 

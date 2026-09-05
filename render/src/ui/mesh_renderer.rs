@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion};
+use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
 use math::{
     Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex,
     gamma_from_linear, linear_f32_from_gamma_u8,
@@ -187,6 +187,8 @@ pub struct UiMeshRenderer {
     glyph_layout: BindGroupLayout,
     glyph_bind_group: BindGroup,
     glyph_sampler: wgpu::Sampler,
+    uploaded_font: Option<TextureVersion>,
+    uploaded_images: Option<TextureVersion>,
     glyph_texture: Texture,
     glyph_view: TextureView,
     glyph_size: (u32, u32),
@@ -647,6 +649,8 @@ impl UiMeshRenderer {
             paint_range_count: 0,
             mesh_upload_bytes: 0,
             atlas_upload_bytes: 0,
+            uploaded_font: None,
+            uploaded_images: None,
             num_vertices: 0,
             num_indices: 0,
             viewport,
@@ -707,17 +711,11 @@ impl UiMeshRenderer {
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.glyph_size != (width, height);
-        let dirty_region = if needs_resize {
-            atlas_ref.take_dirty_region();
-            Some(TextureDirtyRegion {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            })
+        let dirty_region = atlas_ref.take_dirty_region_since(if needs_resize {
+            None
         } else {
-            atlas_ref.take_dirty_region()
-        };
+            self.uploaded_font
+        });
 
         if needs_resize {
             self.glyph_texture = ctx.device().create_texture(&TextureDescriptor {
@@ -783,6 +781,7 @@ impl UiMeshRenderer {
                     },
                 );
             }
+            self.uploaded_font = Some(atlas_ref.texture_version());
         }
     }
 
@@ -790,17 +789,11 @@ impl UiMeshRenderer {
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.image_size != (width, height);
-        let dirty_region = if needs_resize {
-            atlas_ref.take_dirty_region();
-            Some(TextureDirtyRegion {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            })
+        let dirty_region = atlas_ref.take_dirty_region_since(if needs_resize {
+            None
         } else {
-            atlas_ref.take_dirty_region()
-        };
+            self.uploaded_images
+        });
 
         if needs_resize {
             self.image_texture = ctx.device().create_texture(&TextureDescriptor {
@@ -866,6 +859,7 @@ impl UiMeshRenderer {
                     },
                 );
             }
+            self.uploaded_images = Some(atlas_ref.texture_version());
         }
     }
 

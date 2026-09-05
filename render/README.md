@@ -29,7 +29,9 @@
 
 常规 UI 上传会把 geometry 与 glyph 的 painter order 编译成单一索引流，一个 UI pass
 提交一个 draw call。vertex/index buffer 复用容量并只写变化区间，字体与图片 atlas 只
-上传脏矩形。Playground 叠层复用同一编译器，避免形成第二套排序与合批规则。
+上传脏矩形。每个 GPU Renderer 分别保存字体和图片图集的 identity/revision；共享图集的
+落后消费者在局部记录被其它消费者取走后执行全量上传，同步后的空闲帧不重复上传。
+Playground 叠层也使用独立上传进度，并复用同一编译器，避免形成第二套排序与合批规则。
 UI shader 支持显式 SDF image mode：从 atlas alpha 解码 distance range，并用屏幕导数生成
 fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic quad。
 

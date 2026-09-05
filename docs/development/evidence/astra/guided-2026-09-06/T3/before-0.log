@@ -1,0 +1,38 @@
+warning: unused variable: `asset`
+   --> ui_editor/src/project_adapter.rs:519:5
+    |
+519 |     asset: AssetId,
+    |     ^^^^^ help: if this is intentional, prefix it with an underscore: `_asset`
+    |
+    = note: `#[warn(unused_variables)]` on by default
+
+warning: `ui_editor` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+     Running unittests src/lib.rs (target/debug/deps/ui_editor-f68b38c6b631205e)
+
+running 9 tests
+test tests::add_remove_and_reparent_nodes ... ok
+test tests::component_template_creates_a_complete_subtree ... ok
+test tests::legacy_editor_model_does_not_own_history ... ok
+test tests::layout_respects_vbox_order_and_gap ... ok
+test tests::default_stylesheet_is_valid_eui_css ... ok
+test tests::xml_is_stable_and_escaped ... ok
+test project_adapter::contract_tests::absolute_reorder_and_arbitrary_attribute_keys_have_diffs ... ok
+test project_adapter::contract_tests::actions_reject_foreign_documents_and_wrong_kinds ... FAILED
+test tests::generated_assets_build_with_eui_binding_and_command_metadata ... ok
+
+failures:
+
+---- project_adapter::contract_tests::actions_reject_foreign_documents_and_wrong_kinds stdout ----
+
+thread 'project_adapter::contract_tests::actions_reject_foreign_documents_and_wrong_kinds' panicked at ui_editor/src/project_adapter.rs:722:9:
+assertion failed: adapter.apply_action(asset, &bytes, 0, &action).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    project_adapter::contract_tests::actions_reject_foreign_documents_and_wrong_kinds
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p ui_editor --lib`

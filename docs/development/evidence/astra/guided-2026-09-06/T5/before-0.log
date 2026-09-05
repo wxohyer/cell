@@ -1,0 +1,214 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+    Checking cfg-if v1.0.4
+   Compiling wasm-bindgen-shared v0.2.128
+   Compiling rustversion v1.0.23
+   Compiling serde_core v1.0.229
+    Checking once_cell v1.21.4
+   Compiling bumpalo v3.20.3
+    Checking pin-project-lite v0.2.17
+    Checking futures-core v0.3.34
+    Checking slab v0.4.12
+    Checking futures-task v0.3.34
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.229
+   Compiling thiserror v2.0.20
+    Checking futures-util v0.3.34
+   Compiling cfg_aliases v0.2.2
+   Compiling libm v0.2.16
+   Compiling autocfg v1.5.1
+    Checking memchr v2.8.3
+   Compiling num-traits v0.2.19
+    Checking stable_deref_trait v1.2.1
+    Checking arrayvec v0.7.8
+   Compiling zmij v1.0.23
+   Compiling zerocopy v0.8.56
+    Checking smallvec v1.16.0
+   Compiling serde_json v1.0.151
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+    Checking bitflags v2.13.1
+    Checking sha1_smol v1.0.1
+    Checking itoa v1.0.18
+    Checking raw-window-handle v0.6.2
+    Checking simd-adler32 v0.3.10
+   Compiling wasm-bindgen v0.2.128
+   Compiling generic-array v0.14.7
+   Compiling crc32fast v1.5.1
+    Checking litemap v0.8.3
+    Checking base64 v0.21.7
+    Checking writeable v0.6.4
+    Checking log v0.4.34
+    Checking adler2 v2.0.1
+   Compiling wasm-bindgen-macro-support v0.2.128
+   Compiling synstructure v0.13.2
+    Checking kurbo v0.9.5
+   Compiling strsim v0.11.1
+   Compiling icu_normalizer_data v2.3.0
+   Compiling icu_properties_data v2.3.0
+    Checking typenum v1.20.1
+    Checking siphasher v0.3.11
+    Checking utf8_iter v1.0.4
+   Compiling getrandom v0.3.4
+   Compiling ident_case v1.0.1
+    Checking svgtypes v0.13.0
+   Compiling darling_core v0.23.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling zerocopy-derive v0.8.56
+   Compiling zerovec-derive v0.11.6
+   Compiling bytemuck_derive v1.12.0
+   Compiling displaydoc v0.2.7
+    Checking zerofrom v0.1.8
+    Checking miniz_oxide v0.9.1
+    Checking quick-xml v0.41.0
+   Compiling ahash v0.8.12
+   Compiling color-hex v0.2.0
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+    Checking flate2 v1.1.10
+   Compiling darling_macro v0.23.0
+    Checking bytemuck v1.25.2
+    Checking math v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/math)
+   Compiling pin-project-internal v1.1.13
+    Checking miniz_oxide v0.8.9
+    Checking yoke v0.8.3
+    Checking fdeflate v0.3.7
+   Compiling winit v0.30.13
+   Compiling naga v29.0.4
+   Compiling slotmap v1.1.1
+    Checking pxfm v0.1.30
+    Checking tracing-core v0.1.36
+    Checking equivalent v1.0.2
+    Checking zune-core v0.5.3
+    Checking hashbrown v0.17.1
+    Checking unicode-width v0.2.2
+   Compiling wasm-bindgen-macro v0.2.128
+   Compiling parking_lot_core v0.9.12
+    Checking bit-vec v0.9.1
+    Checking foldhash v0.2.0
+    Checking bit-set v0.9.1
+    Checking hashbrown v0.16.1
+    Checking indexmap v2.14.2
+    Checking codespan-reporting v0.13.1
+    Checking pin-project v1.1.13
+    Checking tracing v0.1.44
+    Checking ron v0.8.1
+    Checking cursor-icon v1.2.0
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+    Checking zune-jpeg v0.5.15
+    Checking moxcms v0.8.1
+    Checking png v0.18.1
+    Checking zerovec v0.11.8
+    Checking zerotrie v0.2.5
+    Checking half v2.7.1
+   Compiling darling v0.23.0
+    Checking block-buffer v0.10.4
+    Checking crypto-common v0.1.7
+    Checking rustc-hash v1.1.0
+    Checking allocator-api2 v0.2.21
+    Checking byteorder-lite v0.1.0
+    Checking hexf-parse v0.2.1
+    Checking image v0.25.10
+    Checking digest v0.10.7
+    Checking js-sys v0.3.105
+    Checking uuid v1.26.0
+    Checking cell_id v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/id)
+    Checking cell_permission v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/permission)
+    Checking hashbrown v0.14.5
+   Compiling wgpu-hal v29.0.4
+    Checking ttf-parser v0.20.0
+    Checking fastrand v2.5.0
+   Compiling eui v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/eui)
+    Checking same-file v1.0.6
+    Checking percent-encoding v2.3.2
+    Checking form_urlencoded v1.2.2
+    Checking walkdir v2.5.0
+    Checking tempfile v3.27.0
+    Checking parking_lot v0.12.5
+    Checking sha2 v0.10.9
+    Checking animation v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/animation)
+    Checking unicode-segmentation v1.13.3
+    Checking fontdue v0.8.0
+    Checking profiling v1.0.18
+    Checking lru v0.18.4
+    Checking hex v0.4.3
+    Checking cell_semantics v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/semantics)
+    Checking aho-corasick v1.1.5
+    Checking tinystr v0.8.4
+    Checking potential_utf v0.1.6
+    Checking icu_collections v2.3.0
+    Checking icu_locale_core v2.3.0
+   Compiling wgpu-core v29.0.4
+   Compiling inflections v1.1.1
+   Compiling serde_with_macros v3.22.0
+    Checking regex-syntax v0.8.11
+   Compiling litrs v1.0.0
+   Compiling gltf-derive v1.4.1
+    Checking icu_provider v2.3.1
+   Compiling wgpu v29.0.4
+    Checking icu_normalizer v2.3.0
+    Checking icu_properties v2.3.0
+   Compiling document-features v0.2.12
+    Checking utf8parse v0.2.2
+   Compiling anyhow v1.0.104
+    Checking anstyle-parse v1.0.0
+    Checking regex-automata v0.4.18
+    Checking gltf-json v1.4.1
+    Checking spin v0.9.9
+    Checking anstyle-query v1.1.5
+    Checking serde_with v3.22.0
+    Checking lazy_static v1.5.0
+    Checking colorchoice v1.0.5
+    Checking static_assertions v1.1.0
+    Checking futures-sink v0.3.34
+    Checking idna_adapter v1.2.2
+    Checking base64 v0.13.1
+    Checking jiff-core v0.1.0
+    Checking idna v1.1.0
+    Checking urlencoding v2.1.3
+    Checking is_terminal_polyfill v1.70.2
+    Checking byteorder v1.5.0
+    Checking anstyle v1.0.14
+    Checking url v2.5.8
+    Checking pollster v0.4.0
+    Checking anstream v1.0.0
+    Checking blueprint v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/blueprint)
+    Checking console_error_panic_hook v0.1.7
+    Checking jiff v0.2.35
+    Checking regex v1.13.1
+    Checking env_filter v2.0.0
+    Checking gltf v1.4.1
+    Checking env_logger v0.11.11
+    Checking web-sys v0.3.105
+    Checking wasm-bindgen-futures v0.4.78
+    Checking web-time v1.1.0
+    Checking chrono v0.4.45
+    Checking getrandom v0.2.17
+    Checking cell_core v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/core)
+    Checking nanorand v0.7.0
+    Checking flume v0.11.1
+    Checking wgpu-types v29.0.4
+    Checking cell_storage v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/storage)
+    Checking glow v0.17.0
+    Checking console_log v1.1.0
+    Checking db v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/db)
+    Checking wgpu-naga-bridge v29.0.4
+    Checking cell_project v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/project)
+    Checking input v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/input)
+    Checking wgpu-core-deps-wasm v29.0.4
+error[E0433]: failed to resolve: use of unresolved module or unlinked crate `pollster`
+   --> project/src/task_host.rs:234:9
+    |
+234 |         pollster::block_on(async move {
+    |         ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `cell_project` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

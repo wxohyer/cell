@@ -22,3 +22,9 @@ GPU 和真实浏览器可用性仍需单独运行证明。缺失资源时先检�
 
 独立 feature 检查和综合门禁见[实施计划](system-improvement-plan.md)。
 修复前失败用例和修复后结果必须来自同一输入；进程 abort 的旧行为应在有超时的子进程执行。
+
+远程传输浏览器回归使用隔离的本地流式 HTTP fixture：先启动
+`python3 scripts/test_remote_http_server.py`，再执行
+`cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http`，
+并通过 CHROMEDRIVER/目标 runner 环境变量指定匹配的工具。fixture 仅监听 127.0.0.1:18093。
+测试结束停止 fixture 进程；它不是产品远程服务。

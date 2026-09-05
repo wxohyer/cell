@@ -65,3 +65,10 @@
   `cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings` 通过。
   该基线 `cargo test --locked --workspace --all-targets` 完成，1,129 项测试通过，含实际离屏 GPU 测试；
   这不是 GUI/Windows 验收。R6 后续新增回归单独记录，不并入此计数。
+
+- R6：Native 真实 loopback 请求验证正文大小和正文超时，1 项通过；Chrome 流式响应、
+  正文超时/超限与 Future 丢弃后 AbortController 生效，2 项通过。默认上限请求 2 MiB/响应 8 MiB。
+- V1 部分：真实 Chrome 的 storage 4 项、project session/user-state 2 项通过；不是 GUI 验收，
+  I2 改格式后需重新执行。Chrome 152.0.7977.76，Driver 152.0.7977.82，runner 0.2.128。
+- B2 CI：保留 Linux/Windows/Chrome 门禁并增加 macOS，全库严格 Clippy、本地锁文件、
+  可选 feature 和 RustSec 检查进入 workflow。远端 CI 尚未运行，不将配置文件等同于平台通过。

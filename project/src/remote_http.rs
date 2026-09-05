@@ -29,6 +29,8 @@ pub struct HttpRemoteProjectConfig {
     base_url: Url,
     bearer_token: Option<String>,
     timeout: Duration,
+    max_request_bytes: usize,
+    max_response_bytes: usize,
 }
 
 impl HttpRemoteProjectConfig {
@@ -62,6 +64,8 @@ impl HttpRemoteProjectConfig {
             base_url,
             bearer_token: None,
             timeout: Duration::from_secs(30),
+            max_request_bytes: 2 * 1024 * 1024,
+            max_response_bytes: 8 * 1024 * 1024,
         })
     }
 
@@ -73,6 +77,12 @@ impl HttpRemoteProjectConfig {
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout.max(Duration::from_millis(1));
+        self
+    }
+
+    pub fn with_body_limits(mut self, request_bytes: usize, response_bytes: usize) -> Self {
+        self.max_request_bytes = request_bytes;
+        self.max_response_bytes = response_bytes;
         self
     }
 
@@ -853,6 +863,7 @@ impl NativeRemoteHttpTransport {
         &self,
         request: RemoteHttpRequest,
     ) -> Result<RemoteHttpResponse, ProjectStoreError> {
+        check_body_limit(request.body.len(), self.config.max_request_bytes, true)?;
         let url = self.config.base_url.join(&request.path).map_err(|error| {
             ProjectStoreError::provider_with_code(
                 ProjectStoreErrorCode::InvalidRequest,
@@ -888,6 +899,8 @@ impl NativeRemoteHttpTransport {
         let status = response.status().as_u16();
         let body = response
             .body_mut()
+            .with_config()
+            .limit(self.config.max_response_bytes as u64)
             .read_to_vec()
             .map_err(native_transport_error)?;
         Ok(RemoteHttpResponse { status, body })
@@ -912,6 +925,36 @@ fn native_transport_error(error: ureq::Error) -> ProjectStoreError {
     ProjectStoreError::provider_with_code(code, "remote transport", error)
 }
 
+fn check_body_limit(length: usize, limit: usize, request: bool) -> Result<(), ProjectStoreError> {
+    if length <= limit {
+        return Ok(());
+    }
+    Err(ProjectStoreError::provider_with_code(
+        if request {
+            ProjectStoreErrorCode::InvalidRequest
+        } else {
+            ProjectStoreErrorCode::Transport
+        },
+        "remote body size limit",
+        "body exceeds configured byte budget",
+    ))
+}
+
+#[cfg(target_arch = "wasm32")]
+struct FetchLifetime {
+    window: web_sys::Window,
+    controller: web_sys::AbortController,
+    timer: i32,
+    _callback: wasm_bindgen::closure::Closure<dyn FnMut()>,
+}
+#[cfg(target_arch = "wasm32")]
+impl Drop for FetchLifetime {
+    fn drop(&mut self) {
+        self.window.clear_timeout_with_handle(self.timer);
+        self.controller.abort();
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 struct WebRemoteHttpTransport {
     config: HttpRemoteProjectConfig,
@@ -926,6 +969,7 @@ impl RemoteHttpTransport for WebRemoteHttpTransport {
             use wasm_bindgen_futures::JsFuture;
             use web_sys::{AbortController, Headers, Request, RequestInit, RequestMode, Response};
 
+            check_body_limit(request.body.len(), self.config.max_request_bytes, true)?;
             let url = self.config.base_url.join(&request.path).map_err(|error| {
                 ProjectStoreError::provider_with_code(
                     ProjectStoreErrorCode::InvalidRequest,
@@ -980,22 +1024,48 @@ impl RemoteHttpTransport for WebRemoteHttpTransport {
                     timeout_ms,
                 )
                 .map_err(web_transport_error)?;
+            let _lifetime = FetchLifetime {
+                window: window.clone(),
+                controller: abort_controller,
+                timer: timeout_id,
+                _callback: abort,
+            };
             let response = JsFuture::from(window.fetch_with_request(&request))
                 .await
-                .map_err(web_transport_error);
-            window.clear_timeout_with_handle(timeout_id);
-            drop(abort);
-            let response = response?
+                .map_err(web_transport_error)?
                 .dyn_into::<Response>()
                 .map_err(web_transport_error)?;
             let status = response.status();
-            let buffer = JsFuture::from(response.array_buffer().map_err(web_transport_error)?)
-                .await
-                .map_err(web_transport_error)?;
-            Ok(RemoteHttpResponse {
-                status,
-                body: Uint8Array::new(&buffer).to_vec(),
-            })
+            let mut body = Vec::new();
+            if let Some(stream) = response.body() {
+                let reader = stream
+                    .get_reader()
+                    .dyn_into::<web_sys::ReadableStreamDefaultReader>()
+                    .map_err(|error| web_transport_error(error.into()))?;
+                loop {
+                    let chunk = JsFuture::from(reader.read())
+                        .await
+                        .map_err(web_transport_error)?;
+                    let done = js_sys::Reflect::get(&chunk, &"done".into())
+                        .map_err(web_transport_error)?
+                        .as_bool()
+                        .unwrap_or(false);
+                    if done {
+                        break;
+                    }
+                    let value = js_sys::Reflect::get(&chunk, &"value".into())
+                        .map_err(web_transport_error)?;
+                    let bytes = Uint8Array::new(&value);
+                    check_body_limit(
+                        body.len().saturating_add(bytes.length() as usize),
+                        self.config.max_response_bytes,
+                        false,
+                    )?;
+                    body.extend_from_slice(&bytes.to_vec());
+                }
+                reader.release_lock();
+            }
+            Ok(RemoteHttpResponse { status, body })
         })
     }
 }
@@ -1071,6 +1141,52 @@ mod tests {
                     )
                 })
             })
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_transport_bounds_body_size_and_body_read_deadline() {
+        use std::io::{Read, Write};
+        for delayed in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 4096];
+                assert!(stream.read(&mut request).unwrap() > 0);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+                stream.flush().unwrap();
+                if delayed {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                let _ = stream.write_all(&[b'x'; 128]);
+            });
+            let config = HttpRemoteProjectConfig::new(&format!("http://{address}/"))
+                .unwrap()
+                .with_timeout(Duration::from_millis(50))
+                .with_body_limits(1024, if delayed { 1024 } else { 64 });
+            let transport = NativeRemoteHttpTransport::new(config);
+            let error = transport
+                .execute_blocking(RemoteHttpRequest {
+                    method: RemoteHttpMethod::Get,
+                    path: "v1/projects".into(),
+                    body: Vec::new(),
+                })
+                .unwrap_err();
+            assert_eq!(
+                error.code(),
+                if delayed {
+                    ProjectStoreErrorCode::Offline
+                } else {
+                    ProjectStoreErrorCode::Transport
+                }
+            );
+            server.join().unwrap();
         }
     }
 

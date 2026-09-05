@@ -1,8 +1,10 @@
 //! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::sync::Arc;
+use unicode_segmentation::GraphemeCursor;
 use uuid::Uuid;
 
 use super::{
@@ -32,6 +34,7 @@ pub struct TextInput {
     field_bounds: Rect,
     cursor: usize,
     preedit: String,
+    preedit_cursor: Option<(usize, usize)>,
     selection_anchor: Option<usize>,
     pointer_selecting: bool,
     focused: bool,
@@ -47,6 +50,20 @@ pub struct TextInput {
     dirty: bool,
     layout_dirty: bool,
     caret_rect: Cell<Option<Rect>>,
+    editing_geometry: RefCell<Option<EditingGeometry>>,
+    preferred_column: Option<f32>,
+    text_scroll: Cell<Vec2>,
+}
+
+#[derive(Clone, Debug)]
+struct EditingGeometry {
+    text: String,
+    font_size: f32,
+    field: Rect,
+    padding: Vec2,
+    multiline: bool,
+    geometry: Arc<crate::font::TextGeometry>,
+    origin: Vec2,
 }
 
 impl Default for TextInput {
@@ -75,6 +92,7 @@ impl TextInput {
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             cursor: 0,
             preedit: String::new(),
+            preedit_cursor: None,
             selection_anchor: None,
             pointer_selecting: false,
             focused: false,
@@ -90,6 +108,9 @@ impl TextInput {
             dirty: true,
             layout_dirty: true,
             caret_rect: Cell::new(None),
+            editing_geometry: RefCell::new(None),
+            preferred_column: None,
+            text_scroll: Cell::new(Vec2::ZERO),
         }
     }
 
@@ -192,6 +213,7 @@ impl TextInput {
     }
 
     pub fn set_cursor(&mut self, cursor: usize) {
+        self.preferred_column = None;
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.set_cursor_internal(cursor);
         self.selection_anchor = None;
@@ -268,6 +290,7 @@ impl TextInput {
             self.cursor,
             self.selection_anchor,
             self.preedit.clone(),
+            self.preedit_cursor,
             self.focused,
         );
         let mut event = self.update_interaction_inner(interaction);
@@ -277,6 +300,7 @@ impl TextInput {
                     self.cursor,
                     self.selection_anchor,
                     self.preedit.clone(),
+                    self.preedit_cursor,
                     self.focused,
                 )
         {
@@ -310,6 +334,7 @@ impl TextInput {
             }
             if inside && pointer.pressed && !self.pointer_selecting {
                 let cursor = self.cursor_from_pointer(pointer.position);
+                self.preferred_column = None;
                 self.selection_anchor = Some(cursor);
                 self.pointer_selecting = true;
                 if self.set_cursor_internal(cursor) {
@@ -356,6 +381,10 @@ impl TextInput {
                 && self.preedit != *preedit
             {
                 self.preedit.clone_from(preedit);
+                self.dirty = true;
+            }
+            if edit.preedit.is_some() && self.preedit_cursor != edit.preedit_cursor {
+                self.preedit_cursor = edit.preedit_cursor;
                 self.dirty = true;
             }
             if edit.select_all {
@@ -450,47 +479,111 @@ impl TextInput {
     }
 
     fn apply_navigation(&mut self, edit: &TextEditState) {
+        let navigating = edit.move_left + edit.move_right + edit.move_up + edit.move_down > 0
+            || edit.move_to_start
+            || edit.move_to_end;
+        if !navigating {
+            return;
+        }
+        let before = (self.cursor, self.selection_anchor);
+        if edit.extend_selection {
+            self.selection_anchor.get_or_insert(self.cursor);
+        }
         for _ in 0..edit.move_left {
-            if self.collapse_selection(false) || self.move_cursor_left() {
-                self.dirty = true;
+            if edit.extend_selection || !self.collapse_selection(false) {
+                self.move_cursor_left();
             }
         }
-
         for _ in 0..edit.move_right {
-            if self.collapse_selection(true) || self.move_cursor_right() {
-                self.dirty = true;
+            if edit.extend_selection || !self.collapse_selection(true) {
+                self.move_cursor_right();
             }
         }
-
-        if edit.move_to_start {
+        if edit.move_left + edit.move_right > 0 {
+            self.preferred_column = None;
+        }
+        if edit.move_up + edit.move_down > 0 && self.multiline {
+            let (geometry, _) = self.geometry();
+            let x = *self
+                .preferred_column
+                .get_or_insert_with(|| geometry.caret(self.cursor).min.x);
+            self.cursor = geometry.vertical(
+                self.cursor,
+                edit.move_down as isize - edit.move_up as isize,
+                x,
+            );
+        }
+        if edit.move_to_start || edit.move_to_end {
+            self.cursor = if self.multiline {
+                self.geometry().0.line_edge(self.cursor, edit.move_to_end)
+            } else if edit.move_to_end {
+                self.text.len()
+            } else {
+                0
+            };
+            self.preferred_column = None;
+        }
+        if !edit.extend_selection {
             self.selection_anchor = None;
-            if self.set_cursor_internal(0) {
-                self.dirty = true;
-            }
         }
-
-        if edit.move_to_end {
-            self.selection_anchor = None;
-            if self.set_cursor_internal(self.text.len()) {
-                self.dirty = true;
-            }
-        }
+        self.dirty |= before != (self.cursor, self.selection_anchor);
     }
 
-    fn cursor_from_pointer(&self, position: Vec2) -> usize {
-        let padding_x = self.style.padding.x;
-        let local_x = (position.x - (self.field_bounds.min.x + padding_x)).max(0.0);
-        let mut previous_width = 0.0;
-        for (byte, ch) in self.text.char_indices() {
-            let next = byte + ch.len_utf8();
-            let width =
-                super::widget::estimate_text_size(&self.text[..next], self.style.font_size).x;
-            if local_x < (previous_width + width) * 0.5 {
-                return byte;
-            }
-            previous_width = width;
+    fn geometry(&self) -> (Arc<crate::font::TextGeometry>, Vec2) {
+        if let Some(cache) = self.editing_geometry.borrow().as_ref()
+            && cache.text == self.text
+            && cache.font_size == self.style.font_size
+            && cache.field == self.field_bounds
+            && cache.padding == self.style.padding
+            && cache.multiline == self.multiline
+        {
+            return (
+                Arc::clone(&cache.geometry),
+                cache.origin - self.text_scroll.get(),
+            );
         }
-        self.text.len()
+        let width = (self.field_bounds.width() - self.style.padding.x * 2.0).max(1.0);
+        let layout = super::widget::editing_text_layout(
+            &self.text,
+            self.style.font_size,
+            self.multiline.then_some(width),
+        );
+        let origin = self.text_origin(&layout);
+        self.cache_geometry(&layout, origin);
+        (
+            Arc::clone(&layout.geometry),
+            origin - self.text_scroll.get(),
+        )
+    }
+    fn cache_geometry(&self, layout: &crate::font::TextLayout, origin: Vec2) {
+        *self.editing_geometry.borrow_mut() = Some(EditingGeometry {
+            text: self.text.clone(),
+            font_size: self.style.font_size,
+            field: self.field_bounds,
+            padding: self.style.padding,
+            multiline: self.multiline,
+            geometry: Arc::clone(&layout.geometry),
+            origin,
+        });
+    }
+    fn cursor_from_pointer(&self, position: Vec2) -> usize {
+        let (geometry, origin) = self.geometry();
+        geometry.hit_test(position - origin)
+    }
+    fn text_origin(&self, base: &crate::font::TextLayout) -> Vec2 {
+        let padding = self.style.padding;
+        let height = base.bounds.height().max(self.style.font_size * 1.15);
+        let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
+        Vec2::new(
+            self.field_bounds.min.x + padding.x,
+            self.field_bounds.min.y
+                + padding.y
+                + if self.multiline {
+                    0.0
+                } else {
+                    (inner_height - height).max(0.0) * 0.5
+                },
+        )
     }
 
     fn layout_text_at_field(
@@ -499,46 +592,26 @@ impl TextInput {
         text: &str,
         max_width: f32,
     ) -> crate::font::TextLayout {
-        let font_size = self.style.font_size;
-        let padding = self.style.padding;
-        let base_layout = renderer.layout_text(text, font_size, Vec2::ZERO, Some(max_width));
-        let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
-        let text_height = if base_layout.glyphs.is_empty() {
-            font_size * 1.2
-        } else {
-            (base_layout.bounds.max.y - base_layout.bounds.min.y).max(0.0)
-        };
-        let origin_x = self.field_bounds.min.x + padding.x - base_layout.bounds.min.x;
-        let origin_y = if self.multiline {
-            self.field_bounds.min.y + padding.y - base_layout.bounds.min.y
-        } else {
-            let top =
-                self.field_bounds.min.y + padding.y + (inner_height - text_height).max(0.0) * 0.5;
-            top - base_layout.bounds.min.y
-        };
-
-        renderer.layout_text(
+        let base = renderer.layout_text(
             text,
-            font_size,
-            Vec2::new(origin_x, origin_y),
-            Some(max_width),
-        )
+            self.style.font_size,
+            Vec2::ZERO,
+            self.multiline.then_some(max_width),
+        );
+        let origin = self.text_origin(&base);
+        crate::font::translate_text_layout(&base, origin)
     }
 
     fn delete_prev_char(&mut self) -> bool {
         if self.cursor == 0 {
             return false;
         }
-        let mut iter = self.text[..self.cursor].char_indices();
-        if let Some((index, ch)) = iter.next_back() {
-            let char_end = index + ch.len_utf8();
-            self.text.drain(index..char_end);
-            self.cursor = index;
-            self.dirty = true;
-            true
-        } else {
-            false
-        }
+        let index = previous_grapheme(&self.text, self.cursor);
+        self.text.drain(index..self.cursor);
+        self.cursor = index;
+        self.preferred_column = None;
+        self.dirty = true;
+        true
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -566,43 +639,21 @@ impl TextInput {
         if self.cursor >= self.text.len() {
             return false;
         }
-        let mut iter = self.text[self.cursor..].char_indices();
-        if let Some((_, ch)) = iter.next() {
-            let next_index = self.cursor + ch.len_utf8();
-            self.text.drain(self.cursor..next_index);
-            self.dirty = true;
-            true
-        } else {
-            false
-        }
+        let next = next_grapheme(&self.text, self.cursor);
+        self.text.drain(self.cursor..next);
+        self.preferred_column = None;
+        self.dirty = true;
+        true
     }
-
     fn move_cursor_left(&mut self) -> bool {
-        if self.cursor == 0 {
-            return false;
-        }
-        let mut iter = self.text[..self.cursor].char_indices();
-        if let Some((index, _)) = iter.next_back() {
-            self.set_cursor_internal(index)
-        } else {
-            self.set_cursor_internal(0)
-        }
+        self.set_cursor_internal(previous_grapheme(&self.text, self.cursor))
     }
-
     fn move_cursor_right(&mut self) -> bool {
-        if self.cursor >= self.text.len() {
-            return self.set_cursor_internal(self.text.len());
-        }
-        let mut iter = self.text[self.cursor..].char_indices();
-        if let Some((_, ch)) = iter.next() {
-            self.set_cursor_internal(self.cursor + ch.len_utf8())
-        } else {
-            self.set_cursor_internal(self.text.len())
-        }
+        self.set_cursor_internal(next_grapheme(&self.text, self.cursor))
     }
 
     fn set_cursor_internal(&mut self, cursor: usize) -> bool {
-        let clamped = clamp_byte_index(&self.text, cursor);
+        let clamped = clamp_grapheme_index(&self.text, cursor);
         if self.cursor != clamped {
             self.cursor = clamped;
             true
@@ -642,7 +693,7 @@ impl Widget for TextInput {
                 ))
             }
             crate::SemanticsAction::SetTextSelection { anchor, focus } => {
-                self.selection_anchor = Some(clamp_byte_index(&self.text, *anchor));
+                self.selection_anchor = Some(clamp_grapheme_index(&self.text, *anchor));
                 self.set_cursor_internal(*focus);
                 self.edit_revision = self.edit_revision.wrapping_add(1);
                 self.dirty = true;
@@ -920,103 +971,129 @@ impl Widget for TextInput {
         let padding = self.style.padding;
         let available_width = (self.field_bounds.width() - padding.x * 2.0).max(1.0);
 
-        let mut text_layout = None;
         let composition = (!self.preedit.is_empty()).then(|| {
             let mut text = self.text.clone();
             text.insert_str(self.cursor, &self.preedit);
             text
         });
         let visual_text = composition.as_deref().unwrap_or(&self.text);
-
+        let base_layout = self.layout_text_at_field(renderer, visual_text, available_width);
+        let caret_byte = self.cursor
+            + self
+                .preedit_cursor
+                .map(|(_, end)| clamp_grapheme_index(&self.preedit, end))
+                .unwrap_or(self.preedit.len());
+        let clip = Rect::from_min_max(
+            self.field_bounds.min + padding,
+            self.field_bounds.max - padding,
+        );
+        let mut scroll = self.text_scroll.get();
+        if self.focused {
+            let caret = base_layout.geometry.caret(caret_byte);
+            let min = caret.min + base_layout.origin - scroll;
+            let max = caret.max + base_layout.origin - scroll;
+            for (offset, lo, hi, clip_lo, clip_hi) in [
+                (
+                    &mut scroll.x,
+                    min.x,
+                    max.x + self.style.caret_width,
+                    clip.min.x,
+                    clip.max.x,
+                ),
+                (&mut scroll.y, min.y, max.y, clip.min.y, clip.max.y),
+            ] {
+                if lo < clip_lo {
+                    *offset -= clip_lo - lo;
+                } else if hi > clip_hi {
+                    *offset += hi - clip_hi;
+                }
+                *offset = offset.max(0.0);
+            }
+        }
+        scroll.x = scroll
+            .x
+            .min((base_layout.bounds.width() + self.style.caret_width - clip.width()).max(0.0));
+        scroll.y = if self.multiline {
+            scroll
+                .y
+                .min((base_layout.bounds.height() - clip.height()).max(0.0))
+        } else {
+            0.0
+        };
+        self.text_scroll.set(scroll);
+        let layout = crate::font::translate_text_layout(&base_layout, -scroll);
+        if composition.is_none() {
+            self.cache_geometry(&base_layout, base_layout.origin);
+        }
+        let translate =
+            |rect: Rect| Rect::from_min_max(rect.min + layout.origin, rect.max + layout.origin);
+        renderer.push_clip(Rect::from_min_max(
+            self.field_bounds.min + padding,
+            self.field_bounds.max - padding,
+        ));
         if visual_text.is_empty() {
             if let Some(placeholder) = self.placeholder.as_deref() {
-                let layout = self.layout_text_at_field(renderer, placeholder, available_width);
+                let placeholder = self.layout_text_at_field(renderer, placeholder, available_width);
                 renderer
-                    .draw_text_layout(&layout, placeholder_color)
-                    .expect("layout created by this renderer");
+                    .draw_text_layout(&placeholder, placeholder_color)
+                    .expect("same renderer layout");
             }
         } else {
-            let layout = self.layout_text_at_field(renderer, visual_text, available_width);
             if self.focused
                 && let Some(selection) = self.selection_range()
             {
-                let start_layout = self.layout_text_at_field(
-                    renderer,
-                    &self.text[..selection.start],
-                    available_width,
-                );
-                let end_layout = self.layout_text_at_field(
-                    renderer,
-                    &self.text[..selection.end],
-                    available_width,
-                );
-                let start_x = layout_end_x(&start_layout, layout.bounds.min.x);
-                let end_x = layout_end_x(&end_layout, layout.bounds.min.x);
-                let top = self.field_bounds.min.y + padding.y;
-                let bottom = self.field_bounds.max.y - padding.y;
-                renderer.draw_rounded_rect_aa(
-                    Rect::from_min_max(Vec2::new(start_x, top), Vec2::new(end_x, bottom)),
-                    CornerRadii::same(2.0),
-                    Some(self.style.selection_color),
-                    None,
-                );
+                let visual_byte = |byte| {
+                    if byte > self.cursor {
+                        byte + self.preedit.len()
+                    } else {
+                        byte
+                    }
+                };
+                for rect in layout
+                    .geometry
+                    .selection(visual_byte(selection.start), visual_byte(selection.end))
+                {
+                    renderer.draw_rounded_rect_aa(
+                        translate(rect),
+                        CornerRadii::same(2.0),
+                        Some(self.style.selection_color),
+                        None,
+                    );
+                }
             }
             renderer
                 .draw_text_layout(&layout, text_color)
-                .expect("layout created by this renderer");
+                .expect("same renderer layout");
             if !self.preedit.is_empty() {
-                let before =
-                    self.layout_text_at_field(renderer, &self.text[..self.cursor], available_width);
-                let through_preedit = self.layout_text_at_field(
-                    renderer,
-                    &visual_text[..self.cursor + self.preedit.len()],
-                    available_width,
-                );
-                let start_x = layout_end_x(&before, layout.bounds.min.x);
-                let end_x = layout_end_x(&through_preedit, layout.bounds.min.x);
-                let y = (layout.bounds.max.y + 1.0).min(self.field_bounds.max.y - padding.y);
-                renderer.draw_rect(
-                    Rect::from_min_max(Vec2::new(start_x, y), Vec2::new(end_x, y + 1.0)),
-                    Some(self.style.caret_color),
-                    None,
+                for rect in layout
+                    .geometry
+                    .selection(self.cursor, self.cursor + self.preedit.len())
+                {
+                    let rect = translate(rect);
+                    renderer.draw_rect(
+                        Rect::from_min_max(Vec2::new(rect.min.x, rect.max.y - 1.0), rect.max),
+                        Some(self.style.caret_color),
+                        None,
+                    );
+                }
+            }
+        }
+        if self.enabled && self.focused {
+            let mut caret = translate(layout.geometry.caret(caret_byte));
+            if layout.geometry.lines.is_empty() {
+                caret = Rect::from_min_max(
+                    layout.origin,
+                    layout.origin + Vec2::new(0.0, self.style.font_size * 1.15),
                 );
             }
-            text_layout = Some(layout);
+            caret.max.x = caret.min.x + self.style.caret_width;
+            caret.max.y = caret.max.y.min(self.field_bounds.max.y - padding.y);
+            renderer.draw_rect(caret, Some(self.style.caret_color), None);
+            if !self.read_only {
+                self.caret_rect.set(Some(caret));
+            }
         }
-
-        if self.enabled && self.focused && !self.read_only {
-            let text_layout = text_layout.unwrap_or_else(|| {
-                self.layout_text_at_field(renderer, &self.text, available_width)
-            });
-            let mut prefix = self.text[..self.cursor].to_owned();
-            prefix.push_str(&self.preedit);
-            let prefix_layout = self.layout_text_at_field(renderer, &prefix, available_width);
-
-            // 字形四边形只描述实际墨迹，空格等字符没有四边形。光标位置必须使用
-            // 逻辑排版宽度，否则输入尾随空格后光标不会前进。
-            let caret_x = layout_end_x(&prefix_layout, text_layout.bounds.min.x);
-            // 光标高度属于行盒，而不是最后一个字形的位图高度。后者会导致光标随
-            // 中英文、升部和降部字符忽高忽低。
-            let inner_top = self.field_bounds.min.y + padding.y;
-            let inner_height = (self.field_bounds.height() - padding.y * 2.0).max(0.0);
-            let caret_height = (self.style.font_size * 1.15).min(inner_height);
-            let caret_min_y = if self.multiline {
-                if prefix_layout.bounds.height() > f32::EPSILON {
-                    prefix_layout.bounds.max.y - caret_height
-                } else {
-                    inner_top
-                }
-            } else {
-                inner_top + (inner_height - caret_height) * 0.5
-            };
-            let caret_max_y = caret_min_y + caret_height;
-
-            let caret_min = Vec2::new(caret_x, caret_min_y);
-            let caret_max = Vec2::new(caret_x + self.style.caret_width, caret_max_y);
-            let caret_rect = Rect::from_min_max(caret_min, caret_max);
-            renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
-            self.caret_rect.set(Some(caret_rect));
-        }
+        renderer.pop_clip();
 
         if let Some(error) = self.error.as_deref() {
             renderer.draw_text(
@@ -1158,28 +1235,6 @@ pub struct TextInputEvent {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-fn clamp_byte_index(text: &str, index: usize) -> usize {
-    if index >= text.len() {
-        return text.len();
-    }
-    let mut last_boundary = 0;
-    for (byte_index, _) in text.char_indices() {
-        if byte_index == index {
-            return index;
-        }
-        if byte_index > index {
-            return last_boundary;
-        }
-        last_boundary = byte_index;
-    }
-    last_boundary
-}
-
-fn layout_end_x(layout: &crate::font::TextLayout, fallback: f32) -> f32 {
-    let end = layout.bounds.max.x;
-    if end.is_finite() { end } else { fallback }
 }
 
 impl TextInput {
@@ -1442,4 +1497,31 @@ mod tests {
         explicit.apply_theme(&Theme::light());
         assert_eq!(explicit.style().background, custom.background);
     }
+}
+
+fn clamp_grapheme_index(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    let mut cursor = GraphemeCursor::new(index, text.len(), true);
+    if cursor.is_boundary(text, 0) == Ok(true) {
+        index
+    } else {
+        cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
+    }
+}
+fn previous_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .prev_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+fn next_grapheme(text: &str, index: usize) -> usize {
+    GraphemeCursor::new(index, text.len(), true)
+        .next_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(text.len())
 }

@@ -677,6 +677,17 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
+        let font = self.font.clone();
+        super::widget::with_font_measurement_context(&font, || {
+            self.update_transactions_inner(size, inputs, delta_seconds)
+        })
+    }
+    fn update_transactions_inner(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+    ) -> UiFrame {
         self.refresh_resource_dirtiness();
         let size_changed = self
             .last_size

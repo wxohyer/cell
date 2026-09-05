@@ -18,6 +18,8 @@ use crate::image::TextureDirtyRegion;
 
 mod manager;
 mod system;
+mod text_geometry;
+pub use text_geometry::{TextBoundary, TextGeometry, TextLine};
 
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
@@ -41,6 +43,9 @@ pub struct TextGlyph {
 /// 一整段文本的布局结果，用于一次性提交到 MeshBuilder
 #[derive(Clone, Debug)]
 pub struct TextLayout {
+    /// Origin-independent line and grapheme geometry shared by editing consumers.
+    pub geometry: std::sync::Arc<TextGeometry>,
+    pub origin: Vec2,
     pub bounds: Rect,
     pub glyphs: Vec<TextGlyph>,
     version: TextureVersion,
@@ -330,6 +335,8 @@ impl FontAtlas {
     ) -> TextLayout {
         if text.is_empty() || self.manager.database().is_empty() || chain.is_empty() {
             return TextLayout {
+                geometry: Default::default(),
+                origin,
                 bounds: Rect::from_min_max(origin, origin),
                 glyphs: Vec::new(),
                 version: self.texture_version(),
@@ -374,6 +381,15 @@ impl FontAtlas {
             chain,
         );
 
+        let geometry = std::sync::Arc::new(TextGeometry::build(
+            text,
+            &layout,
+            &fonts_refs,
+            scale_factor,
+            line_height,
+            font_size,
+        ));
+
         // Populate the atlas first. Atlas growth changes every cached vertical
         // UV, so geometry must read GlyphInfo only after all insertions finish.
         for glyph in layout.glyphs() {
@@ -416,6 +432,8 @@ impl FontAtlas {
 
         if text.is_empty() {
             return TextLayout {
+                geometry: Default::default(),
+                origin,
                 bounds: Rect::from_min_max(origin, origin),
                 glyphs: glyph_quads,
                 version: self.texture_version(),
@@ -429,6 +447,8 @@ impl FontAtlas {
         }
         let logical_height = (layout.height() / scale_factor).max(font_size * line_height);
         let cached = TextLayout {
+            geometry,
+            origin: Vec2::ZERO,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(logical_width, logical_height)),
             glyphs: glyph_quads,
             version: self.texture_version(),
@@ -690,11 +710,13 @@ fn finite_non_negative(value: f32) -> f32 {
     }
 }
 
-fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
+pub(crate) fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
     if origin == Vec2::ZERO {
         return layout.clone();
     }
     TextLayout {
+        geometry: std::sync::Arc::clone(&layout.geometry),
+        origin: layout.origin + origin,
         version: layout.version,
         bounds: Rect::from_min_max(layout.bounds.min + origin, layout.bounds.max + origin),
         glyphs: layout
@@ -746,18 +768,25 @@ fn append_fallback_runs(
         };
         if selected != run_font {
             if let Some(font) = run_font {
-                append_run(layout, fonts, &text[run_start..offset], px, font);
+                append_run(layout, fonts, &text[run_start..offset], px, font, run_start);
             }
             run_start = offset;
             run_font = selected;
         }
     }
     if let Some(font) = run_font {
-        append_run(layout, fonts, &text[run_start..], px, font);
+        append_run(layout, fonts, &text[run_start..], px, font, run_start);
     }
 }
 
-fn append_run(layout: &mut Layout<usize>, fonts: &[&Font], text: &str, px: f32, font: FontId) {
+fn append_run(
+    layout: &mut Layout<usize>,
+    fonts: &[&Font],
+    text: &str,
+    px: f32,
+    font: FontId,
+    byte_offset: usize,
+) {
     if text.is_empty() || font.0 as usize >= fonts.len() {
         return;
     }
@@ -767,7 +796,7 @@ fn append_run(layout: &mut Layout<usize>, fonts: &[&Font], text: &str, px: f32, 
             text,
             px,
             font_index: font.0 as usize,
-            user_data: font.0 as usize,
+            user_data: byte_offset,
         },
     );
 }
